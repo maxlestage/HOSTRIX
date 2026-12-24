@@ -3786,6 +3786,52 @@
             "description": "The one asked for.",
             "type": "string"
           },
+          "following": {
+            "description": "The copies that follow it.",
+            "items": {
+              "properties": {
+                "at": {
+                  "description": "When that was seen.",
+                  "format": "date-time",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "behind_secs": {
+                  "description": "How far behind it is; null: it does not follow for now.",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "note": {
+                  "description": "Why it is not as it should be.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "server": {
+                  "type": "string"
+                },
+                "whole": {
+                  "description": "Whether it has all of it, and could take its place.",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "server",
+                "whole",
+                "behind_secs",
+                "at",
+                "note"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "host": {
             "description": "Where it is.",
             "type": [
@@ -3877,6 +3923,12 @@
               "null"
             ]
           },
+          "standbys": {
+            "description": "On how many other servers a copy is to follow it.",
+            "maximum": 2,
+            "minimum": 0,
+            "type": "integer"
+          },
           "state": {
             "enum": [
               "pending",
@@ -3888,6 +3940,51 @@
               "deleting"
             ],
             "type": "string"
+          },
+          "switched": {
+            "description": "The last time a copy took its place, or was to.",
+            "oneOf": [
+              {
+                "properties": {
+                  "asked": {
+                    "description": "Whether it was asked; else it was lost with its server.",
+                    "type": "boolean"
+                  },
+                  "at": {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "error": {
+                    "description": "Why it stayed.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "from": {
+                    "type": "string"
+                  },
+                  "to": {
+                    "description": "The server it is on since; null: it stayed.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "from",
+                  "to",
+                  "at",
+                  "asked",
+                  "error"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "unsaved": {
             "description": "Why its last backup was not made.",
@@ -3955,6 +4052,9 @@
           "restored",
           "newer",
           "updated",
+          "standbys",
+          "following",
+          "switched",
           "created_at"
         ],
         "type": "object"
@@ -25175,6 +25275,157 @@
         ]
       }
     },
+    "/v1/organizations/{org}/databases/{database}/standbys": {
+      "put": {
+        "description": "Each does what the database does, as it does it, and takes its place when it is lost with its server for 30 seconds, at the same address, unless it was more than 30 seconds behind. The nodes that run databases say so (`HOSTRIX_NODE_DATABASES`). Audited.",
+        "operationId": "setDatabaseStandbys",
+        "parameters": [
+          {
+            "description": "The organisation: its id or its name",
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Its name or its identifier",
+            "in": "path",
+            "name": "database",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "count": {
+                    "maximum": 2,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "count"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ManagedDatabase"
+                }
+              }
+            },
+            "description": "The database, as it is now"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "It changed in the meantime, or cannot"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server runs no databases"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Says on how many other servers a copy follows a database",
+        "tags": [
+          "databases"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "admin",
+          "owner"
+        ]
+      }
+    },
     "/v1/organizations/{org}/databases/{database}/start": {
       "post": {
         "description": "Audited.",
@@ -25402,6 +25653,157 @@
           }
         },
         "summary": "Stops a database",
+        "tags": [
+          "databases"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/organizations/{org}/databases/{database}/switch": {
+      "post": {
+        "description": "The database writes nothing more, its copy has all of it, then takes its place: a few seconds, nothing lost. The one before follows it. If the copy cannot, the database goes on where it is, and `switched` says why. When the database is lost, the copy takes its place however far behind it is. Audited.",
+        "operationId": "switchDatabase",
+        "parameters": [
+          {
+            "description": "The organisation: its id or its name",
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Its name or its identifier",
+            "in": "path",
+            "name": "database",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "to": {
+                    "description": "The server; null: the one whose copy is the least behind.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ManagedDatabase"
+                }
+              }
+            },
+            "description": "The database, as it is now"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "It changed in the meantime, or cannot"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server runs no databases"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Has a copy take the place of a database",
         "tags": [
           "databases"
         ],

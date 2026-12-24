@@ -144,6 +144,21 @@ enum Action {
         /// series.
         version: Option<String>,
     },
+    /// Has a copy follow it on other servers, to take its place when it is
+    /// lost.
+    Standbys {
+        /// The database.
+        name: String,
+        /// On how many other servers: 0, 1 or 2.
+        count: u32,
+    },
+    /// Has the copy of another server take its place, nothing lost.
+    Switch {
+        /// The database.
+        name: String,
+        /// The server; without it, the one whose copy is the least behind.
+        server: Option<String>,
+    },
     /// Removes a database and its data.
     Remove {
         /// The database.
@@ -263,6 +278,13 @@ pub async fn run(hostrix: &Client, out: &Out, asked: Databases) -> Done {
             let version = version.as_deref();
             hostrix.update_database(&org, &name, version).await?
         }
+        Some(Action::Standbys { name, count }) => {
+            hostrix.set_database_standbys(&org, &name, count).await?
+        }
+        Some(Action::Switch { name, server }) => {
+            let server = server.as_deref();
+            hostrix.switch_database(&org, &name, server).await?
+        }
         Some(Action::Remove { name, confirm }) => {
             if name != confirm {
                 return Err(Failure::usage(format!(
@@ -371,6 +393,29 @@ fn shown(one: &ManagedDatabase, usage: Option<&DatabaseUsage>) -> String {
             Some(why) => format!("DID NOT GO to {to} on {}: {why}\n", when(new.at)),
         });
     }
+    for copy in &one.following {
+        text.push_str(&format!("Followed on {}: ", copy.server));
+        text.push_str(&match (copy.whole, copy.behind_secs) {
+            (true, Some(secs)) => format!("{secs} s behind"),
+            (true, None) => "CUT, it has what it had".to_owned(),
+            (false, _) => "being copied".to_owned(),
+        });
+        if let Some(why) = &copy.note {
+            text.push_str(&format!(" ({why})"));
+        }
+        text.push('\n');
+    }
+    if let Some(it) = &one.switched {
+        let (from, at) = (&it.from, when(it.at));
+        text.push_str(&match (&it.to, &it.error) {
+            (Some(to), _) if it.asked => format!("Went from {from} to {to} on {at}\n"),
+            (Some(to), _) => format!("Lost on {from} on {at}: its copy of {to} took its place\n"),
+            (None, why) => {
+                let why = why.as_deref().unwrap_or_default();
+                format!("STAYED on {from} on {at}: {why}\n")
+            }
+        });
+    }
     if !one.newer.is_empty() {
         text.push_str(&format!("Later versions: {}\n", one.newer.join(", ")));
     }
@@ -450,6 +495,14 @@ mod tests {
         lost.unsaved = Some("no room".into());
         lost.newer = vec!["19.0".into()];
         assert!(shown(&lost, None).contains("Later versions: 19.0"));
+        lost.following = vec![hostrix_sdk::models::DatabaseFollowing {
+            server: "node-1".into(),
+            whole: true,
+            behind_secs: Some(2),
+            at: None,
+            note: None,
+        }];
+        assert!(shown(&lost, None).contains("Followed on node-1: 2 s behind"));
         assert!(shown(&lost, None).contains("NOT BACKED UP: no room"));
         let at = instant("2026-12-24 03:15").unwrap();
         assert_eq!(instant("2026-12-24T04:15:00+01:00").unwrap(), at);

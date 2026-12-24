@@ -65,7 +65,7 @@ impl Dialer {
     }
 
     /// The stream the Control Plane waits for under `ticket`.
-    async fn dial(
+    pub async fn dial(
         &self,
         ticket: &str,
     ) -> HostrixResult<tokio_rustls::client::TlsStream<TcpStream>> {

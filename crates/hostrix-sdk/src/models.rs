@@ -1326,6 +1326,45 @@ pub struct ManagedDatabase {
     /// The last time it went to another version, or was to.
     #[serde(default)]
     pub updated: Option<DatabaseUpdated>,
+    /// On how many other servers a copy is to follow it.
+    #[serde(default)]
+    pub standbys: u32,
+    /// The copies that follow it.
+    #[serde(default)]
+    pub following: Vec<DatabaseFollowing>,
+    /// The last time one took its place, or was to.
+    #[serde(default)]
+    pub switched: Option<DatabaseSwitched>,
+}
+
+/// A copy of a database that follows it on another server.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DatabaseFollowing {
+    /// The server.
+    pub server: String,
+    /// Whether it has all of it, and could take its place.
+    pub whole: bool,
+    /// How far behind it is; none: it does not follow for now.
+    pub behind_secs: Option<u64>,
+    /// When that was seen.
+    pub at: Option<DateTime<Utc>>,
+    /// Why it is not as it should be.
+    pub note: Option<String>,
+}
+
+/// How a copy taking the place of a database went.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DatabaseSwitched {
+    /// The server it was on.
+    pub from: String,
+    /// The one it is on since; none: it stayed.
+    pub to: Option<String>,
+    /// When it was done.
+    pub at: DateTime<Utc>,
+    /// Whether it was asked; else it was lost with its server.
+    pub asked: bool,
+    /// Why it stayed.
+    pub error: Option<String>,
 }
 
 /// How a database going to another version went.

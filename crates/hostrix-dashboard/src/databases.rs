@@ -90,6 +90,39 @@ pub struct Database {
     /// The last time it went to another version, or was to.
     #[serde(default)]
     pub updated: Option<Updated>,
+    /// On how many other servers a copy is to follow it.
+    #[serde(default)]
+    pub standbys: u32,
+    /// The copies that follow it.
+    #[serde(default)]
+    pub following: Vec<Following>,
+    /// The last time one took its place, or was to.
+    #[serde(default)]
+    pub switched: Option<Switched>,
+}
+
+/// A copy of a database that follows it on another server.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Following {
+    /// The server.
+    pub server: String,
+    /// Whether it could take its place.
+    pub whole: bool,
+    /// How far behind it is; none: it does not follow for now.
+    pub behind_secs: Option<u64>,
+}
+
+/// How a copy taking the place of a database went.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Switched {
+    /// The server it was on.
+    pub from: String,
+    /// The one it is on since; none: it stayed.
+    pub to: Option<String>,
+    /// Whether it was asked; else it was lost.
+    pub asked: bool,
+    /// Why it stayed.
+    pub error: Option<String>,
 }
 
 /// How a database going to another version went.
@@ -195,6 +228,8 @@ pub struct DatabaseForm {
     pub removing: Option<String>,
     /// The one about to go to another version, and which.
     pub updating: Option<(String, String)>,
+    /// The one about to go to another server, and which.
+    pub switching: Option<(String, String)>,
     /// The one about to be put back, and the date typed.
     pub restoring: Option<(String, String)>,
     /// The one being given, and the application typed.
@@ -215,6 +250,7 @@ impl Default for DatabaseForm {
             disk: "5".into(),
             removing: None,
             updating: None,
+            switching: None,
             restoring: None,
             giving: None,
             sending: false,
@@ -371,6 +407,22 @@ impl Dashboard {
         }
     }
 
+    /// Has a copy of one follow it on `count` other servers.
+    pub fn follow_database(&mut self, name: &str, count: u32) {
+        let body = serde_json::json!({ "count": count }).to_string();
+        let what = format!("/{}/standbys", model::encode(name));
+        self.change_database("PUT", &what, Some(body));
+    }
+
+    /// Has the copy chosen take the place of its database.
+    pub fn switch_database(&mut self) {
+        if let Some((name, to)) = &self.databases.form.switching {
+            let body = serde_json::json!({ "to": to }).to_string();
+            let what = format!("/{}/switch", model::encode(name));
+            self.change_database("POST", &what, Some(body));
+        }
+    }
+
     /// Asks when one can go back to, to choose.
     pub fn choose_database_backup(&mut self, name: &str) {
         self.databases.address = None;
@@ -461,6 +513,7 @@ impl Dashboard {
                         form.name.clear();
                         form.removing = None;
                         form.updating = None;
+                        form.switching = None;
                         form.restoring = None;
                         form.giving = None;
                         self.read_databases();
@@ -638,7 +691,7 @@ fn one(d: &mut Dashboard, ui: &mut egui::Ui, database: &Database) {
         let text = fill(t("It did not go to the version {}: {}"), &[to, why]);
         ui.label(RichText::new(text).color(red()));
     }
-    if database.state == "deleting" {
+    if following(d, ui, database) || database.state == "deleting" {
         return;
     }
     let sending = d.databases.form.sending;
@@ -734,6 +787,56 @@ fn one(d: &mut Dashboard, ui: &mut egui::Ui, database: &Database) {
     }
 }
 
+/// The copies that follow one, on other servers. True: one of them is about
+/// to take its place, there is nothing else to choose.
+fn following(d: &mut Dashboard, ui: &mut egui::Ui, database: &Database) -> bool {
+    for copy in &database.following {
+        let (text, color) = match (copy.whole, copy.behind_secs) {
+            (true, Some(secs)) => {
+                let behind = secs.to_string();
+                let text = t("Followed on {}, {} s behind");
+                (fill(text, &[&copy.server, &behind]), muted())
+            }
+            (true, None) => (fill(t("Followed no more on {}"), &[&copy.server]), red()),
+            (false, _) => (fill(t("Being copied to {}"), &[&copy.server]), amber()),
+        };
+        ui.label(RichText::new(text).color(color));
+    }
+    if let Some(it) = &database.switched {
+        match (&it.to, &it.error) {
+            (None, Some(why)) => {
+                let text = fill(t("It stayed on {}: {}"), &[&it.from, why]);
+                ui.label(RichText::new(text).color(red()));
+            }
+            (Some(to), _) if !it.asked => {
+                let text = t("Lost on {}: its standby on {} took its place");
+                ui.label(RichText::new(fill(text, &[&it.from, to])).color(amber()));
+            }
+            _ => {}
+        }
+    }
+    let switching = d.databases.form.switching.clone();
+    let Some((_, to)) = switching.filter(|it| it.0 == database.name) else {
+        return false;
+    };
+    ui.label(fill(t("To the server {}"), &[&to]));
+    let text = t(
+        "It stops for a few seconds, loses nothing, and keeps its address. If it is already lost, what was written last may be missing.",
+    );
+    ui.label(RichText::new(text).color(amber()));
+    let sending = d.databases.form.sending;
+    ui.horizontal_wrapped(|ui| {
+        let button = egui::Button::new(t("Confirm"));
+        if ui.add_enabled(!sending, button).clicked() {
+            d.switch_database();
+        }
+        if ui.button(t("Cancel")).clicked() {
+            d.databases.form.switching = None;
+        }
+    });
+    true
+}
+
 fn buttons(d: &mut Dashboard, ui: &mut egui::Ui, database: &Database) {
     let name = &database.name;
     let actions = match (database.state.as_str(), database.power.as_str()) {
@@ -766,6 +869,19 @@ fn buttons(d: &mut Dashboard, ui: &mut egui::Ui, database: &Database) {
             let label = fill(t("Update to {}"), &[version]);
             if database.ready && ui.button(label).clicked() {
                 d.databases.form.updating = Some((name.clone(), version.clone()));
+            }
+        }
+        let count = database.standbys;
+        if count < 2 && ui.button(t("One more standby")).clicked() {
+            d.follow_database(name, count + 1);
+        }
+        if count > 0 && ui.button(t("One standby less")).clicked() {
+            d.follow_database(name, count - 1);
+        }
+        for copy in database.following.iter().filter(|copy| copy.whole) {
+            let label = fill(t("Go to {}"), &[&copy.server]);
+            if ui.button(label).clicked() {
+                d.databases.form.switching = Some((name.clone(), copy.server.clone()));
             }
         }
         if ui.button(t("Go back to…")).clicked() {

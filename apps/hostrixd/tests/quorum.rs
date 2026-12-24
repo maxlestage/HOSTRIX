@@ -393,6 +393,7 @@ fn node(dir: &Path, given: &Value, control: &str) -> Arc<dyn hostrix_contracts::
         software: env!("CARGO_PKG_VERSION").to_owned(),
         journal,
         updates: None,
+        databases: None,
         outpost: Some(Arc::new(Outpost::new(
             hostrix_artifacts::ArtifactStore::new(dir.join("artifacts"), clock),
             dir.join("runtimes"),

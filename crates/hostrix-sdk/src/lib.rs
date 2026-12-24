@@ -1436,6 +1436,34 @@ impl Client {
         self.call(Method::POST, &path, &[], Some(&body)).await
     }
 
+    /// Has a copy of a database follow it on this many other servers, to
+    /// take its place when it is lost.
+    pub async fn set_database_standbys(
+        &self,
+        organization: &str,
+        name: &str,
+        count: u32,
+    ) -> Result<ManagedDatabase> {
+        let path = ["v1", "organizations", organization, "databases", name];
+        let path = [&path[..], &["standbys"]].concat();
+        let body = serde_json::json!({ "count": count });
+        self.call(Method::PUT, &path, &[], Some(&body)).await
+    }
+
+    /// Has the copy of the server `to` take the place of a database; none:
+    /// the one that is the least behind.
+    pub async fn switch_database(
+        &self,
+        organization: &str,
+        name: &str,
+        to: Option<&str>,
+    ) -> Result<ManagedDatabase> {
+        let path = ["v1", "organizations", organization, "databases", name];
+        let path = [&path[..], &["switch"]].concat();
+        let body = serde_json::json!({ "to": to });
+        self.call(Method::POST, &path, &[], Some(&body)).await
+    }
+
     /// Puts a database back as it was at the end of the second `at`; none:
     /// as it was last kept.
     pub async fn restore_database(

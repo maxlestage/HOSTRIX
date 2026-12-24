@@ -126,6 +126,8 @@ pub struct Registry {
     opened: (hostrix_core::clock::Timestamp, tokio::time::Instant),
     /// The streams asked for.
     awaited: Arc<streams::Awaited>,
+    /// The streams the nodes open as often as they like.
+    standing: Arc<streams::Standing>,
     /// The connections of the nodes, to send them commands.
     links: Arc<
         std::sync::Mutex<std::collections::HashMap<String, tokio::sync::mpsc::Sender<Outgoing>>>,
@@ -239,6 +241,7 @@ impl Registry {
             seen: Arc::default(),
             opened: (clock.now(), tokio::time::Instant::now()),
             awaited: Arc::default(),
+            standing: Arc::default(),
             stores,
             control: Arc::new(control),
             ca: Arc::new(ca),
@@ -307,6 +310,16 @@ impl Registry {
                 .seen()
                 .get(node)
                 .is_some_and(|s| s.version >= hostrix_agent_protocol::TAKES_INSTANCES)
+    }
+
+    /// The nodes connected now that may run databases.
+    pub fn with_databases(&self) -> Vec<String> {
+        let speaks = |node: &String| {
+            let seen = self.seen();
+            let version = seen.get(node).map(|s| s.version);
+            version.is_some_and(|v| v >= hostrix_agent_protocol::TAKES_DATABASES)
+        };
+        self.connected_nodes().into_iter().filter(speaks).collect()
     }
 
     /// Whether what runs on `node` is to run elsewhere: revoked, or not

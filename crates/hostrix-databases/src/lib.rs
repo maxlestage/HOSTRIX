@@ -20,6 +20,9 @@
 //!   what it writes is kept as it writes it ([`archive`]). Put back, it is
 //!   what it was at the end of that second; when that fails, it is what it
 //!   was before.
+//! - **Followed** ([`relief`]): a copy on another server does what it does,
+//!   as it does it, and takes its place when that server is lost, at the
+//!   same address.
 //! - **Watched**: what each takes, each minute, for a day; one that fills
 //!   up, or that ended, is said.
 
@@ -28,8 +31,11 @@ pub mod catalog;
 pub mod copies;
 pub mod engines;
 pub mod moving;
+pub mod relief;
+pub mod remote;
 pub mod server;
 pub mod simulated;
+pub mod standby;
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::net::SocketAddr;
@@ -115,6 +121,10 @@ pub enum Ask {
     /// To have a later version, or the newest of a series; none: the
     /// newest of its own.
     Update(Option<String>),
+    /// To be followed by a copy on this many other servers.
+    Standbys(u32),
+    /// To go to one of these servers; none: the least behind.
+    Switch(Option<String>),
 }
 
 /// What failed last, and when to try again.
@@ -134,6 +144,8 @@ pub struct Parts {
     pub store: Arc<dyn ResourceStore>,
     /// What runs them, by name.
     pub hosts: BTreeMap<String, Arc<dyn DatabaseHost>>,
+    /// The other servers there are now, for the copies that follow.
+    pub others: Option<Arc<dyn relief::Others>>,
     /// Their passwords, and the secrets of the applications.
     pub vault: Vault,
     /// What brings the applications to them.
@@ -158,6 +170,12 @@ struct Inner {
     said: Mutex<HashSet<(ResourceId, &'static str)>>,
     /// Those being backed up.
     saving: Mutex<HashSet<ResourceId>>,
+    /// Those whose copies that follow are looked after.
+    standing: Mutex<HashSet<ResourceId>>,
+    /// Since when each does not run, or a copy does not follow.
+    since: Mutex<HashMap<(ResourceId, String), Instant>>,
+    /// The servers that answered since the start.
+    met: Mutex<HashSet<String>>,
 }
 
 impl std::fmt::Debug for Databases {
@@ -193,9 +211,11 @@ fn on_network(id: ResourceId) -> AppId {
 /// once it has another.
 fn told(now: &mut DatabaseSpec, spec: &DatabaseSpec, seen: &DatabaseSeen) {
     // Written apart, meanwhile.
-    let (backups, unsaved) = (now.seen.backups, now.seen.unsaved.take());
-    now.seen = seen.clone();
-    (now.seen.backups, now.seen.unsaved) = (backups, unsaved);
+    let before = std::mem::replace(&mut now.seen, seen.clone());
+    (now.seen.backups, now.seen.unsaved) = (before.backups, before.unsaved);
+    if seen.host == spec.seen.host {
+        now.seen.standbys = before.standbys;
+    }
     let new = seen.updates != spec.seen.updates;
     if let Some(updated) = seen.updated.as_ref().filter(|_| new)
         && updated.error.is_none()
@@ -249,6 +269,9 @@ impl Databases {
             looks: Mutex::default(),
             said: Mutex::default(),
             saving: Mutex::default(),
+            standing: Mutex::default(),
+            since: Mutex::default(),
+            met: Mutex::default(),
         }))
     }
 
@@ -390,6 +413,42 @@ impl Databases {
                 }
                 spec.updates += 1;
                 spec.update_to = Some(to);
+                None
+            }
+            Ask::Standbys(count) => {
+                if count > 0
+                    && !self
+                        .hosts()
+                        .keys()
+                        .any(|name| spec.seen.host.as_ref() != Some(name))
+                {
+                    return conflict(
+                        "no other server runs databases: a node does, with HOSTRIX_NODE_DATABASES"
+                            .into(),
+                    );
+                }
+                spec.standbys = count;
+                None
+            }
+            Ask::Switch(to) => {
+                let whole = |host: &String| {
+                    let standby = spec.seen.standbys.get(host);
+                    standby.is_some_and(|standby| standby.follows.whole)
+                };
+                let there = match &to {
+                    Some(to) => whole(to),
+                    None => spec.seen.standbys.keys().any(whole),
+                };
+                if !there {
+                    return conflict(format!(
+                        "`{name}` has no copy that follows it there and could take its place"
+                    ));
+                }
+                if spec.power == Power::Off {
+                    return conflict(format!("`{name}` is stopped: start it"));
+                }
+                spec.switches += 1;
+                spec.switch_to = to;
                 None
             }
             Ask::Restore(to) => {
@@ -539,9 +598,17 @@ impl Databases {
         }
     }
 
-    fn host(&self, name: &str) -> HostrixResult<&Arc<dyn DatabaseHost>> {
-        let host = self.0.parts.hosts.get(name);
-        host.ok_or_else(|| {
+    /// The servers there are now, by name.
+    fn hosts(&self) -> BTreeMap<String, Arc<dyn DatabaseHost>> {
+        let parts = &self.0.parts;
+        let others = parts.others.as_ref().map(|others| others.hosts());
+        let mut all = others.unwrap_or_default();
+        all.extend(parts.hosts.clone());
+        all
+    }
+
+    fn host(&self, name: &str) -> HostrixResult<Arc<dyn DatabaseHost>> {
+        self.hosts().remove(name).ok_or_else(|| {
             HostrixError::Unavailable(format!("{name} is not one of the servers of databases"))
         })
     }
@@ -595,19 +662,26 @@ impl Databases {
         }
         let mut there = BTreeMap::new();
         let mut free = BTreeMap::new();
-        for (name, host) in &self.0.parts.hosts {
+        let asked = self.hosts().into_iter().map(async |(name, host)| {
             let has = host.databases().await;
-            if let (Ok(_), Ok(offers)) = (&has, host.offers().await) {
+            (name, has, host.offers().await)
+        });
+        for (name, has, offers) in futures_util::future::join_all(asked).await {
+            if let (Ok(_), Ok(offers)) = (&has, offers) {
                 let on = |one: &&Resource| {
-                    let spec = one.spec::<DatabaseSpec>().ok();
-                    spec.and_then(|spec| spec.seen.host).as_ref() == Some(name)
+                    let seen = one.spec::<DatabaseSpec>().map(|spec| spec.seen);
+                    seen.is_ok_and(|seen| {
+                        seen.host.as_ref() == Some(&name) || seen.standbys.contains_key(&name)
+                    })
                 };
                 let taken = all.iter().filter(on);
                 let left = taken.fold(offers, |left, one| left.beyond(&one.capacity));
                 free.insert(name.clone(), left);
+                lock(&self.0.met).insert(name.clone());
             }
-            there.insert(name.clone(), has);
+            there.insert(name, has);
         }
+        self.tidy(&all, &there, doing);
         for resource in all {
             let id = resource.id;
             let quiet = lock(&self.0.troubles)
@@ -620,6 +694,10 @@ impl Databases {
             let Some((name, mut spec)) = self.placed(&resource, &mut free).await else {
                 continue;
             };
+            if self.relieved(&resource, &spec, &name, &there).await {
+                continue;
+            }
+            self.stand(&resource, &spec, &there, &mut free, doing);
             let status = match there.get(&name) {
                 Some(Ok(all)) => all.iter().find(|status| status.id == id).cloned(),
                 away => {
@@ -689,7 +767,10 @@ impl Databases {
         if resource.state == ResourceState::Failed {
             return None;
         }
-        let fits = free.iter().filter_map(|(name, free)| {
+        // On this server: the copies elsewhere of the others are not made.
+        let here = |name: &String| self.0.parts.hosts.contains_key(name);
+        let fits = free.iter().filter(|it| here(it.0));
+        let fits = fits.filter_map(|(name, free)| {
             let left = free.less(&resource.capacity)?;
             Some((left.memory_mib, name.clone(), left))
         });
@@ -720,6 +801,12 @@ impl Databases {
     ) {
         let id = resource.id;
         if resource.state == ResourceState::Deleting {
+            for (name, host) in self.hosts() {
+                // Away, it is taken away once back.
+                if spec.seen.standbys.contains_key(&name) {
+                    let _ = host.remove(id).await;
+                }
+            }
             match host.remove(id).await {
                 Ok(()) => self.forget(id, &spec).await,
                 Err(error) => {
@@ -746,6 +833,9 @@ impl Databases {
                 };
                 self.mark(id, |now| told(now, &spec, &seen), state).await;
                 let back = seen.restores != spec.seen.restores;
+                if seen.switches != spec.seen.switches {
+                    self.0.asked.notify_one();
+                }
                 if seen.ready && (back || !spec.seen.ready) {
                     // New, or as it was before: it is not kept yet.
                     let this = self.clone();
@@ -817,6 +907,14 @@ impl Databases {
                     format!("{} is no longer on its server", resource.name),
                 ));
             }
+            Some(status) if status.follows.is_some() => {
+                // It took the place of the one it followed.
+                host.promote(&plan).await?;
+                let before = std::mem::replace(&mut seen.password, spec.password);
+                if before != spec.password {
+                    self.0.parts.vault.forget_data_key(&key(id, before)).await?;
+                }
+            }
             Some(status) => {
                 match &status.state {
                     DatabaseState::Ready => (runs, ready) = (true, true),
@@ -867,6 +965,7 @@ impl Databases {
             };
             self.publish(severity, said);
             let at = self.0.parts.clock.now();
+            seen.epoch += u64::from(error.is_none());
             seen.restored = Some(DatabaseRestored { to, at, error });
             seen.restores = spec.restores;
         }
@@ -896,6 +995,7 @@ impl Databases {
             self.publish(severity, said);
             if error.is_none() {
                 plan.version.clone_from(&to);
+                seen.epoch += 1;
             }
             seen.updated = Some(DatabaseUpdated {
                 from: spec.version.clone(),
@@ -904,6 +1004,14 @@ impl Databases {
                 error,
             });
             seen.updates = spec.updates;
+        }
+        if ready && spec.switches > seen.switches {
+            seen.switches = spec.switches;
+            if self.hand_over(host, resource, spec, seen).await {
+                seen.ready = false;
+                return Ok(false);
+            }
+            (runs, ready) = (false, false);
         }
         if spec.power == Power::On && !runs {
             host.start(&plan).await?;
@@ -985,8 +1093,7 @@ impl Databases {
                 let to = SocketAddr::from(([127, 0, 0, 1], listens));
                 // An application in a container knows this server by the
                 // address of its bridge, not by the loopback.
-                let host = seen.host.as_deref().map(|host| self.host(host));
-                let bridge = match host.transpose()? {
+                let bridge = match self.0.parts.hosts.values().next() {
                     Some(host) => host.bridge().await.unwrap_or_default(),
                     None => None,
                 };
@@ -1238,6 +1345,7 @@ impl Databases {
             Ok(gone) => {
                 lock(&self.0.troubles).remove(&id);
                 lock(&self.0.looks).remove(&id);
+                lock(&self.0.since).retain(|(of, _), _| *of != id);
                 lock(&self.0.said).retain(|(of, _)| *of != id);
                 tracing::info!(%id, name = %gone.resource.name, "removed");
             }

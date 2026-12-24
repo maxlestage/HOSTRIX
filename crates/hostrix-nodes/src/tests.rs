@@ -563,6 +563,7 @@ mod agent {
             ),
             updates: None,
             outpost: None,
+            databases: None,
         }
     }
 
@@ -915,6 +916,7 @@ mod alone {
             journal,
             updates: None,
             outpost: None,
+            databases: None,
         }
     }
 

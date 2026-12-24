@@ -22,6 +22,7 @@
 use std::time::Duration;
 
 use hmac::{Hmac, KeyInit, Mac};
+use hostrix_contracts::cloud::ResourceId;
 use hostrix_contracts::model::InstanceSpec;
 use hostrix_contracts::node::{HealthWatch, NodeInfo, NodeInstance};
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
@@ -39,11 +40,15 @@ pub mod tls;
 /// - 2: the updates of the program of a node ([`Command::UpdateOffer`]);
 /// - 3: the instances of the deployments: artifacts, tunnels and logs
 ///   ([`Command::Fetch`], [`Command::Open`], [`Command::Logs`]), what runs
-///   said as it changes, and what it uses ([`Message::Usage`]).
-pub const VERSIONS: &[u16] = &[1, 2, 3];
+///   said as it changes, and what it uses ([`Message::Usage`]);
+/// - 4: the databases ([`Command::Database`], [`Command::OpenDatabase`]).
+pub const VERSIONS: &[u16] = &[1, 2, 3, 4];
 
 /// The first version whose nodes take the instances of the deployments.
 pub const TAKES_INSTANCES: u16 = 3;
+
+/// The first version whose nodes may run databases.
+pub const TAKES_DATABASES: u16 = 4;
 
 /// In the paths and the `PATH` of an instance sent to a node: the folder of
 /// the artifacts of that node (`{artifacts}/<app>/<build>`).
@@ -330,6 +335,19 @@ pub enum Command {
         /// end.
         last: bool,
     },
+    /// Asks something of the databases of the node (version 4).
+    Database {
+        /// What, as `hostrix-databases` writes it.
+        call: serde_json::Value,
+    },
+    /// Opens a stream to a database of the node (version 4), as
+    /// [`Command::Open`] does to an instance.
+    OpenDatabase {
+        /// The database.
+        id: ResourceId,
+        /// What the stream starts with.
+        ticket: String,
+    },
 }
 
 /// The most bytes of logs in one answer.
@@ -361,6 +379,11 @@ pub enum Outcome {
         data: String,
         /// Where the next part starts.
         next: u64,
+    },
+    /// What was asked of the databases.
+    Database {
+        /// As `hostrix-databases` writes it.
+        answer: serde_json::Value,
     },
     /// Failed.
     Failed {

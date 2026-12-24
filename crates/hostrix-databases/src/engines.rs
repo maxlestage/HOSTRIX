@@ -7,9 +7,10 @@
 //! never among its arguments, which others see.
 
 use std::collections::BTreeMap;
+use std::net::SocketAddr;
 
 use chrono::{DateTime, Utc};
-use hostrix_contracts::cloud::{DatabasePlan, DatabaseUse, Engine, SERVER_NAME};
+use hostrix_contracts::cloud::{DatabaseFollows, DatabasePlan, DatabaseUse, Engine, SERVER_NAME};
 use hostrix_contracts::prelude::*;
 
 /// Where an engine finds its data.
@@ -87,6 +88,342 @@ pub fn address_given(engine: Engine, name: &str, password: &str, port: u16) -> S
     address(engine, name, password, SERVER_NAME, port)
 }
 
+/// The account of those that follow a database, with its password.
+const FOLLOWER: &str = "hostrix_follow";
+/// Says that PostgreSQL has all of the one it follows, beside its data.
+pub const WHOLE: &str = "whole";
+
+/// What lets others follow a database; none: nothing is needed.
+pub fn lead(plan: &DatabasePlan) -> Option<Order> {
+    let password = passes(plan);
+    match plan.engine {
+        Engine::Postgresql => Some(order(
+            &[
+                "bash",
+                "-c",
+                &format!(
+                    "set -e; hba={DATA}/pg/pg_hba.conf; grep -q {FOLLOWER} $hba || \
+                     echo 'host replication {FOLLOWER} all scram-sha-256' >> $hba; \
+                     exec psql -Atqv ON_ERROR_STOP=1 -d postgres"
+                ),
+            ],
+            format!(
+                "DO $$ BEGIN CREATE ROLE {FOLLOWER} REPLICATION LOGIN; \
+                 EXCEPTION WHEN duplicate_object THEN NULL; END $$;\n\
+                 ALTER ROLE {FOLLOWER} PASSWORD '{password}';\n\
+                 SELECT pg_reload_conf();\n"
+            ),
+        )),
+        Engine::Mariadb | Engine::Mysql => {
+            let may = match plan.engine {
+                Engine::Mariadb => "BINLOG MONITOR",
+                _ => "REPLICATION CLIENT, SHOW_ROUTINE",
+            };
+            Some(Order {
+                command: sql(plan.engine),
+                // Each server has its own accounts.
+                input: format!(
+                    "SET SESSION sql_log_bin = 0;\n\
+                     CREATE USER IF NOT EXISTS {FOLLOWER}@'%' IDENTIFIED BY '{password}';\n\
+                     ALTER USER {FOLLOWER}@'%' IDENTIFIED BY '{password}';\n\
+                     GRANT REPLICATION SLAVE, {may}, RELOAD, PROCESS, SELECT, LOCK TABLES, \
+                     SHOW VIEW, EVENT, TRIGGER, EXECUTE ON *.* TO {FOLLOWER}@'%';\n"
+                ),
+            })
+        }
+        Engine::Valkey | Engine::Redis => None,
+    }
+}
+
+/// Changes how a database is started for it to follow the one at `to`.
+pub fn following(plan: &DatabasePlan, launch: &mut Launch, to: SocketAddr, nth: u32) {
+    let (host, port, password) = (to.ip(), to.port(), passes(plan));
+    let mut file = |name: &str, content: String| {
+        launch.files.insert(name.to_owned(), content);
+    };
+    match plan.engine {
+        Engine::Postgresql => {
+            file("pgpass", format!("*:*:*:{FOLLOWER}:{password}\n"));
+            let pass = format!("{CONF}/pgpass");
+            let copy = format!(
+                "set -e; if [ ! -f {DATA}/{WHOLE} ]; then rm -rf {DATA}/pg; \
+                 pg_basebackup -h {host} -p {port} -U {FOLLOWER} -D {DATA}/pg -Xs -cfast; \
+                 touch {DATA}/pg/standby.signal {DATA}/{WHOLE}; fi; exec \"$@\""
+            );
+            let mut command = words(&["bash", "-c", &copy, "follow"]);
+            command.append(&mut launch.command);
+            let from = format!(
+                "primary_conninfo=host={host} port={port} user={FOLLOWER} passfile={pass} \
+                 connect_timeout=10"
+            );
+            command.extend(["-c".to_owned(), from]);
+            launch.command = command;
+            launch.env.insert("PGPASSFILE".to_owned(), pass);
+        }
+        Engine::Mariadb | Engine::Mysql => {
+            file(
+                "follow.cnf",
+                format!(
+                    "[client]\nhost={host}\nport={port}\nuser={FOLLOWER}\npassword={password}\n"
+                ),
+            );
+            launch.command.extend([
+                format!("--server-id={}", nth + 1),
+                "--read-only=ON".into(),
+                "--event-scheduler=OFF".into(),
+                "--relay-log=relay".into(),
+            ]);
+        }
+        Engine::Valkey | Engine::Redis => {
+            if let Some(conf) = launch.files.get_mut("engine.conf") {
+                conf.push_str(&format!(
+                    "replicaof {host} {port}\nmasterauth {password}\nreplica-read-only yes\n"
+                ));
+            }
+        }
+    }
+}
+
+/// The password of the one that follows: MySQL has one of 32 at most.
+fn passes(plan: &DatabasePlan) -> &str {
+    let password = plan.password.expose();
+    match plan.engine {
+        Engine::Mysql => password.get(..32).unwrap_or(password),
+        _ => password,
+    }
+}
+
+/// How each says it: its commands, then its columns.
+fn replica(engine: Engine) -> (&'static str, &'static str, &'static str) {
+    match engine {
+        Engine::Mariadb => ("SLAVE", "MASTER", "Master"),
+        _ => ("REPLICA", "SOURCE", "Source"),
+    }
+}
+
+/// What has MariaDB or MySQL, which runs, take all of the one it follows,
+/// then follow it, in order; `whole`: it has it already, and is told its
+/// password alone.
+pub fn follow(plan: &DatabasePlan, to: SocketAddr, whole: bool) -> Vec<Order> {
+    let engine = plan.engine;
+    if !matches!(engine, Engine::Mariadb | Engine::Mysql) {
+        return Vec::new();
+    }
+    let (replica, source, _) = replica(engine);
+    let (host, port, password) = (to.ip(), to.port(), passes(plan));
+    let (change, key, dump) = match engine {
+        Engine::Mariadb => (
+            "MASTER",
+            "",
+            "mariadb-dump --defaults-extra-file=F --master-data=1",
+        ),
+        _ => (
+            "REPLICATION SOURCE",
+            ", GET_SOURCE_PUBLIC_KEY=1",
+            "mysqldump --defaults-extra-file=F --source-data=1 --set-gtid-purged=OFF",
+        ),
+    };
+    let say = |input: String| Order {
+        command: sql(engine),
+        input,
+    };
+    let start = say(format!("START {replica};\n"));
+    if whole {
+        let told = format!("STOP {replica};\nCHANGE {change} TO {source}_PASSWORD='{password}';\n");
+        return vec![say(told), start];
+    }
+    let sql = sql(engine).join(" ");
+    let dump = dump.replace("=F", &format!("={CONF}/follow.cnf"));
+    let account = account(&plan.name);
+    vec![
+        say(format!(
+            "STOP {replica};\nRESET {replica} ALL;\nCHANGE {change} TO {source}_HOST='{host}', \
+             {source}_PORT={port}, {source}_USER='{FOLLOWER}', {source}_PASSWORD='{password}', \
+             {source}_CONNECT_RETRY=5{key};\n"
+        )),
+        order(
+            &[
+                "bash",
+                "-c",
+                &format!(
+                    "set -o pipefail; (echo 'SET SESSION sql_log_bin = 0;'; {dump} \
+                     --single-transaction --quick --no-tablespaces --routines --events \
+                     --triggers --hex-blob --databases {account}) | {sql} --binary-mode"
+                ),
+            ],
+            "",
+        ),
+        start,
+    ]
+}
+
+/// Asks one that follows another how far it is.
+pub fn ask_follows(engine: Engine, port: u16) -> Order {
+    match engine {
+        Engine::Postgresql => order(
+            &["psql", "-Atqd", "postgres"],
+            "SELECT CASE WHEN NOT EXISTS (SELECT FROM pg_stat_wal_receiver \
+             WHERE status = 'streaming') THEN 'cut' \
+             WHEN pg_last_wal_receive_lsn() <= pg_last_wal_replay_lsn() THEN '0' \
+             ELSE greatest(0, extract(epoch FROM now() - pg_last_xact_replay_timestamp()) \
+             ::bigint)::text END;\n",
+        ),
+        Engine::Mariadb | Engine::Mysql => {
+            let mut command = sql(engine);
+            command.extend(words(&["--vertical", "--column-names"]));
+            Order {
+                command,
+                input: format!("SHOW {} STATUS;\n", replica(engine).0),
+            }
+        }
+        Engine::Valkey | Engine::Redis => {
+            order(&["sh", "-c", &speak(engine, port, "INFO replication")], "")
+        }
+    }
+}
+
+/// Where a log is, and what is in it, as one number.
+fn position(file: &str, at: &str) -> Option<u64> {
+    let (_, number) = file.rsplit_once('.')?;
+    let number: u64 = number.parse().ok()?;
+    Some((number << 40) + at.parse::<u64>().ok()?)
+}
+
+/// Reads what [`ask_follows`] was answered: what it is, and whether it
+/// wrote all it was sent. An error: it cannot go on from where it is.
+pub fn read_follows(engine: Engine, said: &str) -> HostrixResult<(DatabaseFollows, bool)> {
+    let known: BTreeMap<&str, &str> = said
+        .lines()
+        .filter_map(|line| line.split_once(':'))
+        .map(|(name, value)| (name.trim(), value.trim()))
+        .collect();
+    let of = |name: &str| known.get(name).copied().unwrap_or_default();
+    let mut now = DatabaseFollows::default();
+    match engine {
+        Engine::Postgresql => {
+            now.behind_secs = said.trim().parse().ok();
+            Ok((now, now.behind_secs == Some(0)))
+        }
+        Engine::Mariadb | Engine::Mysql => {
+            let source = replica(engine).2;
+            let of = |name: &str| of(&name.replace('*', source));
+            // 1236: what it was to read next is no longer there.
+            if of("Last_IO_Errno") == "1236" || !matches!(of("Last_SQL_Errno"), "" | "0") {
+                return Err(HostrixError::Unavailable(format!(
+                    "it follows no more: {}{}",
+                    of("Last_IO_Error"),
+                    of("Last_SQL_Error")
+                )));
+            }
+            now.behind_secs = of("Seconds_Behind_*").parse().ok();
+            let done = of("Exec_*_Log_Pos");
+            now.position = position(of("Relay_*_Log_File"), done);
+            let read = position(of("*_Log_File"), of("Read_*_Log_Pos"));
+            Ok((now, now.position == read))
+        }
+        Engine::Valkey | Engine::Redis => {
+            if of("master_link_status") == "up" {
+                now.behind_secs = of("master_last_io_seconds_ago").parse().ok();
+                // It is told every ten seconds that there is nothing.
+                now.behind_secs = now.behind_secs.map(|secs: u64| secs.saturating_sub(10));
+            }
+            now.position = of("slave_repl_offset").parse().ok();
+            Ok((now, true))
+        }
+    }
+}
+
+/// What has an engine write nothing more until it is stopped, and say how
+/// far it wrote; none: stopping it sends all of it.
+pub fn hold(engine: Engine, port: u16) -> Option<Order> {
+    match engine {
+        Engine::Postgresql => None,
+        Engine::Mariadb => Some(Order {
+            command: sql(engine),
+            input: "SET GLOBAL read_only = 1;\nSHOW MASTER STATUS;\n".into(),
+        }),
+        Engine::Mysql => Some(Order {
+            command: sql(engine),
+            input: "SET GLOBAL super_read_only = 1;\nSHOW BINARY LOG STATUS;\n".into(),
+        }),
+        Engine::Valkey | Engine::Redis => Some(order(
+            &["sh", "-c", &speak(engine, port, "")],
+            "CLIENT PAUSE 60000 WRITE\nINFO replication\n",
+        )),
+    }
+}
+
+/// Reads how far [`hold`] says it wrote.
+pub fn read_hold(engine: Engine, said: &str) -> Option<u64> {
+    match engine {
+        Engine::Postgresql => None,
+        Engine::Mariadb | Engine::Mysql => {
+            let mut parts = said.lines().next()?.split('\t');
+            position(parts.next()?, parts.next()?)
+        }
+        Engine::Valkey | Engine::Redis => {
+            let mut lines = said.lines();
+            lines.find_map(|line| {
+                line.strip_prefix("master_repl_offset:")?
+                    .trim()
+                    .parse()
+                    .ok()
+            })
+        }
+    }
+}
+
+/// What has one read no more from the other, all it was sent being still to
+/// be done; none: nothing is needed.
+pub fn cut(engine: Engine) -> Option<Order> {
+    matches!(engine, Engine::Mariadb | Engine::Mysql).then(|| Order {
+        command: sql(engine),
+        input: format!("STOP {} IO_THREAD;\n", replica(engine).0),
+    })
+}
+
+/// What has one that did all it was sent follow no more, in order.
+pub fn promote(engine: Engine) -> Vec<Order> {
+    match engine {
+        Engine::Postgresql => {
+            let sql = "SELECT 1 / (CASE WHEN pg_is_in_recovery() THEN pg_promote(true, 300) \
+                       ELSE true END)::int";
+            vec![order(
+                &[
+                    "psql",
+                    "-Atqv",
+                    "ON_ERROR_STOP=1",
+                    "-d",
+                    "postgres",
+                    "-c",
+                    sql,
+                ],
+                "",
+            )]
+        }
+        Engine::Mariadb | Engine::Mysql => {
+            let replica = replica(engine).0;
+            let program = sql(engine).join(" ");
+            // Those of the other one are off here.
+            let events = format!(
+                "set -o pipefail; echo \"SELECT CONCAT('ALTER EVENT \\`', EVENT_SCHEMA, '\\`.\\`', \
+                 EVENT_NAME, '\\` ENABLE;') FROM information_schema.EVENTS \
+                 WHERE STATUS LIKE '%SIDE_DISABLED'\" | {program} --raw | {program}"
+            );
+            vec![
+                Order {
+                    command: sql(engine),
+                    input: format!(
+                        "STOP {replica};\nRESET {replica} ALL;\nSET GLOBAL read_only = 0;\n"
+                    ),
+                },
+                order(&["bash", "-c", &events], ""),
+            ]
+        }
+        Engine::Valkey | Engine::Redis => Vec::new(),
+    }
+}
+
 /// The least a database is given: its memory and its disk, in MiB.
 pub fn least(engine: Engine) -> (u64, u64) {
     match engine {
@@ -156,6 +493,11 @@ pub fn launch(plan: &DatabasePlan, port: u16, root: &str, line: u32) -> Launch {
                      (gzip -1 < {DATA}/pg/%p > %f.partial && mv %f.partial %f.gz) ;; esac"
                 ),
                 "archive_timeout=60s".into(),
+                // For those that follow it to go on after a cut.
+                format!(
+                    "wal_keep_size={}MB",
+                    (plan.capacity.disk_mib / 20).clamp(64, 512)
+                ),
             ];
             for setting in settings {
                 launch.command.extend(["-c".to_owned(), setting]);
@@ -620,7 +962,14 @@ mod tests {
             };
             let mut started = launch(&plan, 43_000, "rootsecret", 1);
             restoring(engine, &mut started, 1, None);
-            let said = format!("{:?} {:?}", started.command, started.env);
+            let to = SocketAddr::from(([172, 17, 0, 1], 43_000));
+            following(&plan, &mut started, to, 1);
+            let mut said = format!("{:?} {:?}", started.command, started.env);
+            let all = [lead(&plan), hold(engine, 43_000), cut(engine)];
+            let all = all.into_iter().flatten().chain(follow(&plan, to, false));
+            for order in all.chain(follow(&plan, to, true)).chain(promote(engine)) {
+                said.push_str(&format!("{:?}", order.command));
+            }
             let (alive, _) = ready(engine, 43_000);
             let given = give_password(&plan, 43_000);
             let said = format!("{said} {:?} {:?}", alive.command, given.command);
@@ -655,6 +1004,40 @@ mod tests {
         assert!(info(1, "ok").unwrap());
         assert!(!info(0, "ok").unwrap());
         assert!(info(0, "err").is_err());
+    }
+
+    #[test]
+    fn how_far_one_that_follows_is_is_read() {
+        let at = |file: u64, at: u64| Some((file << 40) + at);
+        let read = |engine, said: &str| {
+            let (now, done) = read_follows(engine, said).unwrap();
+            (now.behind_secs, now.position, done)
+        };
+        assert_eq!(read(Engine::Postgresql, "0\n"), (Some(0), None, true));
+        assert_eq!(read(Engine::Postgresql, "7\n"), (Some(7), None, false));
+        assert_eq!(read(Engine::Postgresql, "cut\n"), (None, None, false));
+        let said = "*** 1. row ***\n  Source_Log_File: binlog.000004\n Read_Source_Log_Pos: 926\n \
+                    Relay_Source_Log_File: binlog.000003\n Exec_Source_Log_Pos: 926\n \
+                    Seconds_Behind_Source: 3\n Last_IO_Errno: 0\n Last_SQL_Errno: 0\n";
+        assert_eq!(read(Engine::Mysql, said), (Some(3), at(3, 926), false));
+        let other = said.replace("Source", "Master").replace("000003", "000004");
+        assert_eq!(read(Engine::Mariadb, &other), (Some(3), at(4, 926), true));
+        for (is, not) in [
+            ("IO_Errno: 0", "IO_Errno: 1236"),
+            ("SQL_Errno: 0", "SQL_Errno: 1062"),
+        ] {
+            assert!(read_follows(Engine::Mysql, &said.replace(is, not)).is_err());
+        }
+        assert_eq!(
+            read_hold(Engine::Mysql, "binlog.000003\t926\t\t\t\n"),
+            at(3, 926)
+        );
+        let said = "role:slave\r\nmaster_link_status:up\r\nmaster_last_io_seconds_ago:1\r\n\
+                    slave_repl_offset:42\r\nmaster_repl_offset:42\r\n";
+        assert_eq!(read(Engine::Valkey, said), (Some(0), Some(42), true));
+        assert_eq!(read_hold(Engine::Redis, &format!("OK\r\n{said}")), Some(42));
+        let said = said.replace("up", "down");
+        assert_eq!(read(Engine::Valkey, &said), (None, Some(42), true));
     }
 
     #[test]

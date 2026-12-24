@@ -18,7 +18,10 @@ impl CopySource for Databases {
         let mut all = self.list(None).await?;
         // One that does not answer has written nothing since its last copy.
         all.retain(|one| {
-            let ready = one.spec::<DatabaseSpec>().is_ok_and(|spec| spec.seen.ready);
+            let ready = one.spec::<DatabaseSpec>().is_ok_and(|spec| {
+                let host = spec.seen.host.and_then(|host| self.host(&host).ok());
+                spec.seen.ready && host.is_some_and(|host| host.copies())
+            });
             ready && one.state != ResourceState::Deleting
         });
         Ok(all)
@@ -71,7 +74,12 @@ impl CopySource for Databases {
         let plan = self.plan(&now, &spec).await?;
         self.host(host)?.copy_in(&plan, from).await?;
         // The next round starts it.
-        self.say(of.id, |seen| seen.ready = false, None).await;
+        let other = |seen: &mut DatabaseSeen| {
+            seen.ready = false;
+            seen.epoch += 1;
+        };
+        self.say(of.id, other, None).await;
+        let now = self.0.parts.store.get(of.id).await?;
         // It was lost: it is there again.
         if now.state == ResourceState::Failed {
             let key = format!("copy-back-{}-{}", now.id, now.version);

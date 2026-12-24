@@ -11,9 +11,12 @@ use hostrix_core::clock::{Clock, SystemClock};
 use hostrix_core::secret::Masks;
 use hostrix_database::stores::Stores;
 use hostrix_database::{Database, DatabaseOptions};
+use hostrix_databases::relief::Others;
+use hostrix_databases::remote::{Dial, Link, Remote, Served, Wire};
 use hostrix_databases::{Ask, Databases, NewDatabase, Parts};
 use hostrix_network::Network;
 use hostrix_secrets::{Keyring, MasterKey, Vault};
+use serde_json::Value;
 
 #[derive(Default)]
 pub struct Alerts(Mutex<Vec<String>>, Mutex<Vec<AppId>>);
@@ -40,6 +43,57 @@ impl EventSink for Alerts {
     }
 }
 
+/// Other servers, there until they are taken away.
+#[derive(Default)]
+pub struct Nodes(pub Mutex<BTreeMap<String, Arc<dyn DatabaseHost>>>);
+
+impl Others for Nodes {
+    fn hosts(&self) -> BTreeMap<String, Arc<dyn DatabaseHost>> {
+        self.0.lock().unwrap().clone()
+    }
+}
+
+/// Links to databases of this computer as if they were on another.
+pub struct NearLink(pub Arc<Served>);
+
+/// Opens what its tickets say: here, an address.
+pub struct NearDial;
+
+#[async_trait::async_trait]
+impl Dial for NearDial {
+    async fn dial(&self, ticket: &str) -> HostrixResult<Wire> {
+        Ok(Box::new(tokio::net::TcpStream::connect(ticket).await?))
+    }
+}
+
+#[async_trait::async_trait]
+impl Link for NearLink {
+    fn name(&self) -> &'static str {
+        "b"
+    }
+
+    async fn call(&self, call: Value, _: std::time::Duration) -> HostrixResult<Value> {
+        self.0.call(call).await
+    }
+
+    async fn open(&self, id: ResourceId) -> HostrixResult<Wire> {
+        let to = ("127.0.0.1", self.0.port(id).await?);
+        Ok(Box::new(tokio::net::TcpStream::connect(to).await?))
+    }
+
+    fn standing(&self, _: ResourceId, to: std::net::SocketAddr) -> HostrixResult<String> {
+        Ok(to.to_string())
+    }
+
+    fn ended(&self, _: ResourceId) {}
+}
+
+/// `host`, as if it were on another server.
+pub fn far(host: Arc<dyn DatabaseHost>) -> Remote {
+    let served = Served::new(host, Arc::new(NearDial));
+    Remote::new(Arc::new(NearLink(Arc::new(served))), 43_980..=43_999)
+}
+
 pub struct World {
     pub databases: Databases,
     pub vault: Vault,
@@ -55,6 +109,15 @@ impl World {
         host: Arc<dyn DatabaseHost>,
         network: Option<Network>,
     ) -> Self {
+        Self::with(dir, host, network, None).await
+    }
+
+    pub async fn with(
+        dir: &std::path::Path,
+        host: Arc<dyn DatabaseHost>,
+        network: Option<Network>,
+        others: Option<Arc<dyn Others>>,
+    ) -> Self {
         let mut options = DatabaseOptions::new(dir.join("db"), dir.join("key"));
         options.sync = false;
         let db = Database::open(options).unwrap();
@@ -68,6 +131,7 @@ impl World {
         let databases = Databases::new(Parts {
             store: Arc::new(stores.resources()),
             hosts: BTreeMap::from([("server".to_owned(), host)]),
+            others,
             vault: vault.clone(),
             network,
             keep_days: 7,
@@ -113,10 +177,16 @@ impl World {
     }
 
     pub async fn ask(&self, id: ResourceId, ask: Ask) -> HostrixResult<()> {
-        let (one, _) = self.get(id).await;
-        let key = format!("{ask:?}-{}", one.version);
-        let asked = self.databases.ask(key, None, &one, None, ask).await;
-        asked.map(drop)
+        loop {
+            let (one, _) = self.get(id).await;
+            let key = format!("{ask:?}-{}", one.version);
+            let asked = self.databases.ask(key, None, &one, None, ask.clone()).await;
+            match asked {
+                // Something was seen of it meanwhile.
+                Err(e) if e.to_string().contains("read it again") => {}
+                asked => return asked.map(drop),
+            }
+        }
     }
 
     /// The secret `name` of an application.

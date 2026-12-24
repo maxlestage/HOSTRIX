@@ -9624,6 +9624,21 @@ mod machines {
     async fn a_database_is_made_given_and_taken_back() {
         use hostrix_databases::simulated::SimulatedServer;
         use hostrix_databases::{Databases, Parts};
+        struct Node(SimulatedServer);
+        impl hostrix_databases::relief::Others for Node {
+            fn hosts(
+                &self,
+            ) -> std::collections::BTreeMap<String, Arc<dyn hostrix_contracts::cloud::DatabaseHost>>
+            {
+                [("node-1".to_owned(), Arc::new(self.0.clone()) as _)].into()
+            }
+        }
+        let node = SimulatedServer::new(Capacity {
+            cpu_millis: 4000,
+            memory_mib: 4096,
+            disk_mib: 40_000,
+            gpus: 0,
+        });
         let server = SimulatedServer::new(Capacity {
             cpu_millis: 4000,
             memory_mib: 4096,
@@ -9642,6 +9657,7 @@ mod machines {
                     "server".to_owned(),
                     Arc::new(server.clone()) as _,
                 )]),
+                others: Some(Arc::new(Node(node.clone()))),
                 vault: vault.clone(),
                 network: None,
                 keep_days: 7,
@@ -9784,6 +9800,39 @@ mod machines {
         assert_eq!(one["engine_version"], "17.12");
         assert_eq!(one["updated"]["from"], "17.11");
 
+        // A copy follows it on another server, then takes its place.
+        let standbys = format!("{old}/standbys");
+        let one = serde_json::json!({ "count": 1 });
+        assert_eq!(w.status("PUT", &standbys, guest, one.clone()).await, 403);
+        let many = serde_json::json!({ "count": 9 });
+        assert_eq!(w.status("PUT", &standbys, developer, many).await, 400);
+        let switch = format!("{old}/switch");
+        assert_eq!(w.status("POST", &switch, developer, Value::Null).await, 409);
+        let (status, one) = w.call("PUT", &standbys, developer, one).await;
+        assert_eq!(status, 202, "{one}");
+        documented::conforms(&doc, "PUT", &format!("{route}/standbys"), 202, &one);
+        for _ in 0..3 {
+            databases.settle().await.unwrap();
+        }
+        let (_, one) = w.get(old, developer).await;
+        documented::conforms(&doc, "GET", route, 200, &one);
+        assert_eq!(one["following"][0]["server"], "node-1", "{one}");
+        assert_eq!(one["following"][0]["behind_secs"], 0);
+        assert_eq!(w.status("POST", &switch, guest, Value::Null).await, 403);
+        let (status, one) = w.call("POST", &switch, developer, Value::Null).await;
+        assert_eq!(status, 202, "{one}");
+        documented::conforms(&doc, "POST", &format!("{route}/switch"), 202, &one);
+        for _ in 0..3 {
+            databases.settle().await.unwrap();
+        }
+        let (_, one) = w.get(old, developer).await;
+        documented::conforms(&doc, "GET", route, 200, &one);
+        assert_eq!(
+            (&one["host"], &one["ready"]),
+            (&"node-1".into(), &true.into())
+        );
+        assert_eq!(one["switched"]["from"], "server");
+
         // Backed up, then put back: by who may remove it, its name said.
         let backups = format!("{path}/backups");
         let back = format!("{path}/restore");
@@ -9824,7 +9873,7 @@ mod machines {
         let entries = w.get("/v1/audit?limit=100", admin).await.1.to_string();
         for action in [
             "create", "give", "address", "resize", "password", "stop", "back_up", "update",
-            "restore", "delete",
+            "standbys", "switch", "restore", "delete",
         ] {
             assert!(entries.contains(&format!("database.{action}")), "{action}");
         }

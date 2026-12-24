@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use hostrix_agent_protocol::{Command, Outcome};
 use hostrix_artifacts::{ArtifactStore, StoredArtifact};
+use hostrix_contracts::cloud::ResourceId;
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::id::InstanceId;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -36,6 +37,19 @@ const SEND_WITHIN: Duration = Duration::from_secs(900);
 /// The streams asked for: their node, and who waits for them.
 pub(crate) type Awaited =
     std::sync::Mutex<std::collections::HashMap<String, (String, oneshot::Sender<Stream>)>>;
+
+/// The streams opened as often as the node likes, each to one place of this
+/// server: by node, and what they are for.
+pub(crate) type Standing = std::sync::Mutex<
+    std::collections::HashMap<(String, ResourceId), (String, std::net::SocketAddr)>,
+>;
+
+fn random_ticket() -> HostrixResult<String> {
+    let mut random = [0u8; TICKET / 2];
+    getrandom::fill(&mut random)
+        .map_err(|e| HostrixError::other(format!("no randomness for a ticket: {e}")))?;
+    Ok(crate::hex(&random))
+}
 
 /// A ticket, forgotten with its guard when it was not used.
 pub(crate) struct Ticket<'a> {
@@ -66,10 +80,7 @@ impl Registry {
         &self,
         node: &str,
     ) -> HostrixResult<(Ticket<'_>, oneshot::Receiver<Stream>)> {
-        let mut random = [0u8; TICKET / 2];
-        getrandom::fill(&mut random)
-            .map_err(|e| HostrixError::other(format!("no randomness for a ticket: {e}")))?;
-        let text = crate::hex(&random);
+        let text = random_ticket()?;
         let (tx, rx) = oneshot::channel();
         self.awaited
             .lock()
@@ -91,6 +102,21 @@ impl Registry {
             .await
             .map_err(|_| HostrixError::Timeout(format!("{node} opened a stream for nothing")))??;
         let ticket = String::from_utf8_lossy(&ticket).into_owned();
+        let to = {
+            let standing = self.standing.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut of_it = standing.iter().filter(|((of, _), _)| of == node);
+            of_it
+                .find(|(_, (is, _))| *is == ticket)
+                .map(|(_, (_, to))| *to)
+        };
+        if let Some(to) = to {
+            let mut here = TcpStream::connect(to).await?;
+            let _ = here.set_nodelay(true);
+            tokio::spawn(async move {
+                let _ = tokio::io::copy_bidirectional(&mut stream, &mut here).await;
+            });
+            return Ok(());
+        }
         let mut awaited = self.awaited.lock().unwrap_or_else(PoisonError::into_inner);
         // A ticket of another node stays for that one.
         if awaited.get(&ticket).is_none_or(|(of, _)| of != node) {
@@ -104,13 +130,72 @@ impl Registry {
         Ok(())
     }
 
+    /// What `node` opens streams to `to`, here, with, for `what`: the same
+    /// each time, until [`Registry::ended`].
+    pub fn standing(
+        &self,
+        node: &str,
+        what: ResourceId,
+        to: std::net::SocketAddr,
+    ) -> HostrixResult<String> {
+        let mut standing = self.standing.lock().unwrap_or_else(PoisonError::into_inner);
+        match standing.entry((node.to_owned(), what)) {
+            std::collections::hash_map::Entry::Occupied(mut has) => {
+                has.get_mut().1 = to;
+                Ok(has.get().0.clone())
+            }
+            std::collections::hash_map::Entry::Vacant(none) => {
+                Ok(none.insert((random_ticket()?, to)).0.clone())
+            }
+        }
+    }
+
+    /// `node` opens no more streams for `what`.
+    pub fn ended(&self, node: &str, what: ResourceId) {
+        self.standing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&(node.to_owned(), what));
+    }
+
+    /// What the databases of `node` answer.
+    pub async fn ask_databases(
+        &self,
+        node: &str,
+        call: serde_json::Value,
+        within: Duration,
+    ) -> HostrixResult<serde_json::Value> {
+        match done(
+            self.command(node, Command::Database { call }, within)
+                .await?,
+        )? {
+            Outcome::Database { answer } => Ok(answer),
+            _ => Err(HostrixError::Unavailable(format!(
+                "{node} did not answer for its databases"
+            ))),
+        }
+    }
+
+    /// A connection to the database `id` of `node`.
+    pub async fn connect_database(&self, node: &str, id: ResourceId) -> HostrixResult<Stream> {
+        let open = |ticket| Command::OpenDatabase { id, ticket };
+        self.opened(node, open).await
+    }
+
     /// A connection to `instance`, which runs on `node`.
     pub async fn connect(&self, node: &str, instance: InstanceId) -> HostrixResult<Stream> {
+        let open = |ticket| Command::Open { instance, ticket };
+        self.opened(node, open).await
+    }
+
+    /// The stream `node` opens when it is asked what `open` says.
+    async fn opened(
+        &self,
+        node: &str,
+        open: impl FnOnce(String) -> Command,
+    ) -> HostrixResult<Stream> {
         let (ticket, stream) = self.ticket(node)?;
-        let command = Command::Open {
-            instance,
-            ticket: ticket.text.clone(),
-        };
+        let command = open(ticket.text.clone());
         done(self.command(node, command, OPEN_WITHIN).await?)?;
         tokio::time::timeout(OPEN_WITHIN, stream)
             .await

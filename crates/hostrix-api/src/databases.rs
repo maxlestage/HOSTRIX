@@ -15,7 +15,9 @@
 //! - `GET`, `POST …/:database/backups`: what it can be put back from, and one
 //!   more now;
 //! - `POST …/:database/restore`: as it was at the end of a second;
-//! - `POST …/:database/update`: a later version.
+//! - `POST …/:database/update`: a later version;
+//! - `PUT …/:database/standbys`: on how many other servers a copy follows it;
+//! - `POST …/:database/switch`: one of them takes its place.
 //!
 //! What is asked is written, answered, then done: `state`, `ready` and
 //! `note` say how far it is. A `POST` may carry `Idempotency-Key`. Without
@@ -24,8 +26,8 @@
 use std::collections::BTreeMap;
 
 use hostrix_contracts::cloud::{
-    Capacity, DatabaseBackups, DatabaseRestored, DatabaseSpec, DatabaseUpdated, DatabaseUse,
-    Engine, Power, Resource, ResourceId, ResourceState,
+    Capacity, DatabaseBackups, DatabaseRestored, DatabaseSpec, DatabaseSwitched, DatabaseUpdated,
+    DatabaseUse, Engine, Power, Resource, ResourceId, ResourceState,
 };
 use hostrix_contracts::prelude::*;
 use hostrix_database::audit::{Actor, NewEntry};
@@ -133,12 +135,31 @@ struct DatabaseView {
     newer: Vec<String>,
     /// The last time it went to another version, or was to.
     updated: Option<DatabaseUpdated>,
+    /// On how many other servers a copy is to follow it.
+    standbys: u32,
+    /// The copies that follow it.
+    following: Vec<Following>,
+    /// The last time one took its place, or was to.
+    switched: Option<DatabaseSwitched>,
     created_at: chrono::DateTime<chrono::Utc>,
 }
 
 async fn names(req: &Request) -> HostrixResult<BTreeMap<AppId, String>> {
     let all = state(req).stores.apps().list().await?.into_iter();
     Ok(all.map(|app| (app.id, app.name)).collect())
+}
+
+/// A copy that follows it, on another server.
+#[derive(Serialize)]
+struct Following {
+    server: String,
+    /// Whether it has all of it, and could take its place.
+    whole: bool,
+    /// How far behind it is; none: it does not follow for now.
+    behind_secs: Option<u64>,
+    /// When that was seen.
+    at: Option<chrono::DateTime<chrono::Utc>>,
+    note: Option<String>,
 }
 
 fn view(names: &BTreeMap<AppId, String>, database: Resource) -> HostrixResult<DatabaseView> {
@@ -169,6 +190,19 @@ fn view(names: &BTreeMap<AppId, String>, database: Resource) -> HostrixResult<Da
         unsaved: seen.unsaved,
         restored: seen.restored,
         updated: seen.updated,
+        standbys: spec.standbys,
+        following: seen
+            .standbys
+            .into_iter()
+            .map(|(server, copy)| Following {
+                server,
+                whole: copy.follows.whole,
+                behind_secs: copy.follows.behind_secs,
+                at: copy.at,
+                note: copy.note,
+            })
+            .collect(),
+        switched: seen.switched,
         created_at: database.audit.created_at,
     })
 }
@@ -486,6 +520,40 @@ async fn update_database(req: Request) -> Result<Response, ApiError> {
     asked(req, permission, "database.update", None, ask).await
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Standbys {
+    count: u32,
+}
+
+async fn follow_database(req: Request) -> Result<Response, ApiError> {
+    let permission = Permission::ManageApps;
+    database_of(&req, permission).await?;
+    let wanted: Standbys = body(&req).await?;
+    let ask = Ask::Standbys(wanted.count);
+    asked(req, permission, "database.standbys", None, ask).await
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Switch {
+    /// The server it goes to; none: the one whose copy is the least behind.
+    to: Option<String>,
+}
+
+async fn switch_database(req: Request) -> Result<Response, ApiError> {
+    let permission = Permission::ManageApps;
+    database_of(&req, permission).await?;
+    let empty = req.bytes().await.map_or(true, |bytes| bytes.is_empty());
+    let wanted: Switch = if empty {
+        Switch::default()
+    } else {
+        body(&req).await?
+    };
+    let ask = Ask::Switch(wanted.to);
+    asked(req, permission, "database.switch", None, ask).await
+}
+
 /// An application goes away from its organisation, or altogether: the
 /// databases it was given are taken back.
 pub(crate) async fn left(req: &Request, by: UserId, app: AppId) {
@@ -554,4 +622,10 @@ pub fn routes(app: &mut App) {
     let update = "/v1/organizations/:org/databases/:database/update";
     app.post(update, update_database)
         .doc(operation("POST", update));
+    let standbys = "/v1/organizations/:org/databases/:database/standbys";
+    app.put(standbys, follow_database)
+        .doc(operation("PUT", standbys));
+    let switch = "/v1/organizations/:org/databases/:database/switch";
+    app.post(switch, switch_database)
+        .doc(operation("POST", switch));
 }

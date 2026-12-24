@@ -13,7 +13,9 @@ use std::time::Duration;
 
 use common::World;
 use hostrix_container::{ContainerEngine, DOCKER_SOCKET, DockerEngine, Ran};
-use hostrix_contracts::cloud::{Capacity, CopySource as _, Engine, ResourceId, ResourceState};
+use hostrix_contracts::cloud::{
+    Capacity, CopySource as _, DatabaseHost, DatabaseStatus, Engine, ResourceId, ResourceState,
+};
 use hostrix_databases::Ask;
 use hostrix_databases::server::{Server, ServerSettings};
 
@@ -31,15 +33,17 @@ async fn docker() -> Arc<DockerEngine> {
     static NETWORK: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
     let docker = Arc::new(DockerEngine::connect(DOCKER_SOCKET).unwrap());
     let made = NETWORK.get_or_init(async || {
-        let made = docker.ensure_network("hostrix-databases", true).await;
-        made.unwrap();
+        docker
+            .ensure_network(hostrix_databases::server::NETWORK, true)
+            .await
+            .unwrap();
     });
     made.await;
     docker
 }
 
 /// A server whose databases have the twenty ports from `port` on.
-fn server(dir: &Path, docker: &Arc<DockerEngine>, port: u16) -> Arc<Server> {
+fn named(dir: &Path, docker: &Arc<DockerEngine>, name: &str, port: u16) -> Arc<Server> {
     let settings = ServerSettings {
         folder: dir.join("databases"),
         offers: Capacity {
@@ -49,15 +53,31 @@ fn server(dir: &Path, docker: &Arc<DockerEngine>, port: u16) -> Arc<Server> {
             gpus: 0,
         },
         ports: port..=port + 19,
+        suffix: name.to_owned(),
     };
     let engine = Arc::clone(docker) as Arc<dyn ContainerEngine>;
     Arc::new(Server::new(settings, engine).unwrap())
+}
+
+/// The container of one.
+fn container(id: ResourceId) -> String {
+    format!("hostrix-db-{}", id.as_uuid().simple())
 }
 
 /// Speaks to a database as an application would, with its address.
 async fn speak(
     docker: &DockerEngine,
     id: ResourceId,
+    engine: Engine,
+    address: &str,
+    what: &str,
+) -> Ran {
+    speak_in(docker, &container(id), engine, address, what).await
+}
+
+async fn speak_in(
+    docker: &DockerEngine,
+    name: &str,
     engine: Engine,
     address: &str,
     what: &str,
@@ -101,9 +121,8 @@ async fn speak(
             vec![program.into(), "-u".into(), address.clone()]
         }
     };
-    let name = format!("hostrix-db-{}", id.as_uuid().simple());
     docker
-        .run_in(&name, &command, what.as_bytes())
+        .run_in(name, &command, what.as_bytes())
         .await
         .unwrap()
 }
@@ -123,7 +142,7 @@ async fn settled(world: &World, id: ResourceId) {
 
 async fn lives(engine: Engine, docker: &Arc<DockerEngine>) {
     let dir = tempfile::tempdir().unwrap();
-    let world = World::new(dir.path(), server(dir.path(), docker, 43_900), None).await;
+    let world = World::new(dir.path(), named(dir.path(), docker, "", 43_900), None).await;
     let id = world.make("my-shop", engine).await;
     settled(&world, id).await;
     let shop = world.app("shop").await;
@@ -393,7 +412,7 @@ fn docker_kill(name: &str) {
 /// before.
 async fn follows(engine: Engine, docker: &Arc<DockerEngine>) {
     let dir = tempfile::tempdir().unwrap();
-    let here = server(dir.path(), docker, 43_920);
+    let here = named(dir.path(), docker, "", 43_920);
     let world = World::new(dir.path(), here.clone(), None).await;
     let versions: &[&str] = match engine {
         Engine::Postgresql => &["17.11", "17.12", "18.7"],
@@ -498,6 +517,158 @@ async fn follows(engine: Engine, docker: &Arc<DockerEngine>) {
     println!("{engine}: goes to a later version");
     world.ask(id, Ask::Remove).await.unwrap();
     world.databases.settle().await.unwrap();
+}
+
+/// A copy on another server follows it, takes its place when asked, then
+/// the other way when that server is lost.
+async fn stands_in(engine: Engine, docker: &Arc<DockerEngine>) {
+    let dir = tempfile::tempdir().unwrap();
+    let (here, there) = (dir.path().join("here"), dir.path().join("there"));
+    let node = named(&there, docker, "-b", 43_960);
+    let nodes = Arc::new(common::Nodes::default());
+    let back = |nodes: &common::Nodes| {
+        let node: Arc<dyn DatabaseHost> = Arc::new(common::far(Arc::clone(&node) as _));
+        nodes.0.lock().unwrap().insert("b".to_owned(), node);
+    };
+    back(&nodes);
+    let others = Arc::clone(&nodes) as Arc<dyn hostrix_databases::relief::Others>;
+    let world = World::with(
+        dir.path(),
+        named(&here, docker, "", 43_940),
+        None,
+        Some(others),
+    )
+    .await;
+    let id = world.make("my-shop", engine).await;
+    settled(&world, id).await;
+    let say = async |what: &str| {
+        let (one, spec) = world.get(id).await;
+        let address = world.databases.address(&one, "127.0.0.1").await.unwrap();
+        let on = spec.seen.host.unwrap();
+        let name = container(id) + if on == "b" { "-b" } else { "" };
+        // Asked in its container, where its port is its own.
+        let port = |of: &[DatabaseStatus]| of.iter().find(|one| one.id == id).unwrap().port;
+        let mut address = address.expose().clone();
+        if on == "b" {
+            let (here, there) = (
+                spec.seen.port.unwrap(),
+                port(&node.databases().await.unwrap()),
+            );
+            address = address.replace(&format!(":{here}"), &format!(":{there}"));
+        }
+        let ran = speak_in(docker, &name, engine, &address, what).await;
+        assert_eq!(ran.code, 0, "{ran:?}");
+        String::from_utf8_lossy(&ran.out).into_owned()
+    };
+    let redis = matches!(engine, Engine::Valkey | Engine::Redis);
+    let add = |fruit: &str| match redis {
+        true => format!("SADD t {fruit}\n"),
+        false => format!("INSERT INTO t VALUES ('{fruit}');\n"),
+    };
+    let read = if redis {
+        "SMEMBERS t\n"
+    } else {
+        "SELECT * FROM t;\n"
+    };
+    let followed = async || {
+        for _ in 0..90 {
+            world.databases.settle().await.unwrap();
+            let (_, spec) = world.get(id).await;
+            let mut all = spec.seen.standbys.values();
+            if all.any(|it| it.follows.whole && it.follows.behind_secs.is_some()) {
+                return;
+            }
+            for note in spec
+                .seen
+                .standbys
+                .values()
+                .filter_map(|it| it.note.as_ref())
+            {
+                println!("{engine}: {note}");
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+        panic!("not followed: {:?}", world.get(id).await.1.seen);
+    };
+    let is_on = async |host: &str, fruits: &[&str]| {
+        settled(&world, id).await;
+        let (_, spec) = world.get(id).await;
+        assert_eq!(spec.seen.host.as_deref(), Some(host), "{:?}", spec.seen);
+        let has = say(read).await;
+        for fruit in fruits {
+            assert!(has.contains(fruit), "{fruit}: {has}");
+        }
+    };
+    if !redis {
+        say("CREATE TABLE t (a text);\n").await;
+    }
+    say(&add("apple")).await;
+    world.ask(id, Ask::Standbys(1)).await.unwrap();
+    followed().await;
+    say(&add("pear")).await;
+    println!("{engine}: followed");
+    // Another password, then its place, all at once.
+    world.ask(id, Ask::NewPassword).await.unwrap();
+    settled(&world, id).await;
+    followed().await;
+    say(&add("plum")).await;
+    world.ask(id, Ask::Switch(None)).await.unwrap();
+    for _ in 0..3 {
+        world.databases.settle().await.unwrap();
+    }
+    println!("{engine}: {:?}", world.get(id).await.1.seen.switched);
+    is_on("b", &["apple", "pear", "plum"]).await;
+    say(&add("fig")).await;
+    println!("{engine}: on the other server");
+    // The one before follows it, then that server is lost.
+    followed().await;
+    say(&add("kiwi")).await;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    nodes.0.lock().unwrap().clear();
+    docker.stop(&(container(id) + "-b"), 0).await.unwrap();
+    for _ in 0..16 {
+        world.databases.settle().await.unwrap();
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        if world.get(id).await.1.seen.host.as_deref() == Some("server") {
+            break;
+        }
+    }
+    is_on("server", &["apple", "plum", "fig", "kiwi"]).await;
+    say(&add("lime")).await;
+    println!("{engine}: lost, and here again");
+    // Back, it follows; one can go back to before all of that.
+    back(&nodes);
+    followed().await;
+    world.databases.back_up().await;
+    world.ask(id, Ask::Restore(None)).await.unwrap();
+    settled(&world, id).await;
+    is_on("server", &["lime"]).await;
+    followed().await;
+    world.ask(id, Ask::Switch(Some("b".into()))).await.unwrap();
+    for _ in 0..3 {
+        world.databases.settle().await.unwrap();
+    }
+    is_on("b", &["apple", "lime"]).await;
+    world.ask(id, Ask::Remove).await.unwrap();
+    for _ in 0..3 {
+        world.databases.settle().await.unwrap();
+    }
+    assert!(!here.join(format!("databases/{id}")).exists());
+    assert!(!there.join(format!("databases/{id}")).exists());
+    println!("{engine}: followed to the end");
+}
+
+#[tokio::test]
+async fn a_copy_of_each_engine_takes_its_place() {
+    let wanted = wanted();
+    if wanted.is_empty() {
+        println!("skipped: HOSTRIX_DATABASES says no engine");
+        return;
+    }
+    let docker = docker().await;
+    for engine in wanted {
+        stands_in(engine, &docker).await;
+    }
 }
 
 #[tokio::test]
