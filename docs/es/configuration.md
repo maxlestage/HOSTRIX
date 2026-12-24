@@ -265,6 +265,7 @@ Tras un cambio: `systemctl restart hostrix-machines hostrixd`.
 | `disk_mib` | `40960` | Su disco, todas juntas |
 | `listen` | `127.0.0.1` | Dónde responde su SSH: solo desde el servidor; `0.0.0.0`: desde todas partes |
 | `ssh_port_start`, `ssh_port_end` | `42000`, `42099` | Los puertos de su SSH, uno por máquina |
+| `entrances` | ninguna | Dónde las [redes privadas](servers.md#redes-privadas) pueden tener entradas desde fuera: direcciones de este servidor, con puertos o sin ellos (`203.0.113.5`, `0.0.0.0:20000-29999`) |
 | `emulate` | `false` | Ejecutarlas también sin KVM: mucho más lento, para una prueba |
 | `microvm` | `false` | Hacer de ellas microVM: ni bus PCI ni pantalla, así que menos QEMU que atacar para una máquina. En x86_64 con KVM, y no con todas las imágenes; a partir de su próximo arranque |
 | `[[compute.images]]` | ninguna | Imágenes propias, con cloud-init: `name`, `url` (HTTPS), `checksum` (SHA-256 o SHA-512), `user`, `arch` (`x86_64` por defecto) |

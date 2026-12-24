@@ -18,14 +18,15 @@ use hostrix_compute::launcher::{Served, serve};
 use hostrix_compute::qemu::{QemuHost, QemuSettings};
 use hostrix_compute::{Compute, NewMachine};
 use hostrix_contracts::cloud::{
-    Capacity, Checksum, Hypervisor, Image, MachineSpec, NetworkSpec, Protocol, Resource,
-    ResourceId, ResourceKind, ResourceStore as _, SecurityRule, With,
+    Behind, Capacity, Checksum, Entrance, Hypervisor, Image, MachineSpec, NetworkSpec, Protocol,
+    Resource, ResourceId, ResourceKind, ResourceStore as _, SecurityRule, With,
 };
 use hostrix_contracts::prelude::*;
 use hostrix_core::clock::ManualClock;
 use hostrix_dependency::install::Fetch;
 use hostrix_network::private::{Join, Networks};
 use hostrix_testkit::MemoryResources;
+use tokio::io::AsyncReadExt;
 
 #[derive(Debug)]
 struct Shelf(PathBuf);
@@ -166,7 +167,8 @@ async fn two_real_machines() {
     let store = Arc::new(MemoryResources::new(Arc::new(ManualClock::default())));
     let hosts = || [("here".to_owned(), Arc::clone(&host))];
     let compute = Compute::new(store.clone(), hosts(), catalog.unwrap());
-    let networks = Networks::new(store.clone(), hosts());
+    let openings = vec!["127.0.0.1".parse().unwrap()];
+    let networks = Networks::open(store.clone(), hosts(), openings);
     let (end, ended) = tokio::sync::watch::channel(false);
     let looking = tokio::spawn(compute.clone().run(ended.clone()));
     let carrying = tokio::spawn(networks.clone().run(ended.clone()));
@@ -235,9 +237,42 @@ async fn two_real_machines() {
     });
     assert_eq!(heard, "67108864");
 
+    // From outside: SSH answers at an entrance.
+    let now = w.store.get(office.id).await.unwrap();
+    let mut spec: NetworkSpec = now.spec().unwrap();
+    let listen: std::net::SocketAddr = ([127, 0, 0, 1], 27_240).into();
+    spec.plan.entrances = vec![Entrance {
+        name: "ssh".into(),
+        listen,
+        protocol: Protocol::Tcp,
+        to: Behind::Machine(db.id),
+        port: 22,
+        from: vec![],
+    }];
+    let changed = networks.change(key(), None, &now, None, spec.plan).await;
+    changed.unwrap();
+    let mut said = [0; 7];
+    for _ in 0..30 {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let Ok(mut stream) = tokio::net::TcpStream::connect(listen).await else {
+            continue;
+        };
+        let read = tokio::time::timeout(Duration::from_secs(20), stream.read_exact(&mut said));
+        if matches!(read.await, Ok(Ok(_))) {
+            break;
+        }
+    }
+    assert_eq!(
+        &said,
+        b"SSH-2.0",
+        "{:?}",
+        networks.entrance(office.id, "ssh")
+    );
+
     // The rules, at once; the plan that is not of this network is refused.
     let now = w.store.get(office.id).await.unwrap();
     let mut spec: NetworkSpec = now.spec().unwrap();
+    spec.plan.entrances.clear();
     spec.plan.groups[0].inbound = vec![SecurityRule {
         protocol: Protocol::Icmp,
         ports: None,

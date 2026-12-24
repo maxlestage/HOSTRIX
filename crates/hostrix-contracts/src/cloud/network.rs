@@ -8,7 +8,8 @@
 
 use std::collections::BTreeSet;
 use std::fmt;
-use std::net::Ipv4Addr;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::ops::RangeInclusive;
 use std::str::FromStr;
 
 use async_trait::async_trait;
@@ -54,6 +55,10 @@ pub struct NetworkPlan {
     pub groups: Vec<SecurityGroup>,
     /// What is reached through one of its machines.
     pub routes: Vec<NetworkRoute>,
+    /// Where one comes in from outside, and who answers there.
+    pub entrances: Vec<Entrance>,
+    /// More names than those of its machines.
+    pub names: Vec<Name>,
 }
 
 /// A part of a network. Its first address is that of the router, which
@@ -250,7 +255,7 @@ macro_rules! as_text {
     )*};
 }
 
-as_text!(Ports With);
+as_text!(Ports With Behind Opening);
 
 /// Addresses outside of the network, reached through one of its machines
 /// that passes them on.
@@ -261,6 +266,167 @@ pub struct NetworkRoute {
     pub to: Ipv4Net,
     /// The machine, in the network.
     pub via: ResourceId,
+}
+
+/// Who answers: one machine, or those of a group, each its turn.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Behind {
+    /// This machine of the network.
+    Machine(ResourceId),
+    /// The members that are in this group.
+    Group(String),
+    /// This address: for a name only.
+    Address(Ipv4Addr),
+}
+
+impl Behind {
+    /// Whether this member is one of them.
+    pub fn has(&self, member: &Member) -> bool {
+        match self {
+            Behind::Machine(id) => member.id == *id,
+            Behind::Group(name) => member.groups.contains(name),
+            Behind::Address(address) => member.address == *address,
+        }
+    }
+}
+
+impl fmt::Display for Behind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Behind::Machine(id) => id.fmt(f),
+            Behind::Group(name) => write!(f, "group:{name}"),
+            Behind::Address(address) => address.fmt(f),
+        }
+    }
+}
+
+impl FromStr for Behind {
+    type Err = HostrixError;
+
+    fn from_str(s: &str) -> HostrixResult<Self> {
+        if let Some(name) = s.strip_prefix("group:") {
+            return Ok(Behind::Group(name.to_owned()));
+        }
+        if let Ok(address) = s.parse() {
+            return Ok(Behind::Address(address));
+        }
+        s.parse().map(Behind::Machine)
+    }
+}
+
+/// A port of the server where one comes in a network: what arrives there is
+/// carried to one of the machines behind it that answer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Entrance {
+    /// Its name.
+    pub name: String,
+    /// The address of the server and the port (`203.0.113.5:80`,
+    /// `0.0.0.0:80`: all of its addresses).
+    pub listen: SocketAddr,
+    /// TCP, or UDP.
+    #[serde(default = "tcp")]
+    pub protocol: Protocol,
+    /// Who answers.
+    pub to: Behind,
+    /// On which port.
+    pub port: u16,
+    /// Who may come in, by address; none: everyone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub from: Vec<ipnet::IpNet>,
+}
+
+fn tcp() -> Protocol {
+    Protocol::Tcp
+}
+
+impl Entrance {
+    /// Whether both cannot be there at once.
+    pub fn meets(&self, other: &Self) -> bool {
+        let (a, b) = (self.listen.ip(), other.listen.ip());
+        self.protocol == other.protocol
+            && self.listen.port() == other.listen.port()
+            && (a == b || a.is_unspecified() || b.is_unspecified())
+    }
+
+    /// Whether who has this address may come in.
+    pub fn lets(&self, who: IpAddr) -> bool {
+        let who = who.to_canonical();
+        self.from.is_empty() || self.from.iter().any(|range| range.contains(&who))
+    }
+}
+
+/// A name that the machines of a network ask for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Name {
+    /// `api`: `api.internal`; or a whole one (`api.example.com`), which is
+    /// then this one for them.
+    pub name: String,
+    /// Whose addresses it has.
+    pub to: Behind,
+}
+
+/// Where the networks may have entrances, on a server: `203.0.113.5`, or
+/// `0.0.0.0:20000-29999`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Opening {
+    /// The address; `0.0.0.0`: any.
+    pub address: IpAddr,
+    /// The ports.
+    pub ports: RangeInclusive<u16>,
+}
+
+impl Opening {
+    /// Whether an entrance may be there.
+    pub fn has(&self, listen: SocketAddr) -> bool {
+        let there = self.address == listen.ip()
+            || (self.address.is_unspecified() && self.address.is_ipv4() == listen.is_ipv4());
+        there && self.ports.contains(&listen.port())
+    }
+}
+
+impl fmt::Display for Opening {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.address {
+            address if self.ports == (1..=u16::MAX) => return address.fmt(f),
+            IpAddr::V4(address) => write!(f, "{address}:")?,
+            IpAddr::V6(address) => write!(f, "[{address}]:")?,
+        }
+        match (self.ports.start(), self.ports.end()) {
+            (first, last) if first == last => first.fmt(f),
+            (first, last) => write!(f, "{first}-{last}"),
+        }
+    }
+}
+
+impl FromStr for Opening {
+    type Err = HostrixError;
+
+    fn from_str(s: &str) -> HostrixResult<Self> {
+        let read = || -> Option<Self> {
+            if let Ok(address) = s.parse() {
+                let ports = 1..=u16::MAX;
+                return Some(Self { address, ports });
+            }
+            let (address, ports) = s.rsplit_once(':')?;
+            let bare = address.strip_prefix('[').and_then(|a| a.strip_suffix(']'));
+            let address: IpAddr = bare.unwrap_or(address).parse().ok()?;
+            // An address of IPv6 is in brackets when it has ports.
+            (address.is_ipv6() == bare.is_some()).then_some(())?;
+            let (first, last) = ports.split_once('-').unwrap_or((ports, ports));
+            let (first, last): (u16, u16) = (first.parse().ok()?, last.parse().ok()?);
+            (first > 0 && first <= last).then_some(Self {
+                address,
+                ports: first..=last,
+            })
+        };
+        read().ok_or_else(|| {
+            HostrixError::invalid(format!(
+                "`{s}` is not an address (`203.0.113.5`), with ports or not (`0.0.0.0:20000-29999`)"
+            ))
+        })
+    }
 }
 
 /// Who has an address of a network.
@@ -346,7 +512,7 @@ impl NetworkSpec {
                     }],
                     outbound: everything(),
                 }],
-                routes: Vec::new(),
+                ..NetworkPlan::default()
             },
             members: Vec::new(),
         };
@@ -359,11 +525,15 @@ impl NetworkSpec {
             subnets,
             groups,
             routes,
+            entrances,
+            names: more,
         } = &self.plan;
         for (what, many) in [
             ("subnets", subnets.len()),
             ("groups", groups.len()),
             ("routes", routes.len()),
+            ("entrances", entrances.len()),
+            ("names", more.len()),
         ] {
             if many > MAX_PARTS {
                 return Err(HostrixError::invalid(format!(
@@ -456,6 +626,8 @@ impl NetworkSpec {
                 )));
             }
         }
+        self.check_entrances(&names)?;
+        self.check_names(&names)?;
         let mut addresses = BTreeSet::new();
         for member in &self.members {
             let address = member.address;
@@ -476,6 +648,88 @@ impl NetworkSpec {
             }
         }
         Ok(())
+    }
+
+    /// Whether who is behind something is there.
+    fn check_behind(&self, to: &Behind, groups: &BTreeSet<&str>, what: &str) -> HostrixResult<()> {
+        match to {
+            Behind::Machine(id) if !self.members.iter().any(|member| member.id == *id) => {
+                Err(HostrixError::Conflict(format!(
+                    "{what} leads to a machine that is not in the network"
+                )))
+            }
+            Behind::Group(name) if !groups.contains(name.as_str()) => Err(HostrixError::invalid(
+                format!("{what} leads to the group `{name}`, which is not there"),
+            )),
+            _ => Ok(()),
+        }
+    }
+
+    fn check_entrances(&self, groups: &BTreeSet<&str>) -> HostrixResult<()> {
+        let entrances = &self.plan.entrances;
+        for (i, entrance) in entrances.iter().enumerate() {
+            let name = &entrance.name;
+            check_name("entrance", name)?;
+            let what = format!("the entrance `{name}`");
+            self.check_behind(&entrance.to, groups, &what)?;
+            if matches!(entrance.to, Behind::Address(_)) {
+                return Err(HostrixError::invalid(format!(
+                    "{what} leads to a machine, or to a group (`group:web`)"
+                )));
+            }
+            if !matches!(entrance.protocol, Protocol::Tcp | Protocol::Udp) {
+                return Err(HostrixError::invalid(format!(
+                    "{what} is of tcp, or of udp"
+                )));
+            }
+            if entrance.listen.port() == 0 || entrance.port == 0 {
+                return Err(HostrixError::invalid(format!("{what} has no port 0")));
+            }
+            if entrance.from.len() > MAX_RULES {
+                return Err(HostrixError::invalid(format!(
+                    "{what} is for {MAX_RULES} ranges of addresses at most"
+                )));
+            }
+            for other in &entrances[..i] {
+                if other.name == *name || other.meets(entrance) {
+                    return Err(HostrixError::invalid(format!(
+                        "{what} has the name of another, or is where `{}` is ({})",
+                        other.name, other.listen
+                    )));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn check_names(&self, groups: &BTreeSet<&str>) -> HostrixResult<()> {
+        let mut known = BTreeSet::new();
+        for Name { name, to } in &self.plan.names {
+            name.split('.')
+                .try_for_each(|label| check_name("name", label))?;
+            let inside = name == "internal" || name.ends_with(".internal");
+            if name.len() > 253 || inside {
+                return Err(HostrixError::invalid(format!(
+                    "`{name}` is written without `.internal`, and has 253 characters at most"
+                )));
+            }
+            if !known.insert(name.as_str()) {
+                return Err(HostrixError::invalid(format!(
+                    "the name `{name}` is there twice: it leads to a group when several have it"
+                )));
+            }
+            self.check_behind(to, groups, &format!("the name `{name}`"))?;
+        }
+        Ok(())
+    }
+
+    /// Takes a machine that is no more out of all it is in.
+    pub fn forget(&mut self, machine: ResourceId) {
+        self.members.retain(|member| member.id != machine);
+        self.plan.routes.retain(|route| route.via != machine);
+        let gone = Behind::Machine(machine);
+        self.plan.entrances.retain(|entrance| entrance.to != gone);
+        self.plan.names.retain(|name| name.to != gone);
     }
 
     /// The subnet a member of this address is in.

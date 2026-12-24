@@ -4300,6 +4300,23 @@
         ],
         "type": "object"
       },
+      "NetworkName": {
+        "properties": {
+          "name": {
+            "description": "`api`: `api.internal`; or a whole one (`api.example.com`), which is then this one for the machines of the network.",
+            "type": "string"
+          },
+          "to": {
+            "description": "A machine, a group (`group:web`) or an address.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "to"
+        ],
+        "type": "object"
+      },
       "NetworkRoute": {
         "properties": {
           "to": {
@@ -4922,6 +4939,86 @@
             "format": "date-time",
             "type": "string"
           },
+          "entrances": {
+            "items": {
+              "properties": {
+                "from": {
+                  "description": "Who may come in, by address; empty: everyone.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "listen": {
+                  "description": "The address of the server and the port.",
+                  "type": "string"
+                },
+                "machines": {
+                  "items": {
+                    "properties": {
+                      "answers": {
+                        "description": "Whether it answers; nobody knows in UDP.",
+                        "type": [
+                          "boolean",
+                          "null"
+                        ]
+                      },
+                      "machine": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "machine",
+                      "answers"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "note": {
+                  "description": "Why it is not open.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "open": {
+                  "type": "boolean"
+                },
+                "port": {
+                  "description": "That of the machines.",
+                  "type": "integer"
+                },
+                "protocol": {
+                  "enum": [
+                    "tcp",
+                    "udp"
+                  ],
+                  "type": "string"
+                },
+                "to": {
+                  "description": "A machine, or a group (`group:web`).",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "listen",
+                "protocol",
+                "to",
+                "port",
+                "from",
+                "open",
+                "note",
+                "machines"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "groups": {
             "items": {
               "$ref": "#/components/schemas/SecurityGroup"
@@ -4985,6 +5082,12 @@
           "name": {
             "type": "string"
           },
+          "names": {
+            "items": {
+              "$ref": "#/components/schemas/NetworkName"
+            },
+            "type": "array"
+          },
           "range": {
             "description": "All of its addresses, chosen once (`10.1.0.0/16`).",
             "type": "string"
@@ -5043,6 +5146,8 @@
           "subnets",
           "groups",
           "routes",
+          "entrances",
+          "names",
           "members",
           "created_at"
         ],
@@ -31127,10 +31232,66 @@
               "schema": {
                 "additionalProperties": false,
                 "properties": {
+                  "entrances": {
+                    "description": "Where one comes in from outside, where `[compute] entrances` lets it be.",
+                    "items": {
+                      "properties": {
+                        "from": {
+                          "description": "Who may come in, by address (`203.0.113.0/24`); everyone by default. The rules of the groups are not asked.",
+                          "items": {
+                            "type": "string"
+                          },
+                          "maxItems": 100,
+                          "type": "array"
+                        },
+                        "listen": {
+                          "description": "An address of the server and a port (`203.0.113.5:80`, `0.0.0.0:20080`).",
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "port": {
+                          "description": "That of the machines.",
+                          "maximum": 65535,
+                          "minimum": 1,
+                          "type": "integer"
+                        },
+                        "protocol": {
+                          "description": "`tcp` by default.",
+                          "enum": [
+                            "tcp",
+                            "udp"
+                          ],
+                          "type": "string"
+                        },
+                        "to": {
+                          "description": "A machine, or a group (`group:web`): each its turn, among those that answer.",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "listen",
+                        "to",
+                        "port"
+                      ],
+                      "type": "object"
+                    },
+                    "maxItems": 64,
+                    "type": "array"
+                  },
                   "groups": {
                     "description": "`default` stays.",
                     "items": {
                       "$ref": "#/components/schemas/SecurityGroup"
+                    },
+                    "maxItems": 64,
+                    "type": "array"
+                  },
+                  "names": {
+                    "items": {
+                      "$ref": "#/components/schemas/NetworkName"
                     },
                     "maxItems": 64,
                     "type": "array"

@@ -60,8 +60,9 @@ pub use machine::{
     VolumeStatus,
 };
 pub use network::{
-    DEFAULT_GROUP, Ipv4Net, MAX_MEMBERS, Member, NetworkPlan, NetworkRoute, NetworkSpec, OUTSIDE,
-    Ports, Protocol, SecurityGroup, SecurityRule, Subnet, Wire, With, private_mac,
+    Behind, DEFAULT_GROUP, Entrance, Ipv4Net, MAX_MEMBERS, Member, Name, NetworkPlan, NetworkRoute,
+    NetworkSpec, OUTSIDE, Opening, Ports, Protocol, SecurityGroup, SecurityRule, Subnet, Wire,
+    With, private_mac,
 };
 pub use place::{LOCAL_REGION, LOCAL_ZONE, RegionSpec, ZoneSpec, local_place};
 

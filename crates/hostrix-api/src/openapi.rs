@@ -2177,7 +2177,7 @@ fn schemas(spec: OpenApi) -> OpenApi {
     .schema(
         "PrivateNetwork",
         object(
-            &["id", "name", "state", "version", "range", "subnets", "groups", "routes", "members", "created_at"],
+            &["id", "name", "state", "version", "range", "subnets", "groups", "routes", "entrances", "names", "members", "created_at"],
             json!({
                 "id": { "type": "string" },
                 "name": { "type": "string" },
@@ -2191,6 +2191,21 @@ fn schemas(spec: OpenApi) -> OpenApi {
                 })) },
                 "groups": { "type": "array", "items": schema("SecurityGroup") },
                 "routes": { "type": "array", "items": schema("NetworkRoute") },
+                "entrances": { "type": "array", "items": object(&["name", "listen", "protocol", "to", "port", "from", "open", "note", "machines"], json!({
+                    "name": { "type": "string" },
+                    "listen": { "type": "string", "description": "The address of the server and the port." },
+                    "protocol": { "type": "string", "enum": ["tcp", "udp"] },
+                    "to": { "type": "string", "description": "A machine, or a group (`group:web`)." },
+                    "port": { "type": "integer", "description": "That of the machines." },
+                    "from": { "type": "array", "items": { "type": "string" }, "description": "Who may come in, by address; empty: everyone." },
+                    "open": { "type": "boolean" },
+                    "note": { "type": ["string", "null"], "description": "Why it is not open." },
+                    "machines": { "type": "array", "items": object(&["machine", "answers"], json!({
+                        "machine": { "type": "string" },
+                        "answers": { "type": ["boolean", "null"], "description": "Whether it answers; nobody knows in UDP." }
+                    })) }
+                })) },
+                "names": { "type": "array", "items": schema("NetworkName") },
                 "members": { "type": "array", "items": object(&["machine", "address", "subnet", "groups", "name", "plugged", "note"], json!({
                     "machine": { "type": "string" },
                     "address": { "type": "string", "description": "Its own for as long as it is in the network." },
@@ -2223,6 +2238,16 @@ fn schemas(spec: OpenApi) -> OpenApi {
                 "protocol": { "type": "string", "enum": ["any", "tcp", "udp", "icmp"], "description": "`any` by default." },
                 "ports": { "type": "string", "description": "`443`, or `8000-8100`; all by default. For tcp and udp." },
                 "with": { "type": "string", "description": "`any` (by default), addresses (`10.1.2.0/24`), or the members of a group (`group:web`)." }
+            }),
+        ),
+    )
+    .schema(
+        "NetworkName",
+        object(
+            &["name", "to"],
+            json!({
+                "name": { "type": "string", "description": "`api`: `api.internal`; or a whole one (`api.example.com`), which is then this one for the machines of the network." },
+                "to": { "type": "string", "description": "A machine, a group (`group:web`) or an address." }
             }),
         ),
     )
@@ -5439,6 +5464,15 @@ fn describe(method: &str, path: &str) -> Operation {
                     })) },
                     "groups": { "type": "array", "maxItems": 64, "items": schema("SecurityGroup"), "description": "`default` stays." },
                     "routes": { "type": "array", "maxItems": 64, "items": schema("NetworkRoute") },
+                    "entrances": { "type": "array", "maxItems": 64, "description": "Where one comes in from outside, where `[compute] entrances` lets it be.", "items": object(&["name", "listen", "to", "port"], json!({
+                        "name": { "type": "string" },
+                        "listen": { "type": "string", "description": "An address of the server and a port (`203.0.113.5:80`, `0.0.0.0:20080`)." },
+                        "protocol": { "type": "string", "enum": ["tcp", "udp"], "description": "`tcp` by default." },
+                        "to": { "type": "string", "description": "A machine, or a group (`group:web`): each its turn, among those that answer." },
+                        "port": { "type": "integer", "minimum": 1, "maximum": 65535, "description": "That of the machines." },
+                        "from": { "type": "array", "maxItems": 100, "items": { "type": "string" }, "description": "Who may come in, by address (`203.0.113.0/24`); everyone by default. The rules of the groups are not asked." }
+                    })) },
+                    "names": { "type": "array", "maxItems": 64, "items": schema("NetworkName") },
                     "version": { "type": ["integer", "null"], "description": "The version it was decided on." }
                 }))),
         ))),

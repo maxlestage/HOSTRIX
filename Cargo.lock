@@ -3382,6 +3382,7 @@ dependencies = [
  "hostrix-traces",
  "hostrix-update",
  "hostrix-webhooks",
+ "ipnet",
  "paquets",
  "serde",
  "serde_json",

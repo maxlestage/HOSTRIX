@@ -1720,6 +1720,12 @@ pub struct PrivateNetwork {
     pub groups: Vec<SecurityGroup>,
     /// What is reached through one of its machines.
     pub routes: Vec<NetworkRoute>,
+    /// Where one comes in from outside.
+    #[serde(default)]
+    pub entrances: Vec<Entrance>,
+    /// More names than those of its machines.
+    #[serde(default)]
+    pub names: Vec<NetworkName>,
     /// Who is in it.
     #[serde(default)]
     pub members: Vec<NetworkMember>,
@@ -1771,6 +1777,51 @@ pub struct NetworkRoute {
     pub via: String,
 }
 
+/// A port of the server where one comes in a private network.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Entrance {
+    /// Its name.
+    pub name: String,
+    /// The address of the server and the port (`203.0.113.5:80`).
+    pub listen: String,
+    /// `tcp` or `udp`.
+    pub protocol: String,
+    /// Who answers: a machine, or a group (`group:web`), each its turn.
+    pub to: String,
+    /// On which port.
+    pub port: u16,
+    /// Who may come in, by address; none: everyone.
+    #[serde(default)]
+    pub from: Vec<String>,
+    /// Whether it is open; not given for a change, as what follows.
+    #[serde(default, skip_serializing)]
+    pub open: bool,
+    /// Why it is not.
+    #[serde(default, skip_serializing)]
+    pub note: Option<String>,
+    /// The machines behind it.
+    #[serde(default, skip_serializing)]
+    pub machines: Vec<EntranceMachine>,
+}
+
+/// A machine behind an entrance.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EntranceMachine {
+    /// Its name.
+    pub machine: String,
+    /// Whether it answers; none: nobody knows, in UDP.
+    pub answers: Option<bool>,
+}
+
+/// A name of a private network.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetworkName {
+    /// `api`, for `api.internal`; or a whole one (`api.example.com`).
+    pub name: String,
+    /// A machine, a group (`group:web`) or an address.
+    pub to: String,
+}
+
 /// A machine in a private network.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NetworkMember {
@@ -1799,6 +1850,10 @@ pub struct NetworkChange {
     pub groups: Vec<SecurityGroup>,
     /// What is reached through one of its machines.
     pub routes: Vec<NetworkRoute>,
+    /// Where one comes in from outside.
+    pub entrances: Vec<Entrance>,
+    /// More names than those of its machines.
+    pub names: Vec<NetworkName>,
     /// The version it was decided on.
     pub version: Option<u64>,
 }
@@ -1810,6 +1865,8 @@ impl From<PrivateNetwork> for NetworkChange {
             subnets: now.subnets,
             groups: now.groups,
             routes: now.routes,
+            entrances: now.entrances,
+            names: now.names,
             version: Some(now.version),
         }
     }

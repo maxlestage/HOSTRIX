@@ -1239,6 +1239,10 @@ pub struct ComputeSettings {
     pub ssh_port_start: u16,
     /// The last one.
     pub ssh_port_end: u16,
+    /// Where their private networks may have entrances: addresses of this
+    /// server, with ports or not (`203.0.113.5`, `0.0.0.0:20000-29999`);
+    /// none: no network has any.
+    pub entrances: Vec<String>,
     /// Run them without KVM too: many times slower, for a try.
     pub emulate: bool,
     /// Whether they are microVMs: less of QEMU for a machine to attack, and
@@ -1397,6 +1401,7 @@ impl Default for ComputeSettings {
             memory_mib: 4096,
             disk_mib: 40_960,
             listen: std::net::Ipv4Addr::LOCALHOST.into(),
+            entrances: Vec::new(),
             ssh_port_start: 42_000,
             ssh_port_end: 42_099,
             emulate: false,
@@ -2088,6 +2093,11 @@ impl HostrixConfig {
             ] {
                 if from <= end && start <= to {
                     out.push(format!("compute.ssh_port_* overlaps {name}"));
+                }
+            }
+            for entrance in &c.entrances {
+                if let Err(error) = entrance.parse::<hostrix_contracts::cloud::Opening>() {
+                    out.push(format!("compute.entrances: {error}"));
                 }
             }
             for (name, provider) in &c.providers {

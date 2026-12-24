@@ -16,7 +16,7 @@ use std::net::Ipv4Addr;
 use std::time::{Duration, Instant};
 
 use hostrix_contracts::cloud::{
-    NetworkSpec, Protocol, ResourceId, SecurityGroup, SecurityRule, With,
+    Behind, Entrance, NetworkSpec, Protocol, ResourceId, SecurityGroup, SecurityRule, With,
 };
 use smoltcp::phy::ChecksumCapabilities;
 use smoltcp::wire::{
@@ -25,11 +25,13 @@ use smoltcp::wire::{
     IpProtocol, Ipv4Packet, Ipv4Repr, TcpPacket, UdpPacket, UdpRepr,
 };
 
+use super::gate::Gate;
+
 /// The card of the router, the same in every network: they never meet.
 const ROUTER: EthernetAddress = EthernetAddress([0x52, 0x54, 0x01, 0, 0, 1]);
 /// The longest packet of a private network.
-const MTU: usize = 1500;
-const HEADER: usize = 14;
+pub(crate) const MTU: usize = 1500;
+pub(crate) const HEADER: usize = 14;
 /// The longest frame that is carried.
 pub(crate) const FRAME: usize = HEADER + MTU;
 /// For how long the answers to a packet of UDP are let through.
@@ -38,6 +40,8 @@ const ANSWERS: Duration = Duration::from_secs(180);
 const EXCHANGES: usize = 65_536;
 /// For how long a machine has its address before it asks again.
 const LEASE: u32 = 3600;
+/// How many addresses are said of a name, at most: a packet holds them.
+const NAMED: usize = 16;
 /// What the names of a network end with.
 pub(crate) const INTERNAL: &str = "internal";
 
@@ -52,6 +56,8 @@ pub(crate) enum Did {
     To(ResourceId),
     /// A name that is not of here is asked for.
     Ask(Question),
+    /// It is for what HOSTRIX itself said in the network ([`Gate`]).
+    Own,
 }
 
 /// A question about a name of the outside, and where its answer goes.
@@ -99,7 +105,9 @@ pub(crate) struct Router {
     about: HashMap<ResourceId, (String, [u8; 6])>,
     members: HashMap<ResourceId, At>,
     addresses: HashMap<Ipv4Addr, ResourceId>,
-    names: HashMap<String, Ipv4Addr>,
+    names: HashMap<String, Vec<Ipv4Addr>>,
+    /// How many names were asked for: who is said first changes each time.
+    turn: u8,
     exchanges: HashMap<Exchange, Instant>,
 }
 
@@ -136,6 +144,7 @@ impl Router {
             members: HashMap::new(),
             addresses: HashMap::new(),
             names: HashMap::new(),
+            turn: 0,
             exchanges: HashMap::new(),
             name,
             spec,
@@ -154,7 +163,15 @@ impl Router {
             };
             router.members.insert(member.id, at);
             router.addresses.insert(member.address, member.id);
-            router.names.insert(name.clone(), member.address);
+            router.names.insert(name.clone(), vec![member.address]);
+        }
+        // What the owner says of a name goes before that of a machine.
+        for name in &router.spec.plan.names {
+            let there = match &name.to {
+                Behind::Address(address) => vec![*address],
+                to => router.behind(to).map(|(_, address)| address).collect(),
+            };
+            router.names.insert(name.name.clone(), there);
         }
         router
     }
@@ -176,7 +193,35 @@ impl Router {
 
     /// The address of the member `name`.
     pub(crate) fn address(&self, name: &str) -> Option<Ipv4Addr> {
-        self.names.get(name).copied()
+        self.names.get(name)?.first().copied()
+    }
+
+    /// The members behind something, and their addresses.
+    pub(crate) fn behind(&self, to: &Behind) -> impl Iterator<Item = (ResourceId, Ipv4Addr)> {
+        let members = self.spec.members.iter().filter(|member| to.has(member));
+        let there = members.filter(|member| self.members.contains_key(&member.id));
+        there.map(|member| (member.id, member.address))
+    }
+
+    /// The entrances of the network.
+    pub(crate) fn entrances(&self) -> &[Entrance] {
+        &self.spec.plan.entrances
+    }
+
+    /// Where HOSTRIX itself speaks from; none: there is nothing to say.
+    pub(crate) fn own(&self) -> Option<Ipv4Addr> {
+        let subnet = self.spec.plan.subnets.first()?;
+        (!self.spec.plan.entrances.is_empty()).then(|| subnet.router())
+    }
+
+    /// The frame that gives a packet of HOSTRIX itself to who has the
+    /// address `to`.
+    pub(crate) fn give(&self, to: Ipv4Addr, packet: &[u8]) -> Option<(ResourceId, Vec<u8>)> {
+        let id = *self.addresses.get(&to)?;
+        let mac = self.members.get(&id)?.mac;
+        let mut frame = ethernet(mac, EthernetProtocol::Ipv4, packet.len());
+        frame[HEADER..].copy_from_slice(packet);
+        Some((id, frame))
     }
 
     /// Forgets the exchanges that are over.
@@ -265,7 +310,8 @@ impl Router {
             return None;
         }
         if self.spec.plan.subnets.iter().any(|s| s.router() == target) {
-            return self.served(sender, frame);
+            self.turn = self.turn.wrapping_add(1);
+            return self.served(self.members.get(&from)?, frame);
         }
         let Some(to) = self.way(target) else {
             // Nobody has this address: said at once, not after a while.
@@ -445,7 +491,12 @@ impl Router {
             return None;
         }
         let seen = look(&packet)?;
+        let own = self.own() == Some(router);
         match packet.next_header() {
+            IpProtocol::Tcp if own => Some(Did::Own),
+            IpProtocol::Udp if own && seen.ports.is_some_and(|(_, to)| Gate::hears(to)) => {
+                Some(Did::Own)
+            }
             IpProtocol::Icmp => {
                 let mut echo = packet.payload().to_vec();
                 let mut icmp = Icmpv4Packet::new_checked(&mut echo).ok()?;
@@ -480,10 +531,16 @@ impl Router {
     }
 
     /// The answer to a question about a name of here (`web.internal`,
-    /// `web.office.internal`); `Some(None)`: it is about another one.
+    /// `web.office.internal`), or that the owner gave; `Some(None)`: it is
+    /// about another one.
     #[allow(clippy::option_option)]
     fn named(&self, asked: &[u8]) -> Option<Option<Vec<u8>>> {
         let (name, kind) = question(asked)?;
+        if name.contains('.')
+            && let Some(there) = self.names.get(&name)
+        {
+            return Some(Some(self.answer(asked, kind, there)));
+        }
         let Some(name) = name.strip_suffix(INTERNAL) else {
             return Some(None);
         };
@@ -495,13 +552,25 @@ impl Router {
             .strip_suffix(self.name.as_str())
             .and_then(|name| name.strip_suffix('.'))
             .unwrap_or(name);
-        let found = self.names.get(name);
-        Some(Some(match found {
-            Some(address) if kind == 1 => dns_answer(asked, &[*address], 0),
-            // It is there, without what is asked of it (an address of IPv6).
-            Some(_) => dns_answer(asked, &[], 0),
+        Some(Some(match self.names.get(name) {
+            Some(there) => self.answer(asked, kind, there),
             None => dns_answer(asked, &[], 3),
         }))
+    }
+
+    /// The addresses of a name, another one first each time.
+    fn answer(&self, asked: &[u8], kind: u16, there: &[Ipv4Addr]) -> Vec<u8> {
+        if kind != 1 {
+            // It is there, without what is asked of it (an address of IPv6).
+            return dns_answer(asked, &[], 0);
+        }
+        let mut there = there.to_vec();
+        if !there.is_empty() {
+            let first = usize::from(self.turn) % there.len();
+            there.rotate_left(first);
+        }
+        there.truncate(NAMED);
+        dns_answer(asked, &there, 0)
     }
 
     /// The answer to a machine that asks for its address.
@@ -692,16 +761,29 @@ fn udp(
         src_port: from.1,
         dst_port: to.1,
     };
+    let packet = ip_packet((from.0, to.0), header, payload);
+    let mut frame = ethernet(mac, EthernetProtocol::Ipv4, packet.len());
+    frame[HEADER..].copy_from_slice(&packet);
+    frame
+}
+
+/// A packet of UDP, whole.
+pub(crate) fn ip_packet(
+    (from, to): (Ipv4Addr, Ipv4Addr),
+    header: UdpRepr,
+    payload: &[u8],
+) -> Vec<u8> {
     let mut packet = vec![0; header.header_len() + payload.len()];
     header.emit(
         &mut UdpPacket::new_unchecked(packet.as_mut_slice()),
-        &IpAddress::Ipv4(from.0),
-        &IpAddress::Ipv4(to.0),
+        &IpAddress::Ipv4(from),
+        &IpAddress::Ipv4(to),
         payload.len(),
         |buffer| buffer.copy_from_slice(payload),
         &ChecksumCapabilities::default(),
     );
-    ip((from.0, to.0), mac, IpProtocol::Udp, &packet)
+    let mut frame = ip((from, to), ROUTER, IpProtocol::Udp, &packet);
+    frame.split_off(HEADER)
 }
 
 /// Turns `frame` into the word that it was not delivered (`code`: why), for

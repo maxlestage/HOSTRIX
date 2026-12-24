@@ -112,7 +112,9 @@ pub async fn compute(
         hosts.push((name.clone(), host));
     }
     let store = Arc::new(stores.resources());
-    let networks = Networks::new(store.clone(), hosts.clone());
+    let openings = wanted.entrances.iter().map(|opening| opening.parse());
+    let openings = openings.collect::<HostrixResult<_>>()?;
+    let networks = Networks::open(store.clone(), hosts.clone(), openings);
     Ok(Some((Compute::new(store, hosts, catalog), networks)))
 }
 

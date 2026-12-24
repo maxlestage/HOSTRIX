@@ -10173,7 +10173,8 @@ mod machines {
             let hosts =
                 || -> [(String, Arc<dyn Hypervisor>); 1] { [("server".into(), host.clone())] };
             let compute = Compute::new(store.clone(), hosts(), Catalog::default());
-            let networks = Networks::asking(store, hosts(), vec![]);
+            let networks =
+                Networks::asking(store, hosts(), vec![], vec!["127.0.0.1".parse().unwrap()]);
             state.compute = Some(compute.clone());
             state.networks = Some(networks.clone());
             made = Some((compute, networks));
@@ -10290,6 +10291,33 @@ mod machines {
         assert_eq!(leaves("db").await, 409);
         let mut back = wanted;
         back["version"] = changed["version"].clone();
+
+        // Where one comes in, and a name more.
+        let mut entered = back.clone();
+        entered["entrances"] = serde_json::json!([
+            { "name": "sql", "listen": "127.0.0.1:0", "to": "db", "port": 5432 },
+        ]);
+        entered["names"] = serde_json::json!([{ "name": "sql", "to": "group:data" }]);
+        for (listen, status) in [("127.0.0.1:0", 400), ("192.0.2.1:80", 400)] {
+            entered["entrances"][0]["listen"] = listen.into();
+            let entered = entered.clone();
+            assert_eq!(w.status("PUT", &one, developer, entered).await, status);
+        }
+        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let free = free.local_addr().unwrap().to_string();
+        entered["entrances"][0]["listen"] = free.as_str().into();
+        entered["entrances"][0]["from"] = serde_json::json!(["127.0.0.1"]);
+        let (status, now) = w.call("PUT", &one, developer, entered).await;
+        assert_eq!(status, 200, "{now}");
+        networks.settle().await.unwrap();
+        let (_, now) = w.get(&one, developer).await;
+        documented::conforms(&doc, "GET", &of_one, 200, &now);
+        let sql = &now["entrances"][0];
+        assert_eq!((&sql["to"], &sql["listen"]), (&"db".into(), &free.into()));
+        assert_eq!(sql["machines"][0]["machine"], "db");
+        assert_eq!(sql["from"], serde_json::json!(["127.0.0.1/32"]));
+        assert_eq!(now["names"][0]["to"], "group:data");
+        back["version"] = now["version"].clone();
         assert_eq!(w.status("PUT", &one, developer, back).await, 200);
         let (status, left) = w
             .call("DELETE", &member("db"), developer, Value::Null)

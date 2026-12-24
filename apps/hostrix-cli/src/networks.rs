@@ -6,7 +6,8 @@
 use clap::{Args, Subcommand};
 use hostrix_sdk::Client;
 use hostrix_sdk::models::{
-    JoinNetwork, NetworkChange, NetworkRoute, PrivateNetwork, SecurityGroup, SecurityRule, Subnet,
+    Entrance, JoinNetwork, NetworkChange, NetworkName, NetworkRoute, PrivateNetwork, SecurityGroup,
+    SecurityRule, Subnet,
 };
 
 use crate::machines::organization;
@@ -91,6 +92,43 @@ enum Action {
         to: String,
         /// The machine that passes them on; without it, the route goes away.
         via: Option<String>,
+    },
+    /// Opens an entrance from outside: `open office web 0.0.0.0:20080 80 --to group:web`.
+    Open {
+        /// The network.
+        name: String,
+        /// The name of the entrance.
+        entrance: String,
+        /// The address of the server and the port.
+        listen: String,
+        /// The port of the machines.
+        port: u16,
+        /// Who answers: a machine, or a group (`group:web`), each its turn.
+        #[arg(long, value_name = "WHO")]
+        to: String,
+        /// In UDP.
+        #[arg(long)]
+        udp: bool,
+        /// Who may come in, by address, as many times as needed; everyone
+        /// without it.
+        #[arg(long, value_name = "ADDRESSES")]
+        from: Vec<String>,
+    },
+    /// Closes an entrance, and what came in by it.
+    Close {
+        /// The network.
+        name: String,
+        /// The name of the entrance.
+        entrance: String,
+    },
+    /// Gives a name to a machine, a group or an address, or takes it away.
+    Name {
+        /// The network.
+        name: String,
+        /// `api`, for `api.internal`; or a whole one (`api.example.com`).
+        called: String,
+        /// Whose it is; without it, the name goes away.
+        to: Option<String>,
     },
     /// Whether the rules let a machine reach another, and what refuses it.
     Check {
@@ -300,6 +338,61 @@ pub async fn run(hostrix: &Client, out: &Out, asked: Networks) -> Done {
             };
             return change(&name, &mut edit).await;
         }
+        Some(Action::Open {
+            name,
+            entrance,
+            listen,
+            port,
+            to,
+            udp,
+            from,
+        }) => {
+            let protocol = if udp { "udp" } else { "tcp" };
+            let wanted = Entrance {
+                name: entrance,
+                listen,
+                protocol: protocol.into(),
+                to,
+                port,
+                from,
+                ..Entrance::default()
+            };
+            let mut edit = |change: &mut NetworkChange| {
+                change.entrances.retain(|other| other.name != wanted.name);
+                change.entrances.push(wanted.clone());
+                Ok(())
+            };
+            return change(&name, &mut edit).await;
+        }
+        Some(Action::Close { name, entrance }) => {
+            let mut edit = |wanted: &mut NetworkChange| {
+                let before = wanted.entrances.len();
+                wanted.entrances.retain(|other| other.name != entrance);
+                match wanted.entrances.len() == before {
+                    true => Err(Failure::usage(format!("there is no entrance `{entrance}`"))),
+                    false => Ok(()),
+                }
+            };
+            return change(&name, &mut edit).await;
+        }
+        Some(Action::Name { name, called, to }) => {
+            let mut edit = |wanted: &mut NetworkChange| {
+                let before = wanted.names.len();
+                wanted.names.retain(|other| other.name != called);
+                match &to {
+                    Some(to) => wanted.names.push(NetworkName {
+                        name: called.clone(),
+                        to: to.clone(),
+                    }),
+                    None if wanted.names.len() == before => {
+                        return Err(Failure::usage(format!("there is no name `{called}`")));
+                    }
+                    None => {}
+                }
+                Ok(())
+            };
+            return change(&name, &mut edit).await;
+        }
         Some(Action::Check {
             name,
             from,
@@ -355,6 +448,28 @@ fn networks(all: &[PrivateNetwork]) -> String {
     table(&["NAME", "ADDRESSES", "SUBNETS", "MACHINES"], &rows)
 }
 
+fn entrance(entrance: &Entrance) -> Vec<String> {
+    let machine = |one: &hostrix_sdk::models::EntranceMachine| match one.answers {
+        Some(false) => format!("{} (does not answer)", one.machine),
+        _ => one.machine.clone(),
+    };
+    let machines: Vec<String> = entrance.machines.iter().map(machine).collect();
+    let from = match entrance.from.is_empty() {
+        true => "everyone".to_owned(),
+        false => entrance.from.join(" "),
+    };
+    vec![
+        entrance.name.clone(),
+        format!("{} {}", entrance.listen, entrance.protocol),
+        from,
+        format!("{} :{}", entrance.to, entrance.port),
+        match &entrance.note {
+            Some(note) => format!("not open: {note}"),
+            None => or_dash(Some(machines.join(", ").as_str()).filter(|m| !m.is_empty())),
+        },
+    ]
+}
+
 fn network(network: &PrivateNetwork) -> String {
     let mut text = format!("{} · {}\n\n", network.name, network.range);
     let rows: Vec<Vec<String>> = network
@@ -379,6 +494,20 @@ fn network(network: &PrivateNetwork) -> String {
         let rows: Vec<Vec<String>> = rows.map(|r| vec![r.to.clone(), r.via.clone()]).collect();
         text.push('\n');
         text += &table(&["ROUTE TO", "THROUGH"], &rows);
+    }
+    if !network.entrances.is_empty() {
+        let rows = network.entrances.iter().map(entrance);
+        text.push('\n');
+        text += &table(
+            &["ENTRANCE", "AT", "FOR", "TO", "MACHINES"],
+            &rows.collect::<Vec<_>>(),
+        );
+    }
+    if !network.names.is_empty() {
+        let rows = network.names.iter();
+        let rows: Vec<Vec<String>> = rows.map(|n| vec![n.name.clone(), n.to.clone()]).collect();
+        text.push('\n');
+        text += &table(&["NAME", "IS"], &rows);
     }
     text.push('\n');
     if network.members.is_empty() {
@@ -419,6 +548,15 @@ mod tests {
                 "inbound": [{ "protocol": "tcp", "ports": "443", "with": "any" }],
                 "outbound": [{ "protocol": "any", "with": "any" }] }],
             "routes": [{ "to": "192.168.7.0/24", "via": "gate" }],
+            "entrances": [
+                { "name": "web", "listen": "0.0.0.0:20080", "protocol": "tcp", "to": "group:default",
+                  "port": 80, "from": [], "open": true, "note": null,
+                  "machines": [{ "machine": "gate", "answers": false }] },
+                { "name": "dns", "listen": "0.0.0.0:53", "protocol": "udp", "to": "gate",
+                  "port": 53, "from": ["192.0.2.0/24"], "open": false,
+                  "note": "something else is there", "machines": [] },
+            ],
+            "names": [{ "name": "api.example.com", "to": "group:default" }],
             "members": [{ "machine": "gate", "address": "10.1.0.2", "subnet": "main",
                 "groups": ["default"], "name": "gate.internal", "plugged": true, "note": null }],
         });
@@ -434,6 +572,10 @@ mod tests {
             "192.168.7.0/24",
             "gate.internal",
             "plugged",
+            "0.0.0.0:20080 tcp",
+            "gate (does not answer)",
+            "not open: something else",
+            "api.example.com",
         ] {
             assert!(text.contains(said), "{said}: {text}");
         }
@@ -468,5 +610,8 @@ mod tests {
         // What the router is stays out of what is sent.
         let sent = serde_json::to_value(&wanted).unwrap();
         assert!(sent["subnets"][0].get("router").is_none());
+        // Nor what an entrance is now.
+        assert_eq!(sent["entrances"][0]["to"], "group:default");
+        assert!(sent["entrances"][1].get("note").is_none());
     }
 }

@@ -411,6 +411,18 @@ Depuis `web`, l'autre s'appelle `db.internal` : `psql -h db.internal`.
   règle retirée arrête ce qui est en cours.
 - **Une route** mène à des adresses au-delà, par l'une des machines
   (`hostrix networks route office 192.168.7.0/24 gate`) : un VPN à vous, par exemple.
+- **Une entrée** laisse venir du dehors : un port du serveur, et une machine ou un groupe
+  derrière (`hostrix networks open office web 0.0.0.0:20080 80 --to group:web`). Chacune a
+  son tour, celles qui ne répondent plus sont laissées de côté jusqu'à ce qu'elles
+  répondent ; `--from` dit qui peut entrer, `--udp` est pour l'UDP. Les machines voient
+  l'adresse de leur routeur, pas celle du visiteur. Dites d'abord où peuvent être les
+  entrées : `entrances` dans [`[compute]`](configuration.md#compute), puis ouvrez les ports
+  dans le pare-feu. Une adresse de plus, donnée par votre hébergeur, marche de même :
+  `203.0.113.5:80`.
+  Ce qu'elle porte n'est pas lu : HTTPS est l'affaire des machines.
+- **D'autres noms** : `hostrix networks name office api group:web` donne `api.internal`,
+  toutes les machines du groupe tour à tour ; `api.example.com` marche aussi, et n'est alors
+  celui-là que pour les machines du réseau.
 - **Deux réseaux ne se rencontrent jamais**, de la même organisation ou non, et peuvent
   avoir les mêmes adresses. Une machine ne peut prendre ni l'adresse ni le nom d'une autre.
   Elle est dans un seul réseau à la fois.
@@ -420,7 +432,8 @@ Depuis `web`, l'autre s'appelle `db.internal` : `psql -h db.internal`.
   peu du processeur quand il en passe beaucoup. Pendant que `hostrixd` redémarre, les
   machines renvoient ce qui s'est perdu ; rien n'est coupé.
 - Il est sur un seul serveur : les machines d'un hébergeur n'y sont pas.
-- Essayé pour de vrai entre deux machines, avec {}.
+- Essayé pour de vrai entre deux machines Debian 13, Ubuntu 24.04 et AlmaLinux 10, en
+  x86_64, sans KVM : sa vitesse sur un vrai serveur n'est pas encore mesurée.
 
 ### Des machines chez un hébergeur
 

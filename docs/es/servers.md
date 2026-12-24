@@ -404,6 +404,17 @@ Desde `web`, la otra es `db.internal`: `psql -h db.internal`.
   detiene lo que está en curso.
 - **Una ruta** lleva a direcciones más allá, por una de las máquinas
   (`hostrix networks route office 192.168.7.0/24 gate`): una VPN suya, por ejemplo.
+- **Una entrada** deja venir de fuera: un puerto del servidor, y una máquina o un grupo
+  detrás (`hostrix networks open office web 0.0.0.0:20080 80 --to group:web`). Cada una
+  tiene su turno, las que ya no responden quedan aparte hasta que lo hagan; `--from` dice
+  quién puede entrar, `--udp` es para UDP. Las máquinas ven la dirección de su router, no
+  la del visitante. Diga primero dónde puede haber entradas: `entrances` en
+  [`[compute]`](configuration.md#compute), y abra los puertos en el cortafuegos. Una
+  dirección más, dada por su proveedor, funciona igual: `203.0.113.5:80`.
+  Lo que lleva no se lee: HTTPS es asunto de las máquinas.
+- **Más nombres**: `hostrix networks name office api group:web` da `api.internal`, todas las
+  máquinas del grupo por turno; `api.example.com` también vale, y entonces es ese solo para
+  las máquinas de la red.
 - **Dos redes nunca se encuentran**, de la misma organización o no, y pueden tener las
   mismas direcciones. Una máquina no puede tomar ni la dirección ni el nombre de otra.
   Está en una sola red a la vez.
@@ -413,7 +424,8 @@ Desde `web`, la otra es `db.internal`: `psql -h db.internal`.
   del procesador cuando pasa mucho. Mientras `hostrixd` se reinicia, las máquinas vuelven a
   enviar lo perdido; nada se corta.
 - Está en un solo servidor: las máquinas de un proveedor no están en ella.
-- Probado de verdad entre dos máquinas, con {}.
+- Probado de verdad entre dos máquinas Debian 13, Ubuntu 24.04 y AlmaLinux 10, en x86_64,
+  sin KVM: su velocidad en un servidor real aún no está medida.
 
 ### Máquinas en un proveedor
 

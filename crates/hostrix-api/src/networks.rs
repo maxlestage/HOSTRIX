@@ -16,8 +16,8 @@
 use std::net::Ipv4Addr;
 
 use hostrix_contracts::cloud::{
-    Applied, Ipv4Net, NetworkPlan, NetworkRoute, NetworkSpec, Protocol, Resource, ResourceId,
-    ResourceState, SecurityGroup, Subnet,
+    Applied, Behind, Entrance, Ipv4Net, Name, NetworkPlan, NetworkRoute, NetworkSpec, Protocol,
+    Resource, ResourceId, ResourceState, SecurityGroup, Subnet,
 };
 use hostrix_contracts::prelude::*;
 use hostrix_database::audit::{Actor, NewEntry};
@@ -70,6 +70,37 @@ struct RouteView {
     via: String,
 }
 
+/// An entrance, its machine by its name.
+#[derive(Serialize)]
+struct EntranceView {
+    name: String,
+    listen: std::net::SocketAddr,
+    protocol: Protocol,
+    to: String,
+    port: u16,
+    from: Vec<String>,
+    /// Whether it is open.
+    open: bool,
+    note: Option<String>,
+    machines: Vec<AnswerView>,
+}
+
+/// A machine behind an entrance.
+#[derive(Serialize)]
+struct AnswerView {
+    machine: String,
+    /// Whether it answers; none: nobody knows, in UDP.
+    answers: Option<bool>,
+}
+
+/// A name, its machine by its name.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NameView {
+    name: String,
+    to: String,
+}
+
 #[derive(Serialize)]
 struct NetworkView {
     id: ResourceId,
@@ -80,6 +111,8 @@ struct NetworkView {
     subnets: Vec<SubnetView>,
     groups: Vec<SecurityGroup>,
     routes: Vec<RouteView>,
+    entrances: Vec<EntranceView>,
+    names: Vec<NameView>,
     members: Vec<MemberView>,
     created_at: chrono::DateTime<chrono::Utc>,
 }
@@ -115,6 +148,41 @@ impl Of {
     fn called(&self, id: ResourceId) -> String {
         let machine = self.machines.iter().find(|machine| machine.id == id);
         machine.map_or_else(|| id.to_string(), |machine| machine.name.clone())
+    }
+
+    /// Who is behind something, as it is written.
+    fn behind(&self, to: &Behind) -> String {
+        match to {
+            Behind::Machine(id) => self.called(*id),
+            to => to.to_string(),
+        }
+    }
+
+    /// The other way: `group:web`, an address, or the name of a machine.
+    fn read_behind(&self, to: &str) -> HostrixResult<Behind> {
+        match to.parse() {
+            Ok(to @ (Behind::Group(_) | Behind::Address(_))) => Ok(to),
+            _ => Ok(Behind::Machine(named(&self.machines, "machine", to)?.id)),
+        }
+    }
+
+    fn entrance(&self, network: ResourceId, entrance: Entrance) -> EntranceView {
+        let state = self.networks.entrance(network, &entrance.name);
+        let machines = state.machines.into_iter().map(|(id, answers)| AnswerView {
+            machine: self.called(id),
+            answers,
+        });
+        EntranceView {
+            to: self.behind(&entrance.to),
+            open: state.trouble.is_none(),
+            note: state.trouble,
+            machines: machines.collect(),
+            name: entrance.name,
+            listen: entrance.listen,
+            protocol: entrance.protocol,
+            port: entrance.port,
+            from: entrance.from.iter().map(ToString::to_string).collect(),
+        }
     }
 
     fn view(&self, network: Resource) -> HostrixResult<NetworkView> {
@@ -156,6 +224,19 @@ impl Of {
                 .map(|route| RouteView {
                     to: route.to,
                     via: self.called(route.via),
+                })
+                .collect(),
+            entrances: plan
+                .entrances
+                .into_iter()
+                .map(|entrance| self.entrance(network.id, entrance))
+                .collect(),
+            names: plan
+                .names
+                .into_iter()
+                .map(|name| NameView {
+                    to: self.behind(&name.to),
+                    name: name.name,
                 })
                 .collect(),
             members,
@@ -228,6 +309,26 @@ async fn create_network(req: Request) -> Result<Response, ApiError> {
         .status(201))
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WantedEntrance {
+    name: String,
+    listen: std::net::SocketAddr,
+    #[serde(default)]
+    protocol: Option<Protocol>,
+    to: String,
+    port: u16,
+    #[serde(default)]
+    from: Vec<String>,
+}
+
+/// An address, or several (`203.0.113.0/24`).
+fn range(text: &str) -> HostrixResult<ipnet::IpNet> {
+    let alone = text.parse::<std::net::IpAddr>().map(ipnet::IpNet::from);
+    let range = text.parse::<ipnet::IpNet>().ok().or(alone.ok());
+    range.ok_or_else(|| HostrixError::invalid(format!("`{text}` is not addresses")))
+}
+
 /// All that is wanted of a network; what is not said is not there any more.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -236,6 +337,10 @@ struct Wanted {
     groups: Vec<SecurityGroup>,
     #[serde(default)]
     routes: Vec<RouteView>,
+    #[serde(default)]
+    entrances: Vec<WantedEntrance>,
+    #[serde(default)]
+    names: Vec<NameView>,
     #[serde(default)]
     version: Option<u64>,
 }
@@ -250,13 +355,33 @@ async fn change_network(req: Request) -> Result<Response, ApiError> {
             via: named(&of.machines, "machine", &route.via)?.id,
         })
     });
+    let entrances = wanted.entrances.into_iter().map(|entrance| {
+        let from = entrance.from.iter().map(|from| range(from));
+        Ok(Entrance {
+            to: of.read_behind(&entrance.to)?,
+            from: from.collect::<HostrixResult<_>>()?,
+            name: entrance.name,
+            listen: entrance.listen,
+            protocol: entrance.protocol.unwrap_or(Protocol::Tcp),
+            port: entrance.port,
+        })
+    });
+    let names = wanted.names.into_iter().map(|name| {
+        Ok(Name {
+            to: of.read_behind(&name.to)?,
+            name: name.name,
+        })
+    });
     let plan = NetworkPlan {
         routes: routes.collect::<HostrixResult<_>>()?,
+        entrances: entrances.collect::<HostrixResult<_>>()?,
+        names: names.collect::<HostrixResult<_>>()?,
         subnets: wanted.subnets,
         groups: wanted.groups,
     };
     let details = serde_json::json!({
         "subnets": plan.subnets.len(), "groups": plan.groups, "routes": plan.routes.len(),
+        "entrances": plan.entrances, "names": plan.names.len(),
     });
     let who = &of.caller.who;
     let (key, by) = (key(&req, who)?, Some(who.user.id));

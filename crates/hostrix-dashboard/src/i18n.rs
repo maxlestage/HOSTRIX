@@ -1239,6 +1239,23 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
     ("Its name", "Son nom", "Su nombre"),
     ("Private networks", "Réseaux privés", "Redes privadas"),
     (
+        "{} does not answer.",
+        "{} ne répond pas.",
+        "{} no responde.",
+    ),
+    ("Open an entrance", "Ouvrir une entrée", "Abrir una entrada"),
+    (
+        "Address of the server, and port",
+        "Adresse du serveur, et port",
+        "Dirección del servidor, y puerto",
+    ),
+    (
+        "Who answers: a machine, or a group (group:web)",
+        "Qui répond : une machine, ou un groupe (group:web)",
+        "Quién responde: una máquina, o un grupo (group:web)",
+    ),
+    ("On port", "Sur le port", "En el puerto"),
+    (
         "Machines of a network reach each other by name, away from the internet.",
         "Les machines d'un réseau se joignent par leur nom, à l'écart d'internet.",
         "Las máquinas de una red se alcanzan por su nombre, lejos de internet.",

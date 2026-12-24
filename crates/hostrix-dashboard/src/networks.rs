@@ -4,7 +4,7 @@
 use egui::RichText;
 use serde::{Deserialize, Serialize};
 
-use crate::i18n::t;
+use crate::i18n::{fill, t};
 use crate::ui::{accent, amber, loading, muted, red};
 use crate::{Dashboard, Key, Load, model};
 
@@ -23,8 +23,46 @@ pub struct Network {
     pub groups: Vec<Group>,
     /// Its routes, sent back as they are.
     pub routes: serde_json::Value,
+    /// Where one comes in from outside.
+    #[serde(default)]
+    pub entrances: Vec<Entrance>,
+    /// Its names, sent back as they are.
+    #[serde(default)]
+    pub names: serde_json::Value,
     /// Who is in it.
     pub members: Vec<Member>,
+}
+
+/// A port of the server where one comes in.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Entrance {
+    /// Its name.
+    pub name: String,
+    /// The address of the server and the port.
+    pub listen: String,
+    /// `tcp` or `udp`.
+    pub protocol: String,
+    /// Who answers.
+    pub to: String,
+    /// On which port.
+    pub port: u16,
+    /// Who may come in, by address.
+    pub from: Vec<String>,
+    /// Why it is not open.
+    #[serde(default, skip_serializing)]
+    pub note: Option<String>,
+    /// The machines behind it.
+    #[serde(default, skip_serializing)]
+    pub machines: Vec<Behind>,
+}
+
+/// A machine behind an entrance.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Behind {
+    /// Its name.
+    pub machine: String,
+    /// Whether it answers; none: nobody knows.
+    pub answers: Option<bool>,
 }
 
 /// What its machines may receive and send.
@@ -116,6 +154,10 @@ pub struct NetworkForm {
     pub rule: String,
     /// The network about to be removed.
     pub removing: Option<String>,
+    /// The network an entrance is typed for, and the entrance.
+    pub opening: Option<(String, Entrance)>,
+    /// The port of its machines.
+    pub port: String,
 }
 
 impl Default for NetworkForm {
@@ -127,6 +169,8 @@ impl Default for NetworkForm {
             ruling: None,
             rule: String::new(),
             removing: None,
+            opening: None,
+            port: "80".into(),
         }
     }
 }
@@ -165,12 +209,16 @@ impl Dashboard {
         self.change_machine(method, path, None);
     }
 
-    /// Changes who may talk to whom, against what was read.
-    pub fn rule_network(&mut self, network: &Network, groups: &[Group]) {
-        let body = serde_json::json!({
-            "subnets": network.subnets, "groups": groups, "routes": network.routes,
-            "version": network.version,
+    /// Changes who may talk to whom, and where one comes in, against what
+    /// was read.
+    pub fn change_network(&mut self, network: &Network) {
+        let mut body = serde_json::json!({
+            "subnets": network.subnets, "groups": network.groups, "routes": network.routes,
+            "entrances": network.entrances, "version": network.version,
         });
+        if !network.names.is_null() {
+            body["names"] = network.names.clone();
+        }
         let path = self.of_network(&network.name);
         self.change_machine("PUT", path, Some(body.to_string()));
     }
@@ -230,6 +278,7 @@ fn one(d: &mut Dashboard, ui: &mut egui::Ui, network: &Network, machines: &[Stri
     for group in &network.groups {
         rules(d, ui, network, group);
     }
+    entrances(d, ui, network);
     let form = &mut d.machines.network;
     if form.removing.as_ref() == Some(&network.name) {
         ui.horizontal_wrapped(|ui| {
@@ -278,10 +327,10 @@ fn one(d: &mut Dashboard, ui: &mut egui::Ui, network: &Network, machines: &[Stri
 fn rules(d: &mut Dashboard, ui: &mut egui::Ui, network: &Network, group: &Group) {
     let sending = d.machines.form.sending;
     let with = |change: &dyn Fn(&mut Group)| {
-        let mut groups = network.groups.clone();
-        let mut same = groups.iter_mut().filter(|other| other.name == group.name);
-        same.by_ref().for_each(change);
-        groups
+        let mut changed = network.clone();
+        let groups = changed.groups.iter_mut();
+        groups.filter(|g| g.name == group.name).for_each(change);
+        changed
     };
     ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new(t("Comes in:")).color(muted()));
@@ -289,8 +338,8 @@ fn rules(d: &mut Dashboard, ui: &mut egui::Ui, network: &Network, group: &Group)
         for rule in &group.inbound {
             let less = egui::Button::new(format!("{} ×", rule.told())).small();
             if ui.add_enabled(!sending, less).clicked() {
-                let groups = with(&|group| group.inbound.retain(|other| other != rule));
-                d.rule_network(network, &groups);
+                let changed = with(&|group| group.inbound.retain(|other| other != rule));
+                d.change_network(&changed);
             }
         }
         if ui.small_button("+").clicked() {
@@ -313,11 +362,93 @@ fn rules(d: &mut Dashboard, ui: &mut egui::Ui, network: &Network, group: &Group)
         if ui.add_enabled(!sending && typed.is_some(), save).clicked()
             && let Some(rule) = &typed
         {
-            let groups = with(&|group| group.inbound.push(rule.clone()));
-            d.rule_network(network, &groups);
+            let changed = with(&|group| group.inbound.push(rule.clone()));
+            d.change_network(&changed);
         }
         if ui.button(t("Cancel")).clicked() {
             d.machines.network.ruling = None;
+        }
+    });
+}
+
+/// Where one comes in from outside, and one more.
+fn entrances(d: &mut Dashboard, ui: &mut egui::Ui, network: &Network) {
+    let sending = d.machines.form.sending;
+    for entrance in &network.entrances {
+        ui.horizontal_wrapped(|ui| {
+            let down = entrance.machines.iter().any(|m| m.answers == Some(false));
+            let color = match (&entrance.note, down) {
+                (Some(_), _) => red(),
+                (None, true) => amber(),
+                (None, false) => accent(),
+            };
+            ui.label(RichText::new("●").color(color));
+            ui.label(RichText::new(&entrance.listen).monospace());
+            ui.label(format!("→ {} :{}", entrance.to, entrance.port));
+            let close = egui::Button::new(t("Close")).small();
+            if ui.add_enabled(!sending, close).clicked() {
+                let mut changed = network.clone();
+                changed.entrances.retain(|other| other != entrance);
+                d.change_network(&changed);
+            }
+        });
+        let silent = entrance.machines.iter();
+        let silent = silent.filter(|m| m.answers == Some(false));
+        for one in silent {
+            let text = fill(t("{} does not answer."), &[&one.machine]);
+            ui.label(RichText::new(text).color(amber()));
+        }
+        if let Some(note) = &entrance.note {
+            ui.label(RichText::new(note).color(red()));
+        }
+    }
+    let form = &mut d.machines.network;
+    let Some((_, typed)) = form.opening.as_mut().filter(|(of, _)| *of == network.name) else {
+        if ui.button(t("Open an entrance")).clicked() {
+            let new = Entrance {
+                listen: "0.0.0.0:20080".into(),
+                protocol: "tcp".into(),
+                to: "group:default".into(),
+                ..Entrance::default()
+            };
+            form.opening = Some((network.name.clone(), new));
+        }
+        return;
+    };
+    let width = ui.available_width();
+    ui.label(t("Name, in lowercase letters"));
+    ui.add(egui::TextEdit::singleline(&mut typed.name).desired_width(width));
+    ui.label(t("Address of the server, and port"));
+    ui.add(egui::TextEdit::singleline(&mut typed.listen).desired_width(width));
+    ui.label(t("Who answers: a machine, or a group (group:web)"));
+    ui.add(egui::TextEdit::singleline(&mut typed.to).desired_width(width));
+    ui.horizontal_wrapped(|ui| {
+        ui.label(t("On port"));
+        ui.add(egui::TextEdit::singleline(&mut form.port).desired_width(64.0));
+        for protocol in ["tcp", "udp"] {
+            ui.selectable_value(&mut typed.protocol, protocol.to_owned(), protocol);
+        }
+    });
+    let port = form.port.trim().parse().ok().filter(|port| *port > 0);
+    let entrance = port.map(|port| Entrance {
+        name: typed.name.trim().to_owned(),
+        port,
+        ..typed.clone()
+    });
+    let entrance = entrance.filter(|entrance| !entrance.name.is_empty());
+    ui.horizontal_wrapped(|ui| {
+        let save = egui::Button::new(t("Save"));
+        if ui
+            .add_enabled(!sending && entrance.is_some(), save)
+            .clicked()
+            && let Some(entrance) = entrance
+        {
+            let mut changed = network.clone();
+            changed.entrances.push(entrance);
+            d.change_network(&changed);
+        }
+        if ui.button(t("Cancel")).clicked() {
+            d.machines.network.opening = None;
         }
     });
 }

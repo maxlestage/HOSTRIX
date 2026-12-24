@@ -347,6 +347,9 @@ disk_mib = 40960
 listen = "127.0.0.1"
 ssh_port_start = 42000
 ssh_port_end = 42099
+# Where their private networks may have entrances from outside: addresses of
+# this server, with ports or not (open them in the firewall):
+# entrances = ["203.0.113.5", "0.0.0.0:20000-29999"]
 # Without KVM too, many times slower: for a try.
 emulate = false
 # As microVMs: less of QEMU for a machine to attack. On x86_64 with KVM, and not with

@@ -1850,6 +1850,10 @@ fn the_private_networks_are_under_the_machines() {
         serde_json::json!([{
             "id": "net_1", "name": "office", "state": "active", "version": 7,
             "range": "10.0.0.0/16", "subnets": subnets, "routes": [], "members": members,
+            "names": [{ "name": "api", "to": "web" }],
+            "entrances": [{ "name": "ssh", "listen": "0.0.0.0:20022", "protocol": "tcp",
+                "to": "web", "port": 22, "from": [], "open": true, "note": null,
+                "machines": [{ "machine": "web", "answers": false }] }],
             "groups": [{ "name": "default",
                 "inbound": [{ "protocol": "any", "ports": null, "with": "group:default" }],
                 "outbound": [{ "protocol": "any", "ports": null, "with": "any" }] }],
@@ -1888,17 +1892,31 @@ fn the_private_networks_are_under_the_machines() {
     dashboard.machines.network.ruling = Some(("office".into(), "default".into()));
     dashboard.machines.network.rule = "tcp:443".into();
     frame(&ctx, &mut dashboard);
-    let mut groups = read[0].groups.clone();
+    let mut changed = read[0].clone();
     let rule = crate::networks::Rule::typed("tcp:443").unwrap();
-    groups[0].inbound.push(rule);
+    changed.groups[0].inbound.push(rule);
+    let entrance = crate::networks::Entrance {
+        name: "web".into(),
+        listen: "0.0.0.0:20080".into(),
+        ..read[0].entrances[0].clone()
+    };
+    dashboard.machines.network.opening = Some(("office".into(), entrance.clone()));
+    frame(&ctx, &mut dashboard);
+    changed.entrances.push(entrance);
     fake.answer(&one, Ok("{}".into()));
-    dashboard.rule_network(&read[0], &groups);
+    dashboard.change_network(&changed);
     dashboard.receive();
     let (method, body) = sent(&one);
     assert_eq!((method, &body["version"]), ("PUT", &7.into()));
     assert_eq!(body["subnets"], subnets);
     let rule = serde_json::json!({ "protocol": "tcp", "ports": "443", "with": "any" });
     assert_eq!(body["groups"][0]["inbound"][1], rule);
+    let entrance = serde_json::json!({
+        "name": "web", "listen": "0.0.0.0:20080", "protocol": "tcp", "to": "web", "port": 22,
+        "from": [],
+    });
+    assert_eq!(body["entrances"][1], entrance);
+    assert_eq!(body["names"][0]["to"], "web");
     assert!(dashboard.machines.network.ruling.is_none());
 
     let member = format!("{one}/members/web");

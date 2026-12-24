@@ -1,7 +1,7 @@
 //! The private networks of the virtual machines.
 //!
 //! Each machine has a second card, whose frames come here ([`Wire`]): no
-//! bridge, no rule in the kernel, no privilege. A [`Router`](router) for
+//! bridge, no rule in the kernel, no privilege. A router for
 //! each network gives the addresses, answers the names (`web.internal`),
 //! applies the rules and carries the packets. Two networks never meet, that
 //! they are of the same organisation or not: they may have the same
@@ -12,6 +12,8 @@
 //! takes effect at once, and no connection that is still allowed is cut; nor
 //! when hostrixd starts again.
 
+mod entrances;
+mod gate;
 mod router;
 
 use std::collections::{BTreeMap, HashMap};
@@ -21,7 +23,7 @@ use std::time::{Duration, Instant};
 
 use hostrix_contracts::cloud::{
     Applied, Change, DEFAULT_GROUP, Filter, Hypervisor, Ipv4Net, MachineSpec, Member, NetworkPlan,
-    NetworkSpec, NewResource, Operation, Protocol, Resource, ResourceId, ResourceKind,
+    NetworkSpec, NewResource, Opening, Operation, Protocol, Resource, ResourceId, ResourceKind,
     ResourceState, ResourceStore, Wire, private_mac,
 };
 use hostrix_contracts::prelude::*;
@@ -29,7 +31,9 @@ use tokio::net::UdpSocket;
 use tokio::sync::{Notify, Semaphore, watch};
 use tokio::task::AbortHandle;
 
-use router::{Did, FRAME, Question, Router};
+use entrances::Door;
+use gate::Gate;
+use router::{Did, FRAME, HEADER, Question, Router};
 
 /// How often the cards are looked at.
 const ROUND: Duration = Duration::from_secs(5);
@@ -49,6 +53,16 @@ pub struct Join {
     pub groups: Option<Vec<String>>,
 }
 
+/// What an entrance is: why it is not open, and its machines, each with
+/// whether it answers (none: nobody knows, in UDP).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EntranceState {
+    /// Why it is not open; none: it is.
+    pub trouble: Option<String>,
+    /// Its machines.
+    pub machines: Vec<(ResourceId, Option<bool>)>,
+}
+
 /// The private networks of this server. A clone is the same one.
 #[derive(Clone)]
 pub struct Networks(Arc<Inner>);
@@ -58,6 +72,8 @@ struct Inner {
     hosts: BTreeMap<String, Arc<dyn Hypervisor>>,
     /// Who answers for the names of the outside.
     servers: Vec<SocketAddr>,
+    /// Where the networks may have entrances.
+    openings: Vec<Opening>,
     questions: Arc<Semaphore>,
     asked: Notify,
     /// Joining is done one at a time: a machine is in one network.
@@ -72,6 +88,11 @@ struct Board {
     cards: HashMap<ResourceId, Card>,
     /// Why the card of a machine is not as it should be.
     troubles: HashMap<ResourceId, String>,
+    /// What HOSTRIX itself is in a network.
+    gates: HashMap<ResourceId, Gate>,
+    /// The entrances of the networks, by their name; or why they are not
+    /// open.
+    doors: HashMap<(ResourceId, String), Result<Door, String>>,
 }
 
 /// The card of a machine that is in a network.
@@ -116,7 +137,16 @@ impl Networks {
         store: Arc<dyn ResourceStore>,
         hosts: impl IntoIterator<Item = (String, Arc<dyn Hypervisor>)>,
     ) -> Self {
-        Self::asking(store, hosts, name_servers())
+        Self::asking(store, hosts, name_servers(), Vec::new())
+    }
+
+    /// The same, which may have entrances there.
+    pub fn open(
+        store: Arc<dyn ResourceStore>,
+        hosts: impl IntoIterator<Item = (String, Arc<dyn Hypervisor>)>,
+        openings: Vec<Opening>,
+    ) -> Self {
+        Self::asking(store, hosts, name_servers(), openings)
     }
 
     /// The same, which asks `servers` for the names of the outside.
@@ -124,11 +154,13 @@ impl Networks {
         store: Arc<dyn ResourceStore>,
         hosts: impl IntoIterator<Item = (String, Arc<dyn Hypervisor>)>,
         servers: Vec<SocketAddr>,
+        openings: Vec<Opening>,
     ) -> Self {
         Self(Arc::new(Inner {
             store,
             hosts: hosts.into_iter().collect(),
             servers,
+            openings,
             questions: Arc::new(Semaphore::new(QUESTIONS)),
             asked: Notify::new(),
             joining: tokio::sync::Mutex::default(),
@@ -196,10 +228,49 @@ impl Networks {
         expect: Option<u64>,
         plan: NetworkPlan,
     ) -> HostrixResult<Applied> {
+        // One at a time: two networks do not take the same port.
+        let _one = self.0.joining.lock().await;
+        for entrance in &plan.entrances {
+            self.may_open(entrance.listen)
+                .map_err(HostrixError::invalid)?;
+        }
+        for other in self.list(None).await? {
+            if other.id == network.id || plan.entrances.is_empty() {
+                continue;
+            }
+            let theirs = other.spec::<NetworkSpec>()?.plan.entrances;
+            for entrance in &plan.entrances {
+                if theirs.iter().any(|other| other.meets(entrance)) {
+                    // Whose it is, is not said.
+                    return Err(HostrixError::Conflict(format!(
+                        "{} is taken by another network",
+                        entrance.listen
+                    )));
+                }
+            }
+        }
         let mut spec: NetworkSpec = network.spec()?;
         spec.plan = plan;
         let expect = expect.unwrap_or(network.version);
         self.write(key, by, network, expect, &spec).await
+    }
+
+    /// Whether an entrance may be there, or why not.
+    fn may_open(&self, listen: SocketAddr) -> Result<(), String> {
+        let openings = &self.0.openings;
+        if openings.iter().any(|opening| opening.has(listen)) {
+            return Ok(());
+        }
+        let all: Vec<String> = openings.iter().map(ToString::to_string).collect();
+        Err(match all.is_empty() {
+            true => "this server lets no network have an entrance: [compute] entrances says where \
+                     they may be"
+                .into(),
+            false => format!(
+                "no entrance at {listen}: this server lets them be at {}",
+                all.join(", ")
+            ),
+        })
     }
 
     /// Takes a network away; nobody may be left in it.
@@ -363,6 +434,23 @@ impl Networks {
         }
     }
 
+    /// How the entrance `name` of a network is.
+    pub fn entrance(&self, network: ResourceId, name: &str) -> EntranceState {
+        let board = self.0.board.read().unwrap_or_else(PoisonError::into_inner);
+        match board.doors.get(&(network, name.to_owned())) {
+            Some(Ok(door)) => {
+                let (trouble, machines) = door.is();
+                EntranceState { trouble, machines }
+            }
+            Some(Err(why)) => EntranceState {
+                trouble: Some(why.clone()),
+                machines: Vec::new(),
+            },
+            // Not looked at yet.
+            None => EntranceState::default(),
+        }
+    }
+
     async fn machines(&self) -> HostrixResult<HashMap<ResourceId, Resource>> {
         let all = Filter::kind(ResourceKind::Instance);
         let all = self.0.store.list(&all).await?;
@@ -410,6 +498,8 @@ impl Networks {
         {
             let mut board = self.0.board.write().unwrap_or_else(PoisonError::into_inner);
             board.routers.retain(|id, _| there.contains(id));
+            board.gates.retain(|id, _| there.contains(id));
+            board.doors.retain(|(id, _), _| there.contains(id));
             board.cards.retain(|id, card| {
                 let place = wanted.get(id).map(|(network, _)| *network);
                 place == Some(card.network)
@@ -422,8 +512,8 @@ impl Networks {
         Ok(())
     }
 
-    /// The machines that are no more leave their address, and the routes
-    /// that went through them.
+    /// The machines that are no more leave their address, and what went
+    /// through them.
     async fn let_go(&self, network: &Resource, machines: &HashMap<ResourceId, Resource>) {
         let _one = self.0.joining.lock().await;
         let written = async {
@@ -433,8 +523,7 @@ impl Networks {
             for id in known {
                 // One made since this round began is there.
                 if !machines.contains_key(&id) && gone(&self.0.store.get(id).await) {
-                    spec.members.retain(|member| member.id != id);
-                    spec.plan.routes.retain(|route| route.via != id);
+                    spec.forget(id);
                 }
             }
             let spec = serde_json::to_value(&spec);
@@ -475,7 +564,57 @@ impl Networks {
                 }
             }
         };
+        self.doors(&mut board, network.id, &router);
         board.routers.insert(network.id, Mutex::new(router));
+    }
+
+    /// The entrances of a network, as they are wanted.
+    fn doors(&self, board: &mut Board, network: ResourceId, router: &Router) {
+        let entrances = router.entrances();
+        board.doors.retain(|(id, name), _| {
+            *id != network || entrances.iter().any(|entrance| entrance.name == *name)
+        });
+        let Some(address) = router.own() else {
+            board.gates.remove(&network);
+            return;
+        };
+        let gate = match board.gates.get(&network) {
+            Some(gate) if gate.address() == address => gate.clone(),
+            _ => {
+                let this = Arc::downgrade(&self.0);
+                let gate = Gate::new(address, move |to, packet| {
+                    let Some(this) = this.upgrade() else { return };
+                    let board = this.board.read().unwrap_or_else(PoisonError::into_inner);
+                    let Some(router) = board.routers.get(&network) else {
+                        return;
+                    };
+                    let given = router.lock().unwrap_or_else(PoisonError::into_inner);
+                    let given = given.give(to, packet);
+                    if let Some((to, frame)) = given {
+                        this.give(&board, to, network, &frame);
+                    }
+                });
+                board.gates.insert(network, gate.clone());
+                gate
+            }
+        };
+        for entrance in entrances {
+            let at = (network, entrance.name.clone());
+            if let Err(why) = self.may_open(entrance.listen) {
+                board.doors.insert(at, Err(why));
+                continue;
+            }
+            let behind: Vec<(ResourceId, Ipv4Addr)> = router.behind(&entrance.to).collect();
+            if let Some(Ok(door)) = board.doors.get(&at)
+                && door.becomes(entrance, &gate, &behind)
+            {
+                continue;
+            }
+            // The one before is closed first.
+            board.doors.remove(&at);
+            let door = Door::open(entrance.clone(), gate.clone(), &behind);
+            board.doors.insert(at, Ok(door));
+        }
     }
 
     /// Plugs the card of a machine where it is wanted, or unplugs it.
@@ -560,6 +699,13 @@ impl Inner {
             Did::Back => from,
             Did::To(to) => to,
             Did::Ask(question) => return self.ask(from, network, question),
+            Did::Own => {
+                if let (Some(gate), Some(packet)) = (board.gates.get(&network), frame.get(HEADER..))
+                {
+                    gate.receive(packet);
+                }
+                return;
+            }
         };
         self.give(&board, to, network, frame);
     }

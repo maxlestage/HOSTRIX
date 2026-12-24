@@ -10,9 +10,9 @@ use hostrix_compute::catalog::Catalog;
 use hostrix_compute::simulated::{SimulatedCard, SimulatedHost};
 use hostrix_compute::{Ask, Compute, NewMachine};
 use hostrix_contracts::cloud::{
-    Capacity, Hypervisor, NetworkPlan, NetworkRoute, NetworkSpec, NewResource, Operation, Protocol,
-    Resource, ResourceId, ResourceKind, ResourceStore, SecurityGroup, SecurityRule, Subnet,
-    private_mac,
+    Behind, Capacity, Entrance, Hypervisor, Name, NetworkPlan, NetworkRoute, NetworkSpec,
+    NewResource, Opening, Operation, Protocol, Resource, ResourceId, ResourceKind, ResourceStore,
+    SecurityGroup, SecurityRule, Subnet, private_mac,
 };
 use hostrix_contracts::prelude::*;
 use hostrix_core::clock::ManualClock;
@@ -23,6 +23,7 @@ use smoltcp::phy::{Device, DeviceCapabilities, Medium, RxToken, TxToken};
 use smoltcp::socket::{dhcpv4, icmp, tcp, udp};
 use smoltcp::time::Instant;
 use smoltcp::wire::{EthernetAddress, Icmpv4Packet, Icmpv4Repr, IpAddress, IpCidr, Ipv4Cidr};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 /// The card of a machine, as its system drives it.
 struct Card(SimulatedCard);
@@ -185,7 +186,7 @@ struct World {
     networks: Networks,
 }
 
-fn asking(servers: Vec<SocketAddr>) -> World {
+fn asking(servers: Vec<SocketAddr>, openings: Vec<Opening>) -> World {
     let store = Arc::new(MemoryResources::new(Arc::new(ManualClock::default())));
     let host = SimulatedHost::new(Capacity {
         cpu_millis: 64_000,
@@ -199,14 +200,14 @@ fn asking(servers: Vec<SocketAddr>) -> World {
     };
     World {
         compute: Compute::new(store.clone(), hosts(), Catalog::default()),
-        networks: Networks::asking(store.clone(), hosts(), servers),
+        networks: Networks::asking(store.clone(), hosts(), servers, openings),
         host,
         store,
     }
 }
 
 fn world() -> World {
-    asking(Vec::new())
+    asking(Vec::new(), Vec::new())
 }
 
 fn key() -> String {
@@ -380,7 +381,12 @@ async fn machines_find_and_reach_each_other() {
 
     // hostrixd starts again: the connection goes on.
     let host: Arc<dyn Hypervisor> = Arc::new(world.host.clone());
-    let again = Networks::asking(world.store.clone(), [("here".to_owned(), host)], vec![]);
+    let again = Networks::asking(
+        world.store.clone(),
+        [("here".to_owned(), host)],
+        vec![],
+        vec![],
+    );
     drop(world.networks);
     again.settle().await.unwrap();
     for (guest, machine) in guests.iter_mut().zip(&machines) {
@@ -412,7 +418,7 @@ fn asks(name: &str, kind: u16) -> Vec<u8> {
 async fn names_are_answered() {
     // Who knows the outside: it says 192.0.2.7 for everything.
     let outside = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
-    let world = asking(vec![outside.local_addr().unwrap()]);
+    let world = asking(vec![outside.local_addr().unwrap()], vec![]);
     tokio::spawn(async move {
         let mut asked = [0; 512];
         loop {
@@ -738,4 +744,249 @@ fn a_plan_that_does_not_hold_is_refused() {
     for text in ["0", "80-79", "a", "70000"] {
         assert!(text.parse::<hostrix_contracts::cloud::Ports>().is_err());
     }
+}
+
+/// A machine that answers on `port`, in TCP and in UDP: `says`, then what it
+/// is told.
+fn answering(mut guest: Guest, port: u16, says: &'static [u8]) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut open: Vec<(SocketHandle, bool)> =
+            (0..8).map(|_| (guest.listen(port), false)).collect();
+        let udp = guest.udp(port);
+        loop {
+            guest.poll();
+            for (handle, said) in &mut open {
+                let socket = guest.tcp(*handle);
+                if !socket.is_open() {
+                    socket.listen(port).unwrap();
+                    *said = false;
+                }
+                if socket.can_send() && !*said {
+                    socket.send_slice(says).unwrap();
+                    *said = true;
+                }
+                let room = socket.send_capacity() - socket.send_queue();
+                if socket.can_recv() && room > 0 {
+                    let mut what = vec![0; room];
+                    let length = socket.recv_slice(&mut what).unwrap();
+                    socket.send_slice(&what[..length]).unwrap();
+                }
+                if !socket.may_recv() && !socket.can_recv() && socket.may_send() {
+                    socket.close();
+                }
+            }
+            let socket = guest.sockets.get_mut::<udp::Socket<'_>>(udp);
+            if let Ok((what, from)) = socket.recv() {
+                let answer = [says, what].concat();
+                socket.send_slice(&answer, from).unwrap();
+            }
+            tokio::time::sleep(Duration::from_micros(200)).await;
+        }
+    })
+}
+
+/// A port of the loopback nobody is on.
+fn free_port() -> SocketAddr {
+    let any = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    any.local_addr().unwrap()
+}
+
+/// The name of the machine that answers at `at`; none: nobody does.
+async fn who(at: SocketAddr) -> Option<String> {
+    let mut stream = tokio::net::TcpStream::connect(at).await.ok()?;
+    let mut said = vec![0; 3];
+    let read = tokio::time::timeout(Duration::from_secs(10), stream.read_exact(&mut said));
+    read.await.ok()?.ok()?;
+    String::from_utf8(said).ok()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_comes_in_by_an_entrance() {
+    let world = asking(vec![], vec!["127.0.0.1".parse().unwrap()]);
+    let of = world.organization("acme").await;
+    let network = world.network(of, "office", "10.1.0.0/16").await;
+    let machines = world.machines(of, &["one", "two"]).await;
+    let mut guests = world.inside(&network, &machines).await;
+    let two = answering(guests.pop().unwrap(), 80, b"two");
+    let one = answering(guests.pop().unwrap(), 80, b"one");
+    let (web, dns) = (free_port(), free_port());
+    let entrance = |name: &str, listen, protocol, to: Behind| Entrance {
+        name: name.into(),
+        listen,
+        protocol,
+        to,
+        port: 80,
+        from: vec![],
+    };
+    let all = Behind::Group("default".into());
+    let wanted = vec![
+        entrance("web", web, Protocol::Tcp, all.clone()),
+        entrance("dns", dns, Protocol::Udp, Behind::Machine(machines[1].id)),
+    ];
+    world.plan(&network, |plan| plan.entrances = wanted).await;
+    let is = |name: &str| world.networks.entrance(network.id, name);
+    let becomes = async |name: &str, wanted: &[Option<bool>]| {
+        for _ in 0..200 {
+            let state = is(name);
+            let up: Vec<Option<bool>> = state.machines.iter().map(|(_, up)| *up).collect();
+            if state.trouble.is_none() && up == wanted {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("{name}: {:?}", is(name));
+    };
+    becomes("web", &[Some(true), Some(true)]).await;
+
+    // Each its turn.
+    let mut had = Vec::new();
+    for _ in 0..6 {
+        had.push(who(web).await.unwrap());
+    }
+    had.sort();
+    assert_eq!(had, ["one", "one", "one", "two", "two", "two"]);
+
+    // As much as one wants, both ways at once, and nothing is altered.
+    let mut stream = tokio::net::TcpStream::connect(web).await.unwrap();
+    stream.read_exact(&mut [0; 3]).await.unwrap();
+    let sent: Vec<u8> = (0..1_000_000u32).map(|i| (i / 7 % 251) as u8).collect();
+    let (mut reads, mut writes) = stream.into_split();
+    let told = sent.clone();
+    let writing = tokio::spawn(async move {
+        writes.write_all(&told).await.unwrap();
+        writes.shutdown().await.unwrap();
+    });
+    let mut came = Vec::new();
+    let read = tokio::time::timeout(Duration::from_secs(60), reads.read_to_end(&mut came));
+    read.await.expect("it stops on the way").unwrap();
+    writing.await.unwrap();
+    assert!(came == sent, "{} of {}", came.len(), sent.len());
+
+    // UDP.
+    let socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    socket.connect(dns).await.unwrap();
+    let mut answer = [0; 64];
+    for what in [b"a", b"b"] {
+        socket.send(what).await.unwrap();
+        let heard = tokio::time::timeout(Duration::from_secs(10), socket.recv(&mut answer));
+        let length = heard.await.unwrap().unwrap();
+        assert_eq!(&answer[..length], [b"two", &what[..]].concat());
+    }
+
+    // One of them goes: the other answers, at once.
+    one.abort();
+    for _ in 0..3 {
+        assert_eq!(who(web).await.as_deref(), Some("two"));
+    }
+    becomes("web", &[Some(false), Some(true)]).await;
+
+    // Not for everyone: closed without a word.
+    world
+        .plan(&network, |plan| {
+            plan.entrances[0].from = vec!["192.0.2.0/24".parse().unwrap()];
+        })
+        .await;
+    assert_eq!(who(web).await, None);
+    world
+        .plan(&network, |plan| {
+            plan.entrances[0].from.push("127.0.0.0/8".parse().unwrap());
+        })
+        .await;
+    assert_eq!(who(web).await.as_deref(), Some("two"));
+
+    // Another network does not take it, nor is there one where none may be.
+    let theirs = world.organization("evil").await;
+    let theirs = world.network(theirs, "office", "10.1.0.0/16").await;
+    let refused = async |listen: &str| {
+        let (now, spec) = world.now(&theirs).await;
+        let mut plan = spec.plan;
+        let listen = listen.parse().unwrap();
+        plan.entrances = vec![entrance("mine", listen, Protocol::Tcp, all.clone())];
+        world.networks.change(key(), None, &now, None, plan).await
+    };
+    let taken = refused(&web.to_string()).await.unwrap_err();
+    assert!(matches!(taken, HostrixError::Conflict(_)), "{taken}");
+    let elsewhere = refused("0.0.0.0:80").await.unwrap_err().to_string();
+    assert!(elsewhere.contains("127.0.0.1"), "{elsewhere}");
+
+    // Something else is there: it says so.
+    let busy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = busy.local_addr().unwrap();
+    world
+        .plan(&network, |plan| plan.entrances[0].listen = at)
+        .await;
+    for _ in 0..50 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        if is("web").trouble.is_some() {
+            break;
+        }
+    }
+    assert!(is("web").trouble.unwrap().contains("something else"));
+    // Closed: what was open ends with it.
+    drop(busy);
+    becomes("web", &[Some(false), Some(true)]).await;
+    let mut stream = tokio::net::TcpStream::connect(at).await.unwrap();
+    stream.read_exact(&mut [0; 3]).await.unwrap();
+    world.plan(&network, |plan| plan.entrances.clear()).await;
+    let ended = tokio::time::timeout(Duration::from_secs(5), stream.read(&mut [0; 1])).await;
+    assert!(!matches!(ended.unwrap(), Ok(1..)));
+    assert_eq!(who(at).await, None);
+    two.abort();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_owner_gives_names() {
+    let world = world();
+    let of = world.organization("acme").await;
+    let network = world.network(of, "office", "10.1.0.0/16").await;
+    let machines = world.machines(of, &["one", "two"]).await;
+    let mut guests = world.inside(&network, &machines).await;
+    let name = |name: &str, to: Behind| Name {
+        name: name.into(),
+        to,
+    };
+    let two = Behind::Machine(machines[1].id);
+    let names = vec![
+        name("api", Behind::Group("default".into())),
+        name("api.example.com", two.clone()),
+        name("printer", Behind::Address([10, 1, 9, 9].into())),
+        name("one", two),
+    ];
+    world.plan(&network, |plan| plan.names = names).await;
+    let socket = guests[0].udp(5000);
+    let mut ask = async |name: &str| {
+        guests[0].says(socket, [10, 1, 0, 1].into(), 53, &asks(name, 1));
+        let mut answer = Vec::new();
+        let heard = until(&mut guests, SOON, |g| {
+            g[0].hears(socket).map(|what| answer = what).is_some()
+        });
+        assert!(heard.await, "{name}: no answer");
+        let many = usize::from(answer[7]);
+        let end = answer.len();
+        let last = (1..=many)
+            .rev()
+            .map(|i| answer[end - 16 * i + 12..][..4].to_vec());
+        last.collect::<Vec<_>>()
+    };
+    // Both, and not always the same first.
+    let (first, then) = (ask("api.internal").await, ask("api.internal").await);
+    assert_eq!((first.len(), then.len()), (2, 2));
+    assert_ne!(first[0], then[0]);
+    assert_eq!(ask("api.example.com").await, [[10, 1, 0, 3]]);
+    assert_eq!(ask("printer.office.internal").await, [[10, 1, 9, 9]]);
+    assert_eq!(ask("one.internal").await, [[10, 1, 0, 3]]);
+
+    let (now, spec) = world.now(&network).await;
+    for wrong in ["api.internal", "", "Api", "a..b"] {
+        let mut plan = spec.plan.clone();
+        plan.names[0].name = wrong.into();
+        let refused = world.networks.change(key(), None, &now, None, plan).await;
+        assert!(refused.is_err(), "{wrong}");
+    }
+    // It leads to a machine that cannot leave without it.
+    let leaves = world
+        .networks
+        .leave(key(), None, &network, machines[1].id)
+        .await;
+    assert!(matches!(leaves, Err(HostrixError::Conflict(_))));
 }

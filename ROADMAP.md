@@ -430,11 +430,11 @@ Objectif : un réseau cloud programmable.
 - [x] 40.1 VPC (`hostrix networks create office 10.1.0.0/16` : une seconde carte dans chaque machine, dont HOSTRIX porte les paquets lui-même, sans privilège ni règle dans le noyau ; essayé avec de vraies machines, voir 40.12)
 - [x] 40.2 Sous-réseaux (`networks subnet` ; aucun ne chevauche un autre, aucun ne part tant qu'une machine y est)
 - [x] 40.3 Gestion des adresses (IPAM) (la première libre ou celle demandée, gardée par la machine ; deux demandes à la fois ne donnent jamais la même, éprouvé)
-- [ ] 40.4 IP publiques et privées
+- [x] 40.4 IP publiques et privées (`networks open` : un port, ou une adresse de plus du serveur, mène à une machine, en TCP et en UDP, là où `[compute] entrances` le permet ; `--from` dit qui peut entrer)
 - [x] 40.5 Security Groups (`networks allow`, `revoke`, et `check` qui dit ce qui refuse ; les réponses passent, une règle retirée arrête ce qui est en cours)
 - [x] 40.6 Routage (`networks route` : vers d'autres adresses, par une machine du réseau)
-- [ ] 40.7 Load Balancer managé
-- [ ] 40.8 DNS managé
+- [x] 40.7 Load Balancer managé (une entrée mène à un groupe : à la machine qui répond et a le moins de connexions ; celle qui tombe est laissée de côté, sans que le visiteur le voie)
+- [x] 40.8 DNS managé (`networks name` : `api.internal` pour une machine, un groupe ou une adresse, et des noms entiers, pour le réseau ; chaque machine a déjà le sien)
 - [ ] 40.9 VPN
 - [ ] 40.10 Réseau inter-régions
 - [x] 40.11 Isolation entre organisations (deux réseaux ne se rencontrent jamais, même avec les mêmes adresses ; une machine ne prend ni l'adresse, ni la carte, ni le nom d'une autre)
