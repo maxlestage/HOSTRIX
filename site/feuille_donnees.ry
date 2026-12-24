@@ -429,7 +429,7 @@ versions = [
       ["44.6" true false "Rotation des certificats"]
       ["44.7" true false "Analyse des vulnérabilités"]
       ["44.8" true false "SBOM et provenance"]
-      ["44.9" false false "Audit centralisé"]
+      ["44.9" true false "Audit centralisé"]
       ["44.10" false false "Politiques de conformité"]
       ["44.11" false false "Détection des comportements anormaux"]
       ["44.12" false false "Gestion des incidents de sécurité"]

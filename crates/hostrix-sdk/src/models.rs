@@ -2828,6 +2828,81 @@ pub struct EdgeRegion {
     pub hour: EdgeHour,
 }
 
+/// An entry of the audit log.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AuditEntry {
+    /// Its number.
+    pub seq: i64,
+    /// When.
+    pub at: DateTime<Utc>,
+    /// Who: `{"user": id}`, `{"system": name}` or `{"webhook": name}`.
+    pub actor: Value,
+    /// What was done.
+    pub action: String,
+    /// To what.
+    pub target: Option<String>,
+    /// The application concerned.
+    pub app: Option<String>,
+    /// The details.
+    pub details: Value,
+    /// From where.
+    pub ip: Option<String>,
+    /// Its hash, that holds all those before.
+    pub hash: String,
+}
+
+/// An entry of the audit log of a region.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CollectedEntry {
+    /// Its number here.
+    pub id: i64,
+    /// The server of the region.
+    pub cluster: String,
+    /// Which log of it.
+    pub series: i64,
+    /// The entry.
+    pub entry: AuditEntry,
+}
+
+/// Where the audit logs are sent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuditForward {
+    /// Where.
+    pub to: String,
+    /// The last entry of the server that is there.
+    pub upto: i64,
+    /// How many of its entries are not yet.
+    pub waiting: i64,
+    /// When something last went.
+    pub sent_at: Option<DateTime<Utc>>,
+    /// Since when it does not go, and why.
+    pub failing: Option<(DateTime<Utc>, String)>,
+}
+
+/// How far the audit log of a region was collected.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CollectedLog {
+    /// The server of the region.
+    pub cluster: String,
+    /// Which log of it.
+    pub series: i64,
+    /// The last entry collected.
+    pub upto: i64,
+    /// When.
+    pub at: DateTime<Utc>,
+}
+
+/// How far the audit logs were collected and sent on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuditCollection {
+    /// Where they are sent; `None`: they stay on the server.
+    pub forward: Option<AuditForward>,
+    /// The key that signs what is sent.
+    pub key: Option<ProvenanceKey>,
+    /// Those of the regions.
+    pub regions: Vec<CollectedLog>,
+}
+
 /// A library of a build.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Library {

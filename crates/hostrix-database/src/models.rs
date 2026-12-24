@@ -2015,3 +2015,56 @@ pub struct VulnerabilityWaiver {
     /// By whom.
     pub created_by: Option<UserId>,
 }
+
+/// How far the audit log of a region was collected.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "collected_audits")]
+pub struct CollectedAudit {
+    /// The server of the region.
+    #[memoire(primary_key)]
+    pub cluster: String,
+    /// Which log of it: another one starts when it no longer goes on from
+    /// what was collected.
+    pub series: i64,
+    /// The last entry collected.
+    pub seq: i64,
+    /// Its hash.
+    pub hash: String,
+    /// When.
+    pub at: DateTime<Utc>,
+}
+
+/// An entry of the audit log of a region.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "collected_entries", unique(cluster, series, seq))]
+pub struct CollectedEntry {
+    /// Its number here.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// The server of the region.
+    #[memoire(index)]
+    pub cluster: String,
+    /// Which log of it.
+    pub series: i64,
+    /// Its number there.
+    pub seq: i64,
+    /// What was done.
+    pub action: String,
+    /// The entry, in JSON.
+    pub entry: String,
+}
+
+/// How far something has gone through the audit log.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "audit_cursors")]
+pub struct AuditCursor {
+    /// What goes through it.
+    #[memoire(primary_key)]
+    pub name: String,
+    /// The last entry it has.
+    pub seq: i64,
+    /// Its hash.
+    pub hash: String,
+    /// When it last moved.
+    pub at: Option<DateTime<Utc>>,
+}

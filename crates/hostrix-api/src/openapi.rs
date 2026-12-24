@@ -653,6 +653,47 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ),
     )
     .schema(
+        "CollectedEntry",
+        object(
+            &["id", "cluster", "series", "entry"],
+            json!({
+                "id": { "type": "integer", "description": "Its number here: `before` pages back with it." },
+                "cluster": { "type": "string", "description": "The server of the region." },
+                "series": { "type": "integer", "description": "Which log of it: another one starts once it no longer goes on from what was collected." },
+                "entry": schema("AuditEntry")
+            }),
+        ),
+    )
+    .schema(
+        "AuditCollection",
+        object(
+            &["forward", "key", "regions"],
+            json!({
+                "forward": { "type": ["object", "null"], "description": "Where the logs are sent; null: they stay here.",
+                    "required": ["to", "upto", "waiting", "sent_at", "failing"],
+                    "properties": {
+                        "to": { "type": "string" },
+                        "upto": { "type": "integer", "description": "The last entry of this server that is there." },
+                        "waiting": { "type": "integer", "description": "How many of its entries are not yet." },
+                        "sent_at": nullable_date(),
+                        "failing": { "type": ["array", "null"], "items": { "type": "string" }, "description": "Since when it does not go, and why." }
+                    } },
+                "key": { "type": ["object", "null"], "description": "The Ed25519 key that signs what is sent.",
+                    "required": ["id", "pem"],
+                    "properties": { "id": { "type": "string" }, "pem": { "type": "string" } } },
+                "regions": { "type": "array", "items": object(
+                    &["cluster", "series", "upto", "at"],
+                    json!({
+                        "cluster": { "type": "string" },
+                        "series": { "type": "integer" },
+                        "upto": { "type": "integer", "description": "The last entry collected." },
+                        "at": date()
+                    }),
+                ) }
+            }),
+        ),
+    )
+    .schema(
         "AuditHead",
         object(
             &["seq", "hash"],
@@ -4388,6 +4429,24 @@ fn describe(method: &str, path: &str) -> Operation {
             "The entries",
             list_of("AuditEntry"),
         )),
+        ("GET", "/v1/audit/regions") => invalid(ok(
+            op.summary("The audit logs collected from the regions, newest first")
+                .tag("users")
+                .operation_id("listCollectedAudit")
+                .query("limit", "At most this many entries (1 to 500, 100 by default)", json!({ "type": "integer" }))
+                .query("before", "Entries before this `id`", json!({ "type": "integer" }))
+                .query("cluster", "The server of one region", json!({ "type": "string" }))
+                .query("action", "Actions starting with this (`app.`)", json!({ "type": "string" })),
+            "The entries",
+            list_of("CollectedEntry"),
+        )),
+        ("GET", "/v1/audit/collection") => ok(
+            op.summary("How far the audit logs were collected and sent on")
+                .tag("users")
+                .operation_id("getAuditCollection"),
+            "What was collected, and what was sent",
+            schema("AuditCollection"),
+        ),
         ("GET", "/v1/audit/integrity") => ok(
             op.summary("Whether the audit log is whole, and still the one that was copied")
                 .tag("users")

@@ -1075,6 +1075,107 @@
         ],
         "type": "object"
       },
+      "AuditCollection": {
+        "properties": {
+          "forward": {
+            "description": "Where the logs are sent; null: they stay here.",
+            "properties": {
+              "failing": {
+                "description": "Since when it does not go, and why.",
+                "items": {
+                  "type": "string"
+                },
+                "type": [
+                  "array",
+                  "null"
+                ]
+              },
+              "sent_at": {
+                "format": "date-time",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "to": {
+                "type": "string"
+              },
+              "upto": {
+                "description": "The last entry of this server that is there.",
+                "type": "integer"
+              },
+              "waiting": {
+                "description": "How many of its entries are not yet.",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "to",
+              "upto",
+              "waiting",
+              "sent_at",
+              "failing"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "key": {
+            "description": "The Ed25519 key that signs what is sent.",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "pem": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "pem"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "regions": {
+            "items": {
+              "properties": {
+                "at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "cluster": {
+                  "type": "string"
+                },
+                "series": {
+                  "type": "integer"
+                },
+                "upto": {
+                  "description": "The last entry collected.",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "cluster",
+                "series",
+                "upto",
+                "at"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "forward",
+          "key",
+          "regions"
+        ],
+        "type": "object"
+      },
       "AuditEntry": {
         "properties": {
           "action": {
@@ -2291,6 +2392,32 @@
           "until",
           "sent_at",
           "ended_at"
+        ],
+        "type": "object"
+      },
+      "CollectedEntry": {
+        "properties": {
+          "cluster": {
+            "description": "The server of the region.",
+            "type": "string"
+          },
+          "entry": {
+            "$ref": "#/components/schemas/AuditEntry"
+          },
+          "id": {
+            "description": "Its number here: `before` pages back with it.",
+            "type": "integer"
+          },
+          "series": {
+            "description": "Which log of it: another one starts once it no longer goes on from what was collected.",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "cluster",
+          "series",
+          "entry"
         ],
         "type": "object"
       },
@@ -21942,6 +22069,74 @@
         ]
       }
     },
+    "/v1/audit/collection": {
+      "get": {
+        "operationId": "getAuditCollection",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditCollection"
+                }
+              }
+            },
+            "description": "What was collected, and what was sent"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "How far the audit logs were collected and sent on",
+        "tags": [
+          "users"
+        ],
+        "x-hostrix-permission": "view_audit",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "security",
+          "admin",
+          "owner"
+        ]
+      }
+    },
     "/v1/audit/integrity": {
       "get": {
         "description": "The whole chain is read again: every number, every link, every hash. Then it is checked against its copy, kept apart from the database in files of its own and sent with the backups: entries removed from the end, a log rewritten or a database put back from an older backup are found. A broken log is an answer (`intact` false, `problems` says what), not an error.",
@@ -21999,6 +22194,125 @@
           }
         },
         "summary": "Whether the audit log is whole, and still the one that was copied",
+        "tags": [
+          "users"
+        ],
+        "x-hostrix-permission": "view_audit",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "security",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/audit/regions": {
+      "get": {
+        "operationId": "listCollectedAudit",
+        "parameters": [
+          {
+            "description": "At most this many entries (1 to 500, 100 by default)",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Entries before this `id`",
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The server of one region",
+            "in": "query",
+            "name": "cluster",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Actions starting with this (`app.`)",
+            "in": "query",
+            "name": "action",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/CollectedEntry"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The entries"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "The audit logs collected from the regions, newest first",
         "tags": [
           "users"
         ],

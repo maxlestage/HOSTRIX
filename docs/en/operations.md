@@ -197,7 +197,7 @@ lost. With no sound snapshot, restore a backup.
 Every change made on the server is written in its audit log: who (a user,
 GitHub, or a part of HOSTRIX), what (`app.create`, `secret.revoke`,
 `github.push`…), on what, from which address, and when. Read it with
-`GET /v1/audit` (`?app=` for one application).
+`hostrix audit` or `GET /v1/audit` (`?app=` for one application).
 
 - **Chained.** Each entry carries the SHA-256 hash of the one before it: an
   entry changed, removed or added in the middle breaks the chain from there,
@@ -237,6 +237,32 @@ The copy on the server protects against a database changed or replaced;
 whoever is root on the server can change both. The copy sent away is the one
 out of their reach: send it to a bucket that keeps the versions of what it
 receives (the file being filled is sent again as it grows).
+
+### One place for every log
+
+```toml
+[audit]
+forward_url = "https://logs.example.com/hostrix"
+authorization_file = "/etc/hostrix/logs.token"   # sent as `Authorization`, if it asks one
+source = "paris-1"                               # what this server is called there
+```
+
+- **Sent as it is written**, in order, to an address that takes lines of JSON
+  (`POST`, `application/x-ndjson`): Vector, Fluent Bit, Loki through one of them, or
+  a program of yours. What was written before is sent first.
+- **Nothing is lost**: how far it has gone moves only once the place answered 2xx. It
+  is asked again for as long as it takes, and an alert says so after an hour. An
+  entry may come twice after a cut: `source`, `series` and `seq` tell which it is.
+- **Signed**: `X-Hostrix-Signature: ed25519=…` signs the body as it is, with the key
+  that `hostrix audit --collection` shows. Each entry also carries its number, its
+  hash and the one before.
+- **The regions**: a server that is in a region of another gives it its log with
+  `[region] audit = true`. It is off by default: who did what, and from which
+  address, then leaves that server, maybe its country. `hostrix audit --region`
+  reads what was collected; it is sent on with the rest, and stays when the region
+  is removed.
+- What a region gives is checked entry by entry. A log that no longer goes on from
+  what was collected raises a critical alert, and is collected apart.
 
 ## How much one server carries
 

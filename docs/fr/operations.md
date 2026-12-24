@@ -207,7 +207,7 @@ est perdu. Sans instantané sain, restaurez une sauvegarde.
 Chaque changement fait sur le serveur est écrit dans son journal d'audit :
 qui (un utilisateur, GitHub, ou une partie de HOSTRIX), quoi (`app.create`,
 `secret.revoke`, `github.push`…), sur quoi, depuis quelle adresse, et quand.
-Lisez-le avec `GET /v1/audit` (`?app=` pour une application).
+Lisez-le avec `hostrix audit` ou `GET /v1/audit` (`?app=` pour une application).
 
 - **Chaîné.** Chaque entrée porte l'empreinte SHA-256 de la précédente : une
   entrée modifiée, supprimée ou ajoutée au milieu rompt la chaîne à partir de
@@ -249,6 +249,33 @@ La copie sur le serveur protège d'une base modifiée ou remplacée ; qui est
 root sur le serveur peut changer les deux. La copie envoyée ailleurs est celle
 qui lui échappe : envoyez-la vers un bucket qui garde les versions de ce qu'il
 reçoit (le fichier en cours est renvoyé à mesure qu'il grandit).
+
+### Un seul endroit pour tous les journaux
+
+```toml
+[audit]
+forward_url = "https://logs.example.com/hostrix"
+authorization_file = "/etc/hostrix/logs.token"   # envoyé comme `Authorization`, s'il en demande un
+source = "paris-1"                               # le nom de ce serveur là-bas
+```
+
+- **Envoyé à mesure qu'il s'écrit**, dans l'ordre, à une adresse qui prend des lignes
+  de JSON (`POST`, `application/x-ndjson`) : Vector, Fluent Bit, Loki à travers l'un
+  d'eux, ou un programme à vous. Ce qui était écrit avant part d'abord.
+- **Rien ne se perd** : l'avancement ne bouge qu'une fois que l'endroit a répondu 2xx.
+  Il est redemandé aussi longtemps qu'il faut, et une alerte le dit après une heure.
+  Une entrée peut arriver deux fois après une coupure : `source`, `series` et `seq`
+  disent laquelle c'est.
+- **Signé** : `X-Hostrix-Signature: ed25519=…` signe le corps tel quel, avec la clé que
+  montre `hostrix audit --collection`. Chaque entrée porte aussi son numéro, son
+  empreinte et celle d'avant.
+- **Les régions** : un serveur qui est dans une région d'un autre lui donne son journal
+  avec `[region] audit = true`. C'est non par défaut : qui a fait quoi, et depuis
+  quelle adresse, quitte alors ce serveur, peut-être son pays. `hostrix audit --region`
+  lit ce qui a été recueilli ; il est envoyé avec le reste, et reste quand la région
+  est retirée.
+- Ce que donne une région est vérifié entrée par entrée. Un journal qui ne continue
+  plus ce qui a été recueilli lève une alerte critique, et il est recueilli à part.
 
 ## Ce que porte un serveur
 

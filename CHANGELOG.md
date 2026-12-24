@@ -33,6 +33,9 @@ repository variable `PUBLISH_RELEASES` is `true`
   (`hostrix vulnerabilities`, the Security tab).
 - The bill of materials of a build (`hostrix sbom`, CycloneDX) and its signed provenance
   (`hostrix provenance`, SLSA).
+- One place for every audit log: sent as it is written, signed, to an address of yours
+  (`[audit] forward_url`), with those of the regions that give theirs (`[region] audit`).
+  `hostrix audit` reads them.
 - MicroVMs: their disk could wait for ever for an answer lost between KVM and QEMU.
 - Before the application (`[edge]`): the proxy keeps the answers that may be shared, as
   their headers or its rules say, and gives them again, even while the application does not

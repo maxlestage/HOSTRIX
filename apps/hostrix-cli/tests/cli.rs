@@ -524,6 +524,15 @@ async fn a_person_works_on_a_server_from_a_terminal() {
     let drained = run(&["regions", "--drain", "local"]).await;
     assert_ne!(drained.code, 0, "that of this server stays");
     assert!(ok!("edges").out.starts_with("No edge"));
+    let log = ok!("audit", "--action", "app.create", "--limit", "5").out;
+    assert!(log.contains("app.create"), "{log}");
+    assert!(
+        ok!("audit", "--region")
+            .out
+            .starts_with("Nothing collected")
+    );
+    let collection = ok!("audit", "--collection").out;
+    assert!(collection.starts_with("Sent nowhere"), "{collection}");
     let known = ok!("vulnerabilities", "shop").out;
     assert!(known.starts_with("Nobody is asked"), "{known}");
     let all = ok!("vulnerabilities").out;

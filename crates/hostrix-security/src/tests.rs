@@ -411,3 +411,73 @@ async fn the_real_osv_knows_an_old_library() {
     }
     assert!(known.iter().all(|one| one.part != asked[4]));
 }
+
+#[tokio::test]
+async fn the_audit_log_goes_by_http_with_its_signature() {
+    use crate::bill::signed;
+    use crate::forward::{Collector as _, Http, Part as Sent};
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/logs", listener.local_addr().unwrap());
+    // It answers 204, then 500.
+    let place = std::thread::spawn(move || {
+        let mut heard = Vec::new();
+        for status in ["204 No Content", "500 Oops"] {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut text = String::new();
+            let mut buffer = [0; 4096];
+            while !text.ends_with("}\n") {
+                let read = stream.read(&mut buffer).unwrap();
+                text.push_str(std::str::from_utf8(&buffer[..read]).unwrap());
+            }
+            let answer = format!("HTTP/1.1 {status}\r\ncontent-length: 0\r\n\r\n");
+            stream.write_all(answer.as_bytes()).unwrap();
+            heard.push(text);
+        }
+        heard
+    });
+    let signer = Signer::new(&[3; 32]).unwrap();
+    let body = "{\"seq\":1}\n".to_owned();
+    let sent = Sent {
+        key: signer.id(),
+        signature: signer.signature(body.as_bytes()),
+        body,
+    };
+    let token = hostrix_core::secret::Secret::new("Bearer abc".to_owned());
+    let http = Http::new(&url, Some(token)).unwrap();
+    http.send(&sent).await.unwrap();
+    let refused = http.send(&sent).await.unwrap_err();
+    assert!(refused.to_string().contains("500"), "{refused}");
+    let heard = place.join().unwrap();
+    let (head, body) = heard[0].split_once("\r\n\r\n").unwrap();
+    assert!(head.starts_with("POST /logs "), "{head}");
+    assert!(head.contains("authorization: Bearer abc"), "{head}");
+    let signature = head.lines().find_map(|line| {
+        let line = line.strip_prefix("x-hostrix-signature: ")?;
+        line.strip_prefix("ed25519=")
+    });
+    assert!(signed(
+        body.as_bytes(),
+        signature.unwrap(),
+        &signer.public_pem()
+    ));
+    // As `openssl` reads them, where there is one.
+    let dir = tempfile::tempdir().unwrap();
+    let path = |name: &str| dir.path().join(name);
+    std::fs::write(path("key.pem"), signer.public_pem()).unwrap();
+    std::fs::write(path("body"), body).unwrap();
+    use base64::Engine as _;
+    let raw = base64::engine::general_purpose::STANDARD.decode(signature.unwrap());
+    std::fs::write(path("sig"), raw.unwrap()).unwrap();
+    let checked = std::process::Command::new("openssl")
+        .args(["pkeyutl", "-verify", "-pubin", "-rawin", "-inkey"])
+        .arg(path("key.pem"))
+        .arg("-in")
+        .arg(path("body"))
+        .arg("-sigfile")
+        .arg(path("sig"))
+        .output();
+    if let Ok(checked) = checked {
+        assert!(checked.status.success(), "{checked:?}");
+    }
+}

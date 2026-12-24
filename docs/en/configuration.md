@@ -250,6 +250,7 @@ When this server is the one of a region of a global HOSTRIX:
 | `enrollment` | none | The file given by the global server (`hostrix clusters NAME --register REGION --save FILE`); none: this server is alone |
 | `control` | none | Where the global server is (`cloud.example.com:7443`); goes with `enrollment`. Several, separated by commas, when it is on [several servers](servers.md#the-control-plane-on-several-servers) |
 | `orders` | `true` | Whether it may deploy, restart and scale the applications of this server; otherwise it only sees them |
+| `audit` | `false` | Whether its [audit log](operations.md#one-place-for-every-log) is given to it: who did what here, from where |
 
 ## `[compute]`
 
@@ -374,6 +375,16 @@ How long the [keys of the server](operations.md#the-keys-of-the-server) serve.
 | --- | --- | --- |
 | `rotate_secrets_days` | `0` | The master key of the secrets is replaced once it is so many days old; `0`: only when it is asked |
 | `keep_retired_days` | `400` | How long one that was replaced is kept, for the backups made with it |
+
+## `[audit]`
+
+Where the [audit log](operations.md#one-place-for-every-log) goes besides this server.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `forward_url` | — | The address that takes it, as lines of JSON (`https://`); none: it stays here |
+| `authorization_file` | — | The file that holds what is sent there as `Authorization` |
+| `source` | its host | What this server is called there |
 
 ## `[security]`
 

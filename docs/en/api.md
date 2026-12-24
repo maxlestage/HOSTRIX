@@ -181,6 +181,8 @@ exists or not.
 | `GET /v1/access-rules` | view_users |
 | `PUT /v1/access-rules/:name` | manage_users |
 | `DELETE /v1/access-rules/:name` | manage_users |
+| `GET /v1/audit/collection` | view_audit |
+| `GET /v1/audit/regions` | view_audit |
 | `GET /v1/vulnerabilities` | view_apps |
 | `GET /v1/apps/:id/vulnerabilities` | view_apps |
 | `POST /v1/apps/:id/vulnerabilities/look` | deploy |

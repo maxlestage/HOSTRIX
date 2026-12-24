@@ -1280,6 +1280,7 @@ fn every_model_reads_what_the_reference_promises() {
         ),
         ("post", "/v1/quorum/servers", "201", "QuorumTicket"),
         ("delete", "/v1/nodes/{name}", "200", "Node"),
+        ("get", "/v1/audit/collection", "200", "AuditCollection"),
         ("get", "/v1/apps/{id}/edge", "200", "AppEdge"),
         (
             "get",
@@ -1351,6 +1352,8 @@ fn every_model_reads_what_the_reference_promises() {
         ("/v1/service-accounts", "ServiceAccount"),
         ("/v1/keys", "ServerKey"),
         ("/v1/vulnerabilities", "VulnerabilityCount"),
+        ("/v1/audit", "AuditEntry"),
+        ("/v1/audit/regions", "CollectedEntry"),
         ("/v1/access-rules", "AccessRule"),
         ("/v1/organizations/{org}/machines", "VirtualMachine"),
         (

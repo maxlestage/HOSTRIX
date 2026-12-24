@@ -79,6 +79,7 @@ le serveur ; `--server` l'emporte sur eux.
 | `exchange <compte>` | Une clé d'une heure pour la CI qui prouve qui elle est |
 | `access-rules [set NOM … \| enable NOM [--off] \| delete NOM]` | Ce qui est demandé en plus d'un rôle : d'où, à quelles heures, avec un second facteur |
 | `keys [rotate secrets \| rotate identities \| rotate nodes [--leave] \| forget --yes]` | Les [clés du serveur](operations.md#les-clés-du-serveur) : ce que chacune protège, son âge, et leur remplacement |
+| `audit [--action A] [--region [SERVER]] [--before N] [--limit N]`, `audit --collection` | Le [journal d'audit](operations.md#le-journal-daudit) : qui a fait quoi ; ceux [recueillis des régions](operations.md#un-seul-endroit-pour-tous-les-journaux) ; jusqu'où ils ont été recueillis et envoyés |
 | `vulnerabilities [APP \| look APP \| accept APP NAME --reason WHY [--days N] \| refuse APP NAME]` | Les [vulnérabilités](operations.md#ce-qui-tourne--bibliothèques-vulnérabilités-provenance) connues de ce que font tourner les applications ; `accept` vit avec une pour un temps |
 | `sbom APP [--build BUILD]` | De quoi est fait le build en production, ou un autre (CycloneDX) |
 | `provenance APP [--build BUILD]`, `provenance --key` | Ce qui l'a fait, signé (SLSA) ; `--key` : la clé publique qui le vérifie |

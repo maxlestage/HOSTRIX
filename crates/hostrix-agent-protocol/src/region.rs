@@ -13,7 +13,8 @@
 //! all. Neither needs the other to go on.
 //!
 //! What leaves a region is names, states, commits, and why something failed:
-//! never a variable, a secret, a log nor the data of an application.
+//! never a variable, a secret, a log nor the data of an application. Its audit
+//! log (who did what, from where) leaves it too when it chose so.
 
 use chrono::{DateTime, Utc};
 use hostrix_contracts::prelude::HostrixResult;
@@ -27,11 +28,16 @@ use crate::{Capacity, Envelope, Receiver, Sender};
 /// - 1: what runs, the orders, the events, the next certificate;
 /// - 2: the next certificate given with the authorities to trust
 ///   ([`RegionMessage::Certificate`]), and answered
-///   ([`RegionMessage::Kept`]).
-pub const VERSIONS: &[u16] = &[1, 2];
+///   ([`RegionMessage::Kept`]);
+/// - 3: the audit log of a region that chose it, entry by entry
+///   ([`RegionMessage::Audit`]).
+pub const VERSIONS: &[u16] = &[1, 2, 3];
 
 /// The first version whose regions take the authorities to trust.
 pub const TAKES_AUTHORITIES: u16 = 2;
+
+/// The first version where a region may give its audit log.
+pub const TAKES_AUDIT: u16 = 3;
 
 /// The most applications of a report.
 pub const MAX_APPS: usize = 2000;
@@ -84,6 +90,15 @@ impl Report {
             .commit
             .as_deref()
     }
+}
+
+/// An entry of an audit log, by its number and its hash.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuditMark {
+    /// Its number.
+    pub seq: i64,
+    /// Its hash, that holds all those before.
+    pub hash: String,
 }
 
 /// An event of a region, numbered there. In JSON as it is: one of a kind
@@ -213,6 +228,10 @@ pub enum RegionMessage {
         /// than this.
         #[serde(default, skip_serializing_if = "crate::is_zero")]
         fence: u64,
+        /// How far its audit log was collected (version 3); `None`: nothing
+        /// was.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        audit: Option<AuditMark>,
     },
     /// It is refused.
     Refused {
@@ -265,6 +284,19 @@ pub enum RegionMessage {
     },
     /// The region keeps the certificate it was given (version 2).
     Kept,
+    /// The next entries of the audit log of a region (version 3).
+    Audit {
+        /// The entries, in order, as its database keeps them.
+        entries: Vec<serde_json::Value>,
+        /// Whether they are the first ones: its log no longer goes on from
+        /// what was collected.
+        restarted: bool,
+    },
+    /// They are kept: how far its audit log is collected (version 3).
+    AuditKept {
+        /// How far.
+        mark: AuditMark,
+    },
     /// A message this build does not know (a newer peer's): not answered.
     #[serde(other)]
     Unknown,
@@ -321,7 +353,7 @@ mod tests {
     #[test]
     fn a_version_not_spoken_between_regions_is_refused() {
         let key = [7; 32];
-        let mut sender = Sender::new(key, "paris", 3).unwrap();
+        let mut sender = Sender::new(key, "paris", TAKES_AUDIT + 1).unwrap();
         let hello = RegionMessage::Heartbeat {
             capacity: Capacity::default(),
         };

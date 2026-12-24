@@ -297,6 +297,103 @@ async fn list_audit(req: Request) -> Result<Json<Vec<AuditView>>, ApiError> {
     Ok(Json(entries.into_iter().map(AuditView::from).collect()))
 }
 
+/// An entry of the audit log of a region.
+#[derive(Debug, Serialize)]
+struct CollectedView {
+    id: i64,
+    cluster: String,
+    series: i64,
+    entry: AuditView,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CollectedParams {
+    limit: Option<u64>,
+    before: Option<i64>,
+    cluster: Option<String>,
+    action: Option<String>,
+}
+
+async fn list_collected(req: Request) -> Result<Json<Vec<CollectedView>>, ApiError> {
+    let caller = caller(&req).await?;
+    caller
+        .access
+        .check(Permission::ViewAudit, &Place::INSTALLATION)?;
+    let params: CollectedParams = req.query_as().map_err(|e| {
+        ApiError(HostrixError::invalid(format!(
+            "the query is not understood: {}",
+            e.message()
+        )))
+    })?;
+    let limit = params.limit.unwrap_or(100).clamp(1, 500);
+    let (cluster, action) = (params.cluster.as_deref(), params.action.as_deref());
+    let store = state(&req).stores.collected();
+    let list = store.list(cluster, action, params.before, limit);
+    let views = list.await?.into_iter().map(|one| {
+        let entry: AuditEntry = serde_json::from_str(&one.entry)
+            .map_err(|e| HostrixError::other(format!("reading an entry collected: {e}")))?;
+        Ok(CollectedView {
+            id: one.id,
+            cluster: one.cluster,
+            series: one.series,
+            entry: entry.into(),
+        })
+    });
+    Ok(Json(views.collect::<HostrixResult<_>>()?))
+}
+
+/// How far the logs of the regions came, and how far all of it went.
+#[derive(Debug, Serialize)]
+struct CollectionView {
+    /// Where the logs are sent; null: they stay here.
+    forward: Option<hostrix_security::forward::Going>,
+    /// The key that signs what is sent.
+    key: Option<KeyView>,
+    regions: Vec<RegionLogView>,
+}
+
+#[derive(Debug, Serialize)]
+struct KeyView {
+    id: String,
+    pem: String,
+}
+
+#[derive(Debug, Serialize)]
+struct RegionLogView {
+    cluster: String,
+    /// Which log of it: 2 and more once it was replaced.
+    series: i64,
+    upto: i64,
+    at: Timestamp,
+}
+
+async fn collection(req: Request) -> Result<Json<CollectionView>, ApiError> {
+    let caller = caller(&req).await?;
+    caller
+        .access
+        .check(Permission::ViewAudit, &Place::INSTALLATION)?;
+    let state = state(&req);
+    let (mut forward, mut key) = (None, None);
+    if let Some(forwarder) = &state.forwarder {
+        forward = Some(forwarder.going().await?);
+        let (id, pem) = forwarder.key();
+        key = Some(KeyView { id, pem });
+    }
+    let regions = state.stores.collected().all().await?;
+    let regions = regions.into_iter().map(|one| RegionLogView {
+        cluster: one.cluster,
+        series: one.series,
+        upto: one.seq,
+        at: one.at,
+    });
+    Ok(Json(CollectionView {
+        forward,
+        key,
+        regions: regions.collect(),
+    }))
+}
+
 /// The end of a chain, as the API shows it.
 #[derive(Debug, Serialize)]
 struct HeadView {
@@ -406,6 +503,10 @@ pub fn routes(app: &mut App) {
         .doc(crate::openapi::operation("POST", "/v1/users/:id/lock"));
     app.get("/v1/audit", list_audit)
         .doc(crate::openapi::operation("GET", "/v1/audit"));
+    app.get("/v1/audit/collection", collection)
+        .doc(crate::openapi::operation("GET", "/v1/audit/collection"));
+    app.get("/v1/audit/regions", list_collected)
+        .doc(crate::openapi::operation("GET", "/v1/audit/regions"));
     app.get("/v1/audit/integrity", audit_integrity)
         .doc(crate::openapi::operation("GET", "/v1/audit/integrity"));
 }

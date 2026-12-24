@@ -107,6 +107,8 @@ pub struct HostrixConfig {
     pub keys: KeysSettings,
     /// What is looked up about what runs.
     pub security: SecuritySettings,
+    /// Where the audit log goes besides this server.
+    pub audit: AuditSettings,
     /// The journal.
     pub log: Log,
     /// The database.
@@ -1242,6 +1244,8 @@ pub struct RegionSettings {
     /// Whether it may deploy, start again and scale the applications of this
     /// server; without, it only sees them.
     pub orders: bool,
+    /// Whether its audit log is given to it: who did what here, from where.
+    pub audit: bool,
 }
 
 impl Default for RegionSettings {
@@ -1250,6 +1254,7 @@ impl Default for RegionSettings {
             enrollment: None,
             control: None,
             orders: true,
+            audit: false,
         }
     }
 }
@@ -1552,6 +1557,19 @@ impl Default for KeysSettings {
             keep_retired_days: 400,
         }
     }
+}
+
+/// Where the audit log goes besides this server.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct AuditSettings {
+    /// The address that takes it, as lines of JSON, as it is written; none:
+    /// it stays here.
+    pub forward_url: Option<String>,
+    /// The file that holds what is sent there as `Authorization`.
+    pub authorization_file: Option<PathBuf>,
+    /// What this server is called there; its host unless said.
+    pub source: Option<String>,
 }
 
 /// What is looked up about what runs.
@@ -2457,6 +2475,14 @@ impl HostrixConfig {
         }
         if !self.security.osv_url.starts_with("https://") {
             out.push("security.osv_url must start with https://".into());
+        }
+        if let Some(url) = &self.audit.forward_url
+            && !url.starts_with("https://")
+        {
+            out.push("audit.forward_url must start with https://".into());
+        }
+        if self.audit.forward_url.is_none() && self.audit.authorization_file.is_some() {
+            out.push("audit.authorization_file needs audit.forward_url".into());
         }
         if !ALERT_FROM.contains(&self.security.alert_from.as_str()) {
             out.push(format!(

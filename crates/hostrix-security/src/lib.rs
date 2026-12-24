@@ -11,11 +11,13 @@
 //!   [`advisories::Simulated`] answers from memory;
 //! - [`watch`]: what runs, looked up each night; what is new is told, unless
 //!   the application was said to live with it;
+//! - [`forward`]: the audit log, sent on as it is written, signed;
 //! - [`bill`]: the same list, written as others read it (CycloneDX), and
 //!   what made the build (SLSA provenance), signed.
 
 pub mod advisories;
 pub mod bill;
+pub mod forward;
 pub mod osv;
 pub mod parts;
 pub mod watch;

@@ -26,8 +26,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use hostrix_agent_protocol::region::{
-    self, Answer, EVENTS_PART, Ending, MAX_APPS, Order, RegionEvent, RegionMessage, RegionNode,
-    Report, RunningApp, VERSIONS, Work,
+    self, Answer, AuditMark, EVENTS_PART, Ending, MAX_APPS, Order, RegionEvent, RegionMessage,
+    RegionNode, Report, RunningApp, TAKES_AUDIT, VERSIONS, Work,
 };
 use hostrix_agent_protocol::{Capacity, HELLO, Receiver, Sender, frame, tls};
 use hostrix_contracts::events::{Event, EventKind, EventSink, Severity};
@@ -91,6 +91,15 @@ pub trait RegionWork: Send + Sync {
 
     /// Does what `order` asks, or says why not.
     async fn obey(&self, order: &Order) -> Answer;
+
+    /// Its audit log after `mark`, a part of it, and whether it starts again;
+    /// `None`: nothing to say, or it is not to be given.
+    async fn audit(
+        &self,
+        _mark: Option<&AuditMark>,
+    ) -> HostrixResult<Option<(Vec<serde_json::Value>, bool)>> {
+        Ok(None)
+    }
 }
 
 /// How the link is.
@@ -343,14 +352,17 @@ impl Uplink {
         let Some(answer) = answer else {
             return Ok(Ended::Closed);
         };
+        let (mut mark, takes_audit);
         let upto = match region::open(&mut receiver, &answer, self.now_ms())? {
             RegionMessage::Welcome {
                 version,
                 upto,
                 fence,
+                audit,
             } => {
                 self.journal.obey(fence)?;
                 out.sender.speak(version);
+                (mark, takes_audit) = (audit, version >= TAKES_AUDIT);
                 upto
             }
             RegionMessage::Refused { reason } => return Ok(Ended::Refused(reason)),
@@ -395,7 +407,17 @@ impl Uplink {
         let mut tick = tokio::time::interval(self.heartbeat);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut beats = 0u32;
+        // A part of the audit log at a time: the next once it is kept there.
+        let mut awaiting = false;
         loop {
+            if takes_audit && !awaiting {
+                let part = self.work.audit(mark.as_ref()).await?;
+                if let Some((entries, restarted)) = part {
+                    let audit = RegionMessage::Audit { entries, restarted };
+                    out.say(&audit).await?;
+                    awaiting = true;
+                }
+            }
             let look = tokio::select! {
                 _ = tick.tick() => {
                     let capacity = self.work.capacity();
@@ -427,6 +449,9 @@ impl Uplink {
                                     tracing::error!(%error, "the next certificate of this server is not kept");
                                 }
                             }
+                        }
+                        RegionMessage::AuditKept { mark: kept } => {
+                            (mark, awaiting) = (Some(kept), false);
                         }
                         RegionMessage::Refused { reason } => return Ok(Ended::Refused(reason)),
                         _ => {}
@@ -571,7 +596,13 @@ pub struct ThisRegion {
     pub events: Arc<dyn EventSink>,
     /// What its server has free.
     pub capacity: Arc<dyn CapacityProbe>,
+    /// Whether its audit log is given to the global Control Plane.
+    pub audit: bool,
 }
+
+/// The most entries of the audit log looked at for one message, and the most
+/// bytes of it.
+const AUDIT_PART: (u64, usize) = (500, 256 * 1024);
 
 impl std::fmt::Debug for ThisRegion {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -700,6 +731,41 @@ impl RegionWork for ThisRegion {
 
     fn capacity(&self) -> Capacity {
         self.capacity.capacity()
+    }
+
+    async fn audit(
+        &self,
+        mark: Option<&AuditMark>,
+    ) -> HostrixResult<Option<(Vec<serde_json::Value>, bool)>> {
+        if !self.audit {
+            return Ok(None);
+        }
+        let log = self.stores.audit();
+        let mut from = mark.map_or(0, |mark| mark.seq);
+        let mut restarted = false;
+        if let Some(mark) = mark {
+            let kept = hostrix_database::audit::AuditHead {
+                seq: mark.seq,
+                hash: mark.hash.clone(),
+            };
+            match log.continues(&kept).await {
+                Ok(()) => {}
+                Err(HostrixError::Conflict(_)) => (from, restarted) = (0, true),
+                Err(error) => return Err(error),
+            }
+        }
+        let mut entries = Vec::new();
+        let mut size = 0;
+        for entry in log.after(from, AUDIT_PART.0).await? {
+            let entry =
+                serde_json::to_value(&entry).map_err(|e| HostrixError::other(e.to_string()))?;
+            size += entry.to_string().len();
+            if size > AUDIT_PART.1 && !entries.is_empty() {
+                break;
+            }
+            entries.push(entry);
+        }
+        Ok((!entries.is_empty()).then_some((entries, restarted)))
     }
 
     async fn obey(&self, order: &Order) -> Answer {

@@ -10,6 +10,7 @@ description = "HOSTRIX security: what a build is made of, its known vulnerabilit
 
 [dependencies]
 hostrix-contracts = { workspace = true }
+hostrix-core = { workspace = true }
 hostrix-database = { workspace = true }
 async-trait = { workspace = true }
 aws-lc-rs = { workspace = true }
@@ -19,12 +20,12 @@ reqwest = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
+tokio = { workspace = true }
 toml = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
-tokio = { workspace = true }
 
 [lints]
 workspace = true

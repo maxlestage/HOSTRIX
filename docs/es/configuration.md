@@ -254,6 +254,7 @@ Cuando este servidor es el de una región de un HOSTRIX global:
 | `enrollment` | ninguna | El archivo dado por el servidor global (`hostrix clusters NOMBRE --register REGIÓN --save ARCHIVO`); ninguna: este servidor está solo |
 | `control` | ninguna | Dónde está el servidor global (`cloud.example.com:7443`); va con `enrollment`. Varias, separadas por comas, cuando está en [varios servidores](servers.md#el-control-plane-en-varios-servidores) |
 | `orders` | `true` | Si puede desplegar, reiniciar y escalar las aplicaciones de este servidor; si no, solo las ve |
+| `audit` | `false` | Si se le da su [registro de auditoría](operations.md#un-solo-lugar-para-todos-los-registros): quién hizo qué aquí, desde dónde |
 
 ## `[compute]`
 
@@ -378,6 +379,16 @@ Cuánto tiempo sirven las [claves del servidor](operations.md#las-claves-del-ser
 | --- | --- | --- |
 | `rotate_secrets_days` | `0` | La clave maestra de los secretos se reemplaza cuando tiene tantos días; `0`: solo cuando se pide |
 | `keep_retired_days` | `400` | Cuánto tiempo se guarda una que fue reemplazada, para las copias hechas con ella |
+
+## `[audit]`
+
+A dónde va el [registro de auditoría](operations.md#un-solo-lugar-para-todos-los-registros) además de este servidor.
+
+| Clave | Por defecto | Significado |
+| --- | --- | --- |
+| `forward_url` | — | La dirección que lo toma, en líneas de JSON (`https://`); ninguna: se queda aquí |
+| `authorization_file` | — | El archivo que contiene lo que se envía allí como `Authorization` |
+| `source` | su host | El nombre de este servidor allí |
 
 ## `[security]`
 

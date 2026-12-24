@@ -12075,3 +12075,123 @@ async fn the_vulnerabilities_of_what_runs_are_known_told_once_and_accepted() {
         assert!(actions.iter().any(|e| e.action == action), "{action}");
     }
 }
+
+#[tokio::test]
+async fn the_audit_log_goes_on_signed_with_those_of_the_regions() {
+    use hostrix_database::audit::{Actor, AuditEntry, NewEntry};
+    use hostrix_security::bill::{Signer, signed};
+    use hostrix_security::forward::{Forwarder, Part, Simulated};
+
+    let (_dir, mut state, roles) = state_with_every_role().await;
+    let of = |role: Role| roles.iter().find(|(r, _)| *r == role).unwrap().1.clone();
+    let stores = state.stores.clone();
+    let note = async |stores: &Stores, action: &str| {
+        let entry = NewEntry::new(Actor::System("test".into()), action);
+        stores.audit().record(entry).await.unwrap()
+    };
+    // The log of a region, from a server of its own.
+    let (_other, region, _) = state_with_every_role().await;
+    note(&region.stores, "app.there").await;
+    let there = region.stores.audit().after(0, 500).await.unwrap();
+    let collected = stores.collected();
+    collected.take("paris", there.clone(), false).await.unwrap();
+    assert_eq!(
+        collected
+            .take("paris", there.clone(), false)
+            .await
+            .unwrap()
+            .seq,
+        there.last().unwrap().seq,
+        "said twice, kept once"
+    );
+    let mut wrong = note(&region.stores, "app.next").await;
+    wrong.action = "app.other".into();
+    let refused = collected.take("paris", vec![wrong], false).await;
+    assert!(refused.unwrap_err().to_string().contains("was changed"));
+    let gap = note(&region.stores, "app.gap").await;
+    assert!(collected.take("paris", vec![gap], false).await.is_err());
+
+    let events = hostrix_events::EventBus::new(16, 64);
+    let mut alerts = events.subscribe(hostrix_events::Filter::all().kind("alert"));
+    let place = Arc::new(Simulated::default());
+    let signer = Signer::new(&[7; 32]).unwrap();
+    let forwarder = Forwarder::new(
+        stores.clone(),
+        place.clone(),
+        signer,
+        events.clone(),
+        "here",
+    );
+    let forwarder = Arc::new(forwarder);
+    state.forwarder = Some(Arc::clone(&forwarder));
+    let (_, pem) = forwarder.key();
+    let lines = |parts: &[Part]| -> Vec<Value> {
+        let mut out = Vec::new();
+        for part in parts {
+            assert!(signed(part.body.as_bytes(), &part.signature, &pem));
+            assert!(!signed(b"other", &part.signature, &pem));
+            out.extend(part.body.lines().map(|l| serde_json::from_str(l).unwrap()));
+        }
+        out
+    };
+    // Down: nothing is lost, and it is said how it goes.
+    place.answers(false);
+    note(&stores, "app.here").await;
+    assert!(forwarder.attempt().await.is_err());
+    let going = forwarder.going().await.unwrap();
+    assert_eq!(going.upto, 0);
+    assert!(going.waiting > 0 && going.failing.is_some());
+    place.answers(true);
+    assert!(!forwarder.attempt().await.unwrap());
+    let sent = lines(&place.received());
+    let own: Vec<&Value> = sent.iter().filter(|l| l["source"] == "here").collect();
+    let head = stores.audit().head().await.unwrap();
+    assert_eq!(own.len() as i64, head.seq);
+    for (n, line) in own.iter().enumerate() {
+        assert_eq!(line["seq"], n as i64 + 1);
+        let entry: AuditEntry = serde_json::from_value((*line).clone()).unwrap();
+        assert_eq!(entry.hash, entry.expected_hash(), "checked there too");
+    }
+    let theirs = sent.iter().filter(|l| l["source"] == "paris");
+    assert_eq!(theirs.count(), there.len());
+    // Nothing new: nothing sent. Something: it alone.
+    assert!(!forwarder.attempt().await.unwrap());
+    assert!(place.received().is_empty());
+    note(&stores, "app.later").await;
+    forwarder.attempt().await.unwrap();
+    let sent = lines(&place.received());
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["action"], "app.later");
+
+    // The log here is no longer the one sent: told, and sent again.
+    let mut cursor = collected.cursor("forward:own").await.unwrap();
+    cursor.hash = "f".repeat(64);
+    collected.move_cursor(cursor).await.unwrap();
+    forwarder.attempt().await.unwrap();
+    assert_eq!(lines(&place.received())[0]["seq"], 1);
+    let alert = alerts.next().await.unwrap();
+    assert!(
+        matches!(&alert.kind, EventKind::Alert { message, .. } if message.contains("rewritten")),
+        "{alert:?}"
+    );
+
+    let client = TestClient::new(app(state));
+    let get = async |path: &str, role: Role| -> (u16, Value) {
+        let res = client.get(path).header("authorization", &of(role)).await;
+        let json = serde_json::from_str(&res.text()).unwrap_or(Value::Null);
+        (res.status().into(), json)
+    };
+    let (status, all) = get("/v1/audit/collection", Role::Security).await;
+    assert_eq!(status, 200);
+    assert_eq!(all["forward"]["waiting"], 0);
+    assert_eq!(all["key"]["pem"], pem);
+    assert_eq!(all["regions"][0]["cluster"], "paris");
+    for path in ["/v1/audit/collection", "/v1/audit/regions"] {
+        assert_eq!(get(path, Role::Viewer).await.0, 403);
+    }
+    let there = "/v1/audit/regions?cluster=paris&action=app.";
+    let (_, list) = get(there, Role::Security).await;
+    assert_eq!(list[0]["entry"]["action"], "app.there");
+    let nowhere = "/v1/audit/regions?cluster=lyon";
+    assert_eq!(get(nowhere, Role::Security).await.1, serde_json::json!([]));
+}

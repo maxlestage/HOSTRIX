@@ -46,20 +46,21 @@ pub mod models;
 
 use models::{
     AccessAsked, AccessRule, App, AppBackups, AppChange, AppDetail, AppEdge, AppVulnerabilities,
-    BackupPolicy, BroughtPlugin, Bucket, BucketListing, BucketSettings, Catalog, CatalogEdition,
-    Cluster, ClusterDetail, ClusterEnrollment, ClusterOrder, ClusterWork, CopiesOf, CreatedToken,
-    DatabaseAddress, DatabaseBackups, DatabaseEngine, DatabaseSize, DatabaseUsage, Deploying,
-    Deployment, Disk, Domain, DomainChecked, Edge, Enrollment, EnvironmentDetail, Exchanged,
-    Execution, ExecutionQuery, Health, Incident, IncidentQuery, Info, Installation, Installed,
-    JoinNetwork, LogLine, LogQuery, MachineConsole, MachineHost, MachineImage, MachineSize,
-    MachineSnapshot, MachineUsage, ManagedDatabase, Me, NetworkChange, NetworkChecked,
-    NetworkWelcome, NewApp, NewDatabase, NewDisk, NewInstallation, NewMachine, NewNetworkPeer,
-    NewObjectKey, Node, ObjectKey, ObjectLink, ObjectQuery, Organization, Plugin, PluginOffer,
-    PluginRevocation, Plugins, PrivateNetwork, ProvenanceKey, Purge, Purged, QuorumState,
-    QuorumTicket, Recovery, RecoveryOverview, Region, Release, Restarting, Restorable, RollingBack,
-    RotatedKey, Scale, ServerKey, ServiceAccount, SignedIn, StartExecution, Status, Token,
-    TokenLimits, Triggers, Trust, Updates, Uplink, Variables, VariablesChange, VariablesChanged,
-    VirtualMachine, VulnerabilityCount, VulnerabilityWaiver, WholeExecution, WholeInstallation,
+    AuditCollection, AuditEntry, BackupPolicy, BroughtPlugin, Bucket, BucketListing,
+    BucketSettings, Catalog, CatalogEdition, Cluster, ClusterDetail, ClusterEnrollment,
+    ClusterOrder, ClusterWork, CollectedEntry, CopiesOf, CreatedToken, DatabaseAddress,
+    DatabaseBackups, DatabaseEngine, DatabaseSize, DatabaseUsage, Deploying, Deployment, Disk,
+    Domain, DomainChecked, Edge, Enrollment, EnvironmentDetail, Exchanged, Execution,
+    ExecutionQuery, Health, Incident, IncidentQuery, Info, Installation, Installed, JoinNetwork,
+    LogLine, LogQuery, MachineConsole, MachineHost, MachineImage, MachineSize, MachineSnapshot,
+    MachineUsage, ManagedDatabase, Me, NetworkChange, NetworkChecked, NetworkWelcome, NewApp,
+    NewDatabase, NewDisk, NewInstallation, NewMachine, NewNetworkPeer, NewObjectKey, Node,
+    ObjectKey, ObjectLink, ObjectQuery, Organization, Plugin, PluginOffer, PluginRevocation,
+    Plugins, PrivateNetwork, ProvenanceKey, Purge, Purged, QuorumState, QuorumTicket, Recovery,
+    RecoveryOverview, Region, Release, Restarting, Restorable, RollingBack, RotatedKey, Scale,
+    ServerKey, ServiceAccount, SignedIn, StartExecution, Status, Token, TokenLimits, Triggers,
+    Trust, Updates, Uplink, Variables, VariablesChange, VariablesChanged, VirtualMachine,
+    VulnerabilityCount, VulnerabilityWaiver, WholeExecution, WholeInstallation,
 };
 
 /// How long an answer is waited for, unless said otherwise.
@@ -605,6 +606,37 @@ impl Client {
         let body = serde_json::json!({ "service_account": account, "token": token });
         let path = ["v1", "auth", "workload"];
         self.call(Method::POST, &path, &[], Some(&body)).await
+    }
+
+    /// The audit log, the newest first: the actions that start with `action`,
+    /// before the entry `before`, `limit` at most.
+    pub async fn audit(
+        &self,
+        action: Option<&str>,
+        before: Option<i64>,
+        limit: u64,
+    ) -> Result<Vec<AuditEntry>> {
+        let query = audit_query(action, before, limit);
+        self.get(&["v1", "audit"], &query).await
+    }
+
+    /// The same of the regions, collected here; of the server `cluster` of
+    /// one, or of all.
+    pub async fn collected_audit(
+        &self,
+        cluster: Option<&str>,
+        action: Option<&str>,
+        before: Option<i64>,
+        limit: u64,
+    ) -> Result<Vec<CollectedEntry>> {
+        let mut query = audit_query(action, before, limit);
+        query.extend(cluster.map(|cluster| ("cluster", cluster.to_owned())));
+        self.get(&["v1", "audit", "regions"], &query).await
+    }
+
+    /// How far the audit logs were collected and sent on.
+    pub async fn audit_collection(&self) -> Result<AuditCollection> {
+        self.get(&["v1", "audit", "collection"], &[]).await
     }
 
     /// How many vulnerabilities each application has.
@@ -2277,6 +2309,17 @@ fn window(over: Option<&str>) -> Vec<(&'static str, String)> {
 
 fn moment(at: DateTime<Utc>) -> String {
     at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+
+fn audit_query(
+    action: Option<&str>,
+    before: Option<i64>,
+    limit: u64,
+) -> Vec<(&'static str, String)> {
+    let mut query = vec![("limit", limit.to_string())];
+    query.extend(action.map(|action| ("action", action.to_owned())));
+    query.extend(before.map(|before| ("before", before.to_string())));
+    query
 }
 
 #[cfg(test)]

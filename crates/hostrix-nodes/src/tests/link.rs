@@ -111,13 +111,16 @@ fn deploy(commit: Option<&str>) -> Work {
 struct Region {
     world: World,
     shop: AppId,
+    /// Whether it gives its audit log.
+    audit: std::sync::atomic::AtomicBool,
 }
 
 async fn region() -> Region {
     let world = world().await;
     let shop = NewApp::new("shop").repository("acme/shop");
     let shop = world.stores.apps().create(shop).await.unwrap().id;
-    let region = Region { world, shop };
+    let audit = Default::default();
+    let region = Region { world, shop, audit };
     region.deployed(FIRST).await;
     region
 }
@@ -158,6 +161,7 @@ impl Region {
                 memory_mib: 4096,
                 ..Capacity::default()
             })),
+            audit: self.audit.load(std::sync::atomic::Ordering::SeqCst),
         };
         let options = UplinkOptions {
             control: global.address.clone(),
@@ -644,6 +648,7 @@ impl Hand {
         assert!(matches!(hand.hear().await, RegionMessage::Hello { .. }));
         let version = VERSIONS[0];
         hand.say(&RegionMessage::Welcome {
+            audit: None,
             version,
             upto: 0,
             fence: 0,
@@ -728,6 +733,7 @@ async fn an_event_of_a_newer_region_is_kept_and_holds_nothing_back() {
     };
     hand.say(&hello).await;
     let welcome = RegionMessage::Welcome {
+        audit: None,
         version: 1,
         upto: 0,
         fence: 0,
@@ -948,4 +954,80 @@ async fn a_replacement_ends_without_who_never_comes() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(!registry.connected("gone"));
     node.cut().await;
+}
+
+#[tokio::test]
+async fn the_audit_log_of_a_region_is_collected_when_it_chose_so() {
+    use hostrix_database::audit::{Actor, NewEntry};
+
+    let global = global(|_| {}).await;
+    let region = region().await;
+    let registry = &global.world.registry;
+    let given = registry.register_cluster("paris", "france", None).await;
+    let given = given.unwrap();
+    let note = async |stores: &hostrix_database::stores::Stores, action: &str| {
+        let entry = NewEntry::new(Actor::System("test".into()), action);
+        stores.audit().record(entry).await.unwrap();
+    };
+    for _ in 0..3 {
+        note(&region.world.stores, "app.first").await;
+    }
+    let collected = global.world.stores.collected();
+    let reported = async || {
+        let paris = global.world.stores.clusters().get("paris").await.unwrap();
+        paris.reported_at.is_some()
+    };
+
+    // It did not: nothing leaves it.
+    let linked = link(region.uplink(&global, &given, true));
+    until("a report", reported).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(collected.of("paris").await.unwrap(), None);
+    linked.cut().await;
+
+    // It did: all of it, then what comes, with nothing twice.
+    region
+        .audit
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let linked = link(region.uplink(&global, &given, true));
+    let head = async || region.world.stores.audit().head().await.unwrap();
+    let caught_up = async || {
+        let head = head().await;
+        let known = collected.of("paris").await.unwrap();
+        known.is_some_and(|k| k.seq == head.seq && k.hash == head.hash)
+    };
+    until("the log is collected", caught_up).await;
+    note(&region.world.stores, "app.second").await;
+    until("what comes is collected", caught_up).await;
+    linked.cut().await;
+    note(&region.world.stores, "app.alone").await;
+    let linked = link(region.uplink(&global, &given, true));
+    until("what came while alone is collected", caught_up).await;
+    linked.cut().await;
+    let list = async |action| {
+        let list = collected.list(Some("paris"), Some(action), None, 100).await;
+        list.unwrap()
+    };
+    assert_eq!(list("app.first").await.len(), 3);
+    assert_eq!(list("app.second").await.len(), 1);
+    assert_eq!(list("app.alone").await[0].series, 1);
+
+    // Another log under its name: told, and collected apart.
+    let other = self::region().await;
+    other.audit.store(true, std::sync::atomic::Ordering::SeqCst);
+    note(&other.world.stores, "app.other").await;
+    let linked = link(other.uplink(&global, &given, true));
+    until("the other log is collected", async || {
+        !list("app.other").await.is_empty()
+    })
+    .await;
+    linked.cut().await;
+    assert_eq!(list("app.other").await[0].series, 2);
+    assert_eq!(list("app.first").await.len(), 3, "what was collected stays");
+    let told = global.alerts();
+    let told = told.iter().filter(|a| a.contains("no longer goes on"));
+    assert_eq!(told.count(), 1);
+    // What was collected outlives the region.
+    registry.remove_cluster("paris", None).await.unwrap();
+    assert_eq!(list("app.first").await.len(), 3);
 }

@@ -1,9 +1,9 @@
-//! `hostrix vulnerabilities`, `hostrix sbom` and `hostrix provenance`: what
-//! the applications are made of.
+//! `hostrix audit`: who did what. `hostrix vulnerabilities`, `hostrix sbom`
+//! and `hostrix provenance`: what the applications are made of.
 
 use clap::Subcommand;
 use hostrix_sdk::Client;
-use hostrix_sdk::models::AppVulnerabilities;
+use hostrix_sdk::models::{AppVulnerabilities, AuditEntry};
 
 use crate::{Done, Out, or_dash, table};
 
@@ -161,4 +161,86 @@ pub async fn vulnerabilities(
 /// A document of a build, as it is.
 pub fn document(document: &serde_json::Value, out: &Out) -> Done {
     out.show(document, |document| format!("{document:#}\n"))
+}
+
+fn entry(entry: &AuditEntry) -> Vec<String> {
+    let actor = entry.actor.as_object().and_then(|a| a.iter().next());
+    let actor = actor.map(|(kind, who)| format!("{kind} {}", who.as_str().unwrap_or("?")));
+    vec![
+        entry.seq.to_string(),
+        entry.at.format("%Y-%m-%d %H:%M:%S").to_string(),
+        entry.action.clone(),
+        or_dash(entry.target.as_deref()),
+        or_dash(actor.as_deref()),
+        or_dash(entry.ip.as_deref()),
+    ]
+}
+
+const ENTRY: [&str; 6] = ["N", "WHEN (UTC)", "WHAT", "TO", "WHO", "FROM"];
+
+/// The audit log of the server, or those of its regions.
+pub async fn audit(
+    hostrix: &Client,
+    out: &Out,
+    action: Option<String>,
+    region: Option<String>,
+    before: Option<i64>,
+    limit: u64,
+) -> Done {
+    let action = action.as_deref();
+    let Some(region) = region else {
+        let list = hostrix.audit(action, before, limit).await?;
+        return out.show(&list, |list| {
+            table(&ENTRY, &list.iter().map(entry).collect::<Vec<_>>())
+        });
+    };
+    let cluster = Some(region.as_str()).filter(|name| !name.is_empty());
+    let list = hostrix.collected_audit(cluster, action, before, limit);
+    out.show(&list.await?, |list| {
+        if list.is_empty() {
+            return "Nothing collected: a region gives its log with `[region] audit = true`.\n"
+                .into();
+        }
+        let rows = list.iter().map(|one| {
+            let mut row = vec![one.id.to_string(), one.cluster.clone()];
+            row.extend(entry(&one.entry));
+            row
+        });
+        table(
+            &[&["ID", "SERVER"][..], &ENTRY].concat(),
+            &rows.collect::<Vec<_>>(),
+        )
+    })
+}
+
+/// How far the audit logs were collected and sent on.
+pub async fn collection(hostrix: &Client, out: &Out) -> Done {
+    out.show(&hostrix.audit_collection().await?, |all| {
+        let mut text = match &all.forward {
+            None => "Sent nowhere: `[audit] forward_url` says no address.\n".to_owned(),
+            Some(forward) => {
+                let mut text = format!(
+                    "Sent to {}: up to entry {}, {} waiting\n",
+                    forward.to, forward.upto, forward.waiting
+                );
+                if let Some((since, why)) = &forward.failing {
+                    let since = since.format("%Y-%m-%d %H:%M UTC");
+                    text.push_str(&format!("It does not go since {since}: {why}\n"));
+                }
+                text
+            }
+        };
+        if let Some(key) = &all.key {
+            text.push_str(&format!("Signed with the key {}:\n{}", key.id, key.pem));
+        }
+        for region in &all.regions {
+            text.push_str(&format!(
+                "{}: collected up to entry {}, on {}\n",
+                region.cluster,
+                region.upto,
+                region.at.format("%Y-%m-%d %H:%M UTC")
+            ));
+        }
+        text
+    })
 }

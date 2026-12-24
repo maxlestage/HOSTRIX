@@ -171,6 +171,11 @@ impl Signer {
         format!("-----BEGIN PUBLIC KEY-----\n{text}\n-----END PUBLIC KEY-----\n")
     }
 
+    /// The signature of `bytes` as they are, in base64.
+    pub fn signature(&self, bytes: &[u8]) -> String {
+        STANDARD.encode(self.pair.sign(bytes))
+    }
+
     /// `statement`, signed.
     pub fn sign(&self, statement: &Value) -> Value {
         let payload = statement.to_string().into_bytes();
@@ -183,12 +188,26 @@ impl Signer {
     }
 }
 
+/// The public key of `pem`.
+fn key_of(pem: &str) -> Option<Vec<u8>> {
+    let text: String = pem.lines().filter(|l| !l.starts_with("-----")).collect();
+    let der = STANDARD.decode(text.trim()).ok()?;
+    Some(der.strip_prefix(&SPKI)?.to_vec())
+}
+
+/// Whether the holder of the key `pem` signed `bytes` ([`Signer::signature`]).
+pub fn signed(bytes: &[u8], signature: &str, pem: &str) -> bool {
+    let read = || Some((key_of(pem)?, STANDARD.decode(signature).ok()?));
+    read().is_some_and(|(key, signature)| {
+        let key = UnparsedPublicKey::new(&ED25519, key);
+        key.verify(bytes, &signature).is_ok()
+    })
+}
+
 /// What `envelope` says, when the holder of the key `pem` signed it.
 pub fn verify(envelope: &Value, pem: &str) -> HostrixResult<Value> {
     let read = || -> Option<Value> {
-        let text: String = pem.lines().filter(|l| !l.starts_with("-----")).collect();
-        let der = STANDARD.decode(text.trim()).ok()?;
-        let key = der.strip_prefix(&SPKI)?;
+        let key = key_of(pem)?;
         if envelope["payloadType"] != PAYLOAD {
             return None;
         }

@@ -324,6 +324,8 @@ heartbeat_timeout_secs = 30
 # Whether it may deploy, start again and scale the applications of this
 # server; without, it only sees them.
 orders = true
+# Whether its audit log is given to it: who did what here, from where.
+audit = false
 
 [databases]
 # PostgreSQL, MariaDB, MySQL, Valkey and Redis for the applications
@@ -455,6 +457,15 @@ answer_hours = 24
 rotate_secrets_days = 0
 # How long one that was replaced is kept, for the backups made with it.
 keep_retired_days = 400
+
+[audit]
+# The log is also sent, as it is written and signed, to an address that takes
+# lines of JSON; none: it stays here.
+# forward_url = "https://logs.example.com/hostrix"
+# The file that holds what is sent there as `Authorization`.
+# authorization_file = "/etc/hostrix/logs.token"
+# What this server is called there; its host unless said.
+# source = "paris-1"
 
 [security]
 # Who knows the vulnerabilities of the libraries of what runs: "off" (nobody

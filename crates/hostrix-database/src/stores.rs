@@ -130,6 +130,11 @@ impl Stores {
         services::ServiceStore(self)
     }
 
+    /// The audit logs of the regions, and how far what is sent has gone.
+    pub fn collected(&self) -> collected::CollectedStore<'_> {
+        collected::CollectedStore(self)
+    }
+
     /// What the builds are made of, and the vulnerabilities known in it.
     pub fn security(&self) -> security::SecurityStore<'_> {
         security::SecurityStore(self)
@@ -3210,6 +3215,7 @@ impl SecretRecordStore<'_> {
 
 mod backups;
 pub mod clusters;
+pub mod collected;
 pub mod executions;
 pub mod installations;
 mod links;

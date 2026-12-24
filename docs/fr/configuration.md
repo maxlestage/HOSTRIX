@@ -252,6 +252,7 @@ Quand ce serveur est celui d'une région d'un HOSTRIX global :
 | `enrollment` | aucune | Le fichier donné par le serveur global (`hostrix clusters NOM --register RÉGION --save FICHIER`) ; aucune : ce serveur est seul |
 | `control` | aucune | Où est le serveur global (`cloud.example.com:7443`) ; va avec `enrollment`. Plusieurs, séparées par des virgules, quand il est sur [plusieurs serveurs](servers.md#le-control-plane-sur-plusieurs-serveurs) |
 | `orders` | `true` | S'il peut déployer, redémarrer et mettre à l'échelle les applications de ce serveur ; sinon il les voit seulement |
+| `audit` | `false` | Si son [journal d'audit](operations.md#un-seul-endroit-pour-tous-les-journaux) lui est donné : qui a fait quoi ici, depuis où |
 
 ## `[compute]`
 
@@ -377,6 +378,16 @@ Combien de temps servent les [clés du serveur](operations.md#les-clés-du-serve
 | --- | --- | --- |
 | `rotate_secrets_days` | `0` | La clé maîtresse des secrets est remplacée quand elle a tant de jours ; `0` : seulement quand on le demande |
 | `keep_retired_days` | `400` | Combien de temps une clé remplacée est gardée, pour les sauvegardes faites avec elle |
+
+## `[audit]`
+
+Où va le [journal d'audit](operations.md#un-seul-endroit-pour-tous-les-journaux) en plus de ce serveur.
+
+| Clé | Défaut | Sens |
+| --- | --- | --- |
+| `forward_url` | — | L'adresse qui le prend, en lignes de JSON (`https://`) ; aucune : il reste ici |
+| `authorization_file` | — | Le fichier qui contient ce qui est envoyé là-bas comme `Authorization` |
+| `source` | son hôte | Le nom de ce serveur là-bas |
 
 ## `[security]`
 

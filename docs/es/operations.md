@@ -200,7 +200,7 @@ una instantánea sana, restaure una copia.
 Cada cambio hecho en el servidor se escribe en su registro de auditoría:
 quién (un usuario, GitHub, o una parte de HOSTRIX), qué (`app.create`,
 `secret.revoke`, `github.push`…), sobre qué, desde qué dirección, y cuándo.
-Léalo con `GET /v1/audit` (`?app=` para una aplicación).
+Léalo con `hostrix audit` o `GET /v1/audit` (`?app=` para una aplicación).
 
 - **Encadenado.** Cada entrada lleva la huella SHA-256 de la anterior: una
   entrada modificada, borrada o añadida en medio rompe la cadena desde ahí, y
@@ -241,6 +241,31 @@ La copia en el servidor protege de una base modificada o reemplazada; quien
 es root en el servidor puede cambiar las dos. La copia enviada fuera es la que
 queda fuera de su alcance: envíela a un bucket que guarde las versiones de lo
 que recibe (el archivo en curso se reenvía a medida que crece).
+
+### Un solo lugar para todos los registros
+
+```toml
+[audit]
+forward_url = "https://logs.example.com/hostrix"
+authorization_file = "/etc/hostrix/logs.token"   # enviado como `Authorization`, si pide uno
+source = "paris-1"                               # el nombre de este servidor allí
+```
+
+- **Enviado según se escribe**, en orden, a una dirección que toma líneas de JSON
+  (`POST`, `application/x-ndjson`): Vector, Fluent Bit, Loki a través de uno de ellos,
+  o un programa suyo. Lo escrito antes sale primero.
+- **Nada se pierde**: el avance solo se mueve cuando el lugar respondió 2xx. Se le pide
+  otra vez el tiempo que haga falta, y una alerta lo dice al cabo de una hora. Una
+  entrada puede llegar dos veces tras un corte: `source`, `series` y `seq` dicen cuál es.
+- **Firmado**: `X-Hostrix-Signature: ed25519=…` firma el cuerpo tal cual, con la clave
+  que muestra `hostrix audit --collection`. Cada entrada lleva también su número, su
+  huella y la anterior.
+- **Las regiones**: un servidor que está en una región de otro le da su registro con
+  `[region] audit = true`. Es que no por defecto: quién hizo qué, y desde qué dirección,
+  sale entonces de ese servidor, quizá de su país. `hostrix audit --region` lee lo
+  recogido; se envía con lo demás, y se queda cuando se quita la región.
+- Lo que da una región se comprueba entrada por entrada. Un registro que ya no continúa
+  lo recogido levanta una alerta crítica, y se recoge aparte.
 
 ## Lo que aguanta un servidor
 

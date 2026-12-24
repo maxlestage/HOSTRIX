@@ -288,6 +288,25 @@ enum Command {
         #[command(subcommand)]
         action: Option<identities::Accounts>,
     },
+    /// The audit log: who did what, the newest first.
+    Audit {
+        /// Only the actions that start so: `app.`, `user.sign_in`.
+        #[arg(long)]
+        action: Option<String>,
+        /// The logs collected from the regions, instead of the one of this
+        /// server; of one, or of all.
+        #[arg(long, value_name = "SERVER", num_args = 0..=1, default_missing_value = "")]
+        region: Option<String>,
+        /// Entries before this number.
+        #[arg(long)]
+        before: Option<i64>,
+        /// At most this many (500).
+        #[arg(long, default_value_t = 50)]
+        limit: u64,
+        /// How far the logs were collected and sent on, instead.
+        #[arg(long, conflicts_with_all = ["action", "region", "before"])]
+        collection: bool,
+    },
     /// The vulnerabilities known in what the applications run.
     #[command(args_conflicts_with_subcommands = true)]
     Vulnerabilities {
@@ -1140,6 +1159,16 @@ async fn served(session: &Session, command: Command) -> Done {
         | Command::Completions { .. } => Ok(()),
         Command::Tokens { action } => identities::tokens(&hostrix, out, action).await,
         Command::ServiceAccounts { action } => identities::accounts(&hostrix, out, action).await,
+        Command::Audit {
+            collection: true, ..
+        } => security::collection(&hostrix, out).await,
+        Command::Audit {
+            action,
+            region,
+            before,
+            limit,
+            ..
+        } => security::audit(&hostrix, out, action, region, before, limit).await,
         Command::Vulnerabilities { app, action } => {
             security::vulnerabilities(&hostrix, out, app, action).await
         }

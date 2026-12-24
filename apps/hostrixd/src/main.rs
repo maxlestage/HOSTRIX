@@ -870,6 +870,39 @@ fn watch_of(
     ))
 }
 
+/// Who sends the audit log on, as `[audit]` says.
+async fn forwarder_of(
+    config: &HostrixConfig,
+    stores: &Stores,
+    secrets: &hostrix_secrets::Vault,
+    events: Arc<dyn hostrix_contracts::events::EventSink>,
+) -> HostrixResult<Option<Arc<hostrix_security::forward::Forwarder>>> {
+    use hostrix_security::{bill::Signer, forward};
+
+    let Some(url) = &config.audit.forward_url else {
+        return Ok(None);
+    };
+    let authorization = match &config.audit.authorization_file {
+        Some(file) => {
+            let text = std::fs::read_to_string(file).map_err(|e| {
+                let file = file.display();
+                HostrixError::Config(format!("audit.authorization_file: {file}: {e}"))
+            })?;
+            Some(hostrix_core::secret::Secret::new(text.trim().to_owned()))
+        }
+        None => None,
+    };
+    let host = || {
+        let name = std::fs::read_to_string("/proc/sys/kernel/hostname");
+        name.map_or_else(|_| "hostrix".into(), |name| name.trim().to_owned())
+    };
+    let source = config.audit.source.clone().unwrap_or_else(host);
+    let signer = Signer::new(secrets.data_key("audit").await?.expose())?;
+    let collector = Arc::new(forward::Http::new(url, authorization)?);
+    let forwarder = forward::Forwarder::new(stores.clone(), collector, signer, events, source);
+    Ok(Some(Arc::new(forwarder)))
+}
+
 /// Looks up the vulnerabilities of each application deployed.
 async fn look_at_deployments(
     watching: hostrix_security::watch::Watch,
@@ -2424,6 +2457,10 @@ async fn run(
         ));
     }
     api_state.watch = Some(watching);
+    if let Some(forwarder) = forwarder_of(&config, &stores, &secrets, events.clone()).await? {
+        tokio::spawn(Arc::clone(&forwarder).follow(stopped.clone()));
+        api_state.forwarder = Some(forwarder);
+    }
     // Instances may run already, started before this server was.
     match secrets.mask_what_runs().await {
         Ok(hidden) => tracing::debug!(hidden, "the secrets given are hidden in the logs"),
@@ -3395,6 +3432,7 @@ fn start_uplink(
             probe: std::sync::Mutex::new(probe),
             data: config.paths.data_dir.clone(),
         }),
+        audit: config.region.audit,
     };
     let options = UplinkOptions {
         control: config.region.control.clone().unwrap_or_default(),
