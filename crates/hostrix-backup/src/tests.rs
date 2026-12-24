@@ -955,6 +955,9 @@ async fn a_backup_holds_the_configuration_and_its_keys_under_a_passphrase() {
         ("backup.key", "B"),
         ("database.key", "D"),
         ("master.key", "M"),
+        ("retired-0a1b.key", "R"),
+        ("retired-x.key", "not one"),
+        ("other.txt", "O"),
     ] {
         std::fs::write(secrets.join(file), content).unwrap();
     }
@@ -988,7 +991,12 @@ async fn a_backup_holds_the_configuration_and_its_keys_under_a_passphrase() {
     .unwrap();
     assert_eq!(
         opened.keys().collect::<Vec<_>>(),
-        ["backup.key", "database.key", "master.key"]
+        [
+            "backup.key",
+            "database.key",
+            "master.key",
+            "retired-0a1b.key"
+        ]
     );
     assert_eq!(opened["master.key"], b"M");
     assert!(

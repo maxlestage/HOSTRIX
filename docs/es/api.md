@@ -186,6 +186,9 @@ Sin él, la respuesta es 403, exista o no la aplicación.
 | `GET /v1/access-rules` | view_users |
 | `PUT /v1/access-rules/:name` | manage_users |
 | `DELETE /v1/access-rules/:name` | manage_users |
+| `GET /v1/keys` | view_audit |
+| `POST /v1/keys/rotate` | manage_settings |
+| `DELETE /v1/keys/retired` | manage_settings |
 | `GET /v1/users` | view_users |
 | `POST /v1/users` | manage_users |
 | `PATCH /v1/users/:id` | manage_users |

@@ -33,6 +33,7 @@ use std::sync::{Arc, RwLock};
 use base64::Engine as _;
 use chacha20poly1305::aead::{Aead, Payload};
 use chacha20poly1305::{KeyInit, XChaCha20Poly1305, XNonce};
+use chrono::{DateTime, Utc};
 use hostrix_contracts::cloud::password_in;
 use hostrix_contracts::prelude::{ErrorKind, HostrixError, HostrixResult};
 use hostrix_core::id::{AppId, UserId};
@@ -151,6 +152,39 @@ pub struct Keyring {
     retired: Vec<MasterKey>,
 }
 
+/// The name of the record that says since when a master key is in use.
+const SINCE: &str = "master key ";
+
+/// The name `secrets/` gives a key replaced, by its id.
+fn retired_file(id: &str) -> String {
+    format!("retired-{id}.key")
+}
+
+/// A master key, without its value.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct MasterKeyInfo {
+    /// The start of its SHA-256.
+    pub id: String,
+    /// Whether it seals what is written now; else it was replaced, and only
+    /// opens what an older backup brings back.
+    pub active: bool,
+    /// Since when it is in use, or was replaced.
+    pub since: DateTime<Utc>,
+    /// How many keys it wraps.
+    pub wraps: usize,
+}
+
+/// A master key replaced.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Rotated {
+    /// The new one.
+    pub id: String,
+    /// The one before.
+    pub before: String,
+    /// How many keys were wrapped again.
+    pub wrapped: usize,
+}
+
 fn write_private(path: &Path, text: &str) -> HostrixResult<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
@@ -227,23 +261,27 @@ impl Keyring {
         };
         let old = std::mem::replace(&mut self.active, new);
         if let Some(dir) = &self.dir {
-            write_private(&dir.join(format!("retired-{}.key", old.id)), &old.hex())?;
+            write_private(&dir.join(retired_file(&old.id)), &old.hex())?;
             write_private(&dir.join("master.key"), &self.active.hex())?;
         }
         self.retired.push(old);
         Ok(&self.active)
     }
 
-    /// Forgets the retired keys, once nothing is wrapped by them.
-    pub fn forget_retired(&mut self) -> HostrixResult<usize> {
-        let count = self.retired.len();
-        if let Some(dir) = &self.dir {
-            for key in &self.retired {
-                let _ = std::fs::remove_file(dir.join(format!("retired-{}.key", key.id)));
+    /// Forgets the retired keys `gone` finds; their ids.
+    fn forget_retired(&mut self, gone: impl Fn(&str) -> bool) -> HostrixResult<Vec<String>> {
+        let ids: Vec<String> = self.retired.iter().map(|k| k.id.clone()).collect();
+        let ids: Vec<String> = ids.into_iter().filter(|id| gone(id)).collect();
+        for id in &ids {
+            if let Some(dir) = &self.dir {
+                match std::fs::remove_file(dir.join(retired_file(id))) {
+                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+                    _ => {}
+                }
             }
+            self.retired.retain(|key| key.id != *id);
         }
-        self.retired.clear();
-        Ok(count)
+        Ok(ids)
     }
 
     fn aad(app: AppId, name: &str, version: i64) -> Vec<u8> {
@@ -524,6 +562,9 @@ impl std::fmt::Debug for Given {
 pub struct Vault {
     stores: Stores,
     keyring: Arc<RwLock<Keyring>>,
+    /// Held by what writes something wrapped, and alone by what replaces the
+    /// master key: nothing is wrapped by a key on its way out.
+    turning: Arc<tokio::sync::RwLock<()>>,
     masks: Masks,
 }
 
@@ -541,6 +582,7 @@ impl Vault {
         Vault {
             stores,
             keyring: Arc::new(RwLock::new(keyring)),
+            turning: Arc::default(),
             masks: Masks::default(),
         }
     }
@@ -568,6 +610,7 @@ impl Vault {
                     .data_key(&key.key_id, &key.wrapped_key)
                     .map(Secret::new);
             }
+            let _writing = self.turning.read().await;
             let (key_id, wrapped_key) = keyring().wrap(&random()?)?;
             let key = hostrix_database::models::DataKey {
                 name: name.to_owned(),
@@ -602,6 +645,7 @@ impl Vault {
     /// Forgets the key that encrypts `name`: nothing reads it any more,
     /// here nor in a copy made elsewhere.
     pub async fn forget_data_key(&self, name: &str) -> HostrixResult<()> {
+        let _writing = self.turning.read().await;
         self.stores.objects().forget_data_key(name).await
     }
 
@@ -643,6 +687,7 @@ impl Vault {
                 MAX_VALUE / 1024
             )));
         }
+        let _writing = self.turning.read().await;
         let keyring = self.keyring().clone();
         let record = self
             .stores
@@ -901,6 +946,7 @@ impl Vault {
         which: Revoke,
         by: Option<UserId>,
     ) -> HostrixResult<Revoked> {
+        let _writing = self.turning.read().await;
         let secrets = self.stores.secrets();
         let versions = secrets.versions(app, name).await?;
         let Some(newest) = versions.first().map(|record| record.version) else {
@@ -1068,6 +1114,7 @@ impl Vault {
     /// Forgets `name` of `app`, every version; whether it was there. Its
     /// history stays.
     pub async fn delete(&self, app: AppId, name: &str, by: Option<UserId>) -> HostrixResult<bool> {
+        let _writing = self.turning.read().await;
         if self.stores.secrets().delete(app, name).await? == 0 {
             return Ok(false);
         }
@@ -1079,24 +1126,73 @@ impl Vault {
     }
 
     /// Makes `key` (or a new key) the master key and wraps every data key
-    /// again with it; the values stay as they are. Answers how many were
-    /// wrapped again.
-    pub async fn rotate_master_key(&self, key: Option<MasterKey>) -> HostrixResult<usize> {
-        let keyring = {
+    /// again with it; the values stay as they are. The one before is kept
+    /// aside, for the backups made with it, until
+    /// [`forget_retired`](Self::forget_retired).
+    pub async fn rotate_master_key(&self, key: Option<MasterKey>) -> HostrixResult<Rotated> {
+        let _alone = self.turning.write().await;
+        // Dated before it is replaced.
+        self.dated().await?;
+        let (before, id) = {
             let mut keyring = self
                 .keyring
                 .write()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            keyring.rotate(key)?;
-            keyring.clone()
+            let before = keyring.active().id().to_owned();
+            (before, keyring.rotate(key)?.id().to_owned())
         };
+        let wrapped = self.wrap_again().await?;
+        self.dated().await?;
+        tracing::info!(wrapped, key = id, "master key of the secrets rotated");
+        Ok(Rotated {
+            id,
+            before,
+            wrapped,
+        })
+    }
+
+    /// Finishes what a stop interrupted, and wraps with the master key of now
+    /// what a backup brought back; how many keys. At each start.
+    pub async fn settle(&self) -> HostrixResult<usize> {
+        let _alone = self.turning.write().await;
+        let wrapped = self.wrap_again().await?;
+        self.dated().await?;
+        Ok(wrapped)
+    }
+
+    /// Remembers since when the master key is in use.
+    async fn dated(&self) -> HostrixResult<()> {
+        let keyring = self.keyring().clone();
+        let name = format!("{SINCE}{}", keyring.active().id());
+        if self.stores.objects().data_key(&name).await?.is_some() {
+            return Ok(());
+        }
+        let (key_id, wrapped_key) = keyring.wrap(&random()?)?;
+        let key = hostrix_database::models::DataKey {
+            name,
+            key_id,
+            wrapped_key,
+            created_at: DateTime::default(),
+        };
+        self.stores.objects().add_data_key(key).await
+    }
+
+    async fn wrap_again(&self) -> HostrixResult<usize> {
+        let keyring = self.keyring().clone();
         let mut count = 0;
         for record in self.stores.secrets().all().await? {
             // A revoked version has no data key left to wrap.
             if record.revoked() || record.key_id == keyring.active().id() {
                 continue;
             }
-            let fresh = keyring.rewrap(&sealed(&record))?;
+            let fresh = match keyring.rewrap(&sealed(&record)) {
+                Ok(fresh) => fresh,
+                Err(error) => {
+                    // The others are not left behind for it.
+                    tracing::error!(%error, secret = record.name, app = %record.app, "a secret does not open");
+                    continue;
+                }
+            };
             let mut record = record;
             record.key_id = fresh.key_id;
             record.wrapped_key = fresh.wrapped_key;
@@ -1104,24 +1200,94 @@ impl Vault {
             count += 1;
         }
         for mut key in self.stores.objects().data_keys().await? {
-            if key.key_id != keyring.active().id() {
-                let plain = keyring.data_key(&key.key_id, &key.wrapped_key)?;
-                (key.key_id, key.wrapped_key) = keyring.wrap(&plain)?;
-                self.stores.objects().rewrap_data_key(key).await?;
-                count += 1;
+            if key.key_id == keyring.active().id() {
+                continue;
             }
+            let plain = match keyring.data_key(&key.key_id, &key.wrapped_key) {
+                Ok(plain) => plain,
+                Err(error) => {
+                    tracing::error!(%error, key = key.name, "a key does not open");
+                    continue;
+                }
+            };
+            (key.key_id, key.wrapped_key) = keyring.wrap(&plain)?;
+            count += usize::from(!key.name.starts_with(SINCE));
+            self.stores.objects().rewrap_data_key(key).await?;
         }
-        // Nothing is wrapped by the old keys any more.
-        self.keyring
+        Ok(count)
+    }
+
+    /// The ids of the master keys that wrap something, once for each.
+    async fn wrapping(&self) -> HostrixResult<Vec<String>> {
+        let secrets = self.stores.secrets().all().await?;
+        let secrets = secrets.into_iter().filter(|r| !r.revoked());
+        let mut ids: Vec<String> = secrets.map(|r| r.key_id).collect();
+        let keys = self.stores.objects().data_keys().await?;
+        let keys = keys.into_iter().filter(|k| !k.name.starts_with(SINCE));
+        ids.extend(keys.map(|k| k.key_id));
+        Ok(ids)
+    }
+
+    /// The master keys: the one of now, then those replaced, the last one
+    /// replaced first.
+    pub async fn master_keys(&self) -> HostrixResult<Vec<MasterKeyInfo>> {
+        let wrapping = self.wrapping().await?;
+        let mut dated: Vec<(String, DateTime<Utc>)> = self
+            .stores
+            .objects()
+            .data_keys()
+            .await?
+            .into_iter()
+            .filter_map(|k| Some((k.name.strip_prefix(SINCE)?.to_owned(), k.created_at)))
+            .collect();
+        dated.sort_by_key(|(_, at)| *at);
+        let at = |id: &str| dated.iter().position(|(dated, _)| dated == id);
+        let keyring = self.keyring().clone();
+        let info = |key: &MasterKey, active: bool| MasterKeyInfo {
+            id: key.id.clone(),
+            active,
+            // One is replaced when the next one comes; what is not known is
+            // of now, and kept the longest.
+            since: at(&key.id)
+                .and_then(|n| dated.get(n + usize::from(!active)))
+                .map_or_else(|| self.stores.now(), |(_, at)| *at),
+            wraps: wrapping.iter().filter(|id| **id == key.id).count(),
+        };
+        let mut all: Vec<_> = keyring.retired.iter().map(|k| info(k, false)).collect();
+        all.sort_by_key(|key| std::cmp::Reverse(key.since));
+        all.insert(0, info(keyring.active(), true));
+        Ok(all)
+    }
+
+    /// Forgets the master keys replaced before `before`, or all of them:
+    /// the secrets of a backup made with one of them open no more. One that
+    /// still wraps something stays. Their ids.
+    pub async fn forget_retired(
+        &self,
+        before: Option<DateTime<Utc>>,
+    ) -> HostrixResult<Vec<String>> {
+        let _alone = self.turning.write().await;
+        let gone: BTreeSet<String> = self
+            .master_keys()
+            .await?
+            .into_iter()
+            .filter(|k| !k.active && k.wraps == 0 && before.is_none_or(|before| k.since < before))
+            .map(|k| k.id)
+            .collect();
+        if gone.is_empty() {
+            return Ok(Vec::new());
+        }
+        let ids = self
+            .keyring
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .forget_retired()?;
-        tracing::info!(
-            wrapped = count,
-            key = keyring.active().id(),
-            "master key of the secrets rotated"
-        );
-        Ok(count)
+            .forget_retired(|id| gone.contains(id))?;
+        for id in &ids {
+            let name = format!("{SINCE}{id}");
+            self.stores.objects().forget_data_key(&name).await?;
+        }
+        tracing::info!(?ids, "master keys replaced, forgotten");
+        Ok(ids)
     }
 }
 

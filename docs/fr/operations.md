@@ -598,6 +598,37 @@ hostrix access-rules enable bureau --off          # suspendue, toujours écrite
 - L'adresse est celle du visiteur quand HOSTRIX publie l'API lui-même, ou quand un
   autre proxy le fait, avec `api.trust_proxy = true`.
 
+### Les clés du serveur
+
+```sh
+hostrix keys                     # ce que chacune protège, son empreinte, son âge
+hostrix keys rotate secrets      # une nouvelle clé maîtresse : rien ne s'arrête, aucun secret ne change
+hostrix keys rotate identities   # ce qui signe qui entre dans les applications protégées
+hostrix keys forget --yes        # les clés maîtresses remplacées, tout de suite
+```
+
+Elles sont aussi sur la page Utilisateurs. Une valeur ne se montre jamais :
+seulement le début d'un SHA-256, pour comparer une copie gardée ailleurs avec ce
+qui sert.
+
+- **`secrets`**, la clé maîtresse, enveloppe la clé de chaque secret, de chaque
+  bucket et de chaque base de données. La remplacer les enveloppe toutes de
+  nouveau. `[keys] rotate_secrets_days` le fait tout seul. Si vous gardez une
+  copie de `secrets/master.key`, refaites-la ; `<sauvegarde>.keys` a toujours les
+  bonnes.
+- **La précédente est gardée** pendant `keep_retired_days`, pour les sauvegardes
+  faites avec elle : ce qu'une restauration ramène est enveloppé avec la clé du
+  moment au démarrage. Si elle a fuité, `hostrix keys forget --yes` l'efface : les
+  secrets de ces sauvegardes ne s'ouvrent plus.
+- **`identities`** signe qui entre dans les
+  [applications réservées aux leurs](apps.md#réservée-aux-siens). Remplacée,
+  ceux qui sont à l'intérieur repassent par HOSTRIX, tout de suite.
+- **`database` et `backups`** sont faites une fois : elles sont listées, pas
+  remplacées.
+
+Une clé maîtresse qui a fuité **avec** une copie de la base de données révèle les
+secrets de ce jour-là : remplacez aussi les secrets eux-mêmes.
+
 ### Se connecter avec un fournisseur
 
 On peut se connecter avec le compte qu'on a ailleurs (Google, GitLab, Keycloak,

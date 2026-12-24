@@ -1,5 +1,6 @@
 //! `hostrix tokens`, `hostrix service-accounts`, `hostrix access-rules` and
-//! `hostrix exchange`: who a program is, and what it may do.
+//! `hostrix exchange`: who a program is, and what it may do; `hostrix keys`:
+//! the keys of the server.
 
 use std::io::Read as _;
 use std::path::PathBuf;
@@ -527,6 +528,71 @@ fn said(rule: &AccessRule) -> [String; 2] {
         asks.push(format!("signed in {minutes} min ago at most"));
     }
     [about.join(", "), asks.join(", ")]
+}
+
+#[derive(Debug, Subcommand)]
+pub enum Keys {
+    /// Replaces one: nothing stops, no secret changes.
+    Rotate {
+        /// `secrets` (the master key), or `identities` (what signs who
+        /// enters the protected applications: they sign in again).
+        #[arg(value_parser = ["secrets", "identities"])]
+        key: String,
+    },
+    /// Forgets now the master keys replaced, when one leaked: the secrets of
+    /// a backup made with one of them open no more.
+    Forget {
+        /// Says it is understood.
+        #[arg(long)]
+        yes: bool,
+    },
+}
+
+/// The keys of the server.
+pub async fn server_keys(hostrix: &Client, out: &Out, action: Option<Keys>) -> Done {
+    match action {
+        None => out.show(&hostrix.keys().await?, |keys| {
+            let rows: Vec<Vec<String>> = keys
+                .iter()
+                .map(|key| {
+                    vec![
+                        key.key.clone(),
+                        key.id.clone(),
+                        key.state.clone(),
+                        or_dash(key.since.map(day_time).as_deref()),
+                        or_dash(key.wraps.map(|n| n.to_string()).as_deref()),
+                    ]
+                })
+                .collect();
+            table(&["KEY", "ID", "", "SINCE", "PROTECTS"], &rows)
+        }),
+        Some(Keys::Rotate { key }) => out.show(&hostrix.rotate_key(&key).await?, |done| {
+            let mut said = format!(
+                "{}: {} takes the place of {}\n",
+                done.key, done.id, done.before
+            );
+            if done.key == "secrets" {
+                said.push_str(&format!(
+                    "{} keys are wrapped again. If you keep a copy of secrets/master.key, make it \
+                     again.\n",
+                    done.wrapped
+                ));
+            }
+            said
+        }),
+        Some(Keys::Forget { yes: false }) => Err(Failure::usage(
+            "the secrets of the backups made with these keys will open no more: add --yes",
+        )),
+        Some(Keys::Forget { yes: true }) => {
+            let gone = hostrix.forget_retired_keys().await?;
+            out.show(&serde_json::json!({ "forgotten": gone }), |_| {
+                match gone.len() {
+                    0 => "No master key replaced was kept.\n".into(),
+                    n => format!("{n} forgotten: {}\n", gone.join(", ")),
+                }
+            })
+        }
+    }
 }
 
 /// The rules of access.

@@ -56,10 +56,10 @@ use models::{
     NetworkWelcome, NewApp, NewDatabase, NewDisk, NewInstallation, NewMachine, NewNetworkPeer,
     NewObjectKey, Node, ObjectKey, ObjectLink, ObjectQuery, Organization, Plugin, PluginOffer,
     PluginRevocation, Plugins, PrivateNetwork, Purge, Purged, QuorumState, QuorumTicket, Recovery,
-    RecoveryOverview, Region, Release, Restarting, Restorable, RollingBack, Scale, ServiceAccount,
-    SignedIn, StartExecution, Status, Token, TokenLimits, Triggers, Trust, Updates, Uplink,
-    Variables, VariablesChange, VariablesChanged, VirtualMachine, WholeExecution,
-    WholeInstallation,
+    RecoveryOverview, Region, Release, Restarting, Restorable, RollingBack, RotatedKey, Scale,
+    ServerKey, ServiceAccount, SignedIn, StartExecution, Status, Token, TokenLimits, Triggers,
+    Trust, Updates, Uplink, Variables, VariablesChange, VariablesChanged, VirtualMachine,
+    WholeExecution, WholeInstallation,
 };
 
 /// How long an answer is waited for, unless said otherwise.
@@ -605,6 +605,30 @@ impl Client {
         let body = serde_json::json!({ "service_account": account, "token": token });
         let path = ["v1", "auth", "workload"];
         self.call(Method::POST, &path, &[], Some(&body)).await
+    }
+
+    /// The keys of the server, by their fingerprints.
+    pub async fn keys(&self) -> Result<Vec<ServerKey>> {
+        self.get(&["v1", "keys"], &[]).await
+    }
+
+    /// Replaces the key `secrets` or `identities`.
+    pub async fn rotate_key(&self, key: &str) -> Result<RotatedKey> {
+        let body = serde_json::json!({ "key": key });
+        let path = ["v1", "keys", "rotate"];
+        self.call(Method::POST, &path, &[], Some(&body)).await
+    }
+
+    /// Forgets the master keys replaced, for one that leaked: the secrets of
+    /// a backup made with one of them open no more. Their ids.
+    pub async fn forget_retired_keys(&self) -> Result<Vec<String>> {
+        #[derive(serde::Deserialize)]
+        struct Gone {
+            forgotten: Vec<String>,
+        }
+        let path = ["v1", "keys", "retired"];
+        let gone: Gone = self.call(Method::DELETE, &path, &[], NOTHING).await?;
+        Ok(gone.forgotten)
     }
 
     /// The rules of access.

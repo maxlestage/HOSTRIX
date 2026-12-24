@@ -370,6 +370,15 @@ se escriba lo que se escriba aquí.**
 | `disk`, `memory`, `corruption` | `ask` |
 | `cpu`, `node` | `off` |
 
+## `[keys]`
+
+Cuánto tiempo sirven las [claves del servidor](operations.md#las-claves-del-servidor).
+
+| Clave | Por defecto | Significado |
+| --- | --- | --- |
+| `rotate_secrets_days` | `0` | La clave maestra de los secretos se reemplaza cuando tiene tantos días; `0`: solo cuando se pide |
+| `keep_retired_days` | `400` | Cuánto tiempo se guarda una que fue reemplazada, para las copias hechas con ella |
+
 ## `[log]`
 
 | Clave | Por defecto | Significado |

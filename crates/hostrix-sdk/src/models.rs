@@ -3022,6 +3022,36 @@ impl Default for AccessAsked {
     }
 }
 
+/// A key of the server, without its value.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServerKey {
+    /// What it protects: `secrets`, `identities`, `database`, `backups`.
+    pub key: String,
+    /// The start of its SHA-256.
+    pub id: String,
+    /// `active`, or `retired` once it was replaced.
+    pub state: String,
+    /// Since when it is in use, or was replaced.
+    pub since: Option<DateTime<Utc>>,
+    /// How many keys it protects, for the master keys.
+    pub wraps: Option<usize>,
+    /// Whether it can be replaced.
+    pub rotates: bool,
+}
+
+/// A key replaced.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RotatedKey {
+    /// What it protects.
+    pub key: String,
+    /// The new one.
+    pub id: String,
+    /// The one before.
+    pub before: String,
+    /// How many keys were wrapped again.
+    pub wrapped: usize,
+}
+
 /// A rule of access: what is asked of a request beside a role.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AccessRule {

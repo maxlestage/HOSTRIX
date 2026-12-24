@@ -11701,3 +11701,95 @@ mod doors {
         assert_eq!(out.status, 303, "to sign in again");
     }
 }
+
+#[tokio::test]
+async fn the_keys_of_the_server_are_listed_and_replaced() {
+    use hostrix_database::stores::NewApp;
+    use hostrix_secrets::{Keyring, Vault};
+
+    let (dir, mut state, roles) = state_with_every_role().await;
+    let of = |role: Role| roles.iter().find(|(r, _)| *r == role).unwrap().1.clone();
+    let secrets = dir.path().join("secrets");
+    let vault = Vault::new(state.stores.clone(), Keyring::open(&secrets).unwrap());
+    vault.settle().await.unwrap();
+    std::fs::write(secrets.join("database.key"), "ab".repeat(32) + "\n").unwrap();
+    let shop = state.stores.apps().create(NewApp::new("shop")).await;
+    let shop = shop.unwrap().id;
+    let value = hostrix_core::secret::Secret::new("v1".to_owned());
+    vault.set(shop, "TOKEN", &value, None).await.unwrap();
+    let clock = state.stores.clock().clone();
+    let issuer = keys::issuer(&vault, "https://hostrix.example.com", clock);
+    let issuer = Arc::new(issuer.await.unwrap());
+    state.issuer = Some(Arc::clone(&issuer));
+    state.secrets = Some(vault.clone());
+    state.key_files = Some(secrets);
+    let client = TestClient::new(app(state));
+
+    let list = async || -> Value {
+        let auth = of(Role::Security);
+        let res = client.get("/v1/keys").header("authorization", &auth).await;
+        assert_eq!(res.status(), 200);
+        assert!(!res.text().contains(&"ab".repeat(32)));
+        serde_json::from_str(&res.text()).unwrap()
+    };
+    let rotate = async |role: Role, key: &str| -> (u16, Value) {
+        let res = client
+            .post("/v1/keys/rotate")
+            .header("authorization", &of(role))
+            .json(&serde_json::json!({ "key": key }))
+            .await;
+        (
+            res.status().into(),
+            serde_json::from_str(&res.text()).unwrap(),
+        )
+    };
+    let before = list().await;
+    let seen = |keys: &Value| -> Vec<(String, String)> {
+        let keys = keys.as_array().unwrap().iter();
+        keys.map(|k| {
+            (
+                k["key"].as_str().unwrap().into(),
+                k["state"].as_str().unwrap().into(),
+            )
+        })
+        .collect()
+    };
+    let pair = |key: &str, state: &str| (key.to_owned(), state.to_owned());
+    let rest = [pair("identities", "active"), pair("database", "active")];
+    assert_eq!(
+        seen(&before),
+        [&[pair("secrets", "active")][..], &rest].concat()
+    );
+    // The secret, and the key of the identities.
+    assert_eq!(before[0]["wraps"], 2);
+    assert_eq!(before[2]["rotates"], false);
+
+    // Whoever reads them does not replace them.
+    assert_eq!(rotate(Role::Security, "secrets").await.0, 403);
+    assert_eq!(rotate(Role::Owner, "database").await.0, 400);
+    let (status, done) = rotate(Role::Owner, "secrets").await;
+    assert_eq!((status, &done["wrapped"]), (200, &serde_json::json!(2)));
+    assert_eq!(done["before"], before[0]["id"]);
+    assert_eq!(vault.get(shop, "TOKEN").await.unwrap().expose(), "v1");
+    let after = list().await;
+    let first = [pair("secrets", "active"), pair("secrets", "retired")];
+    assert_eq!(seen(&after), [&first[..], &rest].concat());
+    assert_eq!(after[0]["id"], done["id"]);
+
+    // Signed with another key at once, here and for who starts again.
+    let signed = issuer.sign("shop", std::time::Duration::from_secs(60), Value::Null);
+    let (status, done) = rotate(Role::Owner, "identities").await;
+    assert_eq!((status, done["id"].as_str().unwrap()), (200, &*issuer.id()));
+    assert!(issuer.read("shop", &signed).is_err());
+    let clock = Arc::new(ManualClock::default());
+    let again = keys::issuer(&vault, issuer.url(), clock).await.unwrap();
+    assert_eq!(again.id(), issuer.id());
+
+    let res = client
+        .delete("/v1/keys/retired")
+        .header("authorization", &of(Role::Owner))
+        .await;
+    let gone: Value = res.json();
+    assert_eq!(gone["forgotten"], serde_json::json!([before[0]["id"]]));
+    assert_eq!(seen(&list().await).len(), 3);
+}

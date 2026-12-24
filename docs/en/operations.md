@@ -570,6 +570,34 @@ hostrix access-rules enable office --off          # stopped, still written
 - The address is that of the visitor when HOSTRIX publishes the API itself, or
   when another proxy does, with `api.trust_proxy = true`.
 
+### The keys of the server
+
+```sh
+hostrix keys                     # what each protects, its fingerprint, how old it is
+hostrix keys rotate secrets      # a new master key: nothing stops, no secret changes
+hostrix keys rotate identities   # what signs who enters the protected applications
+hostrix keys forget --yes        # the master keys replaced, at once
+```
+
+They are also on the Users page. A value never shows: only the start of a
+SHA-256, to compare a copy kept elsewhere with what is in use.
+
+- **`secrets`**, the master key, wraps the key of each secret, of each bucket and
+  of each database. Replacing it wraps them all again. `[keys]
+  rotate_secrets_days` does it by itself. If you keep a copy of
+  `secrets/master.key`, make it again; `<backup>.keys` always has the right ones.
+- **The one before is kept** for `keep_retired_days`, for the backups made with
+  it: what a restore brings back is wrapped with the key of now at the start. If
+  it leaked, `hostrix keys forget --yes` erases it: the secrets of these backups
+  open no more.
+- **`identities`** signs who enters the
+  [applications reserved to their people](apps.md#reserved-to-its-people).
+  Replaced, whoever is inside goes in again through HOSTRIX, at once.
+- **`database` and `backups`** are made once: they are listed, not replaced.
+
+A master key that leaked **with** a copy of the database reveals the secrets of
+that day: replace the secrets themselves too.
+
 ### Signing in with a provider
 
 People can sign in with the account they have elsewhere (Google, GitLab,

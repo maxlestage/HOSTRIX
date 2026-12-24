@@ -43,6 +43,7 @@ impl Fake {
             ("/v1/edges", "Edge"),
             ("/v1/service-accounts", "ServiceAccount"),
             ("/v1/access-rules", "AccessRule"),
+            ("/v1/keys", "ServerKey"),
             ("/v1/apps/shop/edge", "AppEdge"),
             ("/v1/organizations", "Organization"),
             ("/v1/machine-images", "MachineImage"),
@@ -3406,6 +3407,22 @@ fn the_programs_and_the_rules_are_under_the_users() {
     let again = |enabled: bool| {
         fake.ok("/v1/service-accounts", serde_json::json!([program.clone()]));
         fake.ok("/v1/access-rules", serde_json::json!([rule(enabled)]));
+        let key = |what: &str, state: &str| {
+            serde_json::json!({
+                "key": what, "id": "0123456789abcdef", "state": state,
+                "since": "2026-12-20T18:00:00Z", "wraps": 3, "rotates": state == "active"
+            })
+        };
+        fake.ok(
+            "/v1/keys",
+            serde_json::json!([
+                key("secrets", "active"),
+                key("secrets", "retired"),
+                key("identities", "active"),
+                key("database", "active"),
+                key("backups", "active"),
+            ]),
+        );
     };
     fake.ok("/v1/users", serde_json::json!([]));
     again(true);
@@ -3445,6 +3462,13 @@ fn the_programs_and_the_rules_are_under_the_users() {
     d.write_rule();
     frame(&ctx, &mut d);
     assert_eq!(d.identities.rule, Default::default());
+    again(true);
+    let done = serde_json::json!({ "key": "secrets", "id": "a", "before": "b", "wrapped": 3 });
+    fake.ok("/v1/keys/rotate", done);
+    d.replace_key("secrets");
+    frame(&ctx, &mut d);
+    frame(&ctx, &mut d);
+    assert!(matches!(&d.identities.server, Load::Loaded(keys) if keys.len() == 5));
     let asked = fake.asked.lock().unwrap();
     let sent = |path: &str| -> serde_json::Value {
         let call = asked.iter().find(|c| c.method == "PUT" && c.path == path);

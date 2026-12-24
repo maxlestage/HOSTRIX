@@ -583,6 +583,35 @@ hostrix access-rules enable oficina --off         # suspendida, sigue escrita
 - La dirección es la del visitante cuando HOSTRIX publica él mismo la API, o
   cuando otro proxy lo hace, con `api.trust_proxy = true`.
 
+### Las claves del servidor
+
+```sh
+hostrix keys                     # lo que protege cada una, su huella, su edad
+hostrix keys rotate secrets      # una nueva clave maestra: nada se detiene, ningún secreto cambia
+hostrix keys rotate identities   # lo que firma quién entra en las aplicaciones protegidas
+hostrix keys forget --yes        # las claves maestras reemplazadas, enseguida
+```
+
+También están en la página Usuarios. Un valor no se muestra nunca: solo el
+principio de un SHA-256, para comparar una copia guardada en otra parte con lo que
+se usa.
+
+- **`secrets`**, la clave maestra, envuelve la clave de cada secreto, de cada
+  bucket y de cada base de datos. Reemplazarla las envuelve todas de nuevo.
+  `[keys] rotate_secrets_days` lo hace solo. Si guarda una copia de
+  `secrets/master.key`, hágala de nuevo; `<copia>.keys` siempre tiene las buenas.
+- **La anterior se guarda** durante `keep_retired_days`, para las copias hechas
+  con ella: lo que trae una restauración se envuelve con la clave del momento al
+  arrancar. Si se filtró, `hostrix keys forget --yes` la borra: los secretos de
+  esas copias ya no se abren.
+- **`identities`** firma quién entra en las
+  [aplicaciones reservadas a los suyos](apps.md#reservada-a-los-suyos).
+  Reemplazada, quienes están dentro vuelven a pasar por HOSTRIX, enseguida.
+- **`database` y `backups`** se hacen una vez: se listan, no se reemplazan.
+
+Una clave maestra filtrada **con** una copia de la base de datos revela los
+secretos de ese día: reemplace también los propios secretos.
+
 ### Iniciar sesión con un proveedor
 
 Se puede iniciar sesión con la cuenta que se tiene en otra parte (Google, GitLab,

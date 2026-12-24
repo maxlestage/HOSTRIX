@@ -506,6 +506,32 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ]}),
     )
     .schema(
+        "ServerKey",
+        object(
+            &["key", "id", "state", "since", "wraps", "rotates"],
+            json!({
+                "key": { "type": "string", "enum": ["secrets", "identities", "database", "backups"], "description": "What it protects." },
+                "id": { "type": "string", "description": "The start of its SHA-256." },
+                "state": { "type": "string", "enum": ["active", "retired"] },
+                "since": { "type": ["string", "null"], "format": "date-time", "description": "Since when it is in use, or was replaced." },
+                "wraps": { "type": ["integer", "null"], "description": "How many keys it protects." },
+                "rotates": { "type": "boolean", "description": "Whether it can be replaced here." }
+            }),
+        ),
+    )
+    .schema(
+        "RotatedKey",
+        object(
+            &["key", "id", "before", "wrapped"],
+            json!({
+                "key": { "type": "string", "enum": ["secrets", "identities"] },
+                "id": { "type": "string" },
+                "before": { "type": "string" },
+                "wrapped": { "type": "integer", "description": "How many keys were wrapped again." }
+            }),
+        ),
+    )
+    .schema(
         "Pass",
         object(&["url"], json!({ "url": { "type": "string" } })),
     )
@@ -2882,6 +2908,7 @@ pub fn spec() -> OpenApi {
             .tag("system", "The state of the installation")
             .tag("auth", "Sessions, two-factor authentication and API tokens")
             .tag("users", "Users and the audit log")
+            .tag("keys", "The keys of the server, and their replacement")
             .tag("identities", "Service accounts, the programs they trust, and the rules of access")
             .tag("access", "Roles given on one application or environment")
             .tag("network", "What applications reach of each other on the internal network")
@@ -3682,6 +3709,47 @@ fn describe(method: &str, path: &str) -> Operation {
                 .path_param("id", "The trust", json!({ "type": "integer" }))
                 .response(204, "Done"),
         ),
+        ("GET", "/v1/keys") => ok(
+            op.summary("The keys of the server")
+                .description(
+                    "Each one by its fingerprint, never by its value: `secrets` (the master key, \
+                     and those it replaced), `identities` (what signs who enters the applications), \
+                     `database` and `backups` (made once).",
+                )
+                .tag("keys")
+                .operation_id("listKeys"),
+            "The keys",
+            list_of("ServerKey"),
+        ),
+        ("POST", "/v1/keys/rotate") => invalid(ok(
+            op.summary("Replaces a key")
+                .description(
+                    "`secrets`: a new master key, every key it protects wrapped again; nothing \
+                     stops, no value changes, and the one before is kept for the backups made with \
+                     it. `identities`: a new pair of keys; whoever is inside a protected \
+                     application signs in to it again.",
+                )
+                .tag("keys")
+                .operation_id("rotateKey")
+                .body(body(&["key"], json!({
+                    "key": { "type": "string", "enum": ["secrets", "identities"] }
+                }))),
+            "It is replaced",
+            schema("RotatedKey"),
+        ))
+        .response_json(503, "This server keeps none", schema("Problem")),
+        ("DELETE", "/v1/keys/retired") => ok(
+            op.summary("Forgets the master keys replaced")
+                .description(
+                    "At once, rather than after `[keys] keep_retired_days`: when one leaked. The \
+                     secrets of a backup made with one of them open no more.",
+                )
+                .tag("keys")
+                .operation_id("forgetRetiredKeys"),
+            "Those forgotten",
+            object(&["forgotten"], json!({ "forgotten": { "type": "array", "items": { "type": "string" } } })),
+        )
+        .response_json(503, "This server keeps none", schema("Problem")),
         ("GET", "/v1/access-rules") => ok(
             op.summary("The rules of access").tag("identities").operation_id("listAccessRules"),
             "The rules, by name",

@@ -369,6 +369,15 @@ personne, quoi qu'il soit écrit ici.**
 | `disk`, `memory`, `corruption` | `ask` |
 | `cpu`, `node` | `off` |
 
+## `[keys]`
+
+Combien de temps servent les [clés du serveur](operations.md#les-clés-du-serveur).
+
+| Clé | Défaut | Sens |
+| --- | --- | --- |
+| `rotate_secrets_days` | `0` | La clé maîtresse des secrets est remplacée quand elle a tant de jours ; `0` : seulement quand on le demande |
+| `keep_retired_days` | `400` | Combien de temps une clé remplacée est gardée, pour les sauvegardes faites avec elle |
+
 ## `[log]`
 
 | Clé | Par défaut | Sens |

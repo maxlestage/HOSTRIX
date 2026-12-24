@@ -15,8 +15,8 @@ hors des tests, la documentation des fonctions publiques.
 **Langues :** le code nouveau est en **Rust**, en **Rythme 4** (la version de
 `.rythme-version`), en **Go**, en **Python** ou en **Shell**, pour la plateforme comme pour
 ses outils.
-Rust reste la langue des crates (`crates/`, `apps/`), Rythme 4 celle du site. Ce qui
-existe déjà n'est pas réécrit.
+Chaque partie nouvelle prend celui qui la termine le plus vite et le plus justement ;
+Rythme 4 sert à la plateforme comme au site. Ce qui existe déjà n'est pas réécrit.
 
 **Critères de fusion (2.0) :** en plus des règles ci-dessus, la documentation (FR, EN, ES)
 et `CHANGELOG.md` sont à jour, et une fonction nouvelle a son test d'intégration.
@@ -496,7 +496,7 @@ Objectif : une sécurité transversale.
 - [x] 44.2 Identités de services
 - [x] 44.3 Zero Trust
 - [x] 44.4 Autorisations contextuelles
-- [ ] 44.5 Gestion centralisée des clés
+- [x] 44.5 Gestion centralisée des clés
 - [ ] 44.6 Rotation des certificats
 - [ ] 44.7 Analyse des vulnérabilités
 - [ ] 44.8 SBOM et provenance

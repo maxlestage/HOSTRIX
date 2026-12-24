@@ -91,6 +91,7 @@ pub mod github;
 pub mod identities;
 pub mod incidents;
 pub mod inventory;
+pub mod keys;
 pub mod live;
 pub mod logs;
 pub mod machines;
@@ -353,6 +354,9 @@ pub const ROUTES: &[RouteSpec] = &[
         "/v1/access-rules/:name",
         Access::Needs(Permission::ManageUsers),
     ),
+    route("GET", "/v1/keys", Access::Needs(Permission::ViewAudit)),
+    route("POST", "/v1/keys/rotate", Access::Needs(Permission::ManageSettings)),
+    route("DELETE", "/v1/keys/retired", Access::Needs(Permission::ManageSettings)),
     route("GET", "/v1/audit", Access::Needs(Permission::ViewAudit)),
     route(
         "GET",
@@ -1567,6 +1571,8 @@ pub struct ApiState {
     /// What signs who enters the applications that ask it; none without an
     /// address of its own.
     pub issuer: Option<Arc<hostrix_oidc::issuer::Issuer>>,
+    /// Where the files of the keys are (`secrets/`), to list them.
+    pub key_files: Option<std::path::PathBuf>,
     workloads: Arc<std::sync::OnceLock<hostrix_oidc::workload::Workloads>>,
     /// The secrets of the applications, when the server keeps them.
     pub secrets: Option<hostrix_secrets::Vault>,
@@ -1664,6 +1670,7 @@ impl ApiState {
             webhook_secret: None,
             sign_on: None,
             issuer: None,
+            key_files: None,
             workloads: Arc::default(),
             secrets: None,
             domains: None,
@@ -2107,6 +2114,7 @@ pub fn app(state: ApiState) -> App {
     repairs::routes(&mut app);
     identities::routes(&mut app);
     doors::routes(&mut app);
+    keys::routes(&mut app);
     rules::routes(&mut app);
     status::routes(&mut app);
     alerts::routes(&mut app);

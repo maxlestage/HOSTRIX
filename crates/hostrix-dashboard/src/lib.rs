@@ -339,6 +339,8 @@ pub(crate) enum Key {
     /// The rules of access.
     Rules,
     IdentityChanged,
+    /// The keys of the server.
+    ServerKeys,
     Nodes,
     NodeChanged,
     Regions,

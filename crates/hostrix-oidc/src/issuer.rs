@@ -5,6 +5,7 @@
 //! (`/.well-known/jwks.json`), so what already reads the tokens of a
 //! provider reads these.
 
+use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
 use aws_lc_rs::signature::{ED25519, Ed25519KeyPair, KeyPair as _, UnparsedPublicKey};
@@ -19,11 +20,27 @@ use crate::refused;
 /// The longest token read back.
 const MAX_TOKEN: usize = 8 * 1024;
 
+/// A pair of keys, and the start of the SHA-256 of the public one.
+#[derive(Debug)]
+struct Pair {
+    pair: Ed25519KeyPair,
+    id: String,
+}
+
+impl Pair {
+    fn of(seed: &[u8; 32]) -> HostrixResult<Arc<Self>> {
+        let pair = Ed25519KeyPair::from_seed_unchecked(seed)
+            .map_err(|_| HostrixError::other("the key that signs the identities is not one"))?;
+        let digest = Sha256::digest(pair.public_key().as_ref());
+        let id = digest[..8].iter().map(|b| format!("{b:02x}")).collect();
+        Ok(Arc::new(Self { pair, id }))
+    }
+}
+
 /// What signs.
 #[derive(Debug)]
 pub struct Issuer {
-    pair: Ed25519KeyPair,
-    id: String,
+    pair: RwLock<Arc<Pair>>,
     url: String,
     clock: SharedClock,
 }
@@ -31,15 +48,29 @@ pub struct Issuer {
 impl Issuer {
     /// Signs with the key made of `seed`, as the HOSTRIX at `url`.
     pub fn new(seed: &[u8; 32], url: &str, clock: SharedClock) -> HostrixResult<Self> {
-        let pair = Ed25519KeyPair::from_seed_unchecked(seed)
-            .map_err(|_| HostrixError::other("the key that signs the identities is not one"))?;
-        let digest = Sha256::digest(pair.public_key().as_ref());
         Ok(Self {
-            id: digest[..8].iter().map(|b| format!("{b:02x}")).collect(),
-            pair,
+            pair: RwLock::new(Pair::of(seed)?),
             url: url.trim_end_matches('/').to_owned(),
             clock,
         })
+    }
+
+    fn pair(&self) -> Arc<Pair> {
+        let pair = self.pair.read().unwrap_or_else(PoisonError::into_inner);
+        Arc::clone(&pair)
+    }
+
+    /// Signs with the key made of `seed` from now on: nothing signed before
+    /// is read any more.
+    pub fn renew(&self, seed: &[u8; 32]) -> HostrixResult<()> {
+        let new = Pair::of(seed)?;
+        *self.pair.write().unwrap_or_else(PoisonError::into_inner) = new;
+        Ok(())
+    }
+
+    /// The start of the SHA-256 of its public key.
+    pub fn id(&self) -> String {
+        self.pair().id.clone()
     }
 
     /// Who it says it is: the address of HOSTRIX.
@@ -49,9 +80,10 @@ impl Issuer {
 
     /// Its public key, as `/.well-known/jwks.json` gives it.
     pub fn keys(&self) -> Value {
+        let pair = self.pair();
         json!({ "keys": [{
-            "kty": "OKP", "crv": "Ed25519", "use": "sig", "alg": "EdDSA", "kid": self.id,
-            "x": URL_SAFE_NO_PAD.encode(self.pair.public_key().as_ref()),
+            "kty": "OKP", "crv": "Ed25519", "use": "sig", "alg": "EdDSA", "kid": pair.id,
+            "x": URL_SAFE_NO_PAD.encode(pair.pair.public_key().as_ref()),
         }] })
     }
 
@@ -62,11 +94,12 @@ impl Issuer {
         claims["aud"] = json!(audience);
         claims["iat"] = json!(now);
         claims["exp"] = json!(now.saturating_add_unsigned(valid.as_secs()));
-        let header = json!({ "alg": "EdDSA", "kid": self.id, "typ": "JWT" });
+        let pair = self.pair();
+        let header = json!({ "alg": "EdDSA", "kid": pair.id, "typ": "JWT" });
         let [header, claims] =
             [&header, &claims].map(|part| URL_SAFE_NO_PAD.encode(part.to_string()));
         let message = format!("{header}.{claims}");
-        let signature = URL_SAFE_NO_PAD.encode(self.pair.sign(message.as_bytes()));
+        let signature = URL_SAFE_NO_PAD.encode(pair.pair.sign(message.as_bytes()));
         format!("{message}.{signature}")
     }
 
@@ -80,7 +113,7 @@ impl Issuer {
             // Only what it wrote itself: there is no algorithm to choose.
             let (message, signature) = token.rsplit_once('.')?;
             let signature = URL_SAFE_NO_PAD.decode(signature).ok()?;
-            UnparsedPublicKey::new(&ED25519, self.pair.public_key().as_ref())
+            UnparsedPublicKey::new(&ED25519, self.pair().pair.public_key().as_ref())
                 .verify(message.as_bytes(), &signature)
                 .ok()?;
             let claims = URL_SAFE_NO_PAD.decode(message.split_once('.')?.1).ok()?;
@@ -131,6 +164,13 @@ mod tests {
         ] {
             assert!(ours.read("shop", &wrong).is_err(), "{wrong}");
         }
+        // The key replaced: what it signed is not read any more.
+        let other = issuer(3, ours.url());
+        ours.renew(&[3; 32]).unwrap();
+        assert_eq!((ours.id(), ours.keys()), (other.id(), other.keys()));
+        assert!(ours.read("shop", &token).is_err(), "signed before");
+        let token = ours.sign("shop", minute, json!({}));
+        assert!(ours.read("shop", &token).is_ok());
         clock.advance(minute);
         assert!(ours.read("shop", &token).is_err(), "it ended");
     }

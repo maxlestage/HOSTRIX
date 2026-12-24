@@ -1538,3 +1538,45 @@ async fn a_program_has_an_account_and_rules_ask_more_than_a_role() {
     let (code, ..) = run(&["whoami"], &[("HOSTRIX_API_TOKEN", made.trim())]).await;
     assert_eq!(code, 3);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_keys_of_the_server_are_replaced() {
+    let served = served_with(|dir, mut state| async move {
+        let keyring = hostrix_secrets::Keyring::open(&dir.join("vault")).unwrap();
+        let vault = hostrix_secrets::Vault::new(state.stores.clone(), keyring);
+        vault.settle().await.unwrap();
+        state.secrets = Some(vault);
+        state
+    })
+    .await;
+    let owner = served.stores.users().by_email("owner@example.com").await;
+    let auth = hostrix_auth::Auth::new(served.stores.clone());
+    let made = auth.create_token(owner.unwrap().id, "test", None).await;
+    let token = made.unwrap().token.expose().clone();
+    let run = async |args: &[&str]| {
+        let mut command = Command::new(BIN);
+        command
+            .env_clear()
+            .env("HOME", served.dir.path())
+            .env("HOSTRIX_API_URL", &served.address)
+            .env("HOSTRIX_API_TOKEN", &token)
+            .args(args);
+        let output = tokio::task::spawn_blocking(move || command.output().unwrap());
+        let output = output.await.unwrap();
+        let text = String::from_utf8(output.stdout).unwrap();
+        (output.status.success(), text)
+    };
+    let (_, first) = run(&["keys"]).await;
+    assert!(
+        first.contains("secrets") && first.contains("active"),
+        "{first}"
+    );
+    let (done, said) = run(&["keys", "rotate", "secrets"]).await;
+    assert!(done && said.contains("takes the place of"), "{said}");
+    assert!(run(&["keys"]).await.1.contains("retired"));
+    assert!(!run(&["keys", "rotate", "database"]).await.0);
+    assert!(!run(&["keys", "forget"]).await.0, "without --yes");
+    let (done, said) = run(&["keys", "forget", "--yes"]).await;
+    assert!(done && said.starts_with("1 forgotten"), "{said}");
+    assert!(!run(&["keys"]).await.1.contains("retired"));
+}

@@ -287,6 +287,12 @@ enum Command {
         #[command(subcommand)]
         action: Option<identities::Accounts>,
     },
+    /// The keys of the server: what each protects, how old it is, and their
+    /// replacement.
+    Keys {
+        #[command(subcommand)]
+        action: Option<identities::Keys>,
+    },
     /// What is asked of a request beside a role: from where, at which hours,
     /// with a second factor.
     AccessRules {
@@ -1105,6 +1111,7 @@ async fn served(session: &Session, command: Command) -> Done {
         | Command::Completions { .. } => Ok(()),
         Command::Tokens { action } => identities::tokens(&hostrix, out, action).await,
         Command::ServiceAccounts { action } => identities::accounts(&hostrix, out, action).await,
+        Command::Keys { action } => identities::server_keys(&hostrix, out, action).await,
         Command::AccessRules { action } => identities::rules(&hostrix, out, action).await,
         Command::Whoami => out.show(&hostrix.me().await?, |me| {
             format!(

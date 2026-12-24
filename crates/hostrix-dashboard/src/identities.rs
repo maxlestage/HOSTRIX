@@ -1,5 +1,5 @@
-//! The programs that act by themselves, and the rules of access: under the
-//! users.
+//! The programs that act by themselves, the rules of access and the keys of
+//! the server: under the users.
 
 use egui::RichText;
 use serde::{Deserialize, Serialize};
@@ -154,6 +154,34 @@ impl Rule {
     }
 }
 
+/// A key of the server.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ServerKey {
+    /// What it protects.
+    pub key: String,
+    /// Its fingerprint.
+    pub id: String,
+    /// In use, or replaced.
+    pub state: String,
+    /// Since when.
+    pub since: Option<String>,
+    /// Whether it can be replaced here.
+    pub rotates: bool,
+}
+
+impl ServerKey {
+    /// What it protects, in words.
+    fn protects(&self) -> &str {
+        match self.key.as_str() {
+            "secrets" => t("The secrets"),
+            "identities" => t("Who enters the applications"),
+            "database" => t("The database of HOSTRIX"),
+            "backups" => t("The backups"),
+            other => other,
+        }
+    }
+}
+
 /// What is typed to write a rule: the most asked for; the rest is written
 /// with the command line.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -175,6 +203,8 @@ pub struct Identities {
     pub programs: Load<Vec<Program>>,
     /// The rules.
     pub rules: Load<Vec<Rule>>,
+    /// The keys of the server.
+    pub server: Load<Vec<ServerKey>>,
     /// The name and the role typed for a new program.
     pub program: (String, String),
     /// The rule typed.
@@ -188,9 +218,11 @@ impl Dashboard {
     pub(crate) fn ask_identities(&mut self) {
         self.identities.programs = Load::Loading;
         self.identities.rules = Load::Loading;
+        self.identities.server = Load::Loading;
         self.identities.made = None;
         self.ask(Key::Programs, "GET", "/v1/service-accounts".into(), None);
         self.ask(Key::Rules, "GET", "/v1/access-rules".into(), None);
+        self.ask(Key::ServerKeys, "GET", "/v1/keys".into(), None);
     }
 
     /// Makes the program typed.
@@ -261,6 +293,12 @@ impl Dashboard {
         self.change_identity("DELETE", format!("/v1/access-rules/{name}"), None);
     }
 
+    /// Replaces the key of the server that protects `what`.
+    pub fn replace_key(&mut self, what: &str) {
+        let body = json!({ "key": what });
+        self.change_identity("POST", "/v1/keys/rotate".into(), Some(body));
+    }
+
     fn change_identity(&mut self, method: &'static str, path: String, body: Option<Value>) {
         self.said = None;
         let body = body.map(|body| body.to_string());
@@ -271,6 +309,7 @@ impl Dashboard {
         match key {
             Key::Programs => self.identities.programs = parse(answer),
             Key::Rules => self.identities.rules = parse(answer),
+            Key::ServerKeys => self.identities.server = parse(answer),
             Key::ProgramGiven => {
                 #[derive(Deserialize)]
                 struct Made {
@@ -309,7 +348,7 @@ fn roles(ui: &mut egui::Ui, chosen: &mut String, none: &str, some: &[&'static st
     });
 }
 
-/// The programs and the rules, under the users.
+/// The programs, the rules and the keys, under the users.
 pub(crate) fn section(d: &mut Dashboard, ui: &mut egui::Ui) {
     // Whoever may not see them, or a server without them: nothing to say.
     if let Load::Loaded(programs) = &d.identities.programs {
@@ -319,6 +358,34 @@ pub(crate) fn section(d: &mut Dashboard, ui: &mut egui::Ui) {
     if let Load::Loaded(rules) = &d.identities.rules {
         let rules = rules.clone();
         rules_of(d, ui, &rules);
+    }
+    if let Load::Loaded(keys) = &d.identities.server {
+        let keys = keys.clone();
+        keys_of(d, ui, &keys);
+    }
+}
+
+fn keys_of(d: &mut Dashboard, ui: &mut egui::Ui, keys: &[ServerKey]) {
+    ui.add_space(12.0);
+    ui.label(RichText::new(t("Keys of the server")).strong());
+    let what = t("By their fingerprints. Replacing one stops nothing and changes no secret.");
+    ui.label(RichText::new(what).color(muted()));
+    for key in keys {
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(key.protects()).strong());
+            ui.label(RichText::new(&key.id).monospace());
+            if key.state == "retired" {
+                ui.label(RichText::new(tw("retired")).color(amber()));
+            }
+            if let Some(since) = &key.since {
+                let since = fill(t("since {}"), &[&day_time(since)]);
+                ui.label(RichText::new(since).color(muted()));
+            }
+            if key.rotates && ui.button(t("Replace")).clicked() {
+                d.replace_key(&key.key);
+            }
+        });
     }
 }
 

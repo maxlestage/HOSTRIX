@@ -945,6 +945,30 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
         "Connectez-vous pour ouvrir {}.",
         "Inicie sesión para abrir {}.",
     ),
+    (
+        "Keys of the server",
+        "Clés du serveur",
+        "Claves del servidor",
+    ),
+    (
+        "By their fingerprints. Replacing one stops nothing and changes no secret.",
+        "Par leurs empreintes. En remplacer une n'arrête rien et ne change aucun secret.",
+        "Por sus huellas. Reemplazar una no detiene nada ni cambia ningún secreto.",
+    ),
+    ("The secrets", "Les secrets", "Los secretos"),
+    (
+        "Who enters the applications",
+        "Qui entre dans les applications",
+        "Quién entra en las aplicaciones",
+    ),
+    (
+        "The database of HOSTRIX",
+        "La base de données de HOSTRIX",
+        "La base de datos de HOSTRIX",
+    ),
+    ("The backups", "Les sauvegardes", "Las copias de seguridad"),
+    ("since {}", "depuis le {}", "desde el {}"),
+    ("Replace", "Remplacer", "Reemplazar"),
     ("Programs", "Programmes", "Programas"),
     (
         "A program acts by itself, with keys of its own: a CI, a script.",
@@ -1697,6 +1721,7 @@ pub(crate) static WORDS: &[(&str, &str, &str)] = &[
     ("tue", "mar", "mar"),
     ("mon", "lun", "lun"),
     ("stopped", "arrêté", "detenido"),
+    ("retired", "remplacée", "reemplazada"),
     ("service", "programme", "programa"),
     ("token", "jeton", "token"),
     ("session", "session", "sesión"),

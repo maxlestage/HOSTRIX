@@ -7667,6 +7667,34 @@
         ],
         "type": "object"
       },
+      "RotatedKey": {
+        "properties": {
+          "before": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "key": {
+            "enum": [
+              "secrets",
+              "identities"
+            ],
+            "type": "string"
+          },
+          "wrapped": {
+            "description": "How many keys were wrapped again.",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "key",
+          "id",
+          "before",
+          "wrapped"
+        ],
+        "type": "object"
+      },
       "RuntimeInfo": {
         "properties": {
           "installs": {
@@ -8022,6 +8050,59 @@
           }
         },
         "required": [],
+        "type": "object"
+      },
+      "ServerKey": {
+        "properties": {
+          "id": {
+            "description": "The start of its SHA-256.",
+            "type": "string"
+          },
+          "key": {
+            "description": "What it protects.",
+            "enum": [
+              "secrets",
+              "identities",
+              "database",
+              "backups"
+            ],
+            "type": "string"
+          },
+          "rotates": {
+            "description": "Whether it can be replaced here.",
+            "type": "boolean"
+          },
+          "since": {
+            "description": "Since when it is in use, or was replaced.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "enum": [
+              "active",
+              "retired"
+            ],
+            "type": "string"
+          },
+          "wraps": {
+            "description": "How many keys it protects.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "key",
+          "id",
+          "state",
+          "since",
+          "wraps",
+          "rotates"
+        ],
         "type": "object"
       },
       "ServiceAccount": {
@@ -23709,6 +23790,282 @@
         ],
         "x-hostrix-audit": "never",
         "x-hostrix-audit-note": "it only reads an invitation: a `POST` keeps its token out of the address"
+      }
+    },
+    "/v1/keys": {
+      "get": {
+        "description": "Each one by its fingerprint, never by its value: `secrets` (the master key, and those it replaced), `identities` (what signs who enters the applications), `database` and `backups` (made once).",
+        "operationId": "listKeys",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ServerKey"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The keys"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "The keys of the server",
+        "tags": [
+          "keys"
+        ],
+        "x-hostrix-permission": "view_audit",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "security",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/keys/retired": {
+      "delete": {
+        "description": "At once, rather than after `[keys] keep_retired_days`: when one leaked. The secrets of a backup made with one of them open no more.",
+        "operationId": "forgetRetiredKeys",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "forgotten": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "forgotten"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Those forgotten"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server keeps none"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Forgets the master keys replaced",
+        "tags": [
+          "keys"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_settings",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "operator",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/keys/rotate": {
+      "post": {
+        "description": "`secrets`: a new master key, every key it protects wrapped again; nothing stops, no value changes, and the one before is kept for the backups made with it. `identities`: a new pair of keys; whoever is inside a protected application signs in to it again.",
+        "operationId": "rotateKey",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "key": {
+                    "enum": [
+                      "secrets",
+                      "identities"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "key"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RotatedKey"
+                }
+              }
+            },
+            "description": "It is replaced"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server keeps none"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Replaces a key",
+        "tags": [
+          "keys"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_settings",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "operator",
+          "admin",
+          "owner"
+        ]
       }
     },
     "/v1/machine-hosts": {
@@ -43922,6 +44279,10 @@
     {
       "description": "Users and the audit log",
       "name": "users"
+    },
+    {
+      "description": "The keys of the server, and their replacement",
+      "name": "keys"
     },
     {
       "description": "Service accounts, the programs they trust, and the rules of access",
