@@ -53,6 +53,7 @@
 //! ```
 
 use std::collections::HashMap;
+use std::net::IpAddr;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
@@ -68,9 +69,12 @@ use sha2::{Digest, Sha256};
 pub mod device;
 pub mod identities;
 pub mod invitations;
+pub mod rules;
+pub mod services;
 pub mod throttle;
 pub mod totp;
 
+use hostrix_permissions::Barrier;
 use throttle::Throttle;
 pub use throttle::{Locked, ThrottleSettings};
 
@@ -134,6 +138,12 @@ pub struct Principal {
     pub user: User,
     /// With what.
     pub via: Credential,
+    /// Since when they are signed in, for a session.
+    pub since: Option<DateTime<Utc>>,
+    /// Whether it is a program: a service account.
+    pub service: bool,
+    /// What this request may not do, whatever the roles of the user.
+    pub barriers: Vec<Barrier>,
 }
 
 /// A new session: the token goes to the browser (in a cookie), once.
@@ -468,6 +478,11 @@ impl Auth {
         role: Role,
         password: &str,
     ) -> HostrixResult<User> {
+        if services::of_services(email) {
+            return Err(HostrixError::invalid(
+                "the addresses of this domain are those of the service accounts",
+            ));
+        }
         check_password(password, email)?;
         let hash = hash_password(password).await?;
         self.stores.users().create(email, name, role, hash).await
@@ -571,6 +586,11 @@ impl Auth {
         mut attempt: SignIn,
         with: &str,
     ) -> HostrixResult<NewSession> {
+        if self.stores.services().get(user.id).await?.is_some() {
+            return Err(unauthenticated(
+                "this is a service account: it signs its requests with a key",
+            ));
+        }
         attempt.user_agent = attempt
             .user_agent
             .map(|agent| agent.chars().take(MAX_USER_AGENT).collect());
@@ -932,6 +952,39 @@ impl Auth {
         }
     }
 
+    /// [`authenticate`](Self::authenticate), for a request that comes `from`
+    /// there: what the rules of access refuse it stands in its
+    /// [`barriers`](Principal::barriers). Refused when one refuses everything.
+    pub async fn admit(&self, token: &str, from: Option<IpAddr>) -> HostrixResult<Principal> {
+        let mut who = self.authenticate(token).await?;
+        let context = rules::Context {
+            user: &who.user,
+            kind: rules::Kind::of(who.via, who.service),
+            since: who.since,
+            from,
+            now: self.now(),
+        };
+        let mut refusals = Vec::new();
+        for record in self.stores.rules().list().await? {
+            if !record.enabled {
+                continue;
+            }
+            match rules::AccessRule::read(&record) {
+                Ok(rule) => refusals.extend(rule.barrier(&context)),
+                // Written by another version: safer closed than open.
+                Err(error) => {
+                    tracing::error!(%error, "stop it with `hostrixd --suspend-access-rules`");
+                    return Err(HostrixError::Permission(error.to_string()));
+                }
+            }
+        }
+        if let Some(total) = refusals.iter().find(|barrier| barrier.is_total()) {
+            return Err(HostrixError::Permission(total.why.clone()));
+        }
+        who.barriers.extend(refusals);
+        Ok(who)
+    }
+
     async fn active_user(&self, id: UserId) -> HostrixResult<User> {
         match self.stores.users().get(id).await {
             Ok(user) if !user.disabled => Ok(user),
@@ -968,6 +1021,9 @@ impl Auth {
         Ok(Principal {
             user,
             via: Credential::Session(session.id),
+            since: Some(session.created_at),
+            service: false,
+            barriers: Vec::new(),
         })
     }
 
@@ -991,9 +1047,18 @@ impl Auth {
         if stale {
             self.stores.tokens().touch(record.id).await?;
         }
+        let limit = self.stores.tokens().limit(record.id).await?;
+        let service = self.stores.services().get(user.id).await?.is_some();
+        let mut barriers = limit.as_ref().map(services::barriers).unwrap_or_default();
+        if service {
+            barriers.push(services::keyless());
+        }
         Ok(Principal {
             user,
             via: Credential::Token(record.id),
+            since: None,
+            service,
+            barriers,
         })
     }
 
@@ -1062,6 +1127,29 @@ impl Auth {
         name: &str,
         valid_for: Option<Duration>,
     ) -> HostrixResult<NewToken> {
+        let made = self
+            .make_token(user, name, valid_for, services::Limits::default())
+            .await?;
+        self.audit(
+            NewEntry::new(Actor::User(user), "token.create")
+                .target(made.record.id.to_string())
+                .details(serde_json::json!({
+                    "name": made.record.name, "expires_at": made.record.expires_at,
+                })),
+        )
+        .await;
+        Ok(made)
+    }
+
+    /// Makes an API token that does not go beyond `limits`, and writes
+    /// nothing of it in the audit log: whoever asks for it does.
+    pub async fn make_token(
+        &self,
+        user: UserId,
+        name: &str,
+        valid_for: Option<Duration>,
+        limits: services::Limits,
+    ) -> HostrixResult<NewToken> {
         self.active_user(user).await?;
         let token = new_token(TOKEN_PREFIX)?;
         let now = self.now();
@@ -1076,15 +1164,10 @@ impl Auth {
             expires_at: valid_for.map(|d| now + chrono_duration(d)),
             revoked_at: None,
         };
-        self.stores.tokens().create(&record).await?;
-        self.audit(
-            NewEntry::new(Actor::User(user), "token.create")
-                .target(record.id.to_string())
-                .details(
-                    serde_json::json!({ "name": record.name, "expires_at": record.expires_at }),
-                ),
-        )
-        .await;
+        match limits.written(record.id) {
+            Some(limit) => self.stores.tokens().create_limited(&record, limit).await?,
+            None => self.stores.tokens().create(&record).await?,
+        }
         Ok(NewToken {
             token: Secret::new(token),
             record,

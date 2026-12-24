@@ -45,20 +45,21 @@ use serde_json::Value;
 pub mod models;
 
 use models::{
-    App, AppBackups, AppChange, AppDetail, AppEdge, BackupPolicy, BroughtPlugin, Bucket,
-    BucketListing, BucketSettings, Catalog, CatalogEdition, Cluster, ClusterDetail,
-    ClusterEnrollment, ClusterOrder, ClusterWork, CopiesOf, CreatedToken, DatabaseAddress,
-    DatabaseBackups, DatabaseEngine, DatabaseSize, DatabaseUsage, Deploying, Deployment, Disk,
-    Domain, DomainChecked, Edge, Enrollment, EnvironmentDetail, Execution, ExecutionQuery, Health,
-    Incident, IncidentQuery, Info, Installation, Installed, JoinNetwork, LogLine, LogQuery,
-    MachineConsole, MachineHost, MachineImage, MachineSize, MachineSnapshot, MachineUsage,
-    ManagedDatabase, Me, NetworkChange, NetworkChecked, NetworkWelcome, NewApp, NewDatabase,
-    NewDisk, NewInstallation, NewMachine, NewNetworkPeer, NewObjectKey, Node, ObjectKey,
-    ObjectLink, ObjectQuery, Organization, Plugin, PluginOffer, PluginRevocation, Plugins,
-    PrivateNetwork, Purge, Purged, QuorumState, QuorumTicket, Recovery, RecoveryOverview, Region,
-    Release, Restarting, Restorable, RollingBack, Scale, SignedIn, StartExecution, Status, Token,
-    Triggers, Updates, Uplink, Variables, VariablesChange, VariablesChanged, VirtualMachine,
-    WholeExecution, WholeInstallation,
+    AccessAsked, AccessRule, App, AppBackups, AppChange, AppDetail, AppEdge, BackupPolicy,
+    BroughtPlugin, Bucket, BucketListing, BucketSettings, Catalog, CatalogEdition, Cluster,
+    ClusterDetail, ClusterEnrollment, ClusterOrder, ClusterWork, CopiesOf, CreatedToken,
+    DatabaseAddress, DatabaseBackups, DatabaseEngine, DatabaseSize, DatabaseUsage, Deploying,
+    Deployment, Disk, Domain, DomainChecked, Edge, Enrollment, EnvironmentDetail, Exchanged,
+    Execution, ExecutionQuery, Health, Incident, IncidentQuery, Info, Installation, Installed,
+    JoinNetwork, LogLine, LogQuery, MachineConsole, MachineHost, MachineImage, MachineSize,
+    MachineSnapshot, MachineUsage, ManagedDatabase, Me, NetworkChange, NetworkChecked,
+    NetworkWelcome, NewApp, NewDatabase, NewDisk, NewInstallation, NewMachine, NewNetworkPeer,
+    NewObjectKey, Node, ObjectKey, ObjectLink, ObjectQuery, Organization, Plugin, PluginOffer,
+    PluginRevocation, Plugins, PrivateNetwork, Purge, Purged, QuorumState, QuorumTicket, Recovery,
+    RecoveryOverview, Region, Release, Restarting, Restorable, RollingBack, Scale, ServiceAccount,
+    SignedIn, StartExecution, Status, Token, TokenLimits, Triggers, Trust, Updates, Uplink,
+    Variables, VariablesChange, VariablesChanged, VirtualMachine, WholeExecution,
+    WholeInstallation,
 };
 
 /// How long an answer is waited for, unless said otherwise.
@@ -174,6 +175,16 @@ impl fmt::Debug for Client {
 
 /// No body, where a request has none.
 const NOTHING: Option<&()> = None;
+
+/// What makes a token.
+fn new_token(name: &str, valid_for_days: Option<u32>, limits: &TokenLimits) -> Result<Value> {
+    let mut body = serde_json::to_value(limits).map_err(|e| Error::Decode(e.to_string()))?;
+    body["name"] = Value::from(name);
+    if let Some(days) = valid_for_days {
+        body["valid_for_days"] = Value::from(days);
+    }
+    Ok(body)
+}
 
 impl Client {
     /// A client of the server at `address` (`https://hostrix.example.com`).
@@ -443,10 +454,18 @@ impl Client {
         name: &str,
         valid_for_days: Option<u32>,
     ) -> Result<CreatedToken> {
-        let mut body = serde_json::json!({ "name": name });
-        if let Some(days) = valid_for_days {
-            body["valid_for_days"] = Value::from(days);
-        }
+        self.create_limited_token(name, valid_for_days, &TokenLimits::default())
+            .await
+    }
+
+    /// The same, for a token that does less than the caller.
+    pub async fn create_limited_token(
+        &self,
+        name: &str,
+        valid_for_days: Option<u32>,
+        limits: &TokenLimits,
+    ) -> Result<CreatedToken> {
+        let body = new_token(name, valid_for_days, limits)?;
         self.call(Method::POST, &["v1", "tokens"], &[], Some(&body))
             .await
     }
@@ -474,6 +493,135 @@ impl Client {
     /// Revokes one of the caller's tokens.
     pub async fn revoke_token(&self, id: &str) -> Result<()> {
         self.send(Method::DELETE, &["v1", "tokens", id], &[], NOTHING)
+            .await
+            .map(drop)
+    }
+
+    // Programs that act by themselves, and the rules of access.
+
+    /// The service accounts.
+    pub async fn service_accounts(&self) -> Result<Vec<ServiceAccount>> {
+        self.get(&["v1", "service-accounts"], &[]).await
+    }
+
+    /// One of them.
+    pub async fn service_account(&self, name: &str) -> Result<ServiceAccount> {
+        self.get(&["v1", "service-accounts", name], &[]).await
+    }
+
+    /// Makes a service account; without a role, it may do nothing until
+    /// roles are given to its address.
+    pub async fn create_service_account(
+        &self,
+        name: &str,
+        description: &str,
+        role: Option<&str>,
+    ) -> Result<ServiceAccount> {
+        let mut body = serde_json::json!({ "name": name, "description": description });
+        if let Some(role) = role {
+            body["role"] = Value::from(role);
+        }
+        let path = ["v1", "service-accounts"];
+        self.call(Method::POST, &path, &[], Some(&body)).await
+    }
+
+    /// Changes what is given.
+    pub async fn change_service_account(
+        &self,
+        name: &str,
+        description: Option<&str>,
+        role: Option<&str>,
+        disabled: Option<bool>,
+    ) -> Result<ServiceAccount> {
+        let mut body = serde_json::Map::new();
+        for (what, value) in [("description", description), ("role", role)] {
+            if let Some(value) = value {
+                body.insert(what.to_owned(), Value::from(value));
+            }
+        }
+        if let Some(disabled) = disabled {
+            body.insert("disabled".to_owned(), Value::from(disabled));
+        }
+        let path = ["v1", "service-accounts", name];
+        self.call(Method::PATCH, &path, &[], Some(&body)).await
+    }
+
+    /// Deletes a service account, with its keys and its roles.
+    pub async fn delete_service_account(&self, name: &str) -> Result<()> {
+        let path = ["v1", "service-accounts", name];
+        self.send(Method::DELETE, &path, &[], NOTHING)
+            .await
+            .map(drop)
+    }
+
+    /// Makes a key of a service account. Its value is answered only now.
+    pub async fn create_service_key(
+        &self,
+        account: &str,
+        name: &str,
+        valid_for_days: Option<u32>,
+        limits: &TokenLimits,
+    ) -> Result<CreatedToken> {
+        let body = new_token(name, valid_for_days, limits)?;
+        let path = ["v1", "service-accounts", account, "keys"];
+        self.call(Method::POST, &path, &[], Some(&body)).await
+    }
+
+    /// Revokes a key of a service account.
+    pub async fn revoke_service_key(&self, account: &str, id: &str) -> Result<()> {
+        let path = ["v1", "service-accounts", account, "keys", id];
+        self.send(Method::DELETE, &path, &[], NOTHING)
+            .await
+            .map(drop)
+    }
+
+    /// Lets the program `issuer` says is `subject` act as a service account.
+    pub async fn trust(
+        &self,
+        account: &str,
+        issuer: &str,
+        subject: &str,
+        audience: Option<&str>,
+    ) -> Result<Trust> {
+        let mut body = serde_json::json!({ "issuer": issuer, "subject": subject });
+        if let Some(audience) = audience {
+            body["audience"] = Value::from(audience);
+        }
+        let path = ["v1", "service-accounts", account, "trusts"];
+        self.call(Method::POST, &path, &[], Some(&body)).await
+    }
+
+    /// No longer trusts it.
+    pub async fn distrust(&self, account: &str, id: i64) -> Result<()> {
+        let path = ["v1", "service-accounts", account, "trusts", &id.to_string()];
+        self.send(Method::DELETE, &path, &[], NOTHING)
+            .await
+            .map(drop)
+    }
+
+    /// A key of an hour of the service account `account`, for the token the
+    /// CI or the cloud of this program signed.
+    pub async fn exchange(&self, account: &str, token: &str) -> Result<Exchanged> {
+        let body = serde_json::json!({ "service_account": account, "token": token });
+        let path = ["v1", "auth", "workload"];
+        self.call(Method::POST, &path, &[], Some(&body)).await
+    }
+
+    /// The rules of access.
+    pub async fn access_rules(&self) -> Result<Vec<AccessRule>> {
+        self.get(&["v1", "access-rules"], &[]).await
+    }
+
+    /// Writes one.
+    pub async fn set_access_rule(&self, name: &str, asked: &AccessAsked) -> Result<AccessRule> {
+        let path = ["v1", "access-rules", name];
+        self.call(Method::PUT, &path, &[], Some(asked)).await
+    }
+
+    /// Removes one.
+    pub async fn delete_access_rule(&self, name: &str) -> Result<()> {
+        let path = ["v1", "access-rules", name];
+        self.send(Method::DELETE, &path, &[], NOTHING)
             .await
             .map(drop)
     }

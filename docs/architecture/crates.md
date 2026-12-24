@@ -78,7 +78,7 @@ resources and the quotas of phase 34 are in `hostrix-contracts` (the rules),
 | `hostrix-alerts` | rules, notifications by e-mail (SMTP) and webhook (JSON signed, Slack, Discord), cooldown, retries, history | `contracts`, `core`, `database`, `events` | `api`, `plugins`, `hostrixd` |
 | `hostrix-api` | Paquets server, uniform JSON errors, versioned routes | `agent-protocol`, `alerts`, `auth`, `backup`, `compute`, `contracts`, `core`, `database`, `databases`, `dependency`, `domains`, `events`, `executions`, `github`, `healing`, `logs`, `manifest`, `marketplace`, `metrics`, `monitor`, `network`, `nodes`, `objects`, `oidc`, `permissions`, `plugins`, `quorum`, `release`, `rollback`, `secrets`, `storage`, `templates`, `traces`, `update`, `webhooks` | `fuzz`, `hostrixd` |
 | `hostrix-artifacts` | versioned per application, SHA-256 verified before deploying, kept as a retention says, shared between nodes | `contracts`, `core` | `buildpacks`, `deploy`, `monitor`, `node`, `nodes`, `quorum`, `hostrixd` |
-| `hostrix-auth` | Argon2id passwords, sessions, revocable API tokens | `contracts`, `core`, `database` | `api`, `fuzz`, `hostrixd` |
+| `hostrix-auth` | Argon2id passwords, sessions, revocable API tokens | `contracts`, `core`, `database`, `permissions` | `api`, `fuzz`, `hostrixd` |
 | `hostrix-backup` | snapshots packed, encrypted by chunks, sent to folders or S3 (Cloudflare R2) buckets on a schedule, a policy of its own for an application, short and long retention, fetched back | `contracts`, `core`, `database`, `snapshot`, `storage` | `api`, `monitor`, `plugins`, `hostrixd` |
 | `hostrix-build` | a pipeline of steps, the live log, the duration of each step | `contracts`, `core` | `build-isolation`, `buildpacks`, `deploy`, `hostrixd` |
 | `hostrix-build-isolation` | a bubblewrap sandbox (namespaces, seccomp, read-only system, network cut on demand) and limits in cgroups delegated by systemd | `build`, `contracts`, `core` | `plugins`, `hostrixd` |
@@ -115,7 +115,7 @@ resources and the quotas of phase 34 are in `hostrix-contracts` (the rules),
 | `hostrix-nodes` | registered, authenticated by mutual TLS, their capacity and heartbeats followed, the lost ones found, their program updated one after the other | `agent-protocol`, `artifacts`, `contracts`, `core`, `database`, `dependency`, `update` | `api`, `node`, `hostrixd` |
 | `hostrix-objects` | files kept by name in buckets, encrypted, with their versions, for the programs that speak S3 | `contracts`, `core`, `database`, `secrets` | `api`, `hostrixd` |
 | `hostrix-oidc` | authorization code, PKCE, ID tokens | `contracts`, `core` | `api`, `hostrixd` |
-| `hostrix-permissions` | what each role may do, on the installation or on one thing | `contracts`, `core`, `database` | `api` |
+| `hostrix-permissions` | what each role may do, on the installation or on one thing | `contracts`, `core`, `database` | `api`, `auth` |
 | `hostrix-plugin-protocol` | the signed package of a plugin, what it declares, and the messages it exchanges with hostrixd | `core`, `update` | `cli`, `fuzz`, `plugins` |
 | `hostrix-plugins` | the registry of the adapters built in, and external plugins, signed, approved, isolated, revocable | `alerts`, `backup`, `build-isolation`, `config`, `contracts`, `core`, `database`, `plugin-protocol`, `ssl`, `update` | `api`, `hostrixd` |
 | `hostrix-process` | signals to processes and groups, graceful stops, ports handed out automatically | `contracts`, `core` | `deploy`, `native`, `hostrixd` |

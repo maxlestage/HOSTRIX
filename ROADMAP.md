@@ -491,10 +491,10 @@ Objectif : les applications au plus près des utilisateurs.
 ### Phase 44 · Global Security et Identity
 Objectif : une sécurité transversale.
 
-- [ ] 44.1 IAM centralisé
-- [ ] 44.2 Identités de services
+- [x] 44.1 IAM centralisé
+- [x] 44.2 Identités de services
 - [ ] 44.3 Zero Trust
-- [ ] 44.4 Autorisations contextuelles
+- [x] 44.4 Autorisations contextuelles
 - [ ] 44.5 Gestion centralisée des clés
 - [ ] 44.6 Rotation des certificats
 - [ ] 44.7 Analyse des vulnérabilités

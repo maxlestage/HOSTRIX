@@ -1,6 +1,7 @@
 #![allow(clippy::unwrap_used)]
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use hostrix_core::clock::{Clock, ManualClock};
 use serde_json::{Value, json};
@@ -291,4 +292,65 @@ fn rs256_as_the_rfc_shows_it() {
 
 fn decoded_signature(text: &str) -> Vec<u8> {
     URL_SAFE_NO_PAD.decode(text).unwrap()
+}
+
+#[tokio::test]
+async fn a_program_is_who_its_issuer_signs_it_is() {
+    use crate::workload::{Workloads, check_issuer, issuer_of};
+    let provider = Provider::start().await;
+    let clock = ManualClock::at(Clock::now(&SystemClock));
+    let workloads = Workloads::new(Arc::new(clock.clone())).unwrap();
+    // GitHub Actions has no address to sign in at.
+    provider.said.lock().unwrap().discovery = json!({
+        "authorization_endpoint": null, "token_endpoint": null, "userinfo_endpoint": null,
+    });
+    let token = |over: Value| {
+        let now = clock.now().timestamp();
+        let mut claims = json!({
+            "iss": provider.issuer, "sub": "repo:acme/shop:ref:refs/heads/main",
+            "aud": "hostrix", "iat": now, "exp": now + 300,
+        });
+        for (key, value) in over.as_object().unwrap() {
+            claims[key] = value.clone();
+        }
+        provider.said.lock().unwrap().key.sign(&claims)
+    };
+    let good = token(json!({}));
+    assert_eq!(issuer_of(&good).unwrap(), provider.issuer);
+    let who = workloads.verify(&provider.issuer, &good).await.unwrap();
+    assert_eq!(who.subject, "repo:acme/shop:ref:refs/heads/main");
+    assert_eq!(who.audiences, ["hostrix"]);
+    let both = token(json!({ "aud": ["cloud", "hostrix"] }));
+    let who = workloads.verify(&provider.issuer, &both).await.unwrap();
+    assert_eq!(who.audiences, ["cloud", "hostrix"]);
+
+    let now = clock.now().timestamp();
+    for (over, why) in [
+        (json!({ "exp": now - 120 }), "is over"),
+        (json!({ "iat": now + 600 }), "is of later"),
+        (json!({ "sub": "" }), "does not say who"),
+        (json!({ "aud": [] }), "for whom"),
+        (json!({ "iss": "https://other.example" }), "another issuer"),
+    ] {
+        let token = token(over);
+        let refused = workloads.verify(&provider.issuer, &token).await;
+        let refused = refused.unwrap_err();
+        assert_eq!(refused.kind(), ErrorKind::Unauthenticated);
+        assert!(refused.to_string().contains(why), "{refused}");
+    }
+
+    // Signed by another key: refused; by the next key of the issuer, taken
+    // once its keys are read again.
+    let forged = crate::testing::SigningKey::new("k2");
+    provider.said.lock().unwrap().key = forged;
+    let next = token(json!({}));
+    assert!(workloads.verify(&provider.issuer, &next).await.is_err());
+    clock.advance(Duration::from_secs(61));
+    workloads.verify(&provider.issuer, &next).await.unwrap();
+
+    assert!(issuer_of("not.a.token").is_err());
+    assert!(check_issuer("http://ci.example.com").is_err());
+    assert!(check_issuer("https://ci.example.com").is_ok());
+    let refused = workloads.verify("http://ci.example.com", &next).await;
+    assert_eq!(refused.unwrap_err().kind(), ErrorKind::InvalidInput);
 }

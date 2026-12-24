@@ -39,6 +39,8 @@ impl Fake {
             ("/v1/uplink", "Uplink"),
             ("/v1/quorum", "Quorum"),
             ("/v1/edges", "Edge"),
+            ("/v1/service-accounts", "ServiceAccount"),
+            ("/v1/access-rules", "AccessRule"),
             ("/v1/apps/shop/edge", "AppEdge"),
             ("/v1/organizations", "Organization"),
             ("/v1/machine-images", "MachineImage"),
@@ -1370,6 +1372,7 @@ fn every_text_has_its_french_and_its_spanish() {
     let sources = [
         include_str!("backups.rs"),
         include_str!("edge.rs"),
+        include_str!("identities.rs"),
         include_str!("executions.rs"),
         include_str!("lib.rs"),
         include_str!("model.rs"),
@@ -3350,4 +3353,102 @@ fn the_words_of_the_server_are_those_of_its_contract() {
             );
         }
     }
+}
+
+#[test]
+fn the_programs_and_the_rules_are_under_the_users() {
+    let fake = server();
+    signed(&fake);
+    let mut d = Dashboard::new(fake.clone());
+    let ctx = egui::Context::default();
+    d.form.email = "max@example.com".into();
+    d.form.password = "x".into();
+    d.sign_in();
+    frame(&ctx, &mut d);
+    let token = |name: &str| {
+        serde_json::json!({
+            "id": "tok_1", "name": name, "prefix": "hx_abc", "created_at": "2026-12-20T18:00:00Z",
+            "last_used_at": null, "expires_at": "2027-03-20T18:00:00Z", "role": "viewer",
+            "on": { "app": "shop" }
+        })
+    };
+    let program = serde_json::json!({
+        "id": "usr_2", "name": "ci", "email": "ci@services.hostrix.internal",
+        "description": "The CI", "role": "developer", "disabled": false,
+        "created_at": "2026-12-20T18:00:00Z", "created_by": "usr_1",
+        "last_used_at": "2026-12-20T18:00:00Z", "keys": [token("key-2")],
+        "trusts": [{
+            "id": 1, "issuer": "https://ci.example.com", "subject": "shop", "audience": "hostrix",
+            "created_at": "2026-12-20T18:00:00Z"
+        }]
+    });
+    let rule = |enabled: bool| {
+        serde_json::json!({
+            "name": "office", "description": "", "enabled": enabled, "roles": ["developer"],
+            "users": [], "kinds": ["session"], "permissions": ["delete_apps"],
+            "on": { "app": "shop" }, "never": false, "networks": ["203.0.113.0/24"],
+            "hours": { "days": ["mon"], "from": "08:00", "to": "19:00", "zone": "Europe/Paris" },
+            "two_factor": true, "session_minutes": 15, "created_at": "2026-12-20T18:00:00Z",
+            "created_by": "usr_1", "updated_at": "2026-12-20T18:00:00Z"
+        })
+    };
+    let again = |enabled: bool| {
+        fake.ok("/v1/service-accounts", serde_json::json!([program.clone()]));
+        fake.ok("/v1/access-rules", serde_json::json!([rule(enabled)]));
+    };
+    fake.ok("/v1/users", serde_json::json!([]));
+    again(true);
+    d.open(Screen::Users);
+    for lang in Lang::ALL {
+        d.set_lang(lang);
+        frame(&ctx, &mut d);
+    }
+    let Load::Loaded(rules) = d.identities.rules.clone() else {
+        panic!("{:?}", d.identities.rules)
+    };
+
+    // A key is shown until it is closed; the page is asked again.
+    again(true);
+    let mut made = token("key-3");
+    made["token"] = "hx_secret".into();
+    fake.ok("/v1/service-accounts/ci/keys", made);
+    d.add_program_key("ci", "key-3");
+    frame(&ctx, &mut d);
+    frame(&ctx, &mut d);
+    assert_eq!(d.identities.made.as_deref(), Some("hx_secret"));
+
+    again(false);
+    fake.ok("/v1/access-rules/office", rule(false));
+    d.enable_rule(&rules[0], false);
+    frame(&ctx, &mut d);
+    frame(&ctx, &mut d);
+    assert!(matches!(&d.identities.rules, Load::Loaded(r) if !r[0].enabled));
+    d.identities.rule = crate::identities::RuleForm {
+        name: "home".into(),
+        role: "admin".into(),
+        networks: "192.0.2.1, 192.0.2.2".into(),
+        two_factor: false,
+    };
+    again(true);
+    fake.ok("/v1/access-rules/home", rule(true));
+    d.write_rule();
+    frame(&ctx, &mut d);
+    assert_eq!(d.identities.rule, Default::default());
+    let asked = fake.asked.lock().unwrap();
+    let sent = |path: &str| -> serde_json::Value {
+        let call = asked.iter().find(|c| c.method == "PUT" && c.path == path);
+        serde_json::from_str(call.unwrap().body.as_deref().unwrap()).unwrap()
+    };
+    // What the rule was about goes back whole, without what the API adds.
+    let mut whole = rule(false);
+    for added in ["name", "created_at", "created_by", "updated_at"] {
+        whole.as_object_mut().unwrap().remove(added);
+    }
+    assert_eq!(sent("/v1/access-rules/office"), whole);
+    let home = sent("/v1/access-rules/home");
+    assert_eq!(
+        home["networks"],
+        serde_json::json!(["192.0.2.1", "192.0.2.2"])
+    );
+    assert_eq!(home["roles"], serde_json::json!(["admin"]));
 }

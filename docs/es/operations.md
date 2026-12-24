@@ -486,7 +486,8 @@ curl -X PUT …/v1/apps/blog/project -d '{"organization": "acme", "project": "we
   `POST /v1/me/sessions/end-others` las termina todas menos esta. Un inicio de
   sesión desde otro dispositivo queda en el registro de auditoría
   (`new_device`).
-- Tokens de API (`POST /v1/tokens`), cada uno con su caducidad, revocables.
+- Tokens de API (`POST /v1/tokens`), cada uno con su caducidad, revocables, y
+  [limitados](#programas-tokens-limitados-reglas-de-acceso) si usted lo dice.
 - Cada cambio se escribe en un **registro de auditoría** encadenado por
   huellas y copiado aparte de la base: vea
   [El registro de auditoría](#el-registro-de-auditoría).
@@ -500,6 +501,87 @@ curl -X PUT …/v1/apps/blog/project -d '{"organization": "acme", "project": "we
   `[builds] network = "none"`.
 - hostrixd corre sin ningún privilegio; la base y los secretos están cifrados;
   la API solo responde en `127.0.0.1` por defecto.
+
+### Programas, tokens limitados, reglas de acceso
+
+Un **token limitado** hace menos que su dueño: no más que un rol, en una
+aplicación, un entorno, una organización o un proyecto, o ambas cosas.
+
+```sh
+hostrix tokens create telefono --role viewer --days 90
+hostrix tokens create despliegue --role developer --app shop --env production --days 30
+```
+
+No crea ningún otro token, y no hace nada una vez desaparecido aquello para lo
+que se creó.
+
+Una **cuenta de servicio** es un programa que actúa solo: una CI, un script. No
+tiene contraseña y nunca inicia sesión, no se va con la persona que la creó, y
+recibe roles como una persona, por su dirección.
+
+```sh
+hostrix service-accounts create ci --description "Despliega la tienda"
+curl -X PUT …/v1/apps/shop/access/ci@services.hostrix.internal -d '{"role": "developer"}'
+hostrix service-accounts add-key ci principal    # mostrada una vez; 90 días, 365 como máximo
+hostrix service-accounts set ci --disabled true  # sus claves ya no hacen nada
+```
+
+- Para sustituir una clave: cree la siguiente, póngala en su sitio y revoque la
+  anterior; ambas funcionan mientras tanto. Nadie da a un programa más de lo que
+  tiene; nunca es propietario y no crea claves.
+- **Sin clave.** Un programa cuya CI o nube firma quién es (OpenID Connect) no
+  necesita nada secreto: la cuenta confía en él, y recibe una clave de una hora
+  a cambio de esa prueba. Para la rama principal de un repositorio en GitHub:
+
+  ```sh
+  hostrix service-accounts trust ci --github acme/shop --branch main
+  ```
+
+  y luego, en su workflow:
+
+  ```yaml
+  permissions:
+    id-token: write
+  steps:
+    - run: |
+        export HOSTRIX_API_URL=https://hostrix.example.com
+        export HOSTRIX_API_TOKEN=$(hostrix exchange ci)
+        hostrix deploy shop --wait
+  ```
+
+  En otra parte: `--issuer https://gitlab.com --subject 'project_path:acme/shop:*'
+  --audience hostrix`, y el token de la CI en `HOSTRIX_ID_TOKEN`. Al emisor se
+  llega por HTTPS, el token debe estar hecho para esa audiencia y durar un día
+  como máximo. El repositorio de otra persona no prueba nada aquí.
+
+Una **regla de acceso** pide a una petición más que un rol: desde dónde, a qué
+horas, con un segundo factor, desde una sesión recién abierta, o nunca. Solo
+rechaza; deben cumplirse todas las reglas que tratan de una petición.
+
+```sh
+# las aplicaciones solo se eliminan desde la oficina, sea quien sea
+hostrix access-rules set oficina --to-do delete_apps --network 203.0.113.0/24
+# los administradores tienen un segundo factor
+hostrix access-rules set segundo --of admin --two-factor
+# los programas solo trabajan en la tienda durante el día
+hostrix access-rules set dia --kind service --app shop \
+  --from 08:00 --to 19:00 --days mon,tue,wed,thu,fri --zone Europe/Paris
+# cambiar los usuarios pide haber iniciado sesión hace menos de 15 minutos
+hostrix access-rules set reciente --to-do manage_users --session-minutes 15
+hostrix access-rules enable oficina --off         # suspendida, sigue escrita
+```
+
+- Sin una palabra sobre quién o qué, una regla trata de todos y de todo. Un
+  rechazo dice el nombre de la regla y lo que pide. Una conexión ya abierta se
+  vuelve a comprobar mientras dura.
+- No se acepta una regla que rechazaría a quien la escribe cambiarla después.
+  Una regla sobre los propietarios (la que no nombra ningún rol lo es) la
+  escribe un propietario.
+- **¿Fuera de todos modos** (una dirección que cambió)? En el servidor, con
+  hostrixd detenido: `hostrixd --suspend-access-rules` suspende todas las
+  reglas; siguen escritas.
+- La dirección es la del visitante cuando HOSTRIX publica él mismo la API, o
+  cuando otro proxy lo hace, con `api.trust_proxy = true`.
 
 ### Iniciar sesión con un proveedor
 

@@ -18,10 +18,12 @@
 //!   unless told to trust it ([`Settings::trust_email`]).
 //! - Every address is `https`, but on this machine; no redirect is followed;
 //!   an answer is read up to 1 MiB, in 10 seconds.
+//!
+//! Programs prove who they are in the same way, without a browser:
+//! [`workload`].
 
 use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
-use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
@@ -32,6 +34,8 @@ use serde::de::DeserializeOwned;
 use sha2::{Digest as _, Sha256};
 
 mod token;
+mod web;
+pub mod workload;
 
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
@@ -39,6 +43,7 @@ pub mod testing;
 mod tests;
 
 use token::{Claims, Keys};
+use web::Web;
 
 /// How long someone has to sign in at the provider.
 pub const ATTEMPT_MINUTES: i64 = 10;
@@ -51,8 +56,6 @@ const DISCOVERY_MINUTES: i64 = 60;
 /// How long between two reads of its keys for one that is not known, in
 /// seconds.
 const KEYS_AGAIN_SECS: i64 = 60;
-/// The most read of an answer.
-const MAX_ANSWER: usize = 1024 * 1024;
 
 /// The provider, and how HOSTRIX is known there.
 #[derive(Debug, Clone)]
@@ -136,7 +139,7 @@ struct Attempt {
 pub struct SignOn {
     settings: Settings,
     clock: SharedClock,
-    client: reqwest::Client,
+    web: Web,
     known: tokio::sync::Mutex<Option<Known>>,
     attempts: Mutex<HashMap<String, Attempt>>,
 }
@@ -211,17 +214,10 @@ impl SignOn {
                 )));
             }
         }
-        let client = reqwest::Client::builder()
-            .user_agent(concat!("HOSTRIX/", env!("CARGO_PKG_VERSION")))
-            .connect_timeout(Duration::from_secs(5))
-            .timeout(Duration::from_secs(10))
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .map_err(|e| HostrixError::other(format!("cannot build the HTTP client: {e}")))?;
         Ok(SignOn {
             settings,
             clock,
-            client,
+            web: Web::new()?,
             known: tokio::sync::Mutex::new(None),
             attempts: Mutex::default(),
         })
@@ -245,31 +241,13 @@ impl SignOn {
 
     /// The JSON answered to `request`, with its status.
     async fn answer(&self, request: reqwest::RequestBuilder) -> HostrixResult<(u16, Vec<u8>)> {
-        // Without the address: it may hold what is not to be written.
-        let failed = |e: reqwest::Error| self.unreachable(e.without_url());
-        let mut response = request
-            .header("accept", "application/json")
-            .send()
-            .await
-            .map_err(failed)?;
-        let status = response.status().as_u16();
-        let mut body = Vec::new();
-        while let Some(part) = response.chunk().await.map_err(failed)? {
-            body.extend_from_slice(&part);
-            if body.len() > MAX_ANSWER {
-                return Err(self.unreachable("its answer is longer than 1 MiB"));
-            }
-        }
-        Ok((status, body))
+        let answered = self.web.answer(request).await;
+        answered.map_err(|why| self.unreachable(why))
     }
 
     async fn read<T: DeserializeOwned>(&self, url: &str, what: &str) -> HostrixResult<T> {
-        let (status, body) = self.answer(self.client.get(url)).await?;
-        if status != 200 {
-            return Err(self.unreachable(format!("{what} answered {status}")));
-        }
-        serde_json::from_slice(&body)
-            .map_err(|e| self.unreachable(format!("{what} is not what is expected: {e}")))
+        let read = self.web.read(url, what).await;
+        read.map_err(|why| self.unreachable(why))
     }
 
     /// What the provider says of itself, read again after an hour.
@@ -405,7 +383,7 @@ impl SignOn {
             ("redirect_uri", &settings.redirect_uri),
             ("code_verifier", attempt.verifier.expose()),
         ];
-        let mut request = self.client.post(&discovery.token_endpoint);
+        let mut request = self.web.client.post(&discovery.token_endpoint);
         // `Basic` is what every provider takes unless it says otherwise.
         let methods = discovery.token_endpoint_auth_methods_supported.as_deref();
         let takes = |method: &str| methods.is_some_and(|m| m.iter().any(|m| m == method));
@@ -482,7 +460,9 @@ impl SignOn {
     }
 
     async fn user_info(&self, url: &str, token: &str) -> HostrixResult<UserInfo> {
-        let (status, body) = self.answer(self.client.get(url).bearer_auth(token)).await?;
+        let (status, body) = self
+            .answer(self.web.client.get(url).bearer_auth(token))
+            .await?;
         serde_json::from_slice(&body)
             .ok()
             .filter(|_| status == 200)

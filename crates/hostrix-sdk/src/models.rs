@@ -65,6 +65,9 @@ pub struct User {
     pub two_factor: bool,
     /// Whether they are locked out.
     pub disabled: bool,
+    /// Whether it is a program: a service account.
+    #[serde(default)]
+    pub service: bool,
     /// When the account was made.
     pub created_at: DateTime<Utc>,
 }
@@ -151,6 +154,9 @@ pub struct Token {
     pub expires_at: Option<DateTime<Utc>>,
     /// When it was last used.
     pub last_used_at: Option<DateTime<Utc>>,
+    /// What it is limited to.
+    #[serde(flatten)]
+    pub limits: TokenLimits,
 }
 
 /// `POST /v1/tokens`: a token just made. Its value is shown only now.
@@ -2853,4 +2859,181 @@ pub struct Purged {
     pub removed: u64,
     /// The edges that have not done it yet.
     pub waiting: Vec<String>,
+}
+
+/// One thing, by its names: an organisation; a project with its
+/// organisation; an application; an environment with its application.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Thing {
+    /// The organisation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub organization: Option<String>,
+    /// The project.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    /// The application.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub app: Option<String>,
+    /// The environment.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub environment: Option<String>,
+    /// Answered: it is not there any more.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub gone: bool,
+}
+
+/// What a token is limited to: what a role may do, one thing, or both.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TokenLimits {
+    /// The role it does not go beyond.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    /// The one thing it works on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub on: Option<Thing>,
+}
+
+/// A program that acts by itself.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServiceAccount {
+    /// Starts with `usr_`.
+    pub id: String,
+    /// Its name.
+    pub name: String,
+    /// What roles are given to, as to a person.
+    pub email: String,
+    /// What it is for.
+    pub description: String,
+    /// Its role on the whole installation.
+    pub role: String,
+    /// Whether its keys are stopped.
+    pub disabled: bool,
+    /// When it was made.
+    pub created_at: DateTime<Utc>,
+    /// Who made it.
+    pub created_by: Option<String>,
+    /// When one of its keys was last used.
+    pub last_used_at: Option<DateTime<Utc>>,
+    /// Its keys still valid.
+    pub keys: Vec<Token>,
+    /// The programs that act as it without a key.
+    pub trusts: Vec<Trust>,
+}
+
+/// A program that acts as a service account by proving who it is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Trust {
+    /// Its identifier.
+    pub id: i64,
+    /// Who signs its tokens.
+    pub issuer: String,
+    /// The program, there; `*` stands for anything.
+    pub subject: String,
+    /// For whom its token is made.
+    pub audience: String,
+    /// Since when.
+    pub created_at: DateTime<Utc>,
+}
+
+/// A key of an hour, given in exchange of a proof. Shown only now.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Exchanged {
+    /// The key.
+    pub token: String,
+    /// When it ends.
+    pub expires_at: Option<DateTime<Utc>>,
+}
+
+impl fmt::Debug for Exchanged {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Exchanged")
+            .field("token", &"***")
+            .field("expires_at", &self.expires_at)
+            .finish()
+    }
+}
+
+/// Hours of the week.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Hours {
+    /// `mon` to `sun`; none: every day.
+    #[serde(default)]
+    pub days: Vec<String>,
+    /// From, as `08:00`.
+    pub from: String,
+    /// To, as `19:00`; before `from`, it is of the next day.
+    pub to: String,
+    /// The time zone, as `Europe/Paris`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub zone: String,
+}
+
+/// What a rule of access is about, and what it asks. What is left out takes
+/// everything.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AccessAsked {
+    /// What it is for.
+    pub description: String,
+    /// Whether it counts.
+    pub enabled: bool,
+    /// About those who have one of these roles.
+    pub roles: Vec<String>,
+    /// About these users, by their address.
+    pub users: Vec<String>,
+    /// About requests of a `session`, a `token`, a `service`.
+    pub kinds: Vec<String>,
+    /// About these permissions.
+    pub permissions: Vec<String>,
+    /// About one thing, and what is in it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub on: Option<Thing>,
+    /// Refuses, whatever the request brings.
+    pub never: bool,
+    /// From one of these networks.
+    pub networks: Vec<String>,
+    /// At these hours.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hours: Option<Hours>,
+    /// By an account whose two-factor authentication is on.
+    pub two_factor: bool,
+    /// From a session opened less than so many minutes ago.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_minutes: Option<u32>,
+}
+
+impl Default for AccessAsked {
+    fn default() -> Self {
+        AccessAsked {
+            description: String::new(),
+            enabled: true,
+            roles: Vec::new(),
+            users: Vec::new(),
+            kinds: Vec::new(),
+            permissions: Vec::new(),
+            on: None,
+            never: false,
+            networks: Vec::new(),
+            hours: None,
+            two_factor: false,
+            session_minutes: None,
+        }
+    }
+}
+
+/// A rule of access: what is asked of a request beside a role.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccessRule {
+    /// Its name.
+    pub name: String,
+    /// What it asks.
+    #[serde(flatten)]
+    pub asked: AccessAsked,
+    /// When it was first written.
+    pub created_at: DateTime<Utc>,
+    /// Who wrote it first.
+    pub created_by: Option<String>,
+    /// When it was last written.
+    pub updated_at: DateTime<Utc>,
 }

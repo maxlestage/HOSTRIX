@@ -477,7 +477,8 @@ curl -X PUT …/v1/apps/blog/project -d '{"organization": "acme", "project": "we
   `DELETE` ends one session, or forgets a device and ends its sessions;
   `POST /v1/me/sessions/end-others` ends all but this one. A sign-in from
   another device is written in the audit log (`new_device`).
-- API tokens (`POST /v1/tokens`), each with its expiry, revocable.
+- API tokens (`POST /v1/tokens`), each with its expiry, revocable, and
+  [limited](#programs-limited-tokens-rules-of-access) if you say so.
 - Every change is written in an **audit log** chained by hashes and copied
   apart from the database: see [The audit log](#the-audit-log).
 - Each build is limited in processor, memory and processes (a cgroup of its own,
@@ -489,6 +490,85 @@ curl -X PUT …/v1/apps/blog/project -d '{"organization": "acme", "project": "we
   network cut if `[builds] network = "none"`.
 - hostrixd runs without any privilege; the database and the secrets are
   encrypted; the API answers only on `127.0.0.1` by default.
+
+### Programs, limited tokens, rules of access
+
+A **limited token** does less than its owner: no more than a role, on one
+application, environment, organisation or project, or both.
+
+```sh
+hostrix tokens create phone --role viewer --days 90
+hostrix tokens create deploy --role developer --app shop --env production --days 30
+```
+
+It makes no other token, and does nothing once what it was made for is gone.
+
+A **service account** is a program that acts by itself: a CI, a script. It has
+no password and never signs in, does not leave with the person who made it, and
+roles are given to it as to a person, by its address.
+
+```sh
+hostrix service-accounts create ci --description "Deploys the shop"
+curl -X PUT …/v1/apps/shop/access/ci@services.hostrix.internal -d '{"role": "developer"}'
+hostrix service-accounts add-key ci main        # shown once; 90 days, 365 at most
+hostrix service-accounts set ci --disabled true  # its keys do nothing any more
+```
+
+- To replace a key: make the next one, put it in place, then revoke the one
+  before; both work meanwhile. Nobody gives a program more than they hold; it
+  is never an owner, and makes no key itself.
+- **Without a key.** A program whose CI or cloud signs who it is (OpenID
+  Connect) needs nothing secret: the account trusts it, and it gets a key of an
+  hour against that proof. For the main branch of a repository on GitHub:
+
+  ```sh
+  hostrix service-accounts trust ci --github acme/shop --branch main
+  ```
+
+  then, in its workflow:
+
+  ```yaml
+  permissions:
+    id-token: write
+  steps:
+    - run: |
+        export HOSTRIX_API_URL=https://hostrix.example.com
+        export HOSTRIX_API_TOKEN=$(hostrix exchange ci)
+        hostrix deploy shop --wait
+  ```
+
+  Elsewhere: `--issuer https://gitlab.com --subject 'project_path:acme/shop:*'
+  --audience hostrix`, and the token of the CI in `HOSTRIX_ID_TOKEN`. The
+  issuer is reached in HTTPS, the token must be made for that audience, and
+  hold a day at most. Someone else's repository proves nothing here.
+
+A **rule of access** asks more of a request than a role: from where, at which
+hours, with a second factor, from a session just opened, or never. It only
+refuses; every rule that is about a request must be met.
+
+```sh
+# applications are deleted from the office only, whoever asks
+hostrix access-rules set office --to-do delete_apps --network 203.0.113.0/24
+# administrators have a second factor
+hostrix access-rules set second --of admin --two-factor
+# programs work on the shop during the day only
+hostrix access-rules set day --kind service --app shop \
+  --from 08:00 --to 19:00 --days mon,tue,wed,thu,fri --zone Europe/Paris
+# changing the users takes having signed in less than 15 minutes ago
+hostrix access-rules set fresh --to-do manage_users --session-minutes 15
+hostrix access-rules enable office --off          # stopped, still written
+```
+
+- Without a word on whom or what it is about, a rule is about everyone and
+  everything. A refusal says the name of the rule and what it asks. A socket
+  already open is looked at again as it goes.
+- A rule that would refuse whoever writes it to change it back is not taken. A
+  rule about the owners (one that names no role is) is written by an owner.
+- **Locked out all the same** (an address that changed)? On the server,
+  hostrixd stopped: `hostrixd --suspend-access-rules` stops every rule; they
+  stay written.
+- The address is that of the visitor when HOSTRIX publishes the API itself, or
+  when another proxy does, with `api.trust_proxy = true`.
 
 ### Signing in with a provider
 

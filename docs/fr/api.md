@@ -37,6 +37,11 @@ renvoie le navigateur au tableau de bord avec `state` et `code` ;
 `POST /v1/auth/oidc/finish` prend `{ticket, state, authorization_code}` et répond
 la même chose.
 
+Un programme a son propre compte (`POST /v1/service-accounts`) avec ses clés, ou
+sans : `POST /v1/auth/workload` avec `{"service_account":"ci","token":"…"}`, le
+jeton signé par sa CI, répond une clé d'une heure. Voir
+[Programmes](operations.md#programmes-jetons-limités-règles-daccès).
+
 ## Versions
 
 L'API est servie deux fois, côte à côte : `/v1/…`, et `/api/v2/…`, qui répond
@@ -151,6 +156,7 @@ existe ou non.
 | `GET /v1/info` | public |
 | `GET /v1/openapi.json` | public |
 | `POST /v1/auth/sign-in` | public |
+| `POST /v1/auth/workload` | public |
 | `POST /v1/auth/oidc/start` | public |
 | `POST /v1/auth/oidc/finish` | public |
 | `POST /v1/auth/sign-out` | connecté |
@@ -168,6 +174,18 @@ existe ou non.
 | `GET /v1/tokens` | manage_own_tokens |
 | `POST /v1/tokens` | manage_own_tokens |
 | `DELETE /v1/tokens/:id` | manage_own_tokens |
+| `GET /v1/service-accounts` | view_users |
+| `POST /v1/service-accounts` | manage_users |
+| `GET /v1/service-accounts/:name` | view_users |
+| `PATCH /v1/service-accounts/:name` | manage_users |
+| `DELETE /v1/service-accounts/:name` | manage_users |
+| `POST /v1/service-accounts/:name/keys` | manage_users |
+| `DELETE /v1/service-accounts/:name/keys/:id` | manage_users |
+| `POST /v1/service-accounts/:name/trusts` | manage_users |
+| `DELETE /v1/service-accounts/:name/trusts/:id` | manage_users |
+| `GET /v1/access-rules` | view_users |
+| `PUT /v1/access-rules/:name` | manage_users |
+| `DELETE /v1/access-rules/:name` | manage_users |
 | `GET /v1/users` | view_users |
 | `POST /v1/users` | manage_users |
 | `PATCH /v1/users/:id` | manage_users |

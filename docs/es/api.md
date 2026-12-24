@@ -36,6 +36,11 @@ Con un proveedor (`sign_in_with` de `GET /v1/info` lo nombra), desde un navegado
 panel con `state` y `code`; `POST /v1/auth/oidc/finish` toma
 `{ticket, state, authorization_code}` y responde lo mismo.
 
+Un programa tiene su propia cuenta (`POST /v1/service-accounts`) con sus claves,
+o sin ellas: `POST /v1/auth/workload` con `{"service_account":"ci","token":"…"}`,
+el token firmado por su CI, responde una clave de una hora. Véase
+[Programas](operations.md#programas-tokens-limitados-reglas-de-acceso).
+
 ## Versiones
 
 La API se sirve dos veces, una junto a otra: `/v1/…`, y `/api/v2/…`, que
@@ -148,6 +153,7 @@ Sin él, la respuesta es 403, exista o no la aplicación.
 | `GET /v1/info` | público |
 | `GET /v1/openapi.json` | público |
 | `POST /v1/auth/sign-in` | público |
+| `POST /v1/auth/workload` | público |
 | `POST /v1/auth/oidc/start` | público |
 | `POST /v1/auth/oidc/finish` | público |
 | `POST /v1/auth/sign-out` | con sesión |
@@ -165,6 +171,18 @@ Sin él, la respuesta es 403, exista o no la aplicación.
 | `GET /v1/tokens` | manage_own_tokens |
 | `POST /v1/tokens` | manage_own_tokens |
 | `DELETE /v1/tokens/:id` | manage_own_tokens |
+| `GET /v1/service-accounts` | view_users |
+| `POST /v1/service-accounts` | manage_users |
+| `GET /v1/service-accounts/:name` | view_users |
+| `PATCH /v1/service-accounts/:name` | manage_users |
+| `DELETE /v1/service-accounts/:name` | manage_users |
+| `POST /v1/service-accounts/:name/keys` | manage_users |
+| `DELETE /v1/service-accounts/:name/keys/:id` | manage_users |
+| `POST /v1/service-accounts/:name/trusts` | manage_users |
+| `DELETE /v1/service-accounts/:name/trusts/:id` | manage_users |
+| `GET /v1/access-rules` | view_users |
+| `PUT /v1/access-rules/:name` | manage_users |
+| `DELETE /v1/access-rules/:name` | manage_users |
 | `GET /v1/users` | view_users |
 | `POST /v1/users` | manage_users |
 | `PATCH /v1/users/:id` | manage_users |

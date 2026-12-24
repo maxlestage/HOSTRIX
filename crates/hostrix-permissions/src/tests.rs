@@ -449,3 +449,95 @@ fn what_the_database_says_is_read_and_what_is_not_understood_gives_nothing() {
     assert_eq!(access.role(), Role::Guest);
     assert!(!access.allows(Permission::DeleteApps, &Place::app(shop)));
 }
+
+#[test]
+fn a_barrier_stands_whatever_the_roles_are() {
+    let (shop, blog) = (AppId::new(), AppId::new());
+    let staging = EnvironmentId::new();
+    let beyond = |role: Role| -> Vec<Permission> {
+        let held = permissions_of(role);
+        let all = Permission::ALL.into_iter();
+        all.filter(|p| !held.contains(p)).collect()
+    };
+    // The token of an owner, kept to what a developer does on the shop.
+    let limits = |scope| {
+        vec![
+            Barrier {
+                permissions: beyond(Role::Developer),
+                on: Reaches::Everywhere,
+                why: "the token is a developer".into(),
+            },
+            Barrier {
+                permissions: Permission::ALL.to_vec(),
+                on: Reaches::Beyond(scope),
+                why: "the token is of the shop".into(),
+            },
+        ]
+    };
+    let owner = Access::new(Role::Owner, Vec::new());
+    let token = owner.clone().less(limits(Scope::App(shop)));
+    assert!(token.allows(Permission::Deploy, &Place::app(shop)));
+    assert!(token.allows(Permission::Deploy, &Place::environment(shop, staging)));
+    assert!(!token.allows(Permission::Deploy, &Place::app(blog)));
+    assert!(!token.sees(&Place::app(blog)));
+    assert!(!token.allows(Permission::Deploy, &Place::INSTALLATION));
+    assert!(!token.allows(Permission::DeleteApps, &Place::app(shop)));
+    assert!(token.somewhere(Permission::Deploy));
+    assert!(!token.somewhere(Permission::DeleteApps));
+    // It makes no other token, and touches nobody.
+    assert!(!token.somewhere(Permission::ManageOwnTokens));
+    for (target, to) in [
+        (Role::Owner, Role::Owner),
+        (Role::Viewer, Role::Admin),
+        (Role::Viewer, Role::Viewer),
+    ] {
+        assert!(token.check_user_change(target, to).is_err());
+        assert!(owner.check_user_change(target, to).is_ok());
+    }
+    assert!(token.check_lock(Role::Viewer).is_err());
+    let why = token.check(Permission::Deploy, &Place::app(blog));
+    assert!(why.unwrap_err().to_string().contains("of the shop"));
+    let why = token.check_somewhere(Permission::DeleteApps);
+    assert!(why.unwrap_err().to_string().contains("is a developer"));
+
+    // Kept to one environment, the application that holds it is shown.
+    let token = owner.clone().less(limits(Scope::Environment {
+        app: shop,
+        environment: staging,
+    }));
+    assert!(token.sees(&Place::app(shop)));
+    assert!(!token.allows(Permission::ViewApps, &Place::app(shop)));
+    assert!(!token.sees(&Place::app(blog)));
+
+    // Kept to an organisation, what is in it counts.
+    let (org, project) = (OrganizationId::new(), ProjectId::new());
+    let homes = Homes::default().project(project, org).app(shop, project);
+    let token = owner.knowing(homes).less(limits(Scope::Organization(org)));
+    assert!(token.allows(Permission::Deploy, &Place::app(shop)));
+    assert!(!token.allows(Permission::Deploy, &Place::app(blog)));
+}
+
+#[test]
+fn a_barrier_on_one_thing_leaves_the_others() {
+    let (shop, blog) = (AppId::new(), AppId::new());
+    let admin = Access::new(Role::Admin, Vec::new()).less(vec![Barrier {
+        permissions: vec![Permission::Deploy, Permission::ManageUsers],
+        on: Reaches::Within(Scope::App(shop)),
+        why: "not from here".into(),
+    }]);
+    assert!(!admin.allows(Permission::Deploy, &Place::app(shop)));
+    assert!(admin.allows(Permission::Deploy, &Place::app(blog)));
+    assert!(admin.somewhere(Permission::Deploy));
+    // Of the installation: not of the shop, even asked there.
+    assert!(admin.allows(Permission::ManageUsers, &Place::app(shop)));
+    // Refused by the roles first: the rule is not told.
+    let viewer = Access::new(Role::Viewer, Vec::new()).less(admin.barriers.clone());
+    let why = viewer.check(Permission::Deploy, &Place::app(shop));
+    assert!(!why.unwrap_err().to_string().contains("not from here"));
+    let total = Barrier {
+        permissions: Permission::ALL.to_vec(),
+        on: Reaches::Everywhere,
+        why: String::new(),
+    };
+    assert!(total.is_total() && !admin.barriers[0].is_total());
+}

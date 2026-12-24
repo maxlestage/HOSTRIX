@@ -73,6 +73,10 @@ server; `--server` wins over them.
 | `backups <app> check [<name>]` | One of them (the last one) restored aside, to know that it can be |
 | `backups <app> restorable`, `backups <app> restore <name> --confirm <app>` | The backups it can be restored from; its volumes brought back, or one (`--volume`), what they replace backed up first |
 | `recovery [<app>] [--rpo <hours>] [--rto <minutes>]` | What would be lost and how long a restore takes, measured against the objectives; sets those of an application (`--as-server` forgets them) |
+| `tokens [create NAME [--role ROLE] [--app APP] [--env ENV] [--org ORG] [--project PROJECT] [--days N] \| revoke ID]` | Your API tokens, [limited](operations.md#programs-limited-tokens-rules-of-access) if you say so |
+| `service-accounts [create \| show \| set \| delete \| add-key \| revoke-key \| trust \| distrust]` | The [programs](operations.md#programs-limited-tokens-rules-of-access) that act by themselves, their keys, and those that need none |
+| `exchange <account>` | A key of an hour for the CI that proves who it is |
+| `access-rules [set NAME … \| enable NAME [--off] \| delete NAME]` | What is asked beside a role: from where, at which hours, with a second factor |
 | `edge <app>`, `purge <app> [--path] [--prefix] [--tag]` | [What answers before an application](apps.md#before-the-application); asks it again for what its cache kept, everywhere |
 | `edges` | The nodes that answer the visitors near them |
 | `status`, `incidents [--app] [--open]`, `nodes`, `regions [--drain R] [--reintegrate R]` | How the server is, what went wrong, the cluster, its regions and their machines |

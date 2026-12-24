@@ -74,6 +74,10 @@ le serveur ; `--server` l'emporte sur eux.
 | `backups <app> check [<nom>]` | L'une d'elles (la dernière) restaurée à part, pour savoir qu'elle peut l'être |
 | `backups <app> restorable`, `backups <app> restore <nom> --confirm <app>` | Les sauvegardes dont elle peut être restaurée ; ses volumes ramenés, ou un seul (`--volume`), ce qu'ils remplacent étant d'abord sauvegardé |
 | `recovery [<app>] [--rpo <heures>] [--rto <minutes>]` | Ce qui serait perdu et le temps d'une restauration, mesurés face aux objectifs ; règle ceux d'une application (`--as-server` les oublie) |
+| `tokens [create NOM [--role RÔLE] [--app APP] [--env ENV] [--org ORG] [--project PROJET] [--days N] \| revoke ID]` | Vos jetons d'API, [limités](operations.md#programmes-jetons-limités-règles-daccès) si vous le dites |
+| `service-accounts [create \| show \| set \| delete \| add-key \| revoke-key \| trust \| distrust]` | Les [programmes](operations.md#programmes-jetons-limités-règles-daccès) qui agissent seuls, leurs clés, et ceux qui n'en ont pas besoin |
+| `exchange <compte>` | Une clé d'une heure pour la CI qui prouve qui elle est |
+| `access-rules [set NOM … \| enable NOM [--off] \| delete NOM]` | Ce qui est demandé en plus d'un rôle : d'où, à quelles heures, avec un second facteur |
 | `edge <app>`, `purge <app> [--path] [--prefix] [--tag]` | [Ce qui répond devant une application](apps.md#devant-lapplication) ; vide son cache, partout |
 | `edges` | Les nœuds qui répondent aux visiteurs proches d'eux |
 | `status`, `incidents [--app] [--open]`, `nodes`, `regions [--drain R] [--reintegrate R]` | L'état du serveur, ce qui s'est mal passé, le cluster, ses régions et leurs machines |

@@ -331,6 +331,9 @@ impl Dashboard {
             }
             Key::Runtimes => self.runtimes = parse(&answer),
             Key::Database => self.database = parse(&answer),
+            key @ (Key::Programs | Key::ProgramGiven | Key::Rules | Key::IdentityChanged) => {
+                self.identities_data(&key, &answer);
+            }
             key @ (Key::AppEdge(_) | Key::Purged(_) | Key::Edges) => self.edge_data(key, &answer),
             key @ (Key::Triggers(_)
             | Key::Executions(_)

@@ -1,6 +1,178 @@
 {
   "components": {
     "schemas": {
+      "AccessRule": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "created_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": {
+            "maxLength": 200,
+            "type": "string"
+          },
+          "enabled": {
+            "default": true,
+            "type": "boolean"
+          },
+          "hours": {
+            "description": "At these hours; `to` before `from` is of the next day.",
+            "properties": {
+              "days": {
+                "items": {
+                  "enum": [
+                    "mon",
+                    "tue",
+                    "wed",
+                    "thu",
+                    "fri",
+                    "sat",
+                    "sun"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "from": {
+                "examples": [
+                  "08:00"
+                ],
+                "type": "string"
+              },
+              "to": {
+                "examples": [
+                  "19:00"
+                ],
+                "type": "string"
+              },
+              "zone": {
+                "default": "UTC",
+                "examples": [
+                  "Europe/Paris"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "from",
+              "to"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "kinds": {
+            "description": "Requests of a person signed in, of an API token of theirs, of a service account.",
+            "items": {
+              "enum": [
+                "session",
+                "token",
+                "service"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          },
+          "networks": {
+            "description": "From one of these (`203.0.113.0/24`).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "never": {
+            "description": "Refused, whatever the request brings.",
+            "type": "boolean"
+          },
+          "on": {
+            "description": "On what, and what is in it.",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Thing"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "permissions": {
+            "description": "What is asked for.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "roles": {
+            "description": "Those who have one of these roles on the installation.",
+            "items": {
+              "enum": [
+                "guest",
+                "viewer",
+                "billing",
+                "developer",
+                "operator",
+                "security",
+                "admin",
+                "owner"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "session_minutes": {
+            "description": "From a session opened less than so many minutes ago.",
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "two_factor": {
+            "description": "By an account whose two-factor authentication is on.",
+            "type": "boolean"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "users": {
+            "description": "These users, by their address.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "description",
+          "enabled",
+          "roles",
+          "users",
+          "kinds",
+          "permissions",
+          "on",
+          "never",
+          "networks",
+          "hours",
+          "two_factor",
+          "session_minutes",
+          "created_at",
+          "created_by",
+          "updated_at"
+        ],
+        "type": "object"
+      },
       "AdviceApplied": {
         "properties": {
           "advice": {
@@ -3296,6 +3468,26 @@
         },
         "required": [
           "type"
+        ],
+        "type": "object"
+      },
+      "Exchanged": {
+        "properties": {
+          "expires_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "token": {
+            "description": "The key, shown only now.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token",
+          "expires_at"
         ],
         "type": "object"
       },
@@ -7821,6 +8013,84 @@
         "required": [],
         "type": "object"
       },
+      "ServiceAccount": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "created_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": {
+            "type": "string"
+          },
+          "disabled": {
+            "type": "boolean"
+          },
+          "email": {
+            "description": "What roles are given to, as to a person.",
+            "type": "string"
+          },
+          "id": {
+            "description": "An identifier starting with `usr_`.",
+            "type": "string"
+          },
+          "keys": {
+            "description": "Those still valid.",
+            "items": {
+              "$ref": "#/components/schemas/Token"
+            },
+            "type": "array"
+          },
+          "last_used_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "guest",
+              "viewer",
+              "billing",
+              "developer",
+              "operator",
+              "security",
+              "admin",
+              "owner"
+            ],
+            "type": "string"
+          },
+          "trusts": {
+            "items": {
+              "$ref": "#/components/schemas/Trust"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "email",
+          "description",
+          "role",
+          "disabled",
+          "created_at",
+          "created_by",
+          "last_used_at",
+          "keys",
+          "trusts"
+        ],
+        "type": "object"
+      },
       "Session": {
         "properties": {
           "created_at": {
@@ -8153,6 +8423,29 @@
         ],
         "type": "object"
       },
+      "Thing": {
+        "description": "One thing, by its names: an organisation, a project with its organisation, an application, or an environment with its application.",
+        "properties": {
+          "app": {
+            "type": "string"
+          },
+          "environment": {
+            "type": "string"
+          },
+          "gone": {
+            "description": "It is not there any more.",
+            "readOnly": true,
+            "type": "boolean"
+          },
+          "organization": {
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "Ticket": {
         "properties": {
           "expires_in": {
@@ -8195,8 +8488,26 @@
           "name": {
             "type": "string"
           },
+          "on": {
+            "description": "The one thing it works on.",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Thing"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "prefix": {
             "type": "string"
+          },
+          "role": {
+            "description": "The role it does not go beyond.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -8205,7 +8516,9 @@
           "prefix",
           "created_at",
           "last_used_at",
-          "expires_at"
+          "expires_at",
+          "role",
+          "on"
         ],
         "type": "object"
       },
@@ -8468,6 +8781,37 @@
           "queues",
           "triggers",
           "workflows"
+        ],
+        "type": "object"
+      },
+      "Trust": {
+        "properties": {
+          "audience": {
+            "description": "For whom its token is made.",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "type": "integer"
+          },
+          "issuer": {
+            "description": "Who signs the tokens of the program.",
+            "type": "string"
+          },
+          "subject": {
+            "description": "The program, there; `*` stands for anything.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "issuer",
+          "subject",
+          "audience",
+          "created_at"
         ],
         "type": "object"
       },
@@ -8804,6 +9148,10 @@
             ],
             "type": "string"
           },
+          "service": {
+            "description": "Whether it is a program: a service account.",
+            "type": "boolean"
+          },
           "two_factor": {
             "description": "Whether two-factor authentication is on.",
             "type": "boolean"
@@ -8816,6 +9164,7 @@
           "role",
           "two_factor",
           "disabled",
+          "service",
           "created_at"
         ],
         "type": "object"
@@ -9632,6 +9981,403 @@
         "summary": "Whether this server leads",
         "tags": [
           "quorum"
+        ]
+      }
+    },
+    "/v1/access-rules": {
+      "get": {
+        "operationId": "listAccessRules",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AccessRule"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The rules, by name"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "The rules of access",
+        "tags": [
+          "identities"
+        ],
+        "x-hostrix-permission": "view_users",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "security",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/access-rules/{name}": {
+      "delete": {
+        "operationId": "deleteAccessRule",
+        "parameters": [
+          {
+            "description": "Its name",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Removed"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Removes a rule of access",
+        "tags": [
+          "identities"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_users",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "admin",
+          "owner"
+        ]
+      },
+      "put": {
+        "description": "What is asked of a request beside a role: from these networks, at these hours, with a second factor, from a session opened a short while ago. Each part left out takes everything. A rule only refuses; every one that is about a request must be met. One about the owners (one that names no role is) is written by an owner, and one that would refuse whoever writes it to change it back is not taken.",
+        "operationId": "setAccessRule",
+        "parameters": [
+          {
+            "description": "Its name",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "description": {
+                    "maxLength": 200,
+                    "type": "string"
+                  },
+                  "enabled": {
+                    "default": true,
+                    "type": "boolean"
+                  },
+                  "hours": {
+                    "description": "At these hours; `to` before `from` is of the next day.",
+                    "properties": {
+                      "days": {
+                        "items": {
+                          "enum": [
+                            "mon",
+                            "tue",
+                            "wed",
+                            "thu",
+                            "fri",
+                            "sat",
+                            "sun"
+                          ],
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "from": {
+                        "examples": [
+                          "08:00"
+                        ],
+                        "type": "string"
+                      },
+                      "to": {
+                        "examples": [
+                          "19:00"
+                        ],
+                        "type": "string"
+                      },
+                      "zone": {
+                        "default": "UTC",
+                        "examples": [
+                          "Europe/Paris"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "from",
+                      "to"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "kinds": {
+                    "description": "Requests of a person signed in, of an API token of theirs, of a service account.",
+                    "items": {
+                      "enum": [
+                        "session",
+                        "token",
+                        "service"
+                      ],
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "networks": {
+                    "description": "From one of these (`203.0.113.0/24`).",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "never": {
+                    "description": "Refused, whatever the request brings.",
+                    "type": "boolean"
+                  },
+                  "on": {
+                    "description": "On what, and what is in it.",
+                    "oneOf": [
+                      {
+                        "$ref": "#/components/schemas/Thing"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "permissions": {
+                    "description": "What is asked for.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "roles": {
+                    "description": "Those who have one of these roles on the installation.",
+                    "items": {
+                      "enum": [
+                        "guest",
+                        "viewer",
+                        "billing",
+                        "developer",
+                        "operator",
+                        "security",
+                        "admin",
+                        "owner"
+                      ],
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "session_minutes": {
+                    "description": "From a session opened less than so many minutes ago.",
+                    "minimum": 1,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "two_factor": {
+                    "description": "By an account whose two-factor authentication is on.",
+                    "type": "boolean"
+                  },
+                  "users": {
+                    "description": "These users, by their address.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessRule"
+                }
+              }
+            },
+            "description": "The rule"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Writes a rule of access",
+        "tags": [
+          "identities"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_users",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "admin",
+          "owner"
         ]
       }
     },
@@ -20400,6 +21146,93 @@
         "summary": "Ends the session that signs the request",
         "tags": [
           "auth"
+        ],
+        "x-hostrix-audit": "always"
+      }
+    },
+    "/v1/auth/workload": {
+      "post": {
+        "description": "The program sends the token its CI or its cloud signed (OpenID Connect), and names the service account that trusts it. The answer is the same whether the account does not exist or trusts someone else.",
+        "operationId": "exchangeWorkload",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "service_account": {
+                    "type": "string"
+                  },
+                  "token": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "service_account",
+                  "token"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Exchanged"
+                }
+              }
+            },
+            "description": "The key, shown only now"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not a program this account trusts"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "security": [],
+        "summary": "A key of an hour, for a program that proves who it is",
+        "tags": [
+          "identities"
         ],
         "x-hostrix-audit": "always"
       }
@@ -40217,6 +41050,975 @@
         ]
       }
     },
+    "/v1/service-accounts": {
+      "get": {
+        "operationId": "listServiceAccounts",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ServiceAccount"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The accounts, by name, with their keys and whom they trust"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "The service accounts",
+        "tags": [
+          "identities"
+        ],
+        "x-hostrix-permission": "view_users",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "security",
+          "admin",
+          "owner"
+        ]
+      },
+      "post": {
+        "description": "A program that acts by itself: no password, no sign-in. Without a `role`, it may do nothing until roles are given to it on an application, a project or an organisation.",
+        "operationId": "createServiceAccount",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "description": {
+                    "maxLength": 200,
+                    "type": "string"
+                  },
+                  "name": {
+                    "maxLength": 40,
+                    "pattern": "^[a-z][a-z0-9-]*$",
+                    "type": "string"
+                  },
+                  "role": {
+                    "enum": [
+                      "guest",
+                      "viewer",
+                      "billing",
+                      "developer",
+                      "operator",
+                      "security",
+                      "admin",
+                      "owner"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceAccount"
+                }
+              }
+            },
+            "description": "The account"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This name is taken"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Makes a service account",
+        "tags": [
+          "identities"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_users",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/service-accounts/{name}": {
+      "delete": {
+        "description": "With its keys, whom it trusts and the roles it was given.",
+        "operationId": "deleteServiceAccount",
+        "parameters": [
+          {
+            "description": "The account",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Deletes a service account",
+        "tags": [
+          "identities"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_users",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "admin",
+          "owner"
+        ]
+      },
+      "get": {
+        "operationId": "getServiceAccount",
+        "parameters": [
+          {
+            "description": "The account",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceAccount"
+                }
+              }
+            },
+            "description": "The account"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "A service account",
+        "tags": [
+          "identities"
+        ],
+        "x-hostrix-permission": "view_users",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "security",
+          "admin",
+          "owner"
+        ]
+      },
+      "patch": {
+        "description": "Disabled, its keys sign nothing until it is enabled again.",
+        "operationId": "changeServiceAccount",
+        "parameters": [
+          {
+            "description": "The account",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "description": {
+                    "maxLength": 200,
+                    "type": "string"
+                  },
+                  "disabled": {
+                    "type": "boolean"
+                  },
+                  "role": {
+                    "enum": [
+                      "guest",
+                      "viewer",
+                      "billing",
+                      "developer",
+                      "operator",
+                      "security",
+                      "admin",
+                      "owner"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceAccount"
+                }
+              }
+            },
+            "description": "The account"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Changes a service account",
+        "tags": [
+          "identities"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_users",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/service-accounts/{name}/keys": {
+      "post": {
+        "description": "It always ends: after 90 days unless told, 365 at most. To replace one, make the next before revoking it: both work meanwhile.",
+        "operationId": "createServiceKey",
+        "parameters": [
+          {
+            "description": "The account",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "name": {
+                    "maxLength": 80,
+                    "type": "string"
+                  },
+                  "on": {
+                    "$ref": "#/components/schemas/Thing"
+                  },
+                  "role": {
+                    "enum": [
+                      "guest",
+                      "viewer",
+                      "billing",
+                      "developer",
+                      "operator",
+                      "security",
+                      "admin",
+                      "owner"
+                    ],
+                    "type": "string"
+                  },
+                  "valid_for_days": {
+                    "maximum": 365,
+                    "minimum": 1,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedToken"
+                }
+              }
+            },
+            "description": "The key, shown only now"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "It has a key of this name"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Makes a key of a service account",
+        "tags": [
+          "identities"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_users",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/service-accounts/{name}/keys/{id}": {
+      "delete": {
+        "operationId": "revokeServiceKey",
+        "parameters": [
+          {
+            "description": "The account",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The key",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "An identifier starting with `tok_`.",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Revoked"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Revokes a key of a service account",
+        "tags": [
+          "identities"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_users",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/service-accounts/{name}/trusts": {
+      "post": {
+        "description": "Whoever `issuer` says is `subject`, in a token made for `audience` (`hostrix` unless told). For GitHub Actions: `https://token.actions.githubusercontent.com` and `repo:acme/shop:ref:refs/heads/main`.",
+        "operationId": "createTrust",
+        "parameters": [
+          {
+            "description": "The account",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "audience": {
+                    "type": "string"
+                  },
+                  "issuer": {
+                    "type": "string"
+                  },
+                  "subject": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "issuer",
+                  "subject"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Trust"
+                }
+              }
+            },
+            "description": "Whom it trusts"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "It trusts them already"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Lets a program act as a service account without a key",
+        "tags": [
+          "identities"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_users",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/service-accounts/{name}/trusts/{id}": {
+      "delete": {
+        "description": "The keys it was given in exchange end within the hour.",
+        "operationId": "deleteTrust",
+        "parameters": [
+          {
+            "description": "The account",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The trust",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "No longer trusts a program",
+        "tags": [
+          "identities"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_users",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "admin",
+          "owner"
+        ]
+      }
+    },
     "/v1/status": {
       "get": {
         "description": "Checked now: each application against its release (instances running, unhealthy, crash loop) and the share of its requests that fail, the proxy and its routes, each certificate against its end, the backups against their interval and their last restore drill, the disk, memory and processors, the nodes, and what is kept (read again every day). `fault` says what kind of trouble, `since` since when. The worst first; `level` is the worst of all.",
@@ -40542,6 +42344,7 @@
         ]
       },
       "post": {
+        "description": "It does what its user may, unless it is limited: to what a `role` may do, to one thing (`on`), or both. One with limits makes no other.",
         "operationId": "createToken",
         "requestBody": {
           "content": {
@@ -40551,6 +42354,22 @@
                 "properties": {
                   "name": {
                     "maxLength": 80,
+                    "type": "string"
+                  },
+                  "on": {
+                    "$ref": "#/components/schemas/Thing"
+                  },
+                  "role": {
+                    "enum": [
+                      "guest",
+                      "viewer",
+                      "billing",
+                      "developer",
+                      "operator",
+                      "security",
+                      "admin",
+                      "owner"
+                    ],
                     "type": "string"
                   },
                   "valid_for_days": {
@@ -41865,6 +43684,10 @@
     {
       "description": "Users and the audit log",
       "name": "users"
+    },
+    {
+      "description": "Service accounts, the programs they trust, and the rules of access",
+      "name": "identities"
     },
     {
       "description": "Roles given on one application or environment",

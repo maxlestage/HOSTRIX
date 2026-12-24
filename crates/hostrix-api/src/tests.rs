@@ -1920,7 +1920,7 @@ mod documented {
         let user = serde_json::json!({ "$ref": "#/components/schemas/User" });
         let good = serde_json::json!({
             "id": "usr_1", "email": "a@b.c", "name": "A", "two_factor": false, "disabled": false, "role": "admin",
-            "created_at": "2026-01-01T00:00:00Z"
+            "service": false, "created_at": "2026-01-01T00:00:00Z"
         });
         assert!(validate(&doc, &user, &good, "body").is_ok());
         let mut missing = good.clone();
@@ -11056,4 +11056,362 @@ async fn an_application_is_called_without_a_visitor() {
     assert_eq!(change(id, "stop", &dev).await.status(), 400);
     let nobody = ExecutionId::new().to_string();
     assert_eq!(change(&nobody, "retry", &dev).await.status(), 404);
+}
+
+mod identities {
+    use hostrix_database::audit::AuditQuery;
+    use hostrix_oidc::testing::Provider;
+    use serde_json::json;
+
+    use super::*;
+
+    struct World {
+        _dir: tempfile::TempDir,
+        stores: Stores,
+        client: TestClient,
+        roles: Vec<(Role, String)>,
+    }
+
+    impl World {
+        async fn new() -> World {
+            let (dir, mut state, roles) = state_with_every_role().await;
+            state.trust_proxy = true;
+            World {
+                _dir: dir,
+                stores: state.stores.clone(),
+                client: TestClient::new(app(state)),
+                roles,
+            }
+        }
+
+        fn of(&self, role: Role) -> String {
+            let found = self.roles.iter().find(|(r, _)| *r == role);
+            found.unwrap().1.clone()
+        }
+
+        async fn ask(&self, auth: &str, what: &str, body: Value) -> (u16, Value) {
+            self.ask_from(auth, what, body, "203.0.113.9").await
+        }
+
+        async fn ask_from(&self, auth: &str, what: &str, body: Value, from: &str) -> (u16, Value) {
+            let (method, path) = what.split_once(' ').unwrap();
+            let request = match method {
+                "GET" => self.client.get(path),
+                "POST" => self.client.post(path),
+                "PUT" => self.client.put(path),
+                "PATCH" => self.client.patch(path),
+                _ => self.client.delete(path),
+            };
+            let request = request
+                .header("authorization", auth)
+                .header("x-forwarded-for", from);
+            let request = match body {
+                Value::Null => request,
+                body => request.json(&body),
+            };
+            let res = request.await;
+            let text = res.text();
+            (
+                res.status().into(),
+                serde_json::from_str(&text).unwrap_or(Value::Null),
+            )
+        }
+
+        async fn actions(&self) -> Vec<String> {
+            let log = self.stores.audit();
+            let entries = log.list(&AuditQuery::default()).await.unwrap();
+            entries.into_iter().map(|e| e.action).collect()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_service_account_deploys_where_it_was_let_and_nowhere_else() {
+        let w = World::new().await;
+        let admin = w.of(Role::Admin);
+        for name in ["shop", "blog"] {
+            let (status, _) = w
+                .ask(&admin, "POST /v1/apps", json!({ "name": name }))
+                .await;
+            assert_eq!(status, 201);
+        }
+        const ALL: &str = "POST /v1/service-accounts";
+        let (status, made) = w
+            .ask(
+                &admin,
+                ALL,
+                json!({ "name": "ci", "description": "The CI" }),
+            )
+            .await;
+        assert_eq!((status, &made["role"]), (201, &json!("guest")), "{made}");
+        let email = made["email"].as_str().unwrap().to_owned();
+        for (body, status) in [
+            (json!({ "name": "ci" }), 409),
+            (json!({ "name": "C I" }), 400),
+            (json!({ "name": "boss", "role": "owner" }), 400),
+        ] {
+            assert_eq!(w.ask(&w.of(Role::Owner), ALL, body).await.0, status);
+        }
+        // Its address is nobody else's.
+        let person = json!({
+            "email": email, "name": "X", "role": "viewer", "password": PASSWORD,
+        });
+        assert_eq!(w.ask(&admin, "POST /v1/users", person).await.0, 400);
+
+        let give = format!("PUT /v1/apps/shop/access/{email}");
+        let role = json!({ "role": "developer" });
+        assert_eq!(w.ask(&admin, &give, role).await.0, 200);
+        const KEYS: &str = "POST /v1/service-accounts/ci/keys";
+        let long = json!({ "name": "main", "valid_for_days": 366 });
+        assert_eq!(w.ask(&admin, KEYS, long).await.0, 400);
+        let (status, key) = w.ask(&admin, KEYS, json!({ "name": "main" })).await;
+        assert_eq!(status, 201, "{key}");
+        assert_eq!(key["expires_at"], "2026-04-01T00:00:00Z", "90 days");
+        let ci = format!("Bearer {}", key["token"].as_str().unwrap());
+
+        let (_, me) = w.ask(&ci, "GET /v1/me", Value::Null).await;
+        assert_eq!(me["user"]["service"], true, "{me}");
+        let (_, apps) = w.ask(&ci, "GET /v1/apps", Value::Null).await;
+        assert_eq!(apps.as_array().unwrap().len(), 1, "{apps}");
+        assert_eq!(w.ask(&ci, "GET /v1/apps/blog", Value::Null).await.0, 403);
+        // It makes no key that would outlive its own.
+        let (status, no) = w
+            .ask(&ci, "POST /v1/tokens", json!({ "name": "more" }))
+            .await;
+        assert_eq!(status, 403);
+        assert!(no["detail"].as_str().unwrap().contains("whoever manages"));
+
+        // Its key, then the account, stopped.
+        let one = "PATCH /v1/service-accounts/ci";
+        let (_, off) = w.ask(&admin, one, json!({ "disabled": true })).await;
+        assert_eq!(off["disabled"], true, "{off}");
+        assert_eq!(w.ask(&ci, "GET /v1/me", Value::Null).await.0, 401);
+        w.ask(&admin, one, json!({ "disabled": false })).await;
+        assert_eq!(w.ask(&ci, "GET /v1/me", Value::Null).await.0, 200);
+        let revoke = format!(
+            "DELETE /v1/service-accounts/ci/keys/{}",
+            key["id"].as_str().unwrap()
+        );
+        assert_eq!(w.ask(&admin, &revoke, Value::Null).await.0, 204);
+        assert_eq!(w.ask(&ci, "GET /v1/me", Value::Null).await.0, 401);
+        let delete = "DELETE /v1/service-accounts/ci";
+        let dev = w.of(Role::Developer);
+        assert_eq!(w.ask(&dev, delete, Value::Null).await.0, 403);
+        assert_eq!(w.ask(&admin, delete, Value::Null).await.0, 204);
+        let (_, access) = w.ask(&admin, "GET /v1/apps/shop/access", Value::Null).await;
+        assert_eq!(access, json!([]));
+        let actions = w.actions().await;
+        for action in [
+            "service.create",
+            "service.key_create",
+            "service.update",
+            "service.key_revoke",
+            "service.delete",
+        ] {
+            assert!(actions.iter().any(|a| a == action), "{action}: {actions:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_token_is_kept_to_a_role_and_to_one_thing() {
+        let w = World::new().await;
+        let owner = w.of(Role::Owner);
+        for name in ["shop", "blog"] {
+            w.ask(&owner, "POST /v1/apps", json!({ "name": name }))
+                .await;
+        }
+        let limited = json!({
+            "name": "phone", "role": "developer",
+            "on": { "app": "shop", "environment": "production" },
+        });
+        let (status, made) = w.ask(&owner, "POST /v1/tokens", limited).await;
+        assert_eq!(status, 201, "{made}");
+        assert_eq!(made["on"]["environment"], "production");
+        for wrong in [
+            json!({ "name": "x", "on": {} }),
+            json!({ "name": "x", "on": { "project": "web" } }),
+            json!({ "name": "x", "on": { "app": "shop", "organization": "acme" } }),
+        ] {
+            assert_eq!(w.ask(&owner, "POST /v1/tokens", wrong).await.0, 400);
+        }
+        let phone = format!("Bearer {}", made["token"].as_str().unwrap());
+        let (_, me) = w.ask(&phone, "GET /v1/me", Value::Null).await;
+        assert_eq!(me["permissions"], json!([]), "{me}");
+        assert_eq!(w.ask(&phone, "GET /v1/apps/shop", Value::Null).await.0, 200);
+        for refused in [
+            "GET /v1/apps/blog",
+            "GET /v1/users",
+            "DELETE /v1/apps/shop",
+            "GET /v1/tokens",
+        ] {
+            let (status, said) = w.ask(&phone, refused, Value::Null).await;
+            assert_eq!(status, 403, "{refused}: {said}");
+        }
+        // An admin of a token does not make an owner, though its user may.
+        let (_, made) = w
+            .ask(
+                &owner,
+                "POST /v1/tokens",
+                json!({ "name": "admin", "role": "admin" }),
+            )
+            .await;
+        let admin = format!("Bearer {}", made["token"].as_str().unwrap());
+        let boss = |role: &str| json!({ "email": "b@example.com", "name": "B", "role": role, "password": PASSWORD });
+        let users = "POST /v1/users";
+        assert_eq!(w.ask(&admin, users, boss("owner")).await.0, 403);
+        assert_eq!(w.ask(&admin, users, boss("admin")).await.0, 201);
+        // The thing is gone: the token says so, and does nothing.
+        let delete = "DELETE /v1/apps/shop?confirm=shop";
+        assert_eq!(w.ask(&owner, delete, Value::Null).await.0, 204);
+        let (_, tokens) = w.ask(&owner, "GET /v1/tokens", Value::Null).await;
+        let mut phone = tokens.as_array().unwrap().iter();
+        let phone = phone.find(|t| t["name"] == "phone").unwrap();
+        assert_eq!(phone["on"], json!({ "gone": true }));
+    }
+
+    #[tokio::test]
+    async fn a_program_gets_a_key_for_what_its_ci_signed() {
+        let w = World::new().await;
+        let admin = w.of(Role::Admin);
+        let provider = Provider::start().await;
+        w.ask(
+            &admin,
+            "POST /v1/service-accounts",
+            json!({ "name": "ci", "role": "developer" }),
+        )
+        .await;
+        const TRUSTS: &str = "POST /v1/service-accounts/ci/trusts";
+        let (status, trust) = w
+            .ask(
+                &admin,
+                TRUSTS,
+                json!({ "issuer": provider.issuer, "subject": "repo:acme/shop:*" }),
+            )
+            .await;
+        assert_eq!((status, &trust["audience"]), (201, &json!("hostrix")));
+        for (issuer, subject) in [
+            ("http://ci.example.com", "repo:acme/shop"),
+            ("https://ci.example.com", "*"),
+        ] {
+            let body = json!({ "issuer": issuer, "subject": subject });
+            assert_eq!(w.ask(&admin, TRUSTS, body).await.0, 400, "{issuer}");
+        }
+
+        // The clock of the tests stands at the start of 2026.
+        let now = w.stores.now().timestamp();
+        let signed = |subject: &str| {
+            provider.said.lock().unwrap().key.sign(&json!({
+                "iss": provider.issuer, "sub": subject, "aud": "hostrix",
+                "iat": now, "exp": now + 300,
+            }))
+        };
+        const EXCHANGE: &str = "POST /v1/auth/workload";
+        let ask = async |account: &str, token: String| {
+            let body = json!({ "service_account": account, "token": token });
+            w.ask("", EXCHANGE, body).await
+        };
+        let main = "repo:acme/shop:ref:refs/heads/main";
+        let (status, given) = ask("ci", signed(main)).await;
+        assert_eq!(status, 201, "{given}");
+        assert_eq!(given["expires_at"], "2026-01-01T01:00:00Z");
+        let ci = format!("Bearer {}", given["token"].as_str().unwrap());
+        assert_eq!(w.ask(&ci, "GET /v1/apps", Value::Null).await.0, 200);
+
+        let (status, refused) = ask("ci", signed("repo:evil/shop:ref:x")).await;
+        assert_eq!(status, 401);
+        assert_eq!(
+            ask("nobody", signed(main)).await.1["detail"],
+            refused["detail"]
+        );
+        // Nothing is read from an issuer nobody trusts.
+        let other = Provider::start().await;
+        let claims = json!({
+            "iss": other.issuer, "sub": main, "aud": "hostrix", "iat": now, "exp": now + 300,
+        });
+        let foreign = other.said.lock().unwrap().key.sign(&claims);
+        assert_eq!(ask("ci", foreign).await.0, 401);
+        assert!(other.said.lock().unwrap().asked.is_empty());
+        // Signed by someone else in the name of the one trusted.
+        let mut forged = claims;
+        forged["iss"] = json!(provider.issuer);
+        let forged = other.said.lock().unwrap().key.sign(&forged);
+        assert_eq!(ask("ci", forged).await.0, 401);
+        assert_eq!(ask("ci", "nonsense".into()).await.0, 400);
+
+        let drop = format!("DELETE /v1/service-accounts/ci/trusts/{}", trust["id"]);
+        assert_eq!(w.ask(&admin, &drop, Value::Null).await.0, 204);
+        assert_eq!(ask("ci", signed(main)).await.0, 401);
+    }
+
+    #[tokio::test]
+    async fn a_rule_asks_more_than_a_role_and_shuts_nobody_out_by_mistake() {
+        let w = World::new().await;
+        let (owner, admin) = (w.of(Role::Owner), w.of(Role::Admin));
+        w.ask(&admin, "POST /v1/apps", json!({ "name": "shop" }))
+            .await;
+        const HERE: &str = "203.0.113.9";
+        const AWAY: &str = "198.51.100.7";
+        // About the owners: written by one.
+        let office = json!({
+            "permissions": ["delete_apps"], "networks": ["203.0.113.0/24"],
+            "on": { "app": "shop" },
+        });
+        let put = "PUT /v1/access-rules/office";
+        assert_eq!(w.ask(&admin, put, office.clone()).await.0, 403);
+        let (status, rule) = w.ask(&owner, put, office).await;
+        assert_eq!(status, 200, "{rule}");
+        assert_eq!(rule["on"], json!({ "app": "shop" }));
+        assert_eq!(rule["networks"], json!(["203.0.113.0/24"]));
+
+        let delete = "DELETE /v1/apps/shop?confirm=shop";
+        let (status, refused) = w.ask_from(&admin, delete, Value::Null, AWAY).await;
+        assert_eq!(status, 403);
+        let why = refused["detail"].as_str().unwrap();
+        assert!(why.contains("`office`: not from 198.51.100.7"), "{why}");
+        // The rest goes on from there.
+        let see = "GET /v1/apps/shop";
+        assert_eq!(w.ask_from(&admin, see, Value::Null, AWAY).await.0, 200);
+
+        // An admin may, about whom they manage.
+        let developers = json!({ "roles": ["developer"], "two_factor": true });
+        let put = "PUT /v1/access-rules/second-factor";
+        assert_eq!(w.ask(&admin, put, developers).await.0, 200);
+        let dev = w.of(Role::Developer);
+        let (status, refused) = w.ask(&dev, "GET /v1/me", Value::Null).await;
+        assert_eq!(status, 403, "{refused}");
+        // Whatever is refused, they sign out.
+        assert_eq!(
+            w.ask(&dev, "POST /v1/auth/sign-out", Value::Null).await.0,
+            204
+        );
+
+        // One that would keep its writer out is not taken, from anywhere
+        // else it is.
+        let shut = json!({ "networks": ["192.0.2.0/24"] });
+        let (status, refused) = w
+            .ask_from(&owner, "PUT /v1/access-rules/shut", shut, HERE)
+            .await;
+        assert_eq!(status, 400);
+        let why = refused["detail"].as_str().unwrap();
+        assert!(why.contains("refuse you to change it back"), "{why}");
+        for wrong in [
+            json!({}),
+            json!({ "networks": ["home"] }),
+            json!({ "never": true, "users": ["nobody@example.com"] }),
+            json!({ "hours": { "from": "08:00", "to": "19:00", "zone": "Nowhere" } }),
+        ] {
+            let status = w.ask(&owner, "PUT /v1/access-rules/x", wrong).await.0;
+            assert!([400, 404].contains(&status), "{status}");
+        }
+
+        let (_, rules) = w.ask(&admin, "GET /v1/access-rules", Value::Null).await;
+        assert_eq!(rules.as_array().unwrap().len(), 2, "{rules}");
+        let drop = "DELETE /v1/access-rules/office";
+        assert_eq!(w.ask(&admin, drop, Value::Null).await.0, 403);
+        assert_eq!(w.ask(&owner, drop, Value::Null).await.0, 204);
+        assert_eq!(w.ask(&owner, drop, Value::Null).await.0, 404);
+        assert_eq!(w.ask_from(&admin, delete, Value::Null, AWAY).await.0, 204);
+        let actions = w.actions().await;
+        assert!(actions.contains(&"access_rule.set".to_owned()));
+        assert!(actions.contains(&"access_rule.delete".to_owned()));
+    }
 }

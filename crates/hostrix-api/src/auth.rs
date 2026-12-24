@@ -3,7 +3,8 @@
 //! - `POST /v1/auth/sign-in` `{email, password}` → `201` with a session token.
 //! - `POST /v1/auth/sign-out` → `204`: ends the session that signs the request.
 //! - `GET /v1/me` → who signs the request, and with what.
-//! - `GET /v1/tokens`, `POST /v1/tokens` `{name, valid_for_days?}`, `DELETE /v1/tokens/:id`.
+//! - `GET /v1/tokens`, `POST /v1/tokens` `{name, valid_for_days?, role?, on?}`,
+//!   `DELETE /v1/tokens/:id`.
 //! - Two-factor authentication, from a session: `POST /v1/me/totp/setup`,
 //!   `POST /v1/me/totp/enable` `{password, secret, code}`,
 //!   `POST /v1/me/totp/disable` `{password, code}`,
@@ -30,14 +31,17 @@
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
+use hostrix_auth::services::Limits;
 use hostrix_auth::{Credential, NewSession, OpenSession, Principal, Proof, SignIn};
 use hostrix_contracts::prelude::*;
+use hostrix_database::audit::{Actor, NewEntry};
 use hostrix_database::models::{ApiToken, Device, GrantRecord, Role, User, scope};
 use paquets::vitesse::{App, IntoResponse, Json, Request, Response};
 use serde::{Deserialize, Serialize};
 
-use hostrix_permissions::{Access, Homes, Permission, check, permissions_of};
+use hostrix_permissions::{Access, Barrier, Homes, Permission, Place, Reaches};
 
+use crate::identities::{Thing, limits};
 use crate::{ApiError, ApiState, state};
 
 /// A user as the API shows it (never the password hash).
@@ -55,6 +59,8 @@ pub struct UserView {
     pub two_factor: bool,
     /// Whether the user is locked out: they sign in no more.
     pub disabled: bool,
+    /// Whether it is a program: a service account.
+    pub service: bool,
     /// Since when.
     pub created_at: DateTime<Utc>,
 }
@@ -68,6 +74,7 @@ impl From<&User> for UserView {
             role: u.role,
             two_factor: u.totp_secret.is_some(),
             disabled: u.disabled,
+            service: hostrix_auth::services::is_service(u),
             created_at: u.created_at,
         }
     }
@@ -88,18 +95,39 @@ pub struct TokenView {
     pub last_used_at: Option<DateTime<Utc>>,
     /// When it stops working.
     pub expires_at: Option<DateTime<Utc>>,
+    /// The role it does not go beyond.
+    pub role: Option<Role>,
+    /// The one thing it works on.
+    pub on: Option<Thing>,
 }
 
-impl From<&ApiToken> for TokenView {
-    fn from(t: &ApiToken) -> Self {
-        Self {
+impl TokenView {
+    pub(crate) async fn all(state: &ApiState, tokens: &[ApiToken]) -> HostrixResult<Vec<Self>> {
+        let mut views = Vec::new();
+        for token in tokens {
+            views.push(Self::of(state, token).await?);
+        }
+        Ok(views)
+    }
+
+    pub(crate) async fn of(state: &ApiState, t: &ApiToken) -> HostrixResult<Self> {
+        let limit = state.stores.tokens().limit(t.id).await?;
+        let on = match &limit {
+            Some(limit) if limit.scope.is_some() => {
+                Some(Thing::of(state, Limits::read(limit).on).await?)
+            }
+            _ => None,
+        };
+        Ok(Self {
+            role: limit.and_then(|limit| limit.role),
+            on,
             id: t.id,
             name: t.name.clone(),
             prefix: t.prefix.clone(),
             created_at: t.created_at,
             last_used_at: t.last_used_at,
             expires_at: t.expires_at,
-        }
+        })
     }
 }
 
@@ -120,17 +148,27 @@ pub(crate) fn bearer(req: &Request) -> Result<&str, ApiError> {
         })
 }
 
-/// Who signs the request.
+/// Who signs the request, let in by the rules of access.
 pub async fn principal(req: &Request) -> Result<Principal, ApiError> {
     let token = bearer(req)?;
-    Ok(state(req).auth.authenticate(token).await?)
+    let from = crate::client_address(req);
+    Ok(state(req).auth.admit(token, from).await?)
 }
 
 /// Who signs the request, if their role has `permission`.
 pub async fn require(req: &Request, permission: Permission) -> Result<Principal, ApiError> {
-    let who = principal(req).await?;
-    check(who.user.role, permission)?;
-    Ok(who)
+    Ok(require_role(req, permission).await?.who)
+}
+
+/// Who signs the request, with everything they may do, if their role has
+/// `permission`.
+pub(crate) async fn require_role(
+    req: &Request,
+    permission: Permission,
+) -> Result<Caller, ApiError> {
+    let caller = caller(req).await?;
+    caller.access.check(permission, &Place::INSTALLATION)?;
+    Ok(caller)
 }
 
 /// Who signs a request, and everything they may do.
@@ -142,11 +180,12 @@ pub(crate) struct Caller {
     pub access: Access,
 }
 
-/// Everything `user` may do, as it is now.
-pub(crate) async fn access_of(state: &ApiState, user: &User) -> HostrixResult<Access> {
-    let given = state.stores.grants().of_user(user.id).await?;
-    let access = Access::of(user.role, &given);
-    if given.is_empty() {
+/// Everything `who` may do with this request, as it is now.
+pub(crate) async fn access_of(state: &ApiState, who: &Principal) -> HostrixResult<Access> {
+    let given = state.stores.grants().of_user(who.user.id).await?;
+    let access = Access::of(who.user.role, &given).less(who.barriers.clone());
+    let everywhere = |b: &Barrier| b.on == Reaches::Everywhere;
+    if given.is_empty() && who.barriers.iter().all(everywhere) {
         return Ok(access);
     }
     // A role on an organisation or a project counts on their applications:
@@ -162,7 +201,7 @@ pub(crate) async fn access_of(state: &ApiState, user: &User) -> HostrixResult<Ac
 /// Who signs the request, with everything they may do.
 pub(crate) async fn caller(req: &Request) -> Result<Caller, ApiError> {
     let who = principal(req).await?;
-    let access = access_of(state(req), &who.user).await?;
+    let access = access_of(state(req), &who).await?;
     Ok(Caller { who, access })
 }
 
@@ -346,7 +385,8 @@ pub(crate) async fn answer(
 }
 
 async fn sign_out(req: Request) -> Result<Response, ApiError> {
-    let who = principal(&req).await?;
+    // Wherever they are: no rule keeps anyone signed in.
+    let who = state(&req).auth.authenticate(bearer(&req)?).await?;
     if !matches!(who.via, Credential::Session(_)) {
         return Err(ApiError(HostrixError::invalid(
             "an API token is not signed out: revoke it with DELETE /v1/tokens/:id",
@@ -361,18 +401,22 @@ async fn sign_out(req: Request) -> Result<Response, ApiError> {
 struct Me {
     user: UserView,
     via: &'static str,
-    /// What the role allows on the whole installation.
+    /// What the role allows on the whole installation, with this request.
     permissions: Vec<Permission>,
     /// The roles given on one application or environment, beside it.
     access: Vec<GivenView>,
 }
 
 async fn me(req: Request) -> Result<Json<Me>, ApiError> {
-    let who = principal(&req).await?;
+    let Caller { who, access } = caller(&req).await?;
     let state = state(&req);
     let given = state.stores.grants().of_user(who.user.id).await?;
     Ok(Json(Me {
-        permissions: permissions_of(who.user.role),
+        permissions: Permission::ALL
+            .into_iter()
+            .filter(|p| hostrix_permissions::allows(who.user.role, *p))
+            .filter(|p| access.barred(*p, &Place::INSTALLATION).is_none())
+            .collect(),
         access: given_views(state, &given).await?,
         user: UserView::from(&who.user),
         via: match who.via {
@@ -387,7 +431,7 @@ async fn list_tokens(req: Request) -> Result<Json<Vec<TokenView>>, ApiError> {
         .await?
         .who;
     let tokens = state(&req).auth.tokens(who.user.id).await?;
-    Ok(Json(tokens.iter().map(TokenView::from).collect()))
+    Ok(Json(TokenView::all(state(&req), &tokens).await?))
 }
 
 #[derive(Debug, Deserialize)]
@@ -395,13 +439,17 @@ async fn list_tokens(req: Request) -> Result<Json<Vec<TokenView>>, ApiError> {
 struct NewTokenBody {
     name: String,
     valid_for_days: Option<u32>,
+    /// The role it does not go beyond.
+    role: Option<Role>,
+    /// The one thing it works on.
+    on: Option<Thing>,
 }
 
 #[derive(Debug, Serialize)]
-struct CreatedToken {
-    token: String,
+pub(crate) struct CreatedToken {
+    pub(crate) token: String,
     #[serde(flatten)]
-    view: TokenView,
+    pub(crate) view: TokenView,
 }
 
 async fn create_token(req: Request) -> Result<Response, ApiError> {
@@ -418,15 +466,24 @@ async fn create_token(req: Request) -> Result<Response, ApiError> {
         Some(days) => Some(Duration::from_secs(u64::from(days) * 86_400)),
         None => None,
     };
-    let made = state(&req)
+    let state = state(&req);
+    let limits = limits(state, input.role, input.on.as_ref()).await?;
+    let made = state
         .auth
-        .create_token(who.user.id, &input.name, valid_for)
+        .make_token(who.user.id, &input.name, valid_for, limits)
         .await?;
+    let view = TokenView::of(state, &made.record).await?;
+    let entry = NewEntry::new(Actor::User(who.user.id), "token.create")
+        .target(view.id.to_string())
+        .details(serde_json::json!({
+            "name": view.name, "expires_at": view.expires_at, "role": view.role, "on": view.on,
+        }));
+    crate::record(&req, entry).await;
     Ok((
         201,
         Json(CreatedToken {
             token: made.token.expose().clone(),
-            view: TokenView::from(&made.record),
+            view,
         }),
     )
         .into_response())

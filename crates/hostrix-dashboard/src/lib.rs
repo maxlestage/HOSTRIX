@@ -33,6 +33,7 @@ pub mod edge;
 pub mod executions;
 pub mod github;
 pub mod i18n;
+pub mod identities;
 pub mod machines;
 pub mod model;
 mod more;
@@ -313,6 +314,13 @@ pub(crate) enum Key {
     BackupAsked(String, bool),
     Users,
     UserCreated,
+    /// The programs that act by themselves.
+    Programs,
+    /// A key of one of them.
+    ProgramGiven,
+    /// The rules of access.
+    Rules,
+    IdentityChanged,
     Nodes,
     NodeChanged,
     Regions,
@@ -498,6 +506,8 @@ pub struct Dashboard {
     pub recovery: Load<backups::Recovery>,
     /// What answers before the instances of the application shown.
     pub app_edge: Load<edge::AppEdge>,
+    /// The programs that act by themselves, and the rules of access.
+    pub identities: identities::Identities,
     /// The machines that answer the visitors near them.
     pub edges: Vec<edge::Edge>,
     /// What calls the application shown by itself.
@@ -676,6 +686,7 @@ impl Dashboard {
             backups: Load::NotAsked,
             recovery: Load::NotAsked,
             app_edge: Load::NotAsked,
+            identities: identities::Identities::default(),
             edges: Vec::new(),
             triggers: Load::NotAsked,
             executions: Load::NotAsked,
@@ -912,6 +923,7 @@ impl Dashboard {
             Screen::Users => {
                 self.users = Load::Loading;
                 self.ask(Key::Users, "GET", "/v1/users".into(), None);
+                self.ask_identities();
             }
             Screen::Nodes => {
                 self.said = None;

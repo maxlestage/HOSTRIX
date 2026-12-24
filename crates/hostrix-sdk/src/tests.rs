@@ -1281,6 +1281,28 @@ fn every_model_reads_what_the_reference_promises() {
         ("post", "/v1/quorum/servers", "201", "QuorumTicket"),
         ("delete", "/v1/nodes/{name}", "200", "Node"),
         ("get", "/v1/apps/{id}/edge", "200", "AppEdge"),
+        ("post", "/v1/service-accounts", "201", "ServiceAccount"),
+        (
+            "get",
+            "/v1/service-accounts/{name}",
+            "200",
+            "ServiceAccount",
+        ),
+        (
+            "patch",
+            "/v1/service-accounts/{name}",
+            "200",
+            "ServiceAccount",
+        ),
+        (
+            "post",
+            "/v1/service-accounts/{name}/keys",
+            "201",
+            "CreatedToken",
+        ),
+        ("post", "/v1/service-accounts/{name}/trusts", "201", "Trust"),
+        ("post", "/v1/auth/workload", "201", "Exchanged"),
+        ("put", "/v1/access-rules/{name}", "200", "AccessRule"),
         ("post", "/v1/regions/{region}/drain", "200", "Region"),
         ("post", "/v1/regions/{region}/reintegrate", "200", "Region"),
         ("post", "/v1/nodes/{name}/drain", "200", "Node"),
@@ -1307,6 +1329,8 @@ fn every_model_reads_what_the_reference_promises() {
         ("/v1/nodes", "Node"),
         ("/v1/regions", "Region"),
         ("/v1/edges", "Edge"),
+        ("/v1/service-accounts", "ServiceAccount"),
+        ("/v1/access-rules", "AccessRule"),
         ("/v1/organizations/{org}/machines", "VirtualMachine"),
         (
             "/v1/organizations/{org}/machines/{machine}/snapshots",
@@ -1388,6 +1412,16 @@ fn every_model_reads_what_the_reference_promises() {
         serde_json::to_value(AppChange::default()).unwrap(),
         json!({})
     );
+    let known = accepted("put", "/v1/access-rules/{name}");
+    let every = AccessAsked {
+        on: Some(Thing::default()),
+        hours: Some(Hours::default()),
+        session_minutes: Some(5),
+        ..AccessAsked::default()
+    };
+    for key in sent(serde_json::to_value(&every).unwrap()) {
+        assert!(known.contains(&key), "a rule takes {key}");
+    }
     let scale = Scale {
         instances: Some(2),
         memory_mib: Some(256),
@@ -1405,7 +1439,36 @@ fn every_model_reads_what_the_reference_promises() {
             "/v1/auth/sign-in",
             vec!["email", "password", "code"],
         ),
-        ("post", "/v1/tokens", vec!["name", "valid_for_days"]),
+        (
+            "post",
+            "/v1/tokens",
+            vec!["name", "valid_for_days", "role", "on"],
+        ),
+        (
+            "post",
+            "/v1/service-accounts",
+            vec!["name", "description", "role"],
+        ),
+        (
+            "patch",
+            "/v1/service-accounts/{name}",
+            vec!["description", "role", "disabled"],
+        ),
+        (
+            "post",
+            "/v1/service-accounts/{name}/keys",
+            vec!["name", "valid_for_days", "role", "on"],
+        ),
+        (
+            "post",
+            "/v1/service-accounts/{name}/trusts",
+            vec!["issuer", "subject", "audience"],
+        ),
+        (
+            "post",
+            "/v1/auth/workload",
+            vec!["service_account", "token"],
+        ),
         (
             "post",
             "/v1/apps/{id}/environments/{env}/deploy",

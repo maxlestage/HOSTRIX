@@ -212,7 +212,7 @@ impl Dashboard {
     }
 
     /// Says why, when `answer` is a refusal.
-    fn refused(&mut self, answer: &Answer) -> bool {
+    pub(crate) fn refused(&mut self, answer: &Answer) -> bool {
         if let Err(failure) = answer {
             self.said = Some((false, problem(failure)));
             return true;

@@ -73,6 +73,10 @@ servidor; `--server` gana sobre ellos.
 | `backups <app> check [<nombre>]` | Una de ellas (la última) restaurada aparte, para saber que se puede |
 | `backups <app> restorable`, `backups <app> restore <nombre> --confirm <app>` | Las copias desde las que se puede restaurar; sus volúmenes traídos de vuelta, o uno (`--volume`), copiando primero lo que sustituyen |
 | `recovery [<app>] [--rpo <horas>] [--rto <minutos>]` | Lo que se perdería y lo que tarda una restauración, medidos frente a los objetivos; fija los de una aplicación (`--as-server` los olvida) |
+| `tokens [create NOMBRE [--role ROL] [--app APP] [--env ENV] [--org ORG] [--project PROYECTO] [--days N] \| revoke ID]` | Sus tokens de API, [limitados](operations.md#programas-tokens-limitados-reglas-de-acceso) si usted lo dice |
+| `service-accounts [create \| show \| set \| delete \| add-key \| revoke-key \| trust \| distrust]` | Los [programas](operations.md#programas-tokens-limitados-reglas-de-acceso) que actúan solos, sus claves, y los que no las necesitan |
+| `exchange <cuenta>` | Una clave de una hora para la CI que prueba quién es |
+| `access-rules [set NOMBRE … \| enable NOMBRE [--off] \| delete NOMBRE]` | Lo que se pide además de un rol: desde dónde, a qué horas, con un segundo factor |
 | `edge <app>`, `purge <app> [--path] [--prefix] [--tag]` | [Lo que responde delante de una aplicación](apps.md#delante-de-la-aplicación); vacía su caché, en todas partes |
 | `edges` | Los nodos que responden a los visitantes cercanos |
 | `status`, `incidents [--app] [--open]`, `nodes`, `regions [--drain R] [--reintegrate R]` | El estado del servidor, lo que fue mal, el clúster, sus regiones y sus máquinas |

@@ -39,6 +39,9 @@ pub struct User {
     pub name: String,
     /// The role (`owner`, `admin`, `developer`, `viewer`).
     pub role: String,
+    /// Whether it is a program.
+    #[serde(default)]
+    pub service: bool,
 }
 
 /// The answer to a sign-in.

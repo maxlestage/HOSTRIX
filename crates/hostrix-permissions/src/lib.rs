@@ -34,13 +34,17 @@
 //! assert!(!ana.allows(Permission::Deploy, &Place::app(blog)));
 //! assert!(!ana.sees(&Place::app(blog)));
 //! ```
+//!
+//! One request may be allowed less than whoever makes it: its API token is
+//! limited, or a rule of access asks for more than it brings. That is a
+//! [`Barrier`], and nothing adds up over it.
 
 use hostrix_contracts::prelude::*;
 pub use hostrix_database::models::Role;
 use std::collections::HashMap;
 
 use hostrix_database::models::{AppProject, GrantRecord, Project, scope};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// A kind of thing a permission is about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
@@ -105,7 +109,7 @@ pub enum Reach {
 }
 
 /// Something a user may be allowed to do.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Permission {
     /// See the applications, their deployments, environments and domains.
@@ -471,15 +475,34 @@ impl Scope {
     /// The scope a record of the database describes; `None` when it is not
     /// understood (nothing is given then).
     pub fn of(record: &GrantRecord) -> Option<Scope> {
-        match record.scope.as_str() {
-            scope::ORGANIZATION => record.target.parse().ok().map(Scope::Organization),
-            scope::PROJECT => record.target.parse().ok().map(Scope::Project),
-            scope::APP => record.target.parse().ok().map(Scope::App),
+        Scope::read(&record.scope, &record.target, record.app)
+    }
+
+    /// The scope of this `kind` whose identifier is `target`, in `app` for an
+    /// environment.
+    pub fn read(kind: &str, target: &str, app: Option<AppId>) -> Option<Scope> {
+        match kind {
+            scope::ORGANIZATION => target.parse().ok().map(Scope::Organization),
+            scope::PROJECT => target.parse().ok().map(Scope::Project),
+            scope::APP => target.parse().ok().map(Scope::App),
             scope::ENVIRONMENT => Some(Scope::Environment {
-                app: record.app?,
-                environment: record.target.parse().ok()?,
+                app: app?,
+                environment: target.parse().ok()?,
             }),
             _ => None,
+        }
+    }
+
+    /// What the database writes of it: its kind, its identifier, and the
+    /// application it is or belongs to.
+    pub fn written(self) -> (&'static str, String, Option<AppId>) {
+        match self {
+            Scope::Organization(id) => (scope::ORGANIZATION, id.to_string(), None),
+            Scope::Project(id) => (scope::PROJECT, id.to_string(), None),
+            Scope::App(id) => (scope::APP, id.to_string(), Some(id)),
+            Scope::Environment { app, environment } => {
+                (scope::ENVIRONMENT, environment.to_string(), Some(app))
+            }
         }
     }
 }
@@ -632,13 +655,56 @@ impl Homes {
     }
 }
 
+/// Where a [`Barrier`] stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reaches {
+    /// Everywhere.
+    Everywhere,
+    /// On this alone, and what is in it.
+    Within(Scope),
+    /// On everything but this: the installation too.
+    Beyond(Scope),
+}
+
+/// What one request may not do, whatever the roles of whoever makes it: the
+/// limits of its API token, or a rule of access it does not meet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Barrier {
+    /// What it refuses.
+    pub permissions: Vec<Permission>,
+    /// Where.
+    pub on: Reaches,
+    /// Why, for whoever is refused.
+    pub why: String,
+}
+
+impl Barrier {
+    /// Whether it refuses everything, everywhere.
+    pub fn is_total(&self) -> bool {
+        self.on == Reaches::Everywhere
+            && Permission::ALL.iter().all(|p| self.permissions.contains(p))
+    }
+
+    /// Whether it refuses `permission` at `place`, already located.
+    fn refuses(&self, permission: Permission, place: &Place) -> bool {
+        self.permissions.contains(&permission)
+            && match self.on {
+                Reaches::Everywhere => true,
+                Reaches::Within(scope) => scope.holds(place),
+                Reaches::Beyond(scope) => !scope.holds(place),
+            }
+    }
+}
+
 /// Everything a user may do: their role on the installation, and the roles
-/// they were given on one thing.
+/// they were given on one thing; less what stands in the way of the request
+/// they make.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Access {
     role: Role,
     grants: Vec<Grant>,
     homes: Homes,
+    barriers: Vec<Barrier>,
 }
 
 impl Access {
@@ -648,6 +714,7 @@ impl Access {
             role,
             grants,
             homes: Homes::default(),
+            barriers: Vec::new(),
         }
     }
 
@@ -672,6 +739,28 @@ impl Access {
     pub fn knowing(mut self, homes: Homes) -> Access {
         self.homes = homes;
         self
+    }
+
+    /// Less what these refuse.
+    #[must_use]
+    pub fn less(mut self, barriers: Vec<Barrier>) -> Access {
+        self.barriers.extend(barriers);
+        self
+    }
+
+    /// What refuses `permission` at `place` though a role may have it.
+    pub fn barred(&self, permission: Permission, place: &Place) -> Option<&Barrier> {
+        if self.barriers.is_empty() {
+            return None;
+        }
+        let place = match permission.reach() {
+            // Never of one thing, wherever it is asked.
+            Reach::Installation => Place::INSTALLATION,
+            Reach::Scoped | Reach::Personal => self.homes.locate(place),
+        };
+        self.barriers
+            .iter()
+            .find(|barrier| barrier.refuses(permission, &place))
     }
 
     /// The role on the installation.
@@ -715,13 +804,19 @@ impl Access {
 
     /// Whether `permission` is held at `place`.
     pub fn allows(&self, permission: Permission, place: &Place) -> bool {
+        self.barred(permission, place).is_none() && self.held(permission, place)
+    }
+
+    /// Whether a role has `permission` at `place`, whatever stands in the
+    /// way.
+    fn held(&self, permission: Permission, place: &Place) -> bool {
         if allows(self.role, permission) {
             return true;
         }
         match permission.reach() {
             Reach::Installation => false,
             Reach::Scoped => self.given_at(place).any(|role| allows(role, permission)),
-            Reach::Personal => self.somewhere(permission),
+            Reach::Personal => self.held_somewhere(permission),
         }
     }
 
@@ -729,6 +824,23 @@ impl Access {
     /// one thing. Never true of a permission of the installation alone
     /// through a role given on one thing.
     pub fn somewhere(&self, permission: Permission) -> bool {
+        self.barred_everywhere(permission).is_none() && self.held_somewhere(permission)
+    }
+
+    /// What refuses `permission` wherever it is asked.
+    fn barred_everywhere(&self, permission: Permission) -> Option<&Barrier> {
+        self.barriers.iter().find(|barrier| {
+            barrier.permissions.contains(&permission)
+                && match (barrier.on, permission.reach()) {
+                    (Reaches::Everywhere, _) => true,
+                    // One thing at least is left, unless it is not of things.
+                    (Reaches::Within(_), _) => false,
+                    (Reaches::Beyond(_), reach) => reach != Reach::Scoped,
+                }
+        })
+    }
+
+    fn held_somewhere(&self, permission: Permission) -> bool {
         allows(self.role, permission)
             || (permission.reach() != Reach::Installation
                 && self.grants.iter().any(|g| allows(g.role, permission)))
@@ -737,12 +849,19 @@ impl Access {
     /// Whether `permission` is held at `place` or in a part of it: for an
     /// application, also through a role given on one of its environments.
     pub fn within(&self, permission: Permission, place: &Place) -> bool {
-        self.allows(permission, place)
-            || (permission.reach() == Reach::Scoped
-                && self
-                    .grants
-                    .iter()
-                    .any(|grant| self.inside(grant.scope, place) && allows(grant.role, permission)))
+        if self.allows(permission, place) {
+            return true;
+        }
+        // The things one was given a role on, and those a token is kept to.
+        let given = self.grants.iter().map(|grant| grant.scope);
+        let kept = self.barriers.iter().filter_map(|barrier| match barrier.on {
+            Reaches::Beyond(scope) => Some(scope),
+            _ => None,
+        });
+        permission.reach() == Reach::Scoped
+            && given
+                .chain(kept)
+                .any(|scope| self.inside(scope, place) && self.allows(permission, &scope.place()))
     }
 
     /// Whether `place` is shown: it may be seen, or a part of it may.
@@ -765,6 +884,11 @@ impl Access {
         if self.allows(permission, place) {
             return Ok(());
         }
+        if self.held(permission, place)
+            && let Some(barrier) = self.barred(permission, place)
+        {
+            return Err(HostrixError::Permission(barrier.why.clone()));
+        }
         if *place == Place::INSTALLATION || permission.reach() == Reach::Installation {
             return check(self.role, permission);
         }
@@ -783,9 +907,39 @@ impl Access {
     pub fn check_somewhere(&self, permission: Permission) -> HostrixResult<()> {
         if self.somewhere(permission) {
             Ok(())
+        } else if self.held_somewhere(permission)
+            && let Some(barrier) = self.barred_everywhere(permission)
+        {
+            Err(HostrixError::Permission(barrier.why.clone()))
         } else {
             check(self.role, permission)
         }
+    }
+
+    /// [`check_user_change`], by a request with this access: naming and
+    /// changing owners may stand beyond it though its user is one.
+    pub fn check_user_change(&self, target: Role, to: Role) -> HostrixResult<()> {
+        for role in [target, to] {
+            // One's own tokens are no matter of others.
+            let needed = granted(role)
+                .iter()
+                .filter(|p| p.reach() != Reach::Personal);
+            let mut barred = needed.filter_map(|p| self.barred(*p, &Place::INSTALLATION));
+            if let Some(barrier) = barred.next() {
+                return Err(HostrixError::Permission(barrier.why.clone()));
+            }
+        }
+        check_user_change(self.role, target, to)
+    }
+
+    /// [`check_lock`], by a request with this access.
+    pub fn check_lock(&self, target: Role) -> HostrixResult<()> {
+        let needed = if target == Role::Owner {
+            Permission::ManageOwners
+        } else {
+            Permission::LockUsers
+        };
+        self.check(needed, &Place::INSTALLATION)
     }
 
     /// Whether `role` may be given, or taken back, at `place` by this user:
