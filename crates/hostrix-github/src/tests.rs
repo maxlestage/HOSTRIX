@@ -320,6 +320,7 @@ mod reporting {
             app: "shop".into(),
             environment: "production".into(),
             details_url: Some("https://hostrix.example.com/apps/shop".into()),
+            preview: None,
         }
     }
 
@@ -456,6 +457,69 @@ mod reporting {
         );
         // Every write used the installation token, not the JWT.
         assert!(writes.iter().all(|w| w.bearer.expose().starts_with("ghs_")));
+    }
+
+    #[tokio::test]
+    async fn the_address_of_a_preview_is_said_once_in_its_pull_request() {
+        let clock = ManualClock::default();
+        let comments: Arc<Mutex<Vec<Value>>> = Arc::default();
+        // Someone copied the mark; it is not ours to change.
+        let copied = json!({ "id": 1, "body": "<!-- hostrix: preview of shop -->\nhello" });
+        comments.lock().unwrap().push(copied);
+        let (kept, plain) = (Arc::clone(&comments), github(clock.clone(), true));
+        let github = FakeGitHub::new(move |req, n| {
+            let mut kept = kept.lock().unwrap();
+            let said = |req: &ApiRequest| req.body.as_ref().unwrap()["body"].clone();
+            match (req.method, req.path.as_str()) {
+                (Method::Get, "/repos/max/shop/issues/42/comments?per_page=100&page=1") => {
+                    answer(200, json!(*kept))
+                }
+                (Method::Post, "/repos/max/shop/issues/42/comments") => {
+                    kept.push(json!({
+                        "id": 2, "body": said(req), "performed_via_github_app": { "id": 42 }
+                    }));
+                    answer(201, json!({ "id": 2 }))
+                }
+                (Method::Patch, "/repos/max/shop/issues/comments/2") => {
+                    kept[1]["body"] = said(req);
+                    answer(200, json!({ "id": 2 }))
+                }
+                _ => plain.answer_to(req, n),
+            }
+        });
+        let (first, second) = (DeploymentId::new(), DeploymentId::new());
+        let of = |commit: &str| DeploymentTarget {
+            commit: commit.repeat(40),
+            environment: "preview-42".into(),
+            preview: Some(crate::checks::PreviewTarget {
+                number: 42,
+                url: "https://preview-42-shop.example.com".into(),
+            }),
+            ..target("max/shop")
+        };
+        let known = Known(HashMap::from([(first, of("a")), (second, of("b"))]));
+        let reporter = reporter(&github, &clock, known);
+        for deployment in [first, second] {
+            let commit = "a".repeat(40);
+            for kind in [
+                EventKind::DeploymentQueued { deployment, commit },
+                EventKind::DeploymentSucceeded {
+                    deployment,
+                    release: ReleaseId::new(),
+                },
+            ] {
+                reporter.handle(&event(&clock, kind)).await.unwrap();
+            }
+        }
+        let comments = comments.lock().unwrap();
+        assert_eq!(comments.len(), 2, "one comment, changed: {comments:?}");
+        assert!(comments[0]["body"].as_str().unwrap().ends_with("hello"));
+        let said = comments[1]["body"].as_str().unwrap();
+        assert!(
+            said.contains("https://preview-42-shop.example.com"),
+            "{said}"
+        );
+        assert!(said.contains("commit bbbbbbb"), "{said}");
     }
 
     #[tokio::test]

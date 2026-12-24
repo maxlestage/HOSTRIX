@@ -210,6 +210,18 @@ impl GitHubApp {
             .is_some()
     }
 
+    /// Whether `app`, as GitHub names one (`id`, `client_id`), is this App.
+    pub(crate) fn is(&self, app: &Value) -> bool {
+        let identity = self.identity.read().unwrap_or_else(PoisonError::into_inner);
+        let Some(Identity { app_id, .. }) = &*identity else {
+            return false;
+        };
+        app["id"]
+            .as_u64()
+            .is_some_and(|id| id.to_string() == *app_id)
+            || app["client_id"].as_str() == Some(app_id)
+    }
+
     /// The App on github.com, over HTTPS.
     pub fn https(
         app_id: impl fmt::Display,

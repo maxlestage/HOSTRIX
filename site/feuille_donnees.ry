@@ -404,7 +404,7 @@ versions = [
       ["42.8" false false "Vérification de sécurité"]
       ["42.9" false false "Publication de plugins"]
       ["42.10" false false "Désinstallation complète"]
-      ["42.11" false false "L'adresse d'un aperçu dans un commentaire de sa pull request"]
+      ["42.11" true false "L'adresse d'un aperçu dans un commentaire de sa pull request (un seul, tenu à jour à chaque déploiement ; jamais essayé encore avec un vrai dépôt)"]
     ]]
   ]]
   ["3.2" "Global Network et Edge" [

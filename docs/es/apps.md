@@ -304,6 +304,8 @@ Con `[deployments] previews`, cada pull request tiene su entorno
 `preview-<número>-<app>.<domains.base>`; `GET /v1/apps/:id/previews` muestra
 su dirección y su salud. Se va al cerrarse la pull request, o
 `preview_ttl_hours` después de su último push. El código de un fork nunca se despliega.
+Con la App de GitHub, su dirección se dice en la pull request, en un solo
+comentario al día.
 
 ## Lo que necesita el proyecto
 

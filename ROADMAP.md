@@ -470,7 +470,7 @@ Objectif : un catalogue de services et de modèles.
 - [ ] 42.8 Vérification de sécurité
 - [ ] 42.9 Publication de plugins
 - [ ] 42.10 Désinstallation complète
-- [ ] 42.11 L'adresse d'un aperçu dans un commentaire de sa pull request
+- [x] 42.11 L'adresse d'un aperçu dans un commentaire de sa pull request (un seul, tenu à jour à chaque déploiement ; jamais essayé encore avec un vrai dépôt)
 
 ## Version 3.2 — Global Network et Edge
 

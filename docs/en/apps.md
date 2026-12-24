@@ -294,6 +294,8 @@ With `[deployments] previews`, each pull request gets its environment
 `preview-<number>-<app>.<domains.base>`; `GET /v1/apps/:id/previews` shows
 its address and health. It goes when the pull request is closed, or
 `preview_ttl_hours` after its last push. The code of a fork is never deployed.
+With the GitHub App, its address is said in the pull request, in one comment
+kept up to date.
 
 ## What the project needs
 

@@ -1,7 +1,8 @@
 //! A deployment, shown on its commit in GitHub: a check run `HOSTRIX · shop
 //! (production)` that goes from queued to each step, then to success or
 //! failure. When the App may not write checks (no `checks: write`
-//! permission), a commit status is written instead.
+//! permission), a commit status is written instead. The address of a preview
+//! is said in its pull request, in one comment kept up to date.
 //!
 //! [`CheckReporter`] follows the deployment events of the bus; it learns
 //! the repository and commit of a deployment from a [`Deployments`] source
@@ -31,7 +32,21 @@ pub struct DeploymentTarget {
     pub environment: String,
     /// The page of the deployment in the dashboard, if HOSTRIX has an address.
     pub details_url: Option<String>,
+    /// The pull request it is a preview of, when it answers somewhere.
+    pub preview: Option<PreviewTarget>,
 }
+
+/// The preview of a pull request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreviewTarget {
+    /// The number of the pull request.
+    pub number: u64,
+    /// Where it answers.
+    pub url: String,
+}
+
+/// How many pages of a hundred comments are read to find the one to change.
+const COMMENT_PAGES: usize = 10;
 
 /// Where the reporter learns what a deployment is.
 #[async_trait::async_trait]
@@ -119,6 +134,54 @@ impl GitHubApp {
                 &answer,
                 &format!("check run {run} on {repository}"),
             ));
+        }
+        Ok(())
+    }
+
+    /// Says `text` in the pull request `number`, in the comment this App
+    /// wrote with `mark` before, or in a new one.
+    pub async fn say_in_pull_request(
+        &self,
+        installation: u64,
+        repository: &str,
+        number: u64,
+        mark: &str,
+        text: &str,
+    ) -> HostrixResult<()> {
+        let what = format!("a comment on {repository}#{number}");
+        let base = format!("/repos/{repository}/issues");
+        // Hidden in what people read.
+        let mark = format!("<!-- {mark} -->");
+        let mut written = None;
+        for page in 1..=COMMENT_PAGES {
+            let path = format!("{base}/{number}/comments?per_page=100&page={page}");
+            let answer = self.request(installation, Method::Get, &path, None).await?;
+            if answer.status != 200 {
+                return Err(api_error(&answer, &what));
+            }
+            let comments = answer.body.as_array().cloned().unwrap_or_default();
+            written = comments
+                .iter()
+                .find(|c| {
+                    // Anyone may write the mark: ours is by this App.
+                    self.is(&c["performed_via_github_app"])
+                        && c["body"].as_str().is_some_and(|b| b.starts_with(&mark))
+                })
+                .and_then(|c| c["id"].as_u64());
+            if written.is_some() || comments.len() < 100 {
+                break;
+            }
+        }
+        let (method, path, done) = match written {
+            Some(id) => (Method::Patch, format!("{base}/comments/{id}"), 200),
+            None => (Method::Post, format!("{base}/{number}/comments"), 201),
+        };
+        let body = json!({ "body": format!("{mark}\n{text}") });
+        let answer = self
+            .request(installation, method, &path, Some(body))
+            .await?;
+        if answer.status != done {
+            return Err(api_error(&answer, &what));
         }
         Ok(())
     }
@@ -230,6 +293,30 @@ impl CheckReporter {
         Ok(Some(report))
     }
 
+    /// Says in its pull request where a preview answers.
+    async fn preview(&self, report: &Report) -> HostrixResult<()> {
+        let target = &report.target;
+        let Some(preview) = &target.preview else {
+            return Ok(());
+        };
+        let (Shown::Check { installation, .. } | Shown::Status { installation }) = report.shown;
+        let commit = target.commit.get(..7).unwrap_or(&target.commit);
+        let text = format!(
+            "**{}** answers at {} (commit {commit}). This preview goes when the pull request is \
+             closed, or once nothing was pushed to it for a while.",
+            target.app, preview.url
+        );
+        self.github
+            .say_in_pull_request(
+                installation,
+                &target.repository,
+                preview.number,
+                &format!("hostrix: preview of {}", target.app),
+                &text,
+            )
+            .await
+    }
+
     async fn status(&self, report: &Report, state: &str, description: &str) -> HostrixResult<()> {
         let Shown::Status { installation } = report.shown else {
             return Ok(());
@@ -316,6 +403,7 @@ impl CheckReporter {
                 }))
                 .await?;
                 self.status(&report, "success", "Deployed").await?;
+                self.preview(&report).await?;
             }
             EventKind::DeploymentFailed { deployment, error } => {
                 let Some(report) = self.reports().remove(deployment) else {

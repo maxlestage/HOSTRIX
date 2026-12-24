@@ -20,6 +20,7 @@ repository variable `PUBLISH_RELEASES` is `true`
   workflows (`[[workflows.<name>.steps]]`) and calls one does not wait for (`hostrix call`).
   Tried again later and later, kept 14 days with what was sent and answered
   (`hostrix executions`, the Executions tab), tried again or stopped by hand.
+- The address of a preview is said in its pull request, in one comment kept up to date.
 - An application nobody uses can sleep (`[run] sleep_after_secs`): the next request starts
   it and waits for it.
 - Databases (`[databases]`, `hostrix databases`, the Databases page): PostgreSQL, MariaDB,

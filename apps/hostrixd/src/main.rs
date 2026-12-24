@@ -630,12 +630,34 @@ impl Deployments for DbDeployments {
                 app.name
             )
         });
+        let preview = self
+            .stores
+            .previews()
+            .of_app(app.id)
+            .await?
+            .into_iter()
+            .find(|preview| preview.environment == environment.id);
+        let preview = match preview.map(|p| (p.url, u64::try_from(p.number))) {
+            Some((Some(host), Ok(number))) => {
+                let domain = self.stores.domains().by_hostname(&host).await?;
+                let scheme = match domain.tls {
+                    hostrix_database::models::TlsStatus::Active => "https",
+                    _ => "http",
+                };
+                Some(hostrix_github::checks::PreviewTarget {
+                    number,
+                    url: format!("{scheme}://{host}"),
+                })
+            }
+            _ => None,
+        };
         Ok(Some(DeploymentTarget {
             repository,
             commit: deployment.commit,
             app: app.name,
             environment: environment.name,
             details_url,
+            preview,
         }))
     }
 }
