@@ -349,6 +349,7 @@ pub(crate) enum Key {
     ServerKeys,
     Compliance,
     Anomalies,
+    SecurityIncidents,
     Nodes,
     NodeChanged,
     Regions,

@@ -42,6 +42,9 @@ repository variable `PUBLISH_RELEASES` is `true`
 - What people and programs never do is told, as the audit log says it: guessed passwords,
   sign-ins from a new place, many things removed, a program that does something new
   (`hostrix anomalies`). Nothing is stopped, nothing leaves the server.
+- Security incidents: opened by what is critical or by hand, with what could contain them
+  (sign out, revoke the tokens, lock the account), done once someone allows it
+  (`hostrix security-incidents`).
 - After a restart of a server with cloud-init (Ubuntu), hostrix-agent, and with it the
   applications kept apart by systemd, might not start: a circle in the order of the services.
 - MicroVMs: their disk could wait for ever for an answer lost between KVM and QEMU.

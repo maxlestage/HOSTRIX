@@ -533,6 +533,18 @@ async fn a_person_works_on_a_server_from_a_terminal() {
     );
     let collection = ok!("audit", "--collection").out;
     assert!(collection.starts_with("Sent nowhere"), "{collection}");
+    assert_eq!(ok!("security-incidents").out, "No security incident.\n");
+    let made = ok!("security-incidents", "open", "a laptop was lost").out;
+    assert!(made.starts_with("1 (open): a laptop was lost"), "{made}");
+    assert!(ok!("security-incidents").out.contains("a laptop was lost"));
+    let over = ok!("security-incidents", "close", "1", "found again").out;
+    assert!(over.contains("It was: found again"), "{over}");
+    assert_eq!(ok!("security-incidents").out, "No security incident.\n");
+    assert!(
+        ok!("security-incidents", "1")
+            .out
+            .contains("closed: found again")
+    );
     assert_eq!(ok!("anomalies").out, "Nothing unusual.\n");
     assert!(ok!("compliance").out.starts_with("Nothing is asked"));
     let known = ok!("vulnerabilities", "shop").out;

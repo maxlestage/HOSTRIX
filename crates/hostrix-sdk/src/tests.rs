@@ -1354,6 +1354,7 @@ fn every_model_reads_what_the_reference_promises() {
         ("/v1/vulnerabilities", "VulnerabilityCount"),
         ("/v1/compliance", "ComplianceRule"),
         ("/v1/anomalies", "Anomaly"),
+        ("/v1/security-incidents", "SecurityIncident"),
         ("/v1/audit", "AuditEntry"),
         ("/v1/audit/regions", "CollectedEntry"),
         ("/v1/access-rules", "AccessRule"),

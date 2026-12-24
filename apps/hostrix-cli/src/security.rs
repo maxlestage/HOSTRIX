@@ -302,3 +302,136 @@ pub async fn anomalies(hostrix: &Client, out: &Out, all: bool, expected: Option<
         table(&["NUMBER", "WHEN (UTC)", "LEVEL", "STATE", "WHAT"], &rows)
     })
 }
+
+/// What to do about a security incident.
+#[derive(Debug, Subcommand)]
+pub enum Incidents {
+    /// Opens one by hand.
+    Open {
+        /// What happened.
+        title: String,
+        /// The e-mail address of the account it is about.
+        #[arg(long)]
+        account: Option<String>,
+    },
+    /// Does what is proposed.
+    Approve {
+        /// The incident.
+        incident: i64,
+        /// The number of the measure.
+        measure: i64,
+    },
+    /// Does not.
+    Refuse {
+        /// The incident.
+        incident: i64,
+        /// The number of the measure.
+        measure: i64,
+    },
+    /// Gives a locked account back.
+    Undo {
+        /// The incident.
+        incident: i64,
+        /// The number of the measure.
+        measure: i64,
+    },
+    /// It is over.
+    Close {
+        /// The incident.
+        incident: i64,
+        /// What it was.
+        cause: String,
+    },
+}
+
+fn whole(incident: &hostrix_sdk::models::SecurityIncident) -> String {
+    let mut text = format!("{} ({}): {}\n", incident.id, incident.state, incident.title);
+    if let Some(account) = &incident.account {
+        text.push_str(&format!("Account: {account}\n"));
+    }
+    if let Some(sure) = incident.confidence {
+        text.push_str(&format!("An attack: {sure}% sure\n"));
+    }
+    if let Some(cause) = &incident.cause {
+        text.push_str(&format!("It was: {cause}\n"));
+    }
+    for moment in &incident.timeline {
+        let at = moment.at.format("%Y-%m-%d %H:%M");
+        text.push_str(&format!("  {at}  {}\n", moment.what));
+    }
+    for one in &incident.measures {
+        text.push_str(&format!(
+            "\nMeasure {}, {}: {}\n",
+            one.id, one.state, one.measure
+        ));
+        match &one.outcome {
+            Some(outcome) => text.push_str(&format!("  {outcome}\n")),
+            None => text.push_str(&format!(
+                "  Why: {}\n  Costs: {}\n  Back: {}\n  Until: {} UTC\n",
+                one.why,
+                one.costs,
+                one.undone,
+                one.expires_at.format("%Y-%m-%d %H:%M")
+            )),
+        }
+    }
+    text
+}
+
+/// The security incidents, or what `action` does about one.
+pub async fn incidents(
+    hostrix: &Client,
+    out: &Out,
+    number: Option<i64>,
+    all: bool,
+    action: Option<Incidents>,
+) -> Done {
+    let answer = async |incident, measure, decision: &str| {
+        let answered = hostrix.answer_security_measure(incident, measure, decision);
+        out.show(&answered.await?, whole)
+    };
+    match (action, number) {
+        (Some(Incidents::Open { title, account }), _) => {
+            let made = hostrix.open_security_incident(&title, account.as_deref());
+            out.show(&made.await?, whole)
+        }
+        (Some(Incidents::Approve { incident, measure }), _) => {
+            answer(incident, measure, "approve").await
+        }
+        (Some(Incidents::Refuse { incident, measure }), _) => {
+            answer(incident, measure, "refuse").await
+        }
+        (Some(Incidents::Undo { incident, measure }), _) => answer(incident, measure, "undo").await,
+        (Some(Incidents::Close { incident, cause }), _) => {
+            let over = hostrix.close_security_incident(incident, &cause);
+            out.show(&over.await?, whole)
+        }
+        (None, Some(number)) => out.show(&hostrix.security_incident(number).await?, whole),
+        (None, None) => out.show(&hostrix.security_incidents(!all).await?, |incidents| {
+            if incidents.is_empty() {
+                return "No security incident.\n".into();
+            }
+            let row = |one: &hostrix_sdk::models::SecurityIncident| {
+                let waits = one.measures.iter().filter(|m| m.state == "asked").count();
+                vec![
+                    one.id.to_string(),
+                    one.opened_at.format("%Y-%m-%d %H:%M").to_string(),
+                    one.state.clone(),
+                    or_dash(one.account.as_deref()),
+                    waits.to_string(),
+                    one.title.clone(),
+                ]
+            };
+            let rows: Vec<Vec<String>> = incidents.iter().map(row).collect();
+            let head = [
+                "NUMBER",
+                "OPENED (UTC)",
+                "STATE",
+                "ACCOUNT",
+                "TO ANSWER",
+                "WHAT",
+            ];
+            table(&head, &rows)
+        }),
+    }
+}

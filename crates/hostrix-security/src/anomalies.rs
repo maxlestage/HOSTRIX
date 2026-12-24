@@ -19,6 +19,8 @@ use hostrix_database::models::AnomalyRecord;
 use hostrix_database::stores::Stores;
 use tokio::sync::watch::Receiver;
 
+use crate::incidents::Incidents;
+
 /// The cursor that says how far the audit log was read.
 const CURSOR: &str = "anomalies";
 
@@ -82,6 +84,7 @@ struct Seen {
 pub struct Anomalies {
     stores: Stores,
     events: Arc<dyn EventSink>,
+    incidents: Incidents,
 }
 
 impl std::fmt::Debug for Anomalies {
@@ -119,7 +122,23 @@ fn detail(entry: &AuditEntry, name: &str) -> Option<serde_json::Value> {
 impl Anomalies {
     /// Reads the audit log of `stores`.
     pub fn new(stores: Stores, events: Arc<dyn EventSink>) -> Self {
-        Self { stores, events }
+        let incidents = Incidents::new(stores.clone());
+        Self {
+            stores,
+            events,
+            incidents,
+        }
+    }
+
+    /// What is unusual goes to `incidents`, answered elsewhere.
+    pub fn through(mut self, incidents: Incidents) -> Self {
+        self.incidents = incidents;
+        self
+    }
+
+    /// The incidents what is unusual goes to.
+    pub fn incidents(&self) -> &Incidents {
+        &self.incidents
     }
 
     /// Reads it as it is written, until `stopped`.
@@ -319,7 +338,7 @@ impl Anomalies {
         let arrived = self.stores.security().anomalies_of(user, since).await?;
         let Some(arrived) = arrived
             .into_iter()
-            .find(|a| ["new_place", "guessed"].contains(&a.kind.as_str()) && a.state == "open")
+            .find(|a| ["new_place", "guessed"].contains(&a.kind.as_str()) && a.state != "expected")
         else {
             return Ok(None);
         };
@@ -425,17 +444,27 @@ impl Anomalies {
             state: "open".to_owned(),
             decided_by: None,
             decided_at: None,
+            incident: None,
         };
         let kept = self.stores.security().note_anomaly(record).await?;
-        if kept.is_some() && seen.severity != Severity::Info {
+        let Some(kept) = kept else { return Ok(None) };
+        let incident = self.incidents.take(&kept).await?;
+        if seen.severity != Severity::Info {
             let clock = self.stores.clock();
             let alert = EventKind::Alert {
                 severity: seen.severity,
-                message: format!("unusual: {}", seen.message),
+                message: match incident {
+                    Some(incident) => format!(
+                        "unusual: {} (security incident {}: what could contain it waits for an \
+                         answer)",
+                        seen.message, incident.id
+                    ),
+                    None => format!("unusual: {}", seen.message),
+                },
             };
             self.events.publish(Event::new(clock.as_ref(), None, alert));
         }
-        Ok(kept)
+        Ok(Some(kept))
     }
 }
 

@@ -713,8 +713,26 @@ do; `hostrix anomalies` and the Users page show it:
 - Each one names the entries of the audit log it was read from. No model guesses: the
   rules are these.
 - **Nothing is stopped**: an alert is sent, and someone says it was expected (`hostrix
-  anomalies --expected 12`), or acts. The same thing is not told twice in a day.
+  anomalies --expected 12`), or acts. The same thing is not told twice in a day. What
+  is critical opens a [security incident](#a-security-incident).
 - Nothing leaves the server. `[security] anomalies = false` turns it off.
+
+### A security incident
+
+What is critical above opens one, and what follows about the same account goes to it;
+someone opens one by hand too: `hostrix security-incidents open "a laptop was lost"
+--account ada@example.com`. The Users page shows those that are not over.
+
+- **What could contain it is proposed**: sign the account out everywhere, revoke its
+  tokens, lock it. Each one says why, what it interrupts and how to come back from it.
+- **Someone allows it**: `hostrix security-incidents approve 1 2`, or `refuse`. It takes
+  the right to lock the users; an owner is contained by an owner alone, and nobody
+  answers for their own account. The last owner is never locked out.
+- **Checked again when allowed**: an answer counts for 24 hours; later, the measure is
+  proposed anew. If there is nothing left to do, nothing is done, and it is said.
+- `undo` gives a locked account back, for who manages the users.
+- `hostrix security-incidents close 1 "a password used elsewhere"` says what it was. The
+  incident, its timeline and each answer stay, in the audit log too.
 
 ### Signing in with a provider
 

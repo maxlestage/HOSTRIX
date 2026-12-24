@@ -9,7 +9,8 @@ use memoire_orm::prelude::*;
 use super::{Stores, missing};
 use crate::db_error;
 use crate::models::{
-    AnomalyRecord, BuildParts, ComplianceRecord, PartList, VulnerabilitiesTold, VulnerabilityWaiver,
+    AnomalyRecord, BuildParts, ComplianceRecord, ContainmentRecord, PartList, SecurityIncident,
+    VulnerabilitiesTold, VulnerabilityWaiver,
 };
 use chrono::{DateTime, Utc};
 
@@ -252,5 +253,86 @@ impl SecurityStore<'_> {
         record.decided_at = Some(self.0.now());
         record.update(self.0.db()).await.map_err(db_error)?;
         Ok(record)
+    }
+
+    /// `seen` is part of `incident`.
+    pub async fn link_anomaly(&self, mut seen: AnomalyRecord, incident: i64) -> HostrixResult<()> {
+        seen.state = "incident".to_owned();
+        seen.incident = Some(incident);
+        seen.update(self.0.db()).await.map_err(db_error)
+    }
+
+    /// Opens a security incident.
+    pub async fn open_incident(
+        &self,
+        mut incident: SecurityIncident,
+    ) -> HostrixResult<SecurityIncident> {
+        incident.insert(self.0.db()).await.map_err(db_error)?;
+        Ok(incident)
+    }
+
+    /// Records how one goes.
+    pub async fn save_incident(&self, incident: &SecurityIncident) -> HostrixResult<()> {
+        incident.update(self.0.db()).await.map_err(db_error)
+    }
+
+    /// One of them.
+    pub async fn incident(&self, id: i64) -> HostrixResult<SecurityIncident> {
+        SecurityIncident::find(self.0.db(), id)
+            .await
+            .map_err(db_error)?
+            .ok_or_else(|| HostrixError::not_found("security incident", id))
+    }
+
+    /// The one open about `user`.
+    pub async fn incident_about(&self, user: UserId) -> HostrixResult<Option<SecurityIncident>> {
+        SecurityIncident::query()
+            .filter(SecurityIncident::USER.eq(user))
+            .filter(SecurityIncident::STATE.eq("open".to_owned()))
+            .first(self.0.db())
+            .await
+            .map_err(db_error)
+    }
+
+    /// Them, the latest first; only those that are not over when `open`.
+    pub async fn incidents(&self, open: bool, limit: u64) -> HostrixResult<Vec<SecurityIncident>> {
+        SecurityIncident::query()
+            .when_some(open.then_some("open"), |q, state| {
+                q.filter(SecurityIncident::STATE.eq(state.to_owned()))
+            })
+            .order_by(SecurityIncident::ID.desc())
+            .limit(limit)
+            .all(self.0.db())
+            .await
+            .map_err(db_error)
+    }
+
+    /// What was proposed for `incident`, in order.
+    pub async fn containments(&self, incident: i64) -> HostrixResult<Vec<ContainmentRecord>> {
+        ContainmentRecord::query()
+            .filter(ContainmentRecord::INCIDENT.eq(incident))
+            .order_by(ContainmentRecord::ID.asc())
+            .all(self.0.db())
+            .await
+            .map_err(db_error)
+    }
+
+    /// One of those of `incident`.
+    pub async fn containment(&self, incident: i64, id: i64) -> HostrixResult<ContainmentRecord> {
+        ContainmentRecord::find(self.0.db(), id)
+            .await
+            .map_err(db_error)?
+            .filter(|one| one.incident == incident)
+            .ok_or_else(|| HostrixError::not_found("measure", id))
+    }
+
+    /// Proposes one.
+    pub async fn ask_containment(&self, mut asked: ContainmentRecord) -> HostrixResult<()> {
+        asked.insert(self.0.db()).await.map_err(db_error)
+    }
+
+    /// Records what became of one.
+    pub async fn save_containment(&self, asked: &ContainmentRecord) -> HostrixResult<()> {
+        asked.update(self.0.db()).await.map_err(db_error)
     }
 }

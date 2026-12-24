@@ -750,8 +750,28 @@ programmes ne font jamais ; `hostrix anomalies` et la page Utilisateurs le montr
   devine : les règles sont celles-ci.
 - **Rien n'est arrêté** : une alerte part, et quelqu'un dit que c'était prévu (`hostrix
   anomalies --expected 12`), ou agit. La même chose n'est pas annoncée deux fois dans la
-  journée.
+  journée. Ce qui est critique ouvre un [incident de sécurité](#un-incident-de-sécurité).
 - Rien ne quitte le serveur. `[security] anomalies = false` l'éteint.
+
+### Un incident de sécurité
+
+Ce qui est critique ci-dessus en ouvre un, et la suite sur le même compte s'y ajoute ;
+on en ouvre un à la main aussi : `hostrix security-incidents open "un portable perdu"
+--account ada@example.com`. La page Utilisateurs montre ceux qui ne sont pas terminés.
+
+- **Ce qui pourrait le contenir est proposé** : déconnecter le compte partout, révoquer
+  ses jetons, le bloquer. Chaque mesure dit pourquoi, ce qu'elle interrompt et comment en
+  revenir.
+- **Quelqu'un l'autorise** : `hostrix security-incidents approve 1 2`, ou `refuse`. Il
+  faut le droit de bloquer les utilisateurs ; un propriétaire n'est contenu que par un
+  propriétaire, et personne ne répond pour son propre compte. Le dernier propriétaire
+  n'est jamais bloqué.
+- **Vérifié de nouveau à ce moment** : une réponse vaut 24 heures ; plus tard, la mesure
+  est proposée de nouveau. S'il n'y a plus rien à faire, rien n'est fait, et c'est dit.
+- `undo` rend un compte bloqué, pour qui gère les utilisateurs.
+- `hostrix security-incidents close 1 "un mot de passe utilisé ailleurs"` dit ce que
+  c'était. L'incident, son déroulé et chaque réponse restent, dans le journal d'audit
+  aussi.
 
 ### Se connecter avec un fournisseur
 

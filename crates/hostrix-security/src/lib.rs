@@ -13,6 +13,7 @@
 //!   the application was said to live with it;
 //! - [`forward`]: the audit log, sent on as it is written, signed;
 //! - [`anomalies`]: what people and programs never do, in the audit log;
+//! - [`incidents`]: what is seen put together, and contained by people;
 //! - [`compliance`]: what the installation asks of itself, checked;
 //! - [`bill`]: the same list, written as others read it (CycloneDX), and
 //!   what made the build (SLSA provenance), signed.
@@ -22,6 +23,7 @@ pub mod anomalies;
 pub mod bill;
 pub mod compliance;
 pub mod forward;
+pub mod incidents;
 pub mod osv;
 pub mod parts;
 pub mod watch;

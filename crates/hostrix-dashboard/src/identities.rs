@@ -200,6 +200,62 @@ pub struct RuleForm {
     pub two_factor: bool,
 }
 
+/// What could contain a security incident.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Measure {
+    /// Its number.
+    pub id: i64,
+    /// What it is.
+    pub measure: String,
+    /// What it is proposed for.
+    pub why: String,
+    /// How it stands.
+    pub state: String,
+    /// Until when an answer counts.
+    pub expires_at: String,
+}
+
+impl Measure {
+    /// What it is, what it interrupts, and how to come back from it.
+    fn what(&self) -> [&'static str; 3] {
+        match self.measure.as_str() {
+            "close_sessions" => [
+                t("Sign the account out everywhere"),
+                t("Whoever uses the account signs in again."),
+                t("Nothing to undo."),
+            ],
+            "revoke_tokens" => [
+                t("Revoke its tokens"),
+                t("The scripts that use them stop working."),
+                t("It cannot be undone: new tokens are made."),
+            ],
+            "lock_account" => [
+                t("Lock the account"),
+                t("Nobody uses the account, nor its tokens, until it is given back."),
+                t("It can be given back."),
+            ],
+            _ => [t("Something else"), "", ""],
+        }
+    }
+}
+
+/// Something that threatens an account or the installation.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct SecurityIncident {
+    /// Its number.
+    pub id: i64,
+    /// What was seen first.
+    pub title: String,
+    /// The account it is about.
+    pub account: Option<String>,
+    /// How sure one is that it is an attack.
+    pub confidence: Option<i64>,
+    /// What could contain it.
+    pub measures: Vec<Measure>,
+    /// When it was opened.
+    pub opened_at: String,
+}
+
 /// Something unusual in the audit log.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Unusual {
@@ -276,6 +332,10 @@ pub struct Identities {
     pub server: Load<Vec<ServerKey>>,
     /// What the installation asks of itself.
     pub asked: Load<Vec<Asked>>,
+    /// The security incidents that are not over.
+    pub incidents: Load<Vec<SecurityIncident>>,
+    /// What an incident was, typed to close it.
+    pub cause: String,
     /// What was unusual, and nobody expected yet.
     pub unusual: Load<Vec<Unusual>>,
     /// The name and the role typed for a new program.
@@ -298,6 +358,9 @@ impl Dashboard {
         self.ask(Key::ServerKeys, "GET", "/v1/keys".into(), None);
         self.identities.asked = Load::Loading;
         self.ask(Key::Compliance, "GET", "/v1/compliance".into(), None);
+        self.identities.incidents = Load::Loading;
+        let incidents = "/v1/security-incidents?open=true".into();
+        self.ask(Key::SecurityIncidents, "GET", incidents, None);
         self.identities.unusual = Load::Loading;
         let unusual = "/v1/anomalies?open=true".into();
         self.ask(Key::Anomalies, "GET", unusual, None);
@@ -371,6 +434,21 @@ impl Dashboard {
         self.change_identity("DELETE", format!("/v1/access-rules/{name}"), None);
     }
 
+    /// Answers what could contain an incident: `approve`, `refuse`, `undo`.
+    pub fn answer_measure(&mut self, incident: i64, measure: i64, decision: &str) {
+        let path = format!("/v1/security-incidents/{incident}/measures/{measure}");
+        let body = json!({ "decision": decision });
+        self.change_identity("POST", path, Some(body));
+    }
+
+    /// The incident is over: it was what is typed.
+    pub fn close_incident(&mut self, id: i64) {
+        let body = json!({ "cause": self.identities.cause.trim() });
+        self.identities.cause.clear();
+        let path = format!("/v1/security-incidents/{id}/close");
+        self.change_identity("POST", path, Some(body));
+    }
+
     /// Says that something unusual was expected.
     pub fn expect_anomaly(&mut self, id: i64) {
         let body = json!({ "expected": true });
@@ -396,6 +474,7 @@ impl Dashboard {
             Key::ServerKeys => self.identities.server = parse(answer),
             Key::Compliance => self.identities.asked = parse(answer),
             Key::Anomalies => self.identities.unusual = parse(answer),
+            Key::SecurityIncidents => self.identities.incidents = parse(answer),
             Key::ProgramGiven => {
                 #[derive(Deserialize)]
                 struct Made {
@@ -436,6 +515,10 @@ fn roles(ui: &mut egui::Ui, chosen: &mut String, none: &str, some: &[&'static st
 
 /// The programs, the rules and the keys, under the users.
 pub(crate) fn section(d: &mut Dashboard, ui: &mut egui::Ui) {
+    if let Load::Loaded(incidents) = &d.identities.incidents {
+        let incidents = incidents.clone();
+        incidents_of(d, ui, &incidents);
+    }
     if let Load::Loaded(unusual) = &d.identities.unusual {
         let unusual = unusual.clone();
         unusual_of(d, ui, &unusual);
@@ -455,6 +538,78 @@ pub(crate) fn section(d: &mut Dashboard, ui: &mut egui::Ui) {
     }
     if let Load::Loaded(asked) = &d.identities.asked {
         asked_of(ui, asked);
+    }
+}
+
+/// The security incidents, before everything: nothing when there is none.
+fn incidents_of(d: &mut Dashboard, ui: &mut egui::Ui, incidents: &[SecurityIncident]) {
+    if incidents.is_empty() {
+        return;
+    }
+    ui.add_space(12.0);
+    ui.label(RichText::new(t("Security incidents")).strong().color(red()));
+    let what = t("Nothing is done until someone allows it.");
+    ui.label(RichText::new(what).color(muted()));
+    for incident in incidents {
+        ui.add_space(4.0);
+        ui.group(|ui| {
+            ui.label(RichText::new(&incident.title).strong());
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(day_time(&incident.opened_at)).color(muted()));
+                if let Some(account) = &incident.account {
+                    ui.label(account);
+                }
+                if let Some(sure) = incident.confidence {
+                    let sure = fill(t("An attack: {}% sure"), &[&sure.to_string()]);
+                    ui.label(RichText::new(sure).color(amber()));
+                }
+            });
+            for measure in &incident.measures {
+                measure_of(d, ui, incident.id, measure);
+            }
+            ui.horizontal_wrapped(|ui| {
+                ui.label(t("What it was"));
+                ui.text_edit_singleline(&mut d.identities.cause);
+                let said = !d.identities.cause.trim().is_empty();
+                let over = egui::Button::new(t("It is over"));
+                if ui.add_enabled(said, over).clicked() {
+                    d.close_incident(incident.id);
+                }
+            });
+        });
+    }
+}
+
+fn measure_of(d: &mut Dashboard, ui: &mut egui::Ui, incident: i64, measure: &Measure) {
+    let [what, costs, back] = measure.what();
+    match measure.state.as_str() {
+        "asked" => {
+            ui.add_space(4.0);
+            ui.label(RichText::new(what).strong());
+            ui.label(&measure.why);
+            ui.label(RichText::new(costs).color(amber()));
+            ui.label(RichText::new(back).color(muted()));
+            let until = fill(t("Until {}"), &[&day_time(&measure.expires_at)]);
+            ui.label(RichText::new(until).color(muted()));
+            ui.horizontal_wrapped(|ui| {
+                if ui.button(t("Do it")).clicked() {
+                    d.answer_measure(incident, measure.id, "approve");
+                }
+                if ui.button(t("Do not")).clicked() {
+                    d.answer_measure(incident, measure.id, "refuse");
+                }
+            });
+        }
+        "done" => {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(what);
+                ui.label(RichText::new(t("it was done")).color(accent()));
+                if measure.measure == "lock_account" && ui.button(t("Give it back")).clicked() {
+                    d.answer_measure(incident, measure.id, "undo");
+                }
+            });
+        }
+        _ => {}
     }
 }
 

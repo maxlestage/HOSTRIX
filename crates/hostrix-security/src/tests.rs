@@ -715,4 +715,140 @@ mod unusual {
         let cursor = w.stores.collected().cursor("anomalies").await.unwrap();
         assert_eq!(cursor.seq, head);
     }
+
+    #[tokio::test]
+    async fn an_incident_is_opened_contained_by_someone_and_closed() {
+        use hostrix_database::models::ApiToken;
+
+        use crate::incidents::{Decision, timeline};
+
+        let w = World::new().await;
+        let ada = w.person("ada").await;
+        let max = w.person("max").await;
+        assert!(w.seen().await.is_empty());
+        let token = ApiToken {
+            id: ApiTokenId::new(),
+            user: ada,
+            name: "laptop".into(),
+            token_hash: "a".repeat(64),
+            prefix: "hxt_a".into(),
+            created_at: w.stores.now(),
+            last_used_at: None,
+            expires_at: None,
+            revoked_at: None,
+        };
+        w.stores.tokens().create(&token).await.unwrap();
+        for _ in 0..5 {
+            w.fails("ada@example.com", "203.0.113.4").await;
+        }
+        w.comes(ada, "203.0.113.4", true).await;
+        assert_eq!(w.seen().await, ["guessed"]);
+        assert!(w.told.0.lock().unwrap()[0].contains("security incident 1"));
+        // What follows goes to the same one, and proposes nothing twice.
+        w.does(ada, "token.create").await;
+        assert_eq!(w.seen().await, ["takeover"]);
+        let store = w.stores.security();
+        let open = store.incidents(true, 10).await.unwrap();
+        assert_eq!(open.len(), 1);
+        assert_eq!((open[0].user, open[0].confidence), (Some(ada), Some(80)));
+        assert_eq!(timeline(&open[0]).len(), 2);
+        assert!(store.anomalies(true, 10).await.unwrap().is_empty());
+        let asked = store.containments(1).await.unwrap();
+        let measures: Vec<_> = asked.iter().map(|a| a.measure.as_str()).collect();
+        assert_eq!(
+            measures,
+            ["revoke_tokens", "lock_account"],
+            "no session is open"
+        );
+        assert!(asked[0].why.contains("laptop"));
+
+        let incidents = w.anomalies.incidents();
+        let (revoke, lock) = (asked[0].id, asked[1].id);
+        // Not one's own, not of another incident.
+        assert!(
+            incidents
+                .answer(1, lock, Decision::Approve, ada)
+                .await
+                .is_err()
+        );
+        assert!(
+            incidents
+                .answer(2, lock, Decision::Approve, max)
+                .await
+                .is_err()
+        );
+        // Two at once: done once.
+        let (one, two) = tokio::join!(
+            incidents.answer(1, revoke, Decision::Approve, max),
+            incidents.answer(1, revoke, Decision::Approve, max),
+        );
+        assert_ne!(one.is_ok(), two.is_ok());
+        let done = one.or(two).unwrap();
+        assert_eq!(done.outcome.as_deref(), Some("1 token(s) revoked"));
+        assert!(w.stores.tokens().of_user(ada).await.unwrap().is_empty());
+        let undo = incidents.answer(1, revoke, Decision::Undo, max).await;
+        assert!(undo.unwrap_err().to_string().contains("cannot be undone"));
+
+        // Too late: proposed anew, with a number of its own.
+        w.clock.advance(25 * HOUR);
+        let late = incidents.answer(1, lock, Decision::Approve, max).await;
+        assert!(late.unwrap_err().to_string().contains("too late"));
+        let disabled = async || w.stores.users().get(ada).await.unwrap().disabled;
+        assert!(!disabled().await);
+        let asked = store.containments(1).await.unwrap();
+        assert_eq!(asked.len(), 3);
+        let lock = asked[2].id;
+        incidents
+            .answer(1, lock, Decision::Approve, max)
+            .await
+            .unwrap();
+        assert!(disabled().await);
+        incidents
+            .answer(1, lock, Decision::Undo, max)
+            .await
+            .unwrap();
+        assert!(!disabled().await);
+        assert!(
+            incidents
+                .answer(1, lock, Decision::Undo, max)
+                .await
+                .is_err()
+        );
+
+        assert!(incidents.close(1, " ", max).await.is_err());
+        let over = incidents
+            .close(1, "a password used elsewhere", max)
+            .await
+            .unwrap();
+        assert_eq!(over.state, "closed");
+        assert_eq!(timeline(&over).last().unwrap().by, Some(max));
+        assert!(incidents.close(1, "again", max).await.is_err());
+
+        // One that someone opens; the last owner is not locked out.
+        let users = w.stores.users();
+        let owner = users.create("eve@example.com", "Eve", Role::Owner, "$argon2id$x".into());
+        let owner = owner.await.unwrap().id;
+        let made = incidents
+            .open("a laptop was lost", Some(owner), max)
+            .await
+            .unwrap();
+        assert!(store.containments(made.id).await.unwrap().is_empty());
+        assert!(incidents.open("again", Some(owner), max).await.is_err());
+        let about_ada = incidents.open("another one", Some(ada), max).await.unwrap();
+        let asked = store.containments(about_ada.id).await.unwrap();
+        assert_eq!(asked.len(), 1);
+        // Locked by someone meanwhile: nothing left to do.
+        let mut user = users.get(ada).await.unwrap();
+        user.disabled = true;
+        users.update(user).await.unwrap();
+        let gone = incidents
+            .answer(about_ada.id, asked[0].id, Decision::Approve, max)
+            .await;
+        assert!(gone.unwrap_err().to_string().contains("nothing left"));
+        assert_eq!(
+            store.containments(about_ada.id).await.unwrap()[0].state,
+            "obsolete"
+        );
+        assert!(incidents.open("the whole server", None, max).await.is_ok());
+    }
 }

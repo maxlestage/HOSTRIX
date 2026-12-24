@@ -12439,3 +12439,75 @@ async fn what_is_unusual_is_listed_and_said_to_be_expected() {
     let log = stores.audit().list(&Default::default()).await.unwrap();
     assert_eq!(log[0].action, "anomaly.answer");
 }
+
+#[tokio::test]
+async fn a_security_incident_is_contained_by_who_may_and_closed() {
+    use serde_json::json;
+
+    let (_dir, state, roles) = state_with_every_role().await;
+    let of = |role: Role| roles.iter().find(|(r, _)| *r == role).unwrap().1.clone();
+    let stores = state.stores.clone();
+    let users = stores.users().list().await.unwrap();
+    let who = |role: Role| users.iter().find(|u| u.role == role).unwrap().clone();
+    let client = TestClient::new(app(state));
+    const ALL: &str = "/v1/security-incidents";
+    let post = async |role: Role, path: &str, body: Value| {
+        let request = client.post(path).header("authorization", &of(role));
+        request.json(&body).await
+    };
+    let about = |role: Role| json!({ "title": "a laptop was lost", "account": who(role).email });
+    let refused = post(Role::Developer, ALL, about(Role::Admin)).await;
+    assert_eq!(refused.status(), 403);
+    let unknown = json!({ "title": "x", "account": "nobody@example.com" });
+    assert_eq!(post(Role::Security, ALL, unknown).await.status(), 404);
+    let made = post(Role::Security, ALL, about(Role::Developer)).await;
+    assert_eq!(made.status(), 201);
+    let made: Value = made.json();
+    let measures = made["measures"].as_array().unwrap().clone();
+    let measure = |name: &str| {
+        let found = measures.iter().find(|m| m["measure"] == name);
+        found.unwrap()["id"].as_i64().unwrap()
+    };
+    let path = |id: i64| format!("{ALL}/{}/measures/{id}", made["id"]);
+    let approve = json!({ "decision": "approve" });
+    let lock = path(measure("lock_account"));
+    let done = post(Role::Security, &lock, approve.clone()).await;
+    assert_eq!(done.status(), 200);
+    let of_developer = stores.users().get(who(Role::Developer).id).await;
+    assert!(of_developer.unwrap().disabled);
+    // Twice: a conflict, not a second time.
+    let twice = post(Role::Security, &lock, approve.clone()).await;
+    assert_eq!(twice.status(), 409);
+    // Giving it back takes who manages the users.
+    let undo = json!({ "decision": "undo" });
+    let refused = post(Role::Security, &lock, undo.clone()).await;
+    assert_eq!(refused.status(), 403);
+    assert_eq!(post(Role::Admin, &lock, undo).await.status(), 200);
+    // An owner is contained by an owner alone.
+    let owner = post(Role::Security, ALL, about(Role::Owner)).await;
+    let owner: Value = owner.json();
+    if let Some(one) = owner["measures"].as_array().unwrap().first() {
+        let path = format!("{ALL}/{}/measures/{}", owner["id"], one["id"]);
+        assert_eq!(post(Role::Admin, &path, approve).await.status(), 403);
+    }
+
+    let over = format!("{ALL}/{}/close", made["id"]);
+    let cause = json!({ "cause": "found again" });
+    let closed = post(Role::Security, &over, cause.clone()).await;
+    assert_eq!(closed.json::<Value>()["state"], "closed");
+    assert_eq!(post(Role::Security, &over, cause).await.status(), 409);
+    let get = async |path: &str| {
+        let request = client.get(path);
+        request.header("authorization", &of(Role::Security)).await
+    };
+    let open: Value = get(&format!("{ALL}?open=true")).await.json();
+    assert_eq!(open.as_array().unwrap().len(), 1);
+    let one: Value = get(&format!("{ALL}/{}", made["id"])).await.json();
+    assert_eq!(one["cause"], "found again");
+    assert_eq!(get(&format!("{ALL}/99")).await.status(), 404);
+    let log = stores.audit().list(&Default::default()).await.unwrap();
+    let written = |action: &str| log.iter().filter(|e| e.action == action).count();
+    assert_eq!(written("security_incident.open"), 2);
+    assert_eq!(written("security_incident.answer"), 2);
+    assert_eq!(written("security_incident.close"), 1);
+}

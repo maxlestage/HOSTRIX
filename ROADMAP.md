@@ -503,7 +503,7 @@ Objectif : une sécurité transversale.
 - [x] 44.9 Audit centralisé
 - [x] 44.10 Politiques de conformité
 - [x] 44.11 Détection des comportements anormaux
-- [ ] 44.12 Gestion des incidents de sécurité
+- [x] 44.12 Gestion des incidents de sécurité
 
 ## Version 4.0 — Cloud Business et écosystème
 

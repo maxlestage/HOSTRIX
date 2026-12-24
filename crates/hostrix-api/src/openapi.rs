@@ -547,7 +547,7 @@ fn schemas(spec: OpenApi) -> OpenApi {
     .schema(
         "Anomaly",
         object(
-            &["id", "kind", "level", "message", "user", "ip", "entries", "at", "state", "decided_by", "decided_at"],
+            &["id", "kind", "level", "message", "user", "ip", "entries", "at", "state", "incident", "decided_by", "decided_at"],
             json!({
                 "id": { "type": "integer" },
                 "kind": { "type": "string", "enum": ["guessing", "guessed", "new_place", "odd_hour", "takeover", "many_removed", "new_action"] },
@@ -557,9 +557,57 @@ fn schemas(spec: OpenApi) -> OpenApi {
                 "ip": { "type": ["string", "null"] },
                 "entries": { "type": "array", "items": { "type": "integer" }, "description": "The entries of the audit log it was read from." },
                 "at": { "type": "string", "format": DATE },
-                "state": { "type": "string", "enum": ["open", "expected"] },
+                "state": { "type": "string", "enum": ["open", "expected", "incident"] },
+                "incident": { "type": ["integer", "null"], "description": "The security incident it is part of." },
                 "decided_by": { "type": ["string", "null"] },
                 "decided_at": { "type": ["string", "null"], "format": DATE }
+            }),
+        ),
+    )
+    .schema(
+        "SecurityMeasure",
+        object(
+            &["id", "measure", "why", "costs", "undone", "state", "asked_at", "expires_at", "decided_by", "decided_at", "outcome"],
+            json!({
+                "id": { "type": "integer" },
+                "measure": { "type": "string", "enum": ["close_sessions", "revoke_tokens", "lock_account"] },
+                "why": { "type": "string" },
+                "costs": { "type": "string", "description": "What it interrupts." },
+                "undone": { "type": "string", "description": "How to come back from it." },
+                "state": { "type": "string", "enum": ["asked", "done", "refused", "expired", "obsolete", "undone"] },
+                "asked_at": { "type": "string", "format": DATE },
+                "expires_at": { "type": "string", "format": DATE, "description": "Until when an answer counts." },
+                "decided_by": { "type": ["string", "null"] },
+                "decided_at": { "type": ["string", "null"], "format": DATE },
+                "outcome": { "type": ["string", "null"] }
+            }),
+        ),
+    )
+    .schema(
+        "SecurityIncident",
+        object(
+            &["id", "title", "user", "account", "state", "confidence", "timeline", "measures", "opened_at", "opened_by", "closed_at", "closed_by", "cause"],
+            json!({
+                "id": { "type": "integer" },
+                "title": { "type": "string" },
+                "user": { "type": ["string", "null"], "description": "The account it is about." },
+                "account": { "type": ["string", "null"], "description": "Its e-mail address." },
+                "state": { "type": "string", "enum": ["open", "closed"] },
+                "confidence": { "type": ["integer", "null"], "description": "How sure one is that it is an attack, in percent; null: someone opened it." },
+                "timeline": { "type": "array", "items": {
+                    "type": "object", "required": ["at", "by", "what"],
+                    "properties": {
+                        "at": { "type": "string", "format": DATE },
+                        "by": { "type": ["string", "null"] },
+                        "what": { "type": "string" }
+                    }
+                } },
+                "measures": list_of("SecurityMeasure"),
+                "opened_at": { "type": "string", "format": DATE },
+                "opened_by": { "type": ["string", "null"], "description": "Null: HOSTRIX." },
+                "closed_at": { "type": ["string", "null"], "format": DATE },
+                "closed_by": { "type": ["string", "null"] },
+                "cause": { "type": ["string", "null"], "description": "What it was." }
             }),
         ),
     )
@@ -3968,6 +4016,52 @@ fn describe(method: &str, path: &str) -> Operation {
                 .body(body(&["expected"], json!({ "expected": { "type": "boolean" } }))),
             "It, as it is now",
             schema("Anomaly"),
+        ))),
+        ("GET", "/v1/security-incidents") => ok(
+            op.summary("The security incidents")
+                .description("The latest first, with what could contain them. `open=true`: only those that are not over; `limit`: 50 unless said, 500 at most.")
+                .tag("security")
+                .operation_id("listSecurityIncidents"),
+            "The incidents",
+            list_of("SecurityIncident"),
+        ),
+        ("POST", "/v1/security-incidents") => missing(invalid(created(
+            op.summary("Open one by hand")
+                .description("`account`: the e-mail address of the account it is about, for what could contain it.")
+                .tag("security")
+                .operation_id("openSecurityIncident")
+                .body(body(&["title"], json!({
+                    "title": { "type": "string", "maxLength": 500 },
+                    "account": { "type": ["string", "null"] }
+                }))),
+            "The incident",
+            "SecurityIncident",
+        ))),
+        ("GET", "/v1/security-incidents/:id") => missing(ok(
+            op.summary("One security incident")
+                .tag("security")
+                .operation_id("getSecurityIncident"),
+            "The incident",
+            schema("SecurityIncident"),
+        )),
+        ("POST", "/v1/security-incidents/:id/close") => missing(invalid(ok(
+            op.summary("Say what it was: it is over")
+                .tag("security")
+                .operation_id("closeSecurityIncident")
+                .body(body(&["cause"], json!({ "cause": { "type": "string", "maxLength": 500 } }))),
+            "The incident",
+            schema("SecurityIncident"),
+        ))),
+        ("POST", "/v1/security-incidents/:id/measures/:measure") => missing(invalid(ok(
+            op.summary("Answer what could contain it")
+                .description("What the situation asks for is checked again: an answer that comes too late, or for something done since, changes nothing (409). `undo` gives a locked account back, for who manages the users.")
+                .tag("security")
+                .operation_id("answerSecurityMeasure")
+                .body(body(&["decision"], json!({
+                    "decision": { "type": "string", "enum": ["approve", "refuse", "undo"] }
+                }))),
+            "The incident",
+            schema("SecurityIncident"),
         ))),
         ("GET", "/v1/compliance") => ok(
             op.summary("What the installation asks of itself, and who does not follow it")

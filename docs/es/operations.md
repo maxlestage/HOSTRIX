@@ -728,8 +728,29 @@ y los programas nunca hacen; `hostrix anomalies` y la página Usuarios lo muestr
 - Cada una nombra las entradas del registro de auditoría donde se leyó. Ningún modelo
   adivina: las reglas son estas.
 - **No se detiene nada**: sale una alerta, y alguien dice que estaba previsto (`hostrix
-  anomalies --expected 12`), o actúa. Lo mismo no se anuncia dos veces en un día.
+  anomalies --expected 12`), o actúa. Lo mismo no se anuncia dos veces en un día. Lo que
+  es crítico abre un [incidente de seguridad](#un-incidente-de-seguridad).
 - Nada sale del servidor. `[security] anomalies = false` lo apaga.
+
+### Un incidente de seguridad
+
+Lo que es crítico arriba abre uno, y lo que sigue sobre la misma cuenta se le añade;
+también se abre uno a mano: `hostrix security-incidents open "un portátil perdido"
+--account ada@example.com`. La página Usuarios muestra los que no han terminado.
+
+- **Lo que podría contenerlo se propone**: cerrar la sesión de la cuenta en todas partes,
+  revocar sus tokens, bloquearla. Cada medida dice por qué, lo que interrumpe y cómo
+  volver atrás.
+- **Alguien lo autoriza**: `hostrix security-incidents approve 1 2`, o `refuse`. Hace
+  falta el derecho de bloquear a los usuarios; a un propietario solo lo contiene un
+  propietario, y nadie responde por su propia cuenta. El último propietario nunca se
+  bloquea.
+- **Comprobado de nuevo en ese momento**: una respuesta vale 24 horas; después, la medida
+  se propone de nuevo. Si no queda nada por hacer, no se hace nada, y se dice.
+- `undo` devuelve una cuenta bloqueada, para quien gestiona a los usuarios.
+- `hostrix security-incidents close 1 "una contraseña usada en otro sitio"` dice lo que
+  era. El incidente, su desarrollo y cada respuesta permanecen, también en el registro de
+  auditoría.
 
 ### Iniciar sesión con un proveedor
 

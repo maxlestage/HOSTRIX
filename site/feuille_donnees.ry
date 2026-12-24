@@ -432,7 +432,7 @@ versions = [
       ["44.9" true false "Audit centralisé"]
       ["44.10" true false "Politiques de conformité"]
       ["44.11" true false "Détection des comportements anormaux"]
-      ["44.12" false false "Gestion des incidents de sécurité"]
+      ["44.12" true false "Gestion des incidents de sécurité"]
     ]]
   ]]
   ["4.0" "Cloud Business et écosystème" [

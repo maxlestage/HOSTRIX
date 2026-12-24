@@ -58,9 +58,10 @@ use models::{
     NewObjectKey, Node, ObjectKey, ObjectLink, ObjectQuery, Organization, Plugin, PluginOffer,
     PluginRevocation, Plugins, PrivateNetwork, ProvenanceKey, Purge, Purged, QuorumState,
     QuorumTicket, Recovery, RecoveryOverview, Region, Release, Restarting, Restorable, RollingBack,
-    RotatedKey, Scale, ServerKey, ServiceAccount, SignedIn, StartExecution, Status, Token,
-    TokenLimits, Triggers, Trust, Updates, Uplink, Variables, VariablesChange, VariablesChanged,
-    VirtualMachine, VulnerabilityCount, VulnerabilityWaiver, WholeExecution, WholeInstallation,
+    RotatedKey, Scale, SecurityIncident, ServerKey, ServiceAccount, SignedIn, StartExecution,
+    Status, Token, TokenLimits, Triggers, Trust, Updates, Uplink, Variables, VariablesChange,
+    VariablesChanged, VirtualMachine, VulnerabilityCount, VulnerabilityWaiver, WholeExecution,
+    WholeInstallation,
 };
 
 /// How long an answer is waited for, unless said otherwise.
@@ -652,6 +653,56 @@ impl Client {
         let body = serde_json::json!({ "expected": expected });
         self.call(Method::PUT, &["v1", "anomalies", &id], &[], Some(&body))
             .await
+    }
+
+    /// The security incidents, the latest first; only those that are not over
+    /// when `open`.
+    pub async fn security_incidents(&self, open: bool) -> Result<Vec<SecurityIncident>> {
+        let query = [("open", open.to_string())];
+        self.get(&["v1", "security-incidents"], &query).await
+    }
+
+    /// One of them.
+    pub async fn security_incident(&self, id: i64) -> Result<SecurityIncident> {
+        let id = id.to_string();
+        self.get(&["v1", "security-incidents", &id], &[]).await
+    }
+
+    /// Opens one, about `account` (an e-mail address) when there is one.
+    pub async fn open_security_incident(
+        &self,
+        title: &str,
+        account: Option<&str>,
+    ) -> Result<SecurityIncident> {
+        let body = serde_json::json!({ "title": title, "account": account });
+        self.call(
+            Method::POST,
+            &["v1", "security-incidents"],
+            &[],
+            Some(&body),
+        )
+        .await
+    }
+
+    /// Answers what could contain one: `approve`, `refuse` or `undo`.
+    pub async fn answer_security_measure(
+        &self,
+        incident: i64,
+        measure: i64,
+        decision: &str,
+    ) -> Result<SecurityIncident> {
+        let (incident, measure) = (incident.to_string(), measure.to_string());
+        let path = ["v1", "security-incidents", &incident, "measures", &measure];
+        let body = serde_json::json!({ "decision": decision });
+        self.call(Method::POST, &path, &[], Some(&body)).await
+    }
+
+    /// Says what one was: it is over.
+    pub async fn close_security_incident(&self, id: i64, cause: &str) -> Result<SecurityIncident> {
+        let id = id.to_string();
+        let path = ["v1", "security-incidents", &id, "close"];
+        let body = serde_json::json!({ "cause": cause });
+        self.call(Method::POST, &path, &[], Some(&body)).await
     }
 
     /// What the installation asks of itself, and who does not follow it.

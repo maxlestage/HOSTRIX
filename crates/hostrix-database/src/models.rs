@@ -2107,11 +2107,77 @@ pub struct AnomalyRecord {
     pub entries: String,
     /// When it happened.
     pub at: DateTime<Utc>,
-    /// `open`, or `expected` once someone said so.
+    /// `open`, `expected` once someone said so, or `incident`.
     #[memoire(index)]
     pub state: String,
+    /// The security incident it is part of.
+    #[memoire(index)]
+    pub incident: Option<i64>,
     /// Who said so.
     pub decided_by: Option<UserId>,
     /// When.
     pub decided_at: Option<DateTime<Utc>>,
+}
+
+/// Something that threatens an account or the installation, until someone
+/// says what it was.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "security_incidents")]
+pub struct SecurityIncident {
+    /// The incident.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// What was seen first.
+    pub title: String,
+    /// The account it is about.
+    #[memoire(index)]
+    pub user: Option<UserId>,
+    /// `open` or `closed`.
+    #[memoire(index)]
+    pub state: String,
+    /// How sure one is that it is an attack, in percent; `None`: someone
+    /// opened it.
+    pub confidence: Option<i64>,
+    /// How it went, a JSON list.
+    pub timeline: String,
+    /// When it was opened.
+    pub opened_at: DateTime<Utc>,
+    /// By whom; `None`: HOSTRIX.
+    pub opened_by: Option<UserId>,
+    /// When it was over.
+    pub closed_at: Option<DateTime<Utc>>,
+    /// Who said so.
+    pub closed_by: Option<UserId>,
+    /// What it was.
+    pub cause: Option<String>,
+}
+
+/// What could contain a security incident: proposed, and answered by someone.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "security_containments")]
+pub struct ContainmentRecord {
+    /// The record.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// The incident.
+    #[memoire(index)]
+    pub incident: i64,
+    /// `close_sessions`, `revoke_tokens` or `lock_account`.
+    pub measure: String,
+    /// The account.
+    pub user: UserId,
+    /// What it is proposed for.
+    pub why: String,
+    /// `asked`, `done`, `refused`, `expired`, `obsolete` or `undone`.
+    pub state: String,
+    /// When it was proposed.
+    pub asked_at: DateTime<Utc>,
+    /// Until when an answer counts.
+    pub expires_at: DateTime<Utc>,
+    /// Who answered.
+    pub decided_by: Option<UserId>,
+    /// When.
+    pub decided_at: Option<DateTime<Utc>>,
+    /// What it did.
+    pub outcome: Option<String>,
 }

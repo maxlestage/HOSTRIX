@@ -12,6 +12,10 @@
 //! - `GET /v1/apps/:id/builds/:build/provenance`: what made it, signed;
 //! - `GET /v1/anomalies[?open=true&limit=]`: what was unusual in the audit
 //!   log; `PUT /v1/anomalies/:id` (`{"expected": true}`): someone knows why;
+//! - `GET`, `POST /v1/security-incidents`, `GET /v1/security-incidents/:id`:
+//!   the security incidents; `POST …/:id/measures/:measure`
+//!   (`{"decision": "approve" | "refuse" | "undo"}`): someone answers what
+//!   could contain one; `POST …/:id/close` (`{"cause"}`): it is over;
 //! - `GET /v1/compliance`, `POST /v1/compliance/look`: what the installation
 //!   asks of itself (`[compliance]`), and who does not follow it; the second
 //!   writes what changed in the audit log, as each night. Whoever sees the
@@ -22,19 +26,22 @@ use std::collections::BTreeMap;
 
 use chrono::{DateTime, Utc};
 use hostrix_contracts::prelude::*;
-use hostrix_database::models::{AnomalyRecord, App as AppModel, Build, VulnerabilityWaiver};
+use hostrix_database::models::{
+    AnomalyRecord, App as AppModel, Build, ContainmentRecord, SecurityIncident, VulnerabilityWaiver,
+};
 use hostrix_permissions::Permission;
 use hostrix_security::advisories::{Found, Rating};
 use hostrix_security::bill::{self, Built, Signer};
 use hostrix_security::compliance::Rule;
+use hostrix_security::incidents::{Decision, Measure, Moment, timeline};
 use hostrix_security::parts::Parts;
 use hostrix_security::watch::{Standing, Watch, parts_of, waived};
-use paquets::vitesse::{App, Json, Request};
+use paquets::vitesse::{App, IntoResponse, Json, Request, Response};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::apps::{audit, on_app};
-use crate::auth::{body, require, require_somewhere};
+use crate::auth::{Caller, body, require, require_role, require_somewhere};
 use crate::clusters::param;
 use crate::{ApiError, ApiState, state};
 
@@ -357,6 +364,7 @@ struct AnomalyView {
     entries: Value,
     at: DateTime<Utc>,
     state: String,
+    incident: Option<i64>,
     decided_by: Option<UserId>,
     decided_at: Option<DateTime<Utc>>,
 }
@@ -373,6 +381,7 @@ impl From<AnomalyRecord> for AnomalyView {
             ip: seen.ip,
             at: seen.at,
             state: seen.state,
+            incident: seen.incident,
             decided_by: seen.decided_by,
             decided_at: seen.decided_at,
         }
@@ -401,11 +410,8 @@ async fn anomalies(req: Request) -> Result<Json<Vec<AnomalyView>>, ApiError> {
 }
 
 async fn answer_anomaly(req: Request) -> Result<Json<AnomalyView>, ApiError> {
-    let who = require(&req, Permission::ManageUsers).await?;
-    let id = param(&req, "id");
-    let id: i64 = id
-        .parse()
-        .map_err(|_| HostrixError::not_found("anomaly", &id))?;
+    let who = require(&req, Permission::LockUsers).await?;
+    let id = number(&req, "id", "anomaly")?;
     let answer: AnomalyAnswer = body(&req).await?;
     let store = state(&req).stores.security();
     let seen = store
@@ -420,6 +426,201 @@ async fn answer_anomaly(req: Request) -> Result<Json<AnomalyView>, ApiError> {
     Ok(Json(seen.into()))
 }
 
+/// Something that could contain an incident, for the API.
+#[derive(Debug, Serialize)]
+struct MeasureView {
+    id: i64,
+    measure: String,
+    why: String,
+    costs: &'static str,
+    undone: &'static str,
+    state: String,
+    asked_at: DateTime<Utc>,
+    expires_at: DateTime<Utc>,
+    decided_by: Option<UserId>,
+    decided_at: Option<DateTime<Utc>>,
+    outcome: Option<String>,
+}
+
+impl From<ContainmentRecord> for MeasureView {
+    fn from(asked: ContainmentRecord) -> Self {
+        let known = Measure::named(&asked.measure);
+        Self {
+            costs: known.map_or("", Measure::costs),
+            undone: known.map_or("", Measure::undone),
+            id: asked.id,
+            measure: asked.measure,
+            why: asked.why,
+            state: asked.state,
+            asked_at: asked.asked_at,
+            expires_at: asked.expires_at,
+            decided_by: asked.decided_by,
+            decided_at: asked.decided_at,
+            outcome: asked.outcome,
+        }
+    }
+}
+
+/// A security incident, for the API.
+#[derive(Debug, Serialize)]
+struct SecurityIncidentView {
+    id: i64,
+    title: String,
+    /// The account it is about, and its address.
+    user: Option<UserId>,
+    account: Option<String>,
+    state: String,
+    confidence: Option<i64>,
+    timeline: Vec<Moment>,
+    measures: Vec<MeasureView>,
+    opened_at: DateTime<Utc>,
+    opened_by: Option<UserId>,
+    closed_at: Option<DateTime<Utc>>,
+    closed_by: Option<UserId>,
+    cause: Option<String>,
+}
+
+async fn incident_view(
+    state: &ApiState,
+    incident: SecurityIncident,
+) -> Result<SecurityIncidentView, ApiError> {
+    let measures = state.stores.security().containments(incident.id).await?;
+    let account = match incident.user {
+        Some(user) => state.stores.users().get(user).await.ok().map(|u| u.email),
+        None => None,
+    };
+    Ok(SecurityIncidentView {
+        timeline: timeline(&incident),
+        measures: measures.into_iter().map(Into::into).collect(),
+        account,
+        id: incident.id,
+        title: incident.title,
+        user: incident.user,
+        state: incident.state,
+        confidence: incident.confidence,
+        opened_at: incident.opened_at,
+        opened_by: incident.opened_by,
+        closed_at: incident.closed_at,
+        closed_by: incident.closed_by,
+        cause: incident.cause,
+    })
+}
+
+/// The number the path gives, or nothing by that name.
+fn number(req: &Request, name: &str, what: &'static str) -> Result<i64, ApiError> {
+    let given = param(req, name);
+    Ok(given
+        .parse()
+        .map_err(|_| HostrixError::not_found(what, given))?)
+}
+
+async fn incidents(req: Request) -> Result<Json<Vec<SecurityIncidentView>>, ApiError> {
+    require(&req, Permission::ViewAudit).await?;
+    let query: AnomalyQuery = req.query_as().unwrap_or_default();
+    let limit = query.limit.unwrap_or(50).clamp(1, 500);
+    let state = state(&req);
+    let mut out = Vec::new();
+    for incident in state.stores.security().incidents(query.open, limit).await? {
+        out.push(incident_view(state, incident).await?);
+    }
+    Ok(Json(out))
+}
+
+async fn one_incident(req: Request) -> Result<Json<SecurityIncidentView>, ApiError> {
+    require(&req, Permission::ViewAudit).await?;
+    let id = number(&req, "id", "security incident")?;
+    let state = state(&req);
+    let incident = state.stores.security().incident(id).await?;
+    Ok(Json(incident_view(state, incident).await?))
+}
+
+/// Writes in the audit log what `who` did about `incident`.
+async fn note(req: &Request, who: UserId, action: &str, incident: i64, details: Value) {
+    let actor = hostrix_database::audit::Actor::User(who);
+    let entry = hostrix_database::audit::NewEntry::new(actor, action);
+    let entry = entry.target(incident.to_string()).details(details);
+    crate::record(req, entry).await;
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OpenBody {
+    title: String,
+    /// The e-mail address of the account it is about, or its identifier.
+    #[serde(default)]
+    account: Option<String>,
+}
+
+async fn open_incident(req: Request) -> Result<Response, ApiError> {
+    let who = require(&req, Permission::LockUsers).await?;
+    let wanted: OpenBody = body(&req).await?;
+    let state = state(&req);
+    let users = state.stores.users();
+    let about = match wanted.account.as_deref().map(str::trim) {
+        None | Some("") => None,
+        Some(given) => Some(match given.parse::<UserId>() {
+            Ok(id) => users.get(id).await?.id,
+            Err(_) => users.by_email(given).await?.id,
+        }),
+    };
+    let by = who.user.id;
+    let made = state.incidents.open(&wanted.title, about, by).await?;
+    let details = json!({ "title": made.title, "account": about });
+    note(&req, by, "security_incident.open", made.id, details).await;
+    Ok((201, Json(incident_view(state, made).await?)).into_response())
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DecisionBody {
+    decision: Decision,
+}
+
+async fn answer_measure(req: Request) -> Result<Json<SecurityIncidentView>, ApiError> {
+    let Caller { who, access } = require_role(&req, Permission::LockUsers).await?;
+    let id = number(&req, "id", "security incident")?;
+    let measure = number(&req, "measure", "measure")?;
+    let wanted: DecisionBody = body(&req).await?;
+    let state = state(&req);
+    let store = state.stores.security();
+    let asked = store.containment(id, measure).await?;
+    // As if they did it by hand: nobody contains an owner but an owner, and
+    // giving an account back takes who manages them.
+    let role = state.stores.users().get(asked.user).await?.role;
+    match wanted.decision {
+        Decision::Undo => access.check_user_change(role, role)?,
+        Decision::Approve | Decision::Refuse => access.check_lock(role)?,
+    }
+    let by = who.user.id;
+    let answered = state.incidents.answer(id, measure, wanted.decision, by);
+    let answered = answered.await?;
+    let details = json!({
+        "measure": answered.measure, "account": answered.user, "decision": wanted.decision,
+        "state": answered.state, "outcome": answered.outcome,
+    });
+    note(&req, by, "security_incident.answer", id, details).await;
+    let incident = store.incident(id).await?;
+    Ok(Json(incident_view(state, incident).await?))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CloseBody {
+    cause: String,
+}
+
+async fn close_incident(req: Request) -> Result<Json<SecurityIncidentView>, ApiError> {
+    let who = require(&req, Permission::LockUsers).await?;
+    let id = number(&req, "id", "security incident")?;
+    let wanted: CloseBody = body(&req).await?;
+    let state = state(&req);
+    let by = who.user.id;
+    let over = state.incidents.close(id, &wanted.cause, by).await?;
+    let details = json!({ "cause": over.cause });
+    note(&req, by, "security_incident.close", id, details).await;
+    Ok(Json(incident_view(state, over).await?))
+}
+
 /// Adds the routes.
 pub(crate) fn routes(app: &mut App) {
     use crate::openapi::operation;
@@ -431,6 +632,10 @@ pub(crate) fn routes(app: &mut App) {
     const PROVENANCE: &str = "/v1/apps/:id/builds/:build/provenance";
     const UNUSUAL: &str = "/v1/anomalies";
     const ONE_UNUSUAL: &str = "/v1/anomalies/:id";
+    const INCIDENTS: &str = "/v1/security-incidents";
+    const INCIDENT: &str = "/v1/security-incidents/:id";
+    const CLOSE: &str = "/v1/security-incidents/:id/close";
+    const MEASURE: &str = "/v1/security-incidents/:id/measures/:measure";
     const RULES: &str = "/v1/compliance";
     const RULES_LOOK: &str = "/v1/compliance/look";
     const KEY: &str = "/v1/provenance-key";
@@ -445,6 +650,16 @@ pub(crate) fn routes(app: &mut App) {
     app.get(UNUSUAL, anomalies).doc(operation("GET", UNUSUAL));
     app.put(ONE_UNUSUAL, answer_anomaly)
         .doc(operation("PUT", ONE_UNUSUAL));
+    app.get(INCIDENTS, incidents)
+        .doc(operation("GET", INCIDENTS));
+    app.post(INCIDENTS, open_incident)
+        .doc(operation("POST", INCIDENTS));
+    app.get(INCIDENT, one_incident)
+        .doc(operation("GET", INCIDENT));
+    app.post(CLOSE, close_incident)
+        .doc(operation("POST", CLOSE));
+    app.post(MEASURE, answer_measure)
+        .doc(operation("POST", MEASURE));
     app.get(RULES, compliance).doc(operation("GET", RULES));
     app.post(RULES_LOOK, look_at_compliance)
         .doc(operation("POST", RULES_LOOK));

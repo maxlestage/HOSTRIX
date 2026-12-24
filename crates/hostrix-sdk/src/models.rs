@@ -2922,12 +2922,83 @@ pub struct Anomaly {
     pub entries: Vec<i64>,
     /// When.
     pub at: DateTime<Utc>,
-    /// `open`, or `expected` once someone said so.
+    /// `open`, `expected` once someone said so, or `incident`.
     pub state: String,
+    /// The security incident it is part of.
+    pub incident: Option<i64>,
     /// Who said so.
     pub decided_by: Option<String>,
     /// When.
     pub decided_at: Option<DateTime<Utc>>,
+}
+
+/// Something that happened in a security incident.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SecurityMoment {
+    /// When.
+    pub at: DateTime<Utc>,
+    /// Who; `None`: HOSTRIX.
+    pub by: Option<String>,
+    /// What.
+    pub what: String,
+}
+
+/// What could contain a security incident.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SecurityMeasure {
+    /// Its number.
+    pub id: i64,
+    /// `close_sessions`, `revoke_tokens` or `lock_account`.
+    pub measure: String,
+    /// What it is proposed for.
+    pub why: String,
+    /// What it interrupts.
+    pub costs: String,
+    /// How to come back from it.
+    pub undone: String,
+    /// `asked`, `done`, `refused`, `expired`, `obsolete` or `undone`.
+    pub state: String,
+    /// When it was proposed.
+    pub asked_at: DateTime<Utc>,
+    /// Until when an answer counts.
+    pub expires_at: DateTime<Utc>,
+    /// Who answered.
+    pub decided_by: Option<String>,
+    /// When.
+    pub decided_at: Option<DateTime<Utc>>,
+    /// What it did.
+    pub outcome: Option<String>,
+}
+
+/// Something that threatens an account or the installation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SecurityIncident {
+    /// Its number.
+    pub id: i64,
+    /// What was seen first.
+    pub title: String,
+    /// The account it is about.
+    pub user: Option<String>,
+    /// Its e-mail address.
+    pub account: Option<String>,
+    /// `open` or `closed`.
+    pub state: String,
+    /// How sure one is that it is an attack, in percent.
+    pub confidence: Option<i64>,
+    /// How it went.
+    pub timeline: Vec<SecurityMoment>,
+    /// What could contain it.
+    pub measures: Vec<SecurityMeasure>,
+    /// When it was opened.
+    pub opened_at: DateTime<Utc>,
+    /// By whom; `None`: HOSTRIX.
+    pub opened_by: Option<String>,
+    /// When it was over.
+    pub closed_at: Option<DateTime<Utc>>,
+    /// Who said so.
+    pub closed_by: Option<String>,
+    /// What it was.
+    pub cause: Option<String>,
 }
 
 /// Who or what does not follow a rule, or of which it is not known.

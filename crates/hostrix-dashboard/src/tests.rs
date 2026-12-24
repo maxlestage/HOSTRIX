@@ -46,6 +46,7 @@ impl Fake {
             ("/v1/keys", "ServerKey"),
             ("/v1/compliance", "ComplianceRule"),
             ("/v1/anomalies?open=true", "Anomaly"),
+            ("/v1/security-incidents?open=true", "SecurityIncident"),
             ("/v1/apps/shop/edge", "AppEdge"),
             ("/v1/apps/shop/vulnerabilities", "AppVulnerabilities"),
             ("/v1/apps/shop/vulnerabilities/look", "AppVulnerabilities"),
@@ -3537,9 +3538,28 @@ fn the_programs_and_the_rules_are_under_the_users() {
         serde_json::json!({
             "id": id, "kind": kind, "level": level, "message": "seen", "user": null,
             "ip": null, "entries": [4], "at": "2026-12-24T09:00:00Z", "state": "open",
-            "decided_by": null, "decided_at": null
+            "incident": null, "decided_by": null, "decided_at": null
         })
     });
+    let measures = [
+        ("close_sessions", "asked"),
+        ("revoke_tokens", "refused"),
+        ("lock_account", "done"),
+    ];
+    let measures = measures.map(|(measure, state)| {
+        serde_json::json!({
+            "id": 7, "measure": measure, "why": "w", "costs": "c", "undone": "u", "state": state,
+            "asked_at": "2026-12-24T09:00:00Z", "expires_at": "2026-12-25T09:00:00Z",
+            "decided_by": null, "decided_at": null, "outcome": null
+        })
+    });
+    let incident = serde_json::json!([{
+        "id": 4, "title": "guessed", "user": null, "account": "ada@example.com", "state": "open",
+        "confidence": 70, "timeline": [], "measures": measures,
+        "opened_at": "2026-12-24T09:00:00Z", "opened_by": null, "closed_at": null,
+        "closed_by": null, "cause": null
+    }]);
+    fake.ok("/v1/security-incidents?open=true", incident);
     fake.ok("/v1/anomalies?open=true", serde_json::json!(unusual));
     d.open(Screen::Users);
     for lang in Lang::ALL {
@@ -3578,6 +3598,27 @@ fn the_programs_and_the_rules_are_under_the_users() {
     d.write_rule();
     frame(&ctx, &mut d);
     assert_eq!(d.identities.rule, Default::default());
+    again(true);
+    // Someone allows a measure, then says what it was.
+    let answered = "/v1/security-incidents/4/measures/7";
+    fake.ok(answered, serde_json::json!({}));
+    d.answer_measure(4, 7, "approve");
+    frame(&ctx, &mut d);
+    again(true);
+    let over = "/v1/security-incidents/4/close";
+    fake.ok(over, serde_json::json!({}));
+    d.identities.cause = " a password used elsewhere ".into();
+    d.close_incident(4);
+    frame(&ctx, &mut d);
+    {
+        let asked = fake.asked.lock().unwrap();
+        let said = |path: &str| {
+            let call = asked.iter().find(|c| c.path == path).unwrap();
+            call.body.clone().unwrap()
+        };
+        assert_eq!(said(answered), r#"{"decision":"approve"}"#);
+        assert_eq!(said(over), r#"{"cause":"a password used elsewhere"}"#);
+    }
     again(true);
     // Someone knows why.
     fake.ok("/v1/anomalies/3", serde_json::json!({}));

@@ -359,7 +359,32 @@ pub const ROUTES: &[RouteSpec] = &[
     route(
         "PUT",
         "/v1/anomalies/:id",
-        Access::Needs(Permission::ManageUsers),
+        Access::Needs(Permission::LockUsers),
+    ),
+    route(
+        "GET",
+        "/v1/security-incidents",
+        Access::Needs(Permission::ViewAudit),
+    ),
+    route(
+        "POST",
+        "/v1/security-incidents",
+        Access::Needs(Permission::LockUsers),
+    ),
+    route(
+        "GET",
+        "/v1/security-incidents/:id",
+        Access::Needs(Permission::ViewAudit),
+    ),
+    route(
+        "POST",
+        "/v1/security-incidents/:id/close",
+        Access::Needs(Permission::LockUsers),
+    ),
+    route(
+        "POST",
+        "/v1/security-incidents/:id/measures/:measure",
+        Access::Needs(Permission::LockUsers),
     ),
     route("GET", "/v1/compliance", Access::Needs(Permission::ViewAudit)),
     route("POST", "/v1/compliance/look", Access::Needs(Permission::ViewAudit)),
@@ -1594,6 +1619,8 @@ pub struct ApiState {
     pub key_files: Option<std::path::PathBuf>,
     /// The vulnerabilities known in what runs; `None`: nobody is asked.
     pub watch: Option<hostrix_security::watch::Watch>,
+    /// The security incidents.
+    pub incidents: hostrix_security::incidents::Incidents,
     /// What the installation asks of itself.
     pub compliance: Option<Arc<hostrix_security::compliance::Compliance>>,
     /// Who sends the audit log on; `None`: it stays here.
@@ -1681,6 +1708,7 @@ impl ApiState {
         let started_at = stores.now();
         Self {
             auth: Auth::new(stores.clone()),
+            incidents: hostrix_security::incidents::Incidents::new(stores.clone()),
             stores,
             started_at,
             public_url: None,

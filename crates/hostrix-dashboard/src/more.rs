@@ -337,6 +337,7 @@ impl Dashboard {
             | Key::ServerKeys
             | Key::Compliance
             | Key::Anomalies
+            | Key::SecurityIncidents
             | Key::IdentityChanged) => {
                 self.identities_data(&key, &answer);
             }

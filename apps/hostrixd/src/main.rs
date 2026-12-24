@@ -2512,7 +2512,8 @@ async fn run(
     )?;
     api_state.compliance = Some(Arc::clone(&compliance));
     if config.security.anomalies {
-        let anomalies = hostrix_security::anomalies::Anomalies::new(stores.clone(), events.clone());
+        let anomalies = hostrix_security::anomalies::Anomalies::new(stores.clone(), events.clone())
+            .through(api_state.incidents.clone());
         tokio::spawn(anomalies.follow(stopped.clone()));
     }
     api_state.watch = Some(watching);

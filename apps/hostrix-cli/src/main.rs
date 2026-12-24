@@ -316,6 +316,16 @@ enum Command {
         #[arg(long, value_name = "NUMBER")]
         expected: Option<i64>,
     },
+    /// The security incidents, and what could contain them.
+    SecurityIncidents {
+        /// This one, whole.
+        number: Option<i64>,
+        /// Also those that are over.
+        #[arg(long)]
+        all: bool,
+        #[command(subcommand)]
+        action: Option<security::Incidents>,
+    },
     /// What the installation asks of itself (`[compliance]`), and who does not
     /// follow it; exits with 1 when a rule is not followed.
     Compliance {
@@ -1188,6 +1198,11 @@ async fn served(session: &Session, command: Command) -> Done {
         Command::Anomalies { all, expected } => {
             security::anomalies(&hostrix, out, all, expected).await
         }
+        Command::SecurityIncidents {
+            number,
+            all,
+            action,
+        } => security::incidents(&hostrix, out, number, all, action).await,
         Command::Compliance { look } => security::compliance(&hostrix, out, look).await,
         Command::Vulnerabilities { app, action } => {
             security::vulnerabilities(&hostrix, out, app, action).await

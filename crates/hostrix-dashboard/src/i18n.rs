@@ -1854,6 +1854,69 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
         "Un programa hace algo nuevo",
     ),
     ("Something else", "Autre chose", "Otra cosa"),
+    (
+        "Security incidents",
+        "Incidents de sécurité",
+        "Incidentes de seguridad",
+    ),
+    (
+        "Nothing is done until someone allows it.",
+        "Rien n'est fait tant que personne ne l'autorise.",
+        "No se hace nada hasta que alguien lo autorice.",
+    ),
+    (
+        "An attack: {}% sure",
+        "Une attaque : sûr à {} %",
+        "Un ataque: seguro al {} %",
+    ),
+    ("What it was", "Ce que c'était", "Lo que era"),
+    ("It is over", "C'est terminé", "Ha terminado"),
+    ("Until {}", "Jusqu'au {}", "Hasta el {}"),
+    ("Do it", "Le faire", "Hacerlo"),
+    ("Do not", "Ne pas le faire", "No hacerlo"),
+    ("it was done", "c'est fait", "hecho"),
+    ("Give it back", "Le rendre", "Devolverla"),
+    (
+        "Sign the account out everywhere",
+        "Déconnecter le compte partout",
+        "Cerrar la sesión de la cuenta en todas partes",
+    ),
+    (
+        "Whoever uses the account signs in again.",
+        "Qui utilise le compte se reconnecte.",
+        "Quien usa la cuenta vuelve a entrar.",
+    ),
+    ("Nothing to undo.", "Rien à défaire.", "Nada que deshacer."),
+    (
+        "Revoke its tokens",
+        "Révoquer ses jetons",
+        "Revocar sus tokens",
+    ),
+    (
+        "The scripts that use them stop working.",
+        "Les scripts qui les utilisent ne marchent plus.",
+        "Los scripts que los usan dejan de funcionar.",
+    ),
+    (
+        "It cannot be undone: new tokens are made.",
+        "Cela ne se défait pas : de nouveaux jetons sont créés.",
+        "No se puede deshacer: se crean tokens nuevos.",
+    ),
+    (
+        "Lock the account",
+        "Bloquer le compte",
+        "Bloquear la cuenta",
+    ),
+    (
+        "Nobody uses the account, nor its tokens, until it is given back.",
+        "Personne n'utilise le compte, ni ses jetons, tant qu'il n'est pas rendu.",
+        "Nadie usa la cuenta, ni sus tokens, hasta que se devuelva.",
+    ),
+    (
+        "It can be given back.",
+        "Il peut être rendu.",
+        "Se puede devolver.",
+    ),
 ];
 
 /// The words the server sends that are shown as they are: states, roles,
