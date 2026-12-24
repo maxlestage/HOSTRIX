@@ -482,7 +482,10 @@ async fn a_cluster_removed_is_cut_refused_and_its_region_is_free() {
     let again = registry.register_cluster("paris", "france", None).await;
     let again = again.unwrap();
     let old = region.uplink(&global, &given, true).connect().await;
-    assert!(old.is_err(), "{old:?}");
+    assert!(
+        matches!(old, Err(_) | Ok(crate::agent::Ended::Refused(_))),
+        "{old:?}"
+    );
     assert_eq!(global.state("paris").await, "registered");
     let linked = link(region.uplink(&global, &again, true));
     until("connected", async || registry.cluster_connected("paris")).await;

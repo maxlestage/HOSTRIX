@@ -341,7 +341,13 @@ impl Uplink {
         let stream = tokio::time::timeout(CONNECT_WITHIN, connecting)
             .await
             .map_err(|_| HostrixError::Timeout(format!("{} does not answer", self.control)))??;
-        self.run(stream).await
+        match self.run(stream).await {
+            // Removed, and not told when it was: it was speaking.
+            Err(error) if tls::revoked(&error) => Ok(Ended::Refused(
+                "the certificate of this server is revoked".into(),
+            )),
+            ended => ended,
+        }
     }
 
     /// Talks with the global Control Plane on `stream`, until one of the two
@@ -363,7 +369,13 @@ impl Uplink {
             software: self.software.clone(),
             orders: self.orders.is_some(),
         };
-        out.say(&hello).await?;
+        if let Err(error) = out.say(&hello).await {
+            // Why, when it was said before the connection was closed.
+            return Err(match frame::read(&mut reader).await {
+                Err(said) if tls::revoked(&said) => said,
+                _ => error,
+            });
+        }
         let answer = tokio::time::timeout(CONNECT_WITHIN, frame::read(&mut reader));
         let answer = answer.await.map_err(|_| silent())??;
         let Some(answer) = answer else {
