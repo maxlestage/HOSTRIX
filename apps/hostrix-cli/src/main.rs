@@ -29,6 +29,7 @@ mod copies;
 mod databases;
 mod disks;
 mod machines;
+mod networks;
 mod plugins;
 mod quorum;
 
@@ -378,6 +379,8 @@ enum Command {
     Clusters(clusters::Clusters),
     /// Virtual machines: a system of your own, opened by SSH.
     Machines(machines::Machines),
+    /// Private networks of the virtual machines: who may talk to whom.
+    Networks(networks::Networks),
     /// Disks apart from the virtual machines: given to one, then to another.
     Disks(disks::Disks),
     /// The databases of the applications: PostgreSQL, MariaDB, MySQL, Valkey
@@ -1298,6 +1301,7 @@ async fn served(session: &Session, command: Command) -> Done {
         }),
         Command::Clusters(asked) => clusters::run(&hostrix, out, asked).await,
         Command::Machines(asked) => machines::run(&hostrix, out, asked).await,
+        Command::Networks(asked) => networks::run(&hostrix, out, asked).await,
         Command::Disks(asked) => disks::run(&hostrix, out, asked).await,
         Command::Databases(asked) => databases::run(&hostrix, out, asked).await,
         Command::Copies(asked) => copies::run(&hostrix, out, asked).await,

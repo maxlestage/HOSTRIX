@@ -45,6 +45,10 @@ repository variable `PUBLISH_RELEASES` is `true`
 - Disks apart from the machines (`hostrix disks`, the Machines page): given to one, then to
   another, without stopping them; they grow while they are used, are kept as they are and
   put back, and outlive their machine.
+- Private networks of the machines (`hostrix networks`, the Machines page): they reach each
+  other by address and by name (`db.internal`), away from the internet. Subnets, groups that
+  say who may talk to whom, routes through a machine, and `check`, which says what refuses.
+  Two networks never meet. HOSTRIX carries the packets itself, without any privilege.
 - Copies elsewhere (`[copies]`, `hostrix copies`): the disks of the machines, the disks apart
   and the buckets, sent to the destinations of the backups, another HOSTRIX among them. Only
   what changed leaves, encrypted; the newest copy is read again, whole, on its own; what is

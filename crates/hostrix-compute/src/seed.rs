@@ -5,9 +5,25 @@
 //! The disk is an ISO 9660 of one folder, written here: no tool to install.
 
 use base64::Engine as _;
-use hostrix_contracts::cloud::MachinePlan;
+use hostrix_contracts::cloud::{MachinePlan, private_mac};
+use hostrix_contracts::prelude::InstanceId;
 
 const SECTOR: usize = 2048;
+
+/// Beside what its owner gives. The names are asked first to the private
+/// network, which knows those of the outside too: NetworkManager would begin
+/// with the card that goes out, whose servers say that `db.internal` does not
+/// exist.
+const NAMES: &str = "#cloud-boothook
+#!/bin/sh
+f=/etc/NetworkManager/conf.d/50-private-names.conf
+if [ -d /etc/NetworkManager/conf.d ] && [ ! -e $f ]; then
+  printf '[connection-private-names]\nmatch-device=interface-name:private\nipv4.dns-priority=10\n' > $f
+  systemctl reload NetworkManager
+  nmcli device reapply private
+fi
+exit 0
+";
 
 /// The disk of the first start of `plan`.
 pub fn disk(plan: &MachinePlan) -> Vec<u8> {
@@ -22,10 +38,46 @@ pub fn disk(plan: &MachinePlan) -> Vec<u8> {
     } else {
         &plan.setup
     };
+    // Both cards are known from the first start, that the second is plugged
+    // or not: a network joined later, the machine asks it for its address.
+    let card = |name: &str, mac: [u8; 6], more: serde_json::Value| {
+        let mut card = serde_json::json!({
+            "match": { "macaddress": told(mac) },
+            "set-name": name,
+            "dhcp4": true,
+        });
+        if let (Some(card), serde_json::Value::Object(more)) = (card.as_object_mut(), more) {
+            card.extend(more);
+        }
+        card
+    };
+    let network = serde_json::json!({
+        "version": 2,
+        "ethernets": {
+            "public": card("public", public_mac(plan.id), serde_json::json!({ "dhcp6": true })),
+            "private": card("private", private_mac(plan.id), serde_json::json!({
+                "optional": true,
+                "dhcp4-overrides": { "use-domains": "true" },
+            })),
+        },
+    });
     iso(&[
         ("META-DATA", meta.to_string().as_bytes()),
+        ("NETWORK-CONFIG", network.to_string().as_bytes()),
         ("USER-DATA", user.as_bytes()),
+        ("VENDOR-DATA", NAMES.as_bytes()),
     ])
+}
+
+/// The card of a machine that goes out, the same for ever.
+pub(crate) fn public_mac(id: InstanceId) -> [u8; 6] {
+    let tail = id.as_uuid().as_bytes();
+    [0x52, 0x54, 0, tail[13], tail[14], tail[15]]
+}
+
+/// The address of a card, as it is written.
+pub(crate) fn told(mac: [u8; 6]) -> String {
+    mac.map(|byte| format!("{byte:02x}")).join(":")
 }
 
 /// The same in one text, for the providers of servers that take only one:
@@ -183,7 +235,6 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use hostrix_contracts::cloud::{Capacity, Image};
-    use hostrix_contracts::prelude::*;
 
     use super::*;
 

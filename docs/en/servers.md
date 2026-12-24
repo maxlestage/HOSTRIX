@@ -373,6 +373,42 @@ sudo mkdir -p /data && sudo mount /data
   [another VPS](install.md#moving-to-another-vps), whatever its architecture, without its
   snapshots. The machines of a provider have none.
 
+### Private networks
+
+Machines of the same network reach each other by address and by name, away from the
+internet, whatever their system. On the **Machines** page, or:
+
+```bash
+hostrix networks create office 10.1.0.0/16
+hostrix networks group office data                    # who may talk to whom
+hostrix networks allow office data tcp:5432 --with group:default
+hostrix networks join office web
+hostrix networks join office db --group data          # running or not
+hostrix networks check office web db tcp:22           # what refuses it, if anything does
+hostrix networks show office
+```
+
+From `web`, the other one is `db.internal`: `psql -h db.internal`.
+
+- **The addresses** are yours to choose (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16,
+  100.64.0.0/10). Each machine keeps its own, given by HOSTRIX or asked for
+  (`--address`). `hostrix networks subnet` splits them.
+- **Groups** say what comes in and what goes out; the answers always pass. In `default`,
+  the whole network comes in, and nothing else. A rule taken away
+  stops what is under way.
+- **A route** leads to addresses beyond, through one of the machines
+  (`hostrix networks route office 192.168.7.0/24 gate`): a VPN of yours, for instance.
+- **Two networks never meet**, of the same organisation or not, and may have the same
+  addresses. A machine cannot take the address or the name of another. It is in one
+  network at a time.
+- **Internet stays on its other card**: the private network carries nothing there.
+  It is in IPv4, without broadcast.
+- HOSTRIX carries the packets itself, without any privilege nor any rule in the kernel: it
+  takes some of the processor when much goes through. While `hostrixd` starts again,
+  what was sent is sent again by the machines; nothing is cut.
+- It is on one server: the machines of a provider are not in it.
+- Tried for real between two machines, with {}.
+
 ### Machines at a provider
 
 HOSTRIX can also ask a provider for a server and look after it as after the others: same

@@ -427,17 +427,17 @@ Objectif : des bases de données managées, par des adaptateurs Rust autour des 
 ### Phase 40 · Network Cloud
 Objectif : un réseau cloud programmable.
 
-- [ ] 40.1 VPC
-- [ ] 40.2 Sous-réseaux
-- [ ] 40.3 Gestion des adresses (IPAM)
+- [x] 40.1 VPC (`hostrix networks create office 10.1.0.0/16` : une seconde carte dans chaque machine, dont HOSTRIX porte les paquets lui-même, sans privilège ni règle dans le noyau ; essayé avec de vraies machines, voir 40.12)
+- [x] 40.2 Sous-réseaux (`networks subnet` ; aucun ne chevauche un autre, aucun ne part tant qu'une machine y est)
+- [x] 40.3 Gestion des adresses (IPAM) (la première libre ou celle demandée, gardée par la machine ; deux demandes à la fois ne donnent jamais la même, éprouvé)
 - [ ] 40.4 IP publiques et privées
-- [ ] 40.5 Security Groups
-- [ ] 40.6 Routage
+- [x] 40.5 Security Groups (`networks allow`, `revoke`, et `check` qui dit ce qui refuse ; les réponses passent, une règle retirée arrête ce qui est en cours)
+- [x] 40.6 Routage (`networks route` : vers d'autres adresses, par une machine du réseau)
 - [ ] 40.7 Load Balancer managé
 - [ ] 40.8 DNS managé
 - [ ] 40.9 VPN
 - [ ] 40.10 Réseau inter-régions
-- [ ] 40.11 Isolation entre organisations
+- [x] 40.11 Isolation entre organisations (deux réseaux ne se rencontrent jamais, même avec les mêmes adresses ; une machine ne prend ni l'adresse, ni la carte, ni le nom d'une autre)
 - [ ] 40.12 Tests de connectivité et de segmentation
 
 ### Phase 41 · Serverless et workflows

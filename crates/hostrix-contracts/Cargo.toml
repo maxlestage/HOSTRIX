@@ -10,6 +10,7 @@ description = "HOSTRIX contracts: what the domains exchange (the model, the even
 
 [dependencies]
 hostrix-core = { workspace = true }
+ipnet = { workspace = true }
 serde = { workspace = true }
 async-trait = { workspace = true }
 chrono = { workspace = true }

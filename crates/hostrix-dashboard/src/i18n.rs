@@ -1237,6 +1237,32 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
         "Tomar una instantánea",
     ),
     ("Its name", "Son nom", "Su nombre"),
+    ("Private networks", "Réseaux privés", "Redes privadas"),
+    (
+        "Machines of a network reach each other by name, away from the internet.",
+        "Les machines d'un réseau se joignent par leur nom, à l'écart d'internet.",
+        "Las máquinas de una red se alcanzan por su nombre, lejos de internet.",
+    ),
+    ("Take out", "Retirer", "Sacar"),
+    ("Which machine?", "Quelle machine ?", "¿Qué máquina?"),
+    (
+        "Put a machine in it",
+        "Y mettre une machine",
+        "Meter una máquina",
+    ),
+    ("Comes in:", "Entre :", "Entra:"),
+    (
+        "What, then with whom: tcp:443, udp:53 group:web, icmp 10.0.1.0/24",
+        "Quoi, puis avec qui : tcp:443, udp:53 group:web, icmp 10.0.1.0/24",
+        "Qué, luego con quién: tcp:443, udp:53 group:web, icmp 10.0.1.0/24",
+    ),
+    (
+        "New private network",
+        "Nouveau réseau privé",
+        "Nueva red privada",
+    ),
+    ("Its addresses", "Ses adresses", "Sus direcciones"),
+    ("Create the network", "Créer le réseau", "Crear la red"),
     ("Disks apart", "Disques à part", "Discos aparte"),
     (
         "A machine has one, then another, without being stopped. A disk outlives its machine.",

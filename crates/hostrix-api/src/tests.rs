@@ -10159,6 +10159,164 @@ mod machines {
     }
 
     #[tokio::test]
+    async fn machines_are_in_a_private_network() {
+        use hostrix_network::private::Networks;
+        let host = Arc::new(SimulatedHost::new(Capacity {
+            cpu_millis: 8000,
+            memory_mib: 16_384,
+            disk_mib: 200_000,
+            gpus: 0,
+        }));
+        let mut made = None;
+        let w = world_with(|state, _| {
+            let store = Arc::new(state.stores.resources());
+            let hosts =
+                || -> [(String, Arc<dyn Hypervisor>); 1] { [("server".into(), host.clone())] };
+            let compute = Compute::new(store.clone(), hosts(), Catalog::default());
+            let networks = Networks::asking(store, hosts(), vec![]);
+            state.compute = Some(compute.clone());
+            state.networks = Some(networks.clone());
+            made = Some((compute, networks));
+        })
+        .await;
+        let (compute, networks) = made.unwrap();
+        let doc: Value = w.client.get(openapi::PATH).await.json();
+        let (admin, developer) = (w.of(Role::Admin), w.of(Role::Developer));
+        let guest = w.of(Role::Guest);
+        for name in ["acme", "other"] {
+            let new = serde_json::json!({ "name": name });
+            assert_eq!(w.status("POST", "/v1/organizations", admin, new).await, 201);
+            for machine in ["web", "db"] {
+                let machine = serde_json::json!({
+                    "name": machine, "image": "debian-13", "setup": "#!/bin/sh",
+                    "size": { "cpus": 1, "memory_mib": 1024, "disk_mib": 10_240 },
+                });
+                let machines = format!("/v1/organizations/{name}/machines");
+                assert_eq!(w.status("POST", &machines, admin, machine).await, 202);
+            }
+        }
+        compute.settle().await.unwrap();
+
+        let all = "/v1/organizations/acme/networks";
+        let route = "/v1/organizations/:org/networks";
+        let new = serde_json::json!({ "name": "office", "range": "10.1.0.0/16" });
+        assert_eq!(w.status("POST", all, guest, new.clone()).await, 403);
+        let (status, network) = w.call("POST", all, developer, new).await;
+        assert_eq!(status, 201, "{network}");
+        documented::conforms(&doc, "POST", route, 201, &network);
+        for wrong in ["8.8.8.0/24", "10.1.0.7/16", "nothing"] {
+            let new = serde_json::json!({ "name": "wrong", "range": wrong });
+            assert_eq!(w.status("POST", all, developer, new).await, 400, "{wrong}");
+        }
+        let one = format!("{all}/office");
+        let of_one = format!("{route}/:network");
+        assert_eq!(w.get(&one, guest).await.0, 403);
+        let elsewhere = "/v1/organizations/other/networks/office";
+        assert_eq!(w.get(elsewhere, admin).await.0, 404);
+
+        // What it is, all at once.
+        let wanted = serde_json::json!({
+            "subnets": [
+                { "name": "main", "range": "10.1.0.0/24" },
+                { "name": "data", "range": "10.1.1.0/24" },
+            ],
+            "groups": [
+                { "name": "default" },
+                { "name": "data", "inbound": [
+                    { "protocol": "tcp", "ports": "5432", "with": "group:default" },
+                ] },
+            ],
+            "version": network["version"],
+        });
+        assert_eq!(w.status("PUT", &one, guest, wanted.clone()).await, 403);
+        let (status, changed) = w.call("PUT", &one, developer, wanted.clone()).await;
+        assert_eq!(status, 200, "{changed}");
+        documented::conforms(&doc, "PUT", &of_one, 200, &changed);
+        assert_eq!(changed["groups"][0]["outbound"][0]["with"], "any");
+        assert_eq!(w.status("PUT", &one, developer, wanted.clone()).await, 409);
+
+        // Who is in it.
+        let member = |name: &str| format!("{one}/members/{name}");
+        let of_member = format!("{of_one}/members/:machine");
+        let nothing = Value::Null;
+        assert_eq!(w.status("PUT", &member("web"), guest, nothing).await, 403);
+        assert_eq!(
+            w.status("PUT", &member("no"), developer, Value::Null).await,
+            404
+        );
+        let (status, joined) = w.call("PUT", &member("web"), developer, Value::Null).await;
+        assert_eq!(status, 200, "{joined}");
+        documented::conforms(&doc, "PUT", &of_member, 200, &joined);
+        let how = serde_json::json!({ "subnet": "data", "groups": ["data"] });
+        let (status, joined) = w.call("PUT", &member("db"), developer, how).await;
+        assert_eq!(status, 200, "{joined}");
+        networks.settle().await.unwrap();
+        let (_, network) = w.get(&one, developer).await;
+        documented::conforms(&doc, "GET", &of_one, 200, &network);
+        let db = &network["members"][1];
+        assert_eq!(db["address"], "10.1.1.2");
+        assert_eq!(
+            (&db["name"], &db["plugged"]),
+            (&"db.internal".into(), &true.into())
+        );
+        let (_, listed) = w.get(all, developer).await;
+        documented::conforms(&doc, "GET", route, 200, &listed);
+
+        // What the rules say.
+        let check = format!("{one}/check");
+        let of_check = format!("{of_one}/check");
+        let ask = |query: &str| format!("{check}?{query}");
+        let (_, said) = w.get(&ask("from=web&to=db&port=5432"), developer).await;
+        documented::conforms(&doc, "GET", &of_check, 200, &said);
+        assert_eq!(said["allowed"], true);
+        let (_, said) = w.get(&ask("from=web&to=10.1.1.2&port=22"), developer).await;
+        assert_eq!(said["allowed"], false);
+        assert!(said["why"].as_str().unwrap().contains("inbound"), "{said}");
+        for wrong in ["from=web&to=db", "to=db&port=1", "from=web&to=db&port=x"] {
+            assert_eq!(w.get(&ask(wrong), developer).await.0, 400, "{wrong}");
+        }
+
+        // A route, by the name of its machine: it stays while it is one.
+        let mut routed = wanted.clone();
+        routed["version"] = network["version"].clone();
+        routed["routes"] = serde_json::json!([{ "to": "192.168.7.0/24", "via": "db" }]);
+        let (status, changed) = w.call("PUT", &one, developer, routed).await;
+        assert_eq!(status, 200, "{changed}");
+        assert_eq!(changed["routes"][0]["via"], "db");
+        let leaves = async |name| {
+            w.status("DELETE", &member(name), developer, Value::Null)
+                .await
+        };
+        assert_eq!(leaves("db").await, 409);
+        let mut back = wanted;
+        back["version"] = changed["version"].clone();
+        assert_eq!(w.status("PUT", &one, developer, back).await, 200);
+        let (status, left) = w
+            .call("DELETE", &member("db"), developer, Value::Null)
+            .await;
+        assert_eq!(status, 200);
+        documented::conforms(&doc, "DELETE", &of_member, 200, &left);
+
+        assert_eq!(w.status("DELETE", &one, admin, Value::Null).await, 409);
+        assert_eq!(leaves("web").await, 200);
+        assert_eq!(w.status("DELETE", &one, developer, Value::Null).await, 403);
+        let (status, gone) = w.call("DELETE", &one, admin, Value::Null).await;
+        assert_eq!(status, 200, "{gone}");
+        documented::conforms(&doc, "DELETE", &of_one, 200, &gone);
+        assert_eq!(w.get(all, admin).await.1, serde_json::json!([]));
+        let audit = w.stores.audit().list(&Default::default()).await.unwrap();
+        for action in ["create", "change", "join", "leave", "delete"] {
+            let action = format!("network.{action}");
+            let target = Some("acme/office");
+            let mut all = audit.iter();
+            assert!(
+                all.any(|e| e.action == action && e.target.as_deref() == target),
+                "{action}"
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn a_machine_is_made_resized_stopped_and_removed() {
         let host_size = Capacity {
             cpu_millis: 4000,

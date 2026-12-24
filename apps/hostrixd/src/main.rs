@@ -2138,11 +2138,15 @@ async fn run(
     let scheduling = tokio::spawn(Arc::clone(&scheduler).run(stopped.clone()));
 
     let mut api_state = ApiState::new(stores.clone());
-    let compute = machines::compute(&config, &stores).await?;
+    let (compute, networks) = machines::compute(&config, &stores).await?.unzip();
     let looking_after = compute
         .clone()
         .map(|compute| tokio::spawn(compute.run(stopped.clone())));
+    if let Some(networks) = networks.clone() {
+        tokio::spawn(networks.run(stopped.clone()));
+    }
     api_state.compute = compute;
+    api_state.networks = networks;
     api_state.quorum = leader.as_ref().map(quorum::Leader::leading);
     api_state.runtimes = Some(runtimes(&config)?);
     api_state.engine = Some(capabilities);

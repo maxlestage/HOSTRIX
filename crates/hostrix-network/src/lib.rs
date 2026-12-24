@@ -23,6 +23,8 @@
 //!   listens on and may reach ([`Network::plan`]), for the kernel to refuse
 //!   the rest.
 
+pub mod private;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::ops::RangeInclusive;

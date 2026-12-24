@@ -386,6 +386,42 @@ sudo mkdir -p /data && sudo mount /data
   [un autre VPS](install.md#changer-de-vps), quelle que soit l'architecture, sans ses
   snapshots. Les machines d'un hébergeur n'en ont pas.
 
+### Des réseaux privés
+
+Les machines d'un même réseau se joignent par leur adresse et par leur nom, à l'écart
+d'internet, quel que soit leur système. Sur la page **Machines**, ou :
+
+```bash
+hostrix networks create office 10.1.0.0/16
+hostrix networks group office data                    # qui peut parler à qui
+hostrix networks allow office data tcp:5432 --with group:default
+hostrix networks join office web
+hostrix networks join office db --group data          # en marche ou non
+hostrix networks check office web db tcp:22           # ce qui le refuse, s'il y a lieu
+hostrix networks show office
+```
+
+Depuis `web`, l'autre s'appelle `db.internal` : `psql -h db.internal`.
+
+- **Les adresses** sont à votre choix (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16,
+  100.64.0.0/10). Chaque machine garde la sienne, donnée par HOSTRIX ou demandée
+  (`--address`). `hostrix networks subnet` les découpe.
+- **Les groupes** disent ce qui entre et ce qui sort ; les réponses passent toujours. Dans
+  `default`, tout le réseau entre, et rien d'autre. Une
+  règle retirée arrête ce qui est en cours.
+- **Une route** mène à des adresses au-delà, par l'une des machines
+  (`hostrix networks route office 192.168.7.0/24 gate`) : un VPN à vous, par exemple.
+- **Deux réseaux ne se rencontrent jamais**, de la même organisation ou non, et peuvent
+  avoir les mêmes adresses. Une machine ne peut prendre ni l'adresse ni le nom d'une autre.
+  Elle est dans un seul réseau à la fois.
+- **Internet reste sur son autre carte** : le réseau privé n'y porte rien. Il est en IPv4,
+  sans diffusion.
+- HOSTRIX porte lui-même les paquets, sans privilège ni règle dans le noyau : il prend un
+  peu du processeur quand il en passe beaucoup. Pendant que `hostrixd` redémarre, les
+  machines renvoient ce qui s'est perdu ; rien n'est coupé.
+- Il est sur un seul serveur : les machines d'un hébergeur n'y sont pas.
+- Essayé pour de vrai entre deux machines, avec {}.
+
 ### Des machines chez un hébergeur
 
 HOSTRIX peut aussi demander un serveur à un hébergeur, et s'en occuper comme des autres :

@@ -366,17 +366,17 @@ versions = [
   ]]
   ["3.1" "Cloud Services" [
     ["40" "Network Cloud" [
-      ["40.1" false false "VPC"]
-      ["40.2" false false "Sous-réseaux"]
-      ["40.3" false false "Gestion des adresses (IPAM)"]
+      ["40.1" true false "VPC (`hostrix networks create office 10.1.0.0/16` : une seconde carte dans chaque machine, dont HOSTRIX porte les paquets lui-même, sans privilège ni règle dans le noyau ; essayé avec de vraies machines, voir 40.12)"]
+      ["40.2" true false "Sous-réseaux (`networks subnet` ; aucun ne chevauche un autre, aucun ne part tant qu'une machine y est)"]
+      ["40.3" true false "Gestion des adresses (IPAM) (la première libre ou celle demandée, gardée par la machine ; deux demandes à la fois ne donnent jamais la même, éprouvé)"]
       ["40.4" false false "IP publiques et privées"]
-      ["40.5" false false "Security Groups"]
-      ["40.6" false false "Routage"]
+      ["40.5" true false "Security Groups (`networks allow`, `revoke`, et `check` qui dit ce qui refuse ; les réponses passent, une règle retirée arrête ce qui est en cours)"]
+      ["40.6" true false "Routage (`networks route` : vers d'autres adresses, par une machine du réseau)"]
       ["40.7" false false "Load Balancer managé"]
       ["40.8" false false "DNS managé"]
       ["40.9" false false "VPN"]
       ["40.10" false false "Réseau inter-régions"]
-      ["40.11" false false "Isolation entre organisations"]
+      ["40.11" true false "Isolation entre organisations (deux réseaux ne se rencontrent jamais, même avec les mêmes adresses ; une machine ne prend ni l'adresse, ni la carte, ni le nom d'une autre)"]
       ["40.12" false false "Tests de connectivité et de segmentation"]
     ]]
     ["41" "Serverless et workflows" [

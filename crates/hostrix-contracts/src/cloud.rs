@@ -30,6 +30,7 @@ mod contract;
 mod copies;
 mod database;
 mod machine;
+mod network;
 mod place;
 
 use std::fmt;
@@ -57,6 +58,10 @@ pub use machine::{
     Checksum, Hypervisor, Image, MAX_VOLUMES, MachinePlan, MachineSnapshot, MachineSpec,
     MachineState, MachineStatus, MachineUse, Plugged, Power, Seen, VolumeSeen, VolumeSpec,
     VolumeStatus,
+};
+pub use network::{
+    DEFAULT_GROUP, Ipv4Net, MAX_MEMBERS, Member, NetworkPlan, NetworkRoute, NetworkSpec, OUTSIDE,
+    Ports, Protocol, SecurityGroup, SecurityRule, Subnet, Wire, With, private_mac,
 };
 pub use place::{LOCAL_REGION, LOCAL_ZONE, RegionSpec, ZoneSpec, local_place};
 

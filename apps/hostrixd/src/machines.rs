@@ -20,6 +20,7 @@ use hostrix_contracts::cloud::{Capacity, Checksum, Hypervisor, Image};
 use hostrix_contracts::prelude::*;
 use hostrix_database::stores::Stores;
 use hostrix_dependency::install::HttpFetch;
+use hostrix_network::private::Networks;
 use tokio::sync::watch;
 
 use crate::Shutdown;
@@ -71,8 +72,12 @@ fn catalog(config: &HostrixConfig) -> HostrixResult<Catalog> {
     Ok(catalog)
 }
 
-/// What looks after the machines; none: this server makes none.
-pub async fn compute(config: &HostrixConfig, stores: &Stores) -> HostrixResult<Option<Compute>> {
+/// What looks after the machines, and their private networks; none: this
+/// server makes none.
+pub async fn compute(
+    config: &HostrixConfig,
+    stores: &Stores,
+) -> HostrixResult<Option<(Compute, Networks)>> {
     let wanted = &config.compute;
     if !wanted.enabled {
         return Ok(None);
@@ -107,7 +112,8 @@ pub async fn compute(config: &HostrixConfig, stores: &Stores) -> HostrixResult<O
         hosts.push((name.clone(), host));
     }
     let store = Arc::new(stores.resources());
-    Ok(Some(Compute::new(store, hosts, catalog)))
+    let networks = Networks::new(store.clone(), hosts.clone());
+    Ok(Some((Compute::new(store, hosts, catalog), networks)))
 }
 
 /// This server, as one that runs machines, and its name.

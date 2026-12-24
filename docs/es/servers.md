@@ -379,6 +379,42 @@ sudo mkdir -p /data && sudo mount /data
   [otro VPS](install.md#cambiar-de-vps), sea cual sea su arquitectura, sin sus instantáneas.
   Las máquinas de un proveedor no tienen.
 
+### Redes privadas
+
+Las máquinas de una misma red se alcanzan por su dirección y por su nombre, lejos de
+internet, sea cual sea su sistema. En la página **Máquinas**, o:
+
+```bash
+hostrix networks create office 10.1.0.0/16
+hostrix networks group office data                    # quién puede hablar con quién
+hostrix networks allow office data tcp:5432 --with group:default
+hostrix networks join office web
+hostrix networks join office db --group data          # en marcha o no
+hostrix networks check office web db tcp:22           # qué lo rechaza, si algo lo hace
+hostrix networks show office
+```
+
+Desde `web`, la otra es `db.internal`: `psql -h db.internal`.
+
+- **Las direcciones** las elige usted (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16,
+  100.64.0.0/10). Cada máquina conserva la suya, dada por HOSTRIX o pedida
+  (`--address`). `hostrix networks subnet` las reparte.
+- **Los grupos** dicen qué entra y qué sale; las respuestas pasan siempre. En `default`,
+  entra toda la red, y nada más. Una regla retirada
+  detiene lo que está en curso.
+- **Una ruta** lleva a direcciones más allá, por una de las máquinas
+  (`hostrix networks route office 192.168.7.0/24 gate`): una VPN suya, por ejemplo.
+- **Dos redes nunca se encuentran**, de la misma organización o no, y pueden tener las
+  mismas direcciones. Una máquina no puede tomar ni la dirección ni el nombre de otra.
+  Está en una sola red a la vez.
+- **Internet sigue en su otra tarjeta**: la red privada no lleva nada allí. Es IPv4, sin
+  difusión.
+- HOSTRIX lleva los paquetes él mismo, sin privilegios ni reglas en el núcleo: toma algo
+  del procesador cuando pasa mucho. Mientras `hostrixd` se reinicia, las máquinas vuelven a
+  enviar lo perdido; nada se corta.
+- Está en un solo servidor: las máquinas de un proveedor no están en ella.
+- Probado de verdad entre dos máquinas, con {}.
+
 ### Máquinas en un proveedor
 
 HOSTRIX también puede pedir un servidor a un proveedor y ocuparse de él como de los demás: la

@@ -7,13 +7,14 @@
 //! simulator of the tests. HOSTRIX writes none of its own.
 
 use std::path::Path;
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use hostrix_core::error::{HostrixError, HostrixResult};
 use hostrix_core::id::InstanceId;
 use serde::{Deserialize, Serialize};
 
-use super::{Capacity, ResourceId};
+use super::{Capacity, ResourceId, Wire};
 
 /// The most keys a machine is given.
 const MAX_KEYS: usize = 20;
@@ -333,6 +334,24 @@ pub trait Hypervisor: Send + Sync {
     /// Types on its console.
     async fn type_in(&self, _id: InstanceId, _text: &[u8]) -> HostrixResult<()> {
         Err(not_here("gives no console: use that of the provider"))
+    }
+
+    /// Whether its machines have a card for a private network.
+    fn wires(&self) -> bool {
+        false
+    }
+
+    /// Where the frames of the private card of a machine pass, from now on;
+    /// asked again, it is there and no longer where it was.
+    async fn wire(&self, _id: InstanceId) -> HostrixResult<Arc<dyn Wire>> {
+        Err(not_here("gives no private network"))
+    }
+
+    /// Plugs the private card of a machine, `to` its network with its
+    /// address in it, or unplugs it; for the next time when it does not
+    /// run. Plugged elsewhere, it asks for its address again.
+    async fn connect(&self, _id: InstanceId, _to: Option<&str>) -> HostrixResult<()> {
+        Err(not_here("gives no private network"))
     }
 
     /// Whether it keeps disks apart from its machines.

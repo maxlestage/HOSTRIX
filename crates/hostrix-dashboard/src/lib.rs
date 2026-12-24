@@ -34,6 +34,7 @@ pub mod i18n;
 pub mod machines;
 pub mod model;
 mod more;
+pub mod networks;
 mod pages;
 pub mod regions;
 mod ui;
@@ -310,6 +311,8 @@ pub(crate) enum Key {
     Machines(String),
     /// Of an organisation, apart from its machines.
     Disks(String),
+    /// The private networks of an organisation.
+    Networks(String),
     MachineChanged,
     /// The console opened that many times ago, counted.
     MachineConsole(u64),

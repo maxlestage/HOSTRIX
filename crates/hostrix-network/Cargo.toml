@@ -12,12 +12,19 @@ description = "HOSTRIX internal network: a stable service port per application, 
 hostrix-contracts = { workspace = true }
 hostrix-core = { workspace = true }
 hostrix-native = { workspace = true }
+smoltcp = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
+uuid = { workspace = true }
 
 [dev-dependencies]
 async-trait = { workspace = true }
+hostrix-compute = { workspace = true }
+hostrix-dependency = { workspace = true }
+hostrix-testkit = { workspace = true }
+# The network of a machine, in the tests.
+smoltcp = { workspace = true, features = ["socket-dhcpv4", "socket-icmp", "socket-udp"] }
 tempfile = { workspace = true }
 
 [lints]

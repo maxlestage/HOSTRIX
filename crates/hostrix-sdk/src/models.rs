@@ -1703,6 +1703,141 @@ pub struct NewDisk {
     pub machine: Option<String>,
 }
 
+/// A private network of the virtual machines.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrivateNetwork {
+    /// Its identifier.
+    pub id: String,
+    /// Its name.
+    pub name: String,
+    /// Its version, one more at each change.
+    pub version: u64,
+    /// All of its addresses (`10.1.0.0/16`).
+    pub range: String,
+    /// Its parts.
+    pub subnets: Vec<Subnet>,
+    /// Who may talk to whom.
+    pub groups: Vec<SecurityGroup>,
+    /// What is reached through one of its machines.
+    pub routes: Vec<NetworkRoute>,
+    /// Who is in it.
+    #[serde(default)]
+    pub members: Vec<NetworkMember>,
+}
+
+/// A part of a private network.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Subnet {
+    /// Its name.
+    pub name: String,
+    /// Its addresses.
+    pub range: String,
+    /// The address of the router in it; not given for a change.
+    #[serde(default, skip_serializing)]
+    pub router: String,
+}
+
+/// What the machines that are in it may receive and send.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SecurityGroup {
+    /// Its name.
+    pub name: String,
+    /// What comes in; nothing else does, but the answers.
+    #[serde(default)]
+    pub inbound: Vec<SecurityRule>,
+    /// What goes out; nothing else does, but the answers.
+    #[serde(default)]
+    pub outbound: Vec<SecurityRule>,
+}
+
+/// One thing that is let through.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SecurityRule {
+    /// `any`, `tcp`, `udp` or `icmp`.
+    pub protocol: String,
+    /// `443`, or `8000-8100`; none: all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ports: Option<String>,
+    /// `any`, addresses (`10.1.2.0/24`) or a group (`group:web`).
+    pub with: String,
+}
+
+/// Addresses out of a private network, and the machine that leads there.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetworkRoute {
+    /// Which addresses.
+    pub to: String,
+    /// The machine.
+    pub via: String,
+}
+
+/// A machine in a private network.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetworkMember {
+    /// The machine.
+    pub machine: String,
+    /// Its address.
+    pub address: String,
+    /// The subnet it is in.
+    pub subnet: Option<String>,
+    /// Its groups.
+    pub groups: Vec<String>,
+    /// Its name for the others (`web.internal`).
+    pub name: String,
+    /// Whether its card is plugged.
+    pub plugged: bool,
+    /// Why it is not.
+    pub note: Option<String>,
+}
+
+/// All that is wanted of a private network: what is not in it goes away.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct NetworkChange {
+    /// Its parts.
+    pub subnets: Vec<Subnet>,
+    /// Who may talk to whom; `default` stays.
+    pub groups: Vec<SecurityGroup>,
+    /// What is reached through one of its machines.
+    pub routes: Vec<NetworkRoute>,
+    /// The version it was decided on.
+    pub version: Option<u64>,
+}
+
+impl From<PrivateNetwork> for NetworkChange {
+    /// What it is now, to be changed.
+    fn from(now: PrivateNetwork) -> Self {
+        Self {
+            subnets: now.subnets,
+            groups: now.groups,
+            routes: now.routes,
+            version: Some(now.version),
+        }
+    }
+}
+
+/// How a machine is to be in a private network; what is not said is chosen.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct JoinNetwork {
+    /// The subnet its address is in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subnet: Option<String>,
+    /// Its address.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
+    /// Its groups.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub groups: Option<Vec<String>>,
+}
+
+/// What the rules of a private network say.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetworkChecked {
+    /// Whether it passes.
+    pub allowed: bool,
+    /// What refuses it.
+    pub why: Option<String>,
+}
+
 /// What is known of the copies of a machine, of a disk or of a bucket, away
 /// from the server.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
