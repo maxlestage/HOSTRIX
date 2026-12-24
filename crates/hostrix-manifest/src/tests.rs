@@ -552,3 +552,111 @@ fn an_application_asks_for_the_nodes_of_a_cluster() {
         "{error}"
     );
 }
+
+mod functions {
+    use super::*;
+    use hostrix_contracts::function::FunctionSpec;
+    use hostrix_contracts::model::HealthCheck;
+
+    fn planned(files: &[(&str, &[u8])]) -> HostrixResult<Plan> {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, content) in files {
+            let path = dir.path().join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, content).unwrap();
+        }
+        plan_for(dir.path())
+    }
+
+    const COMPONENT: &[u8] = b"\0asm\x0d\0\x01\0";
+    const CARGO: &[u8] =
+        b"[package]\nname = \"greet\"\nversion = \"0.1.0\"\n[dependencies]\nwstd = \"0.7\"\n";
+
+    #[test]
+    fn a_function_is_started_by_hostrix() {
+        let plan = planned(&[
+            ("Cargo.toml", CARGO),
+            ("src/main.rs", b"fn main() {}"),
+            (
+                "hostrix.toml",
+                b"[function]\nmemory_mib = 64\noutbound = [\"api.example.com\"]\n",
+            ),
+        ])
+        .unwrap();
+        let function = plan.function.clone().unwrap();
+        assert_eq!(
+            function,
+            FunctionSpec {
+                memory_mib: 64,
+                outbound: vec!["api.example.com".into()],
+                ..FunctionSpec::new("target/wasm32-wasip2/release/greet.wasm")
+            }
+        );
+        assert_eq!(plan.run, Some(function.command()));
+        assert!(!plan.serve_static);
+        // Its host opens the port: enough to be healthy, nothing to warn of.
+        assert_eq!(plan.health.as_ref().unwrap().check, HealthCheck::Tcp);
+        assert!(plan.warnings.is_empty(), "{:?}", plan.warnings);
+        let said = plan.explain();
+        assert!(said.contains("64 MiB and 30 s a request"), "{said}");
+        assert!(said.contains("Calls api.example.com."), "{said}");
+        assert!(!said.contains("Start:"), "{said}");
+    }
+
+    #[test]
+    fn a_component_is_named_or_found() {
+        let found = planned(&[("app.wasm", COMPONENT)]).unwrap();
+        assert_eq!(found.stack, Stack::Wasm);
+        assert_eq!(found.function.unwrap().file, "app.wasm");
+        // Made by a build HOSTRIX knows nothing of.
+        let named = planned(&[(
+            "hostrix.toml",
+            b"[build]\ncommand = \"make\"\n[function]\nfile = \"./out/app.wasm\"\n",
+        )])
+        .unwrap();
+        assert_eq!(named.stack, Stack::Wasm);
+        assert_eq!(named.output.as_deref(), Some("out/app.wasm"));
+        assert_eq!(named.build.as_deref(), Some("make"));
+        // A command of its own wins.
+        let own = planned(&[
+            ("app.wasm", COMPONENT),
+            ("hostrix.toml", b"[run]\ncommand = \"wasmtime app.wasm\"\n"),
+        ])
+        .unwrap();
+        assert_eq!(own.function, None);
+        assert_eq!(own.run.as_deref(), Some("wasmtime app.wasm"));
+    }
+
+    #[test]
+    fn what_makes_no_function_is_refused() {
+        for (text, why) in [
+            (
+                "[function]\nfile = \"../app.wasm\"\n",
+                "not a file of the project",
+            ),
+            ("[function]\nmemory_mib = 9000\n", "memory_mib goes from 1"),
+            (
+                "[function]\noutbound = [\"https://a.example\"]\n",
+                "is not a host",
+            ),
+            (
+                "[app]\nmode = \"container\"\n[function]\nfile = \"a.wasm\"\n",
+                "needs no container",
+            ),
+            (
+                "[run]\ncommand = \"x\"\n[function]\nfile = \"a.wasm\"\n",
+                "started by HOSTRIX",
+            ),
+        ] {
+            let error = Manifest::parse(text).unwrap_err().to_string();
+            assert!(error.contains(why), "{error}");
+        }
+        let error = planned(&[
+            ("index.html", b""),
+            ("hostrix.toml", b"[function]\nmemory_mib = 64\n"),
+        ])
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("function.file"), "{error}");
+    }
+}

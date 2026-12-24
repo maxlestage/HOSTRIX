@@ -26,6 +26,7 @@ fn a_template_is_listed_then_written() {
         "php-site",
         "static-site",
         "rythme-app",
+        "rust-function",
     ] {
         assert!(text.contains(name), "{name}: {text}");
     }

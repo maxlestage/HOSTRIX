@@ -583,6 +583,22 @@ impl Vault {
         }
     }
 
+    /// What HOSTRIX and the instances of `app` alone know: with it, an
+    /// application tells a call of HOSTRIX from one of anybody else.
+    pub async fn call_token(&self, app: AppId) -> HostrixResult<Secret<String>> {
+        let key = self.data_key("calls to the applications").await?;
+        // What is hashed has one length only, and ends with the key: nothing
+        // can be added to it.
+        let mut hash = Sha256::new();
+        hash.update(key.expose());
+        hash.update(app.as_uuid().as_bytes());
+        hash.update(key.expose());
+        let digest = hash.finalize();
+        Ok(Secret::new(
+            digest.iter().map(|b| format!("{b:02x}")).collect(),
+        ))
+    }
+
     /// Forgets the key that encrypts `name`: nothing reads it any more,
     /// here nor in a copy made elsewhere.
     pub async fn forget_data_key(&self, name: &str) -> HostrixResult<()> {

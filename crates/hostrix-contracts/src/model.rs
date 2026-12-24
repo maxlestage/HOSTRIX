@@ -37,6 +37,8 @@ pub enum Stack {
     Static,
     /// A Dockerfile.
     Docker,
+    /// A WebAssembly component, hosted as a function.
+    Wasm,
 }
 
 impl Stack {
@@ -54,6 +56,7 @@ impl Stack {
             Stack::Rythme => "Rythme",
             Stack::Static => "Static site",
             Stack::Docker => "Docker",
+            Stack::Wasm => "WebAssembly",
         }
     }
 }

@@ -142,6 +142,7 @@ pub trait PluginSource: Send + Sync {
 pub struct Monitor {
     stores: Stores,
     instances: Instances,
+    activity: hostrix_contracts::activity::Activity,
     supervisor: Option<hostrix_supervisor::Supervisor>,
     backups: Option<Arc<dyn BackupSource>>,
     app_backups: Option<hostrix_backup::AppBackups>,
@@ -218,6 +219,12 @@ fn percent(part: u64, whole: u64) -> f64 {
 }
 
 impl Monitor {
+    /// One that `activity` says asleep is well: its next request starts it.
+    pub fn with_activity(mut self, activity: hostrix_contracts::activity::Activity) -> Self {
+        self.activity = activity;
+        self
+    }
+
     /// Watches what `stores` holds and `instances` runs.
     pub fn new(
         stores: Stores,
@@ -229,6 +236,7 @@ impl Monitor {
             started: clock.now(),
             stores,
             instances,
+            activity: Default::default(),
             supervisor: None,
             backups: None,
             app_backups: None,
@@ -440,6 +448,13 @@ impl Monitor {
                     quarantine.since.format("%Y-%m-%d %H:%M UTC"),
                     quarantine.reason
                 ),
+            )
+        } else if running == 0 && self.activity.at_rest(app.id) {
+            (
+                Fault::Process,
+                Symptom::Stopped,
+                Level::Ok,
+                format!("v{version}: asleep until the next request"),
             )
         } else if looping && running > 0 {
             // The others still serve: they are not to be stopped for it.

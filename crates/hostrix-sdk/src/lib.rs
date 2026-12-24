@@ -48,14 +48,15 @@ use models::{
     App, AppBackups, AppChange, AppDetail, BackupPolicy, Bucket, BucketListing, BucketSettings,
     Cluster, ClusterDetail, ClusterEnrollment, ClusterOrder, ClusterWork, CopiesOf, CreatedToken,
     DatabaseAddress, DatabaseBackups, DatabaseEngine, DatabaseSize, DatabaseUsage, Deploying,
-    Deployment, Disk, Domain, DomainChecked, Enrollment, EnvironmentDetail, Health, Incident,
-    IncidentQuery, Info, JoinNetwork, LogLine, LogQuery, MachineConsole, MachineHost, MachineImage,
-    MachineSize, MachineSnapshot, MachineUsage, ManagedDatabase, Me, NetworkChange, NetworkChecked,
-    NetworkWelcome, NewApp, NewDatabase, NewDisk, NewMachine, NewNetworkPeer, NewObjectKey, Node,
-    ObjectKey, ObjectLink, ObjectQuery, Organization, Plugin, PluginRevocation, Plugins,
-    PrivateNetwork, QuorumState, QuorumTicket, Recovery, RecoveryOverview, Region, Release,
-    Restarting, Restorable, RollingBack, Scale, SignedIn, Status, Token, Updates, Uplink,
-    Variables, VariablesChange, VariablesChanged, VirtualMachine,
+    Deployment, Disk, Domain, DomainChecked, Enrollment, EnvironmentDetail, Execution,
+    ExecutionQuery, Health, Incident, IncidentQuery, Info, JoinNetwork, LogLine, LogQuery,
+    MachineConsole, MachineHost, MachineImage, MachineSize, MachineSnapshot, MachineUsage,
+    ManagedDatabase, Me, NetworkChange, NetworkChecked, NetworkWelcome, NewApp, NewDatabase,
+    NewDisk, NewMachine, NewNetworkPeer, NewObjectKey, Node, ObjectKey, ObjectLink, ObjectQuery,
+    Organization, Plugin, PluginRevocation, Plugins, PrivateNetwork, QuorumState, QuorumTicket,
+    Recovery, RecoveryOverview, Region, Release, Restarting, Restorable, RollingBack, Scale,
+    SignedIn, StartExecution, Status, Token, Triggers, Updates, Uplink, Variables, VariablesChange,
+    VariablesChanged, VirtualMachine, WholeExecution,
 };
 
 /// How long an answer is waited for, unless said otherwise.
@@ -791,6 +792,64 @@ impl Client {
             &["v1", "apps", app, "environments", environment, "variables"],
             &[],
             Some(change),
+        )
+        .await
+    }
+
+    // What HOSTRIX calls of an application without a visitor.
+
+    /// What starts its executions, as its release in production says.
+    pub async fn triggers(&self, app: &str) -> Result<Triggers> {
+        self.get(&["v1", "apps", app, "triggers"], &[]).await
+    }
+
+    /// Its executions, the newest first.
+    pub async fn executions(&self, app: &str, which: &ExecutionQuery) -> Result<Vec<Execution>> {
+        let mut query = Vec::new();
+        for (name, value) in [
+            ("state", &which.state),
+            ("source", &which.source),
+            ("name", &which.name),
+            ("before", &which.before),
+        ] {
+            if let Some(value) = value {
+                query.push((name, value.clone()));
+            }
+        }
+        if let Some(limit) = which.limit {
+            query.push(("limit", limit.to_string()));
+        }
+        self.get(&["v1", "apps", app, "executions"], &query).await
+    }
+
+    /// One execution, with what was sent and answered, and its steps.
+    pub async fn execution(&self, app: &str, id: &str) -> Result<WholeExecution> {
+        self.get(&["v1", "apps", app, "executions", id], &[]).await
+    }
+
+    /// Has HOSTRIX call an application, without waiting for what it
+    /// answers: a path, a message for a queue, a workflow or an event.
+    pub async fn start_execution(
+        &self,
+        app: &str,
+        start: &StartExecution,
+    ) -> Result<Vec<Execution>> {
+        self.call(
+            Method::POST,
+            &["v1", "apps", app, "executions"],
+            &[],
+            Some(start),
+        )
+        .await
+    }
+
+    /// Asks an execution to `retry` or to `cancel`.
+    pub async fn change_execution(&self, app: &str, id: &str, order: &str) -> Result<Execution> {
+        self.call(
+            Method::POST,
+            &["v1", "apps", app, "executions", id],
+            &[],
+            Some(&serde_json::json!({ "do": order })),
         )
         .await
     }

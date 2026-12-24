@@ -329,6 +329,11 @@ impl HttpProxy {
         }
     }
 
+    /// Which applications its requests use: those that sleep are woken.
+    pub fn activity(&self) -> &hostrix_contracts::activity::Activity {
+        &self.traffic.activity
+    }
+
     /// The same, giving the span of every request recorded to `spans`.
     pub fn with_spans(mut self, spans: Arc<dyn SpanSink>) -> Self {
         self.spans = Some(spans);
@@ -396,10 +401,13 @@ impl HttpProxy {
     }
 
     /// Checks that each route, and each of its paths, has a destination
-    /// that answers, other than this proxy.
+    /// that answers, other than this proxy. An application that sleeps has
+    /// none until it is asked.
     async fn reached(&self, routes: &[Route]) -> HostrixResult<()> {
         let mut tried: HashMap<&str, tokio::task::JoinHandle<bool>> = HashMap::new();
         let mut groups = Vec::new();
+        let sleeps =
+            |app, upstreams: &[String]| upstreams.is_empty() && self.traffic.activity.asleep(app);
         for route in routes {
             let used: Vec<&str> = route
                 .upstreams
@@ -408,8 +416,13 @@ impl HttpProxy {
                 .filter(|(_, weight)| **weight > 0)
                 .map(|(u, _)| u.as_str())
                 .collect();
-            groups.push((route.domain.clone(), used));
+            if !sleeps(route.app, &route.upstreams) {
+                groups.push((route.domain.clone(), used));
+            }
             for path in &route.paths {
+                if sleeps(path.app, &path.upstreams) {
+                    continue;
+                }
                 groups.push((
                     format!("{}{}", route.domain, path.prefix),
                     path.upstreams.iter().map(String::as_str).collect(),
@@ -626,6 +639,16 @@ impl HttpProxy {
             peer,
             limits,
             app,
+        };
+        // Asleep, it starts first; its instances are new ones.
+        let entry = if self.traffic.activity.asleep(app) {
+            if self.traffic.activity.ready(app).await {
+                self.routes.find(&asked.host).unwrap_or(entry)
+            } else {
+                entry
+            }
+        } else {
+            entry
         };
         let mut response = self.routed(&entry, request, asked).await;
         let took = started.elapsed();

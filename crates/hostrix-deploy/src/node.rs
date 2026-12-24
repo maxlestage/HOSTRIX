@@ -271,6 +271,11 @@ pub fn this_machine(
         ))
     });
     let mut instances = Instances::new(native, Arc::clone(&events), Arc::clone(&clock));
+    // hostrixd and hostrix-node both know how to host a function.
+    match std::env::current_exe() {
+        Ok(program) => instances = instances.with_functions(program),
+        Err(error) => tracing::warn!(%error, "functions are hosted by the hostrixd of the PATH"),
+    }
     let engine: Option<Arc<dyn hostrix_container::ContainerEngine>> =
         match hostrix_container::DockerEngine::connect(hostrix_container::DOCKER_SOCKET) {
             Ok(engine) => Some(Arc::new(engine)),

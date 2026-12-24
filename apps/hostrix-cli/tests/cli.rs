@@ -1131,3 +1131,94 @@ async fn a_file_goes_to_a_bucket_and_comes_back() {
     let keys = done(&["keys"]).await;
     assert!(keys.contains("site") && !keys.contains("writes"), "{keys}");
 }
+
+/// Nobody there.
+struct Away;
+
+#[async_trait::async_trait]
+impl hostrix_executions::Caller for Away {
+    async fn call(
+        &self,
+        _execution: &hostrix_database::models::Execution,
+    ) -> hostrix_core::error::HostrixResult<hostrix_executions::Answer> {
+        Err(hostrix_core::error::HostrixError::Unavailable(
+            "nobody there".into(),
+        ))
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_application_is_called_from_a_terminal() {
+    let served = served_with(|_, mut state| async move {
+        state.executions = Some(hostrix_executions::Executions::new(
+            state.stores.clone(),
+            Arc::new(hostrix_contracts::events::NoEvents),
+            Arc::new(Away),
+        ));
+        state
+    })
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("config.toml");
+    let mut login = hostrix(&file);
+    login
+        .args(["login", &served.address, "--email", "owner@example.com"])
+        .env("HOSTRIX_PASSWORD", PASSWORD);
+    assert_eq!(ran(login, None).await.code, 0);
+    let run = async |args: &[&str], input: Option<&str>| {
+        let mut command = hostrix(&file);
+        command.args(args);
+        ran(command, input).await
+    };
+    assert_eq!(run(&["create", "shop"], None).await.code, 0);
+    let none = run(&["executions", "shop"], None).await;
+    assert_eq!(none.out, "No execution.\n", "{}", none.err);
+    let none = run(&["triggers", "shop"], None).await;
+    assert!(
+        none.out.contains("[[triggers]]"),
+        "{}{}",
+        none.out,
+        none.err
+    );
+
+    let args = [
+        "call", "shop", "/report", "--data", "-", "--delay", "60", "--key", "r",
+    ];
+    let called = run(&args, Some("{\"day\": 1}")).await;
+    assert_eq!(called.code, 0, "{}", called.err);
+    let (id, state) = called.out.trim().split_once(' ').unwrap();
+    assert_eq!(state, "waiting");
+    assert_eq!(run(&args, Some("{\"day\": 1}")).await.out, called.out);
+    let listed = run(&["executions", "shop", "--source", "asked"], None)
+        .await
+        .out;
+    assert!(
+        listed.contains(id) && listed.contains("/report"),
+        "{listed}"
+    );
+    let shown = run(&["executions", "shop", "show", id], None).await.out;
+    assert!(
+        shown.contains("application/json") && shown.contains("{\"day\":1}"),
+        "{shown}"
+    );
+    let stopped = run(&["executions", "shop", "cancel", id], None).await;
+    assert_eq!(stopped.out, format!("{id} cancelled\n"), "{}", stopped.err);
+    let again = run(&["executions", "shop", "retry", id], None).await;
+    assert_eq!(again.out, format!("{id} waiting\n"), "{}", again.err);
+
+    let text = run(&["call", "shop", "/say", "--data", "hello"], None).await;
+    let id = text.out.split(' ').next().unwrap().to_owned();
+    let shown = run(&["executions", "shop", "show", &id], None).await.out;
+    assert!(
+        shown.contains("text/plain") && shown.contains("\nhello\n"),
+        "{shown}"
+    );
+    assert_eq!(run(&["call", "shop"], None).await.code, 2);
+    assert_eq!(
+        run(&["call", "shop", "/a", "--queue", "q"], None)
+            .await
+            .code,
+        2
+    );
+    assert_eq!(run(&["call", "shop", "--queue", "q"], None).await.code, 4);
+}

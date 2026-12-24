@@ -36,9 +36,13 @@ pub fn incremental_dirs(stack: Stack) -> &'static [&'static str] {
         Stack::Java => &[".gradle", "build", "target"],
         Stack::Dotnet => &["obj"],
         Stack::Ruby => &["tmp/cache"],
-        Stack::Go | Stack::Python | Stack::Php | Stack::Rythme | Stack::Static | Stack::Docker => {
-            &[]
-        }
+        Stack::Go
+        | Stack::Python
+        | Stack::Php
+        | Stack::Rythme
+        | Stack::Static
+        | Stack::Docker
+        | Stack::Wasm => &[],
     }
 }
 

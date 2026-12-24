@@ -1,0 +1,15 @@
+# The function the tests of the host run: it obeys what its path says.
+[package]
+name = "guest"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+wstd = { version = "0.7.0", default-features = false }
+
+[profile.release]
+strip = true
+
+# On its own: compiled to WebAssembly, by the tests.
+[workspace]

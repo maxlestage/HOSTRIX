@@ -37,7 +37,7 @@ plante en boucle une fois en ligne est remplacée par la précédente
 ## Modèles
 
 Des projets prêts à déployer : une API en Rust (axum), Node.js, Python (Flask
-et gunicorn) ou Go, un site PHP, un site statique et une application Facile.
+et gunicorn) ou Go, un site PHP, un site statique, une application Facile et une fonction en Rust.
 Chacun écoute sur `$PORT`, répond à `/health` et s'arrête proprement.
 `hostrixd --template list` les liste, `hostrixd --template rust-api ./api` en
 écrit un dans un dossier vide ; `GET /v1/templates` et
@@ -312,6 +312,8 @@ Avec `[deployments] previews`, chaque pull request a son environnement
 `preview-<numéro>-<app>.<domains.base>` ; `GET /v1/apps/:id/previews` montre
 son adresse et sa santé. Il part quand la pull request est fermée, ou
 `preview_ttl_hours` après son dernier push. Le code d'un fork n'est jamais déployé.
+Avec l'App GitHub, son adresse est dite dans la pull request, dans un seul
+commentaire tenu à jour.
 
 ## Ce dont le projet a besoin
 
@@ -344,6 +346,114 @@ reçoit jamais de valeur ici.
   résoudre que vers les adresses de `domains.server_addresses`.
 - Avec `proxy.acme_email`, chaque domaine reçoit un certificat Let's Encrypt
   (HTTP-01) une fois vérifié, renouvelé tout seul ; HTTP redirige vers HTTPS.
+
+## Fonctions
+
+Une fonction est une application dont le programme est un composant
+WebAssembly (`wasi:http/proxy`) : HOSTRIX l'héberge, elle n'a donc besoin ni
+d'un serveur à elle ni d'un conteneur. `hostrixd --template rust-function
+./hello` en écrit une en Rust. Elle est déployée, publiée, surveillée et
+remise en arrière comme les autres. Une instance la compile en démarrant : un
+tiers de seconde pour une petite, davantage pour une grosse.
+
+Chaque requête a son instance : rien ne reste de la précédente, et celle qui
+échoue ou tourne en boucle ne gêne aucune autre. Une fonction voit ses
+variables et ses secrets ; elle n'a ni fichier, ni processus, ni réseau hors
+des hôtes écrits dans `outbound`, en HTTP.
+
+```toml
+[function]
+memory_mib = 64            # pour une requête, 128 par défaut, 4096 au plus
+timeout_secs = 10          # pour une requête, 30 par défaut, 3600 au plus
+concurrency = 64           # requêtes à la fois par instance ; les autres attendent
+outbound = ["api.example.com"]  # rien par défaut ; `*` pour tout
+```
+
+## Appels sans visiteur
+
+Une application, fonction ou non, peut être appelée par HOSTRIX lui-même : un
+message d'une file, un événement, une heure, un workflow, ou un appel que l'on
+n'attend pas. La version en production dit lesquels :
+
+```toml
+[queues.emails]            # messages donnés un par un, ou quelques-uns à la fois
+path = "/emails"
+concurrency = 2            # à la fois, 1 à 10
+attempts = 5
+timeout_secs = 60
+backoff_secs = 10          # avant le deuxième essai, puis doublé, jusqu'à une heure
+
+[[triggers]]
+event = "order.paid"       # des applications du projet, ou de HOSTRIX
+path = "/stock"
+
+[[triggers]]
+schedule = "0 3 * * *"     # en UTC
+path = "/clean"
+
+[[workflows.order.steps]]
+name = "pay"
+path = "/pay"
+
+[[workflows.order.steps]]
+name = "ship"
+path = "/ship"
+after = ["pay"]            # les étapes d'avant ; celles qui n'attendent rien vont ensemble
+
+[run]
+sleep_after_secs = 600     # endormie après 10 minutes sans requête
+```
+
+Chaque appel est un `POST` sur le port de service de l'application, jamais
+depuis l'extérieur, avec :
+
+- `X-Hostrix-Token` : la valeur de la variable `HOSTRIX_CALL_TOKEN` que reçoit
+  chaque instance. Comparez-les : le chemin est aussi sur le site, et cela seul
+  dit que c'est HOSTRIX qui appelle ;
+- `X-Hostrix-Execution`, l'identifiant, le même à chaque essai ;
+  `X-Hostrix-Attempt`, `X-Hostrix-Source` et `X-Hostrix-Name`.
+
+Une réponse en 2xx le termine. Pas de réponse, 408, 425, 429 ou 5xx : il est
+réessayé, de plus en plus tard, autant de fois que le dit `attempts` ; une
+autre réponse est un échec tout de suite. **Un appel est fait au moins une
+fois** : quand un serveur s'arrête au milieu, il est refait, gardez donc
+l'identifiant de ce qui est fait. Le corps va jusqu'à 256 Kio.
+
+- **Événements** : un nom avec un point (`order.paid`) appartient aux
+  applications du projet, et est donné à toutes celles qui le demandent. Ceux
+  de HOSTRIX : `deployment_succeeded`, `deployment_failed`,
+  `release_published`, `git_pushed`, `backup_completed`, `incident_changed` et
+  `alert`.
+- **Heures** : une heure manquée pendant que le serveur était éteint est
+  rattrapée une fois, si elle a moins d'une heure de retard.
+- **Workflows** : une étape reçoit `workflow`, `run`, `step`, `input` et les
+  `results` des étapes d'avant. Une étape qui échoue pour de bon arrête le
+  workflow ; `retry` reprend à cette étape. Une exécution garde les étapes
+  avec lesquelles elle a commencé, quoi qu'on déploie entre-temps.
+
+```sh
+hostrix call shop --queue emails --data '{"to":7}'
+hostrix call shop --workflow order --data '{"order":7}' --key order-7
+hostrix call shop --event order.paid --data '{"order":7}'
+hostrix call shop /report --delay 3600
+hostrix triggers shop
+hostrix executions shop --state failed
+hostrix executions shop retry exe_…
+```
+
+La même chose est dans l'onglet *Exécutions* du tableau de bord et dans
+l'[API](api.md) : ce qui a été envoyé, ce qui a été répondu, chaque essai
+raté. Une exécution terminée est gardée 14 jours. Depuis une application,
+appelez l'API avec un jeton.
+
+### Endormie quand personne ne s'en sert
+
+Avec `[run] sleep_after_secs` (60 à 86400), les instances en production
+s'arrêtent après ce temps sans requête, et n'utilisent plus de mémoire. La
+requête suivante, par un domaine ou par le port de service, les démarre et les
+attend ; une exécution aussi. Une application endormie n'est pas une panne :
+elle n'est ni réparée ni signalée. Cela ne convient pas à ce qui travaille sans
+qu'on le demande.
 
 ## Variables
 

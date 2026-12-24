@@ -167,6 +167,7 @@ async fn world_with(setup: impl FnOnce(&mut Deployer, &Instances)) -> World {
         safeguard: None,
         canaries: Default::default(),
         kept_in: Vec::new(),
+        activity: Default::default(),
         blue_green: Default::default(),
         drain: std::time::Duration::from_millis(200),
     };
@@ -600,6 +601,7 @@ mod modes {
             safeguard: None,
             canaries: Default::default(),
             kept_in: Vec::new(),
+            activity: Default::default(),
             blue_green: Default::default(),
             drain: std::time::Duration::from_millis(200),
         };

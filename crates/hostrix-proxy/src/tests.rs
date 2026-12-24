@@ -1804,3 +1804,19 @@ async fn a_request_is_followed_through_the_proxy() {
     running.stop.send_replace(true);
     running.served.await.unwrap();
 }
+
+#[tokio::test]
+async fn a_route_leads_nowhere_only_while_its_application_sleeps() {
+    let running = proxy(HttpProxy::new()).await;
+    let p = &running.proxy;
+    let sleeper = route("asleep.example.com", &[]);
+    p.activity().fall_asleep(sleeper.app, Duration::ZERO);
+    p.apply(change(vec![sleeper.clone()])).await.unwrap();
+    p.activity().awake(sleeper.app);
+    let error = p
+        .apply(change(vec![sleeper]))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("has no destination"), "{error}");
+}

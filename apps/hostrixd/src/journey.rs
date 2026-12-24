@@ -34,6 +34,13 @@ class H(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(VERSION)))
         self.end_headers()
         self.wfile.write(VERSION.encode())
+    def do_POST(self):
+        said = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        ours = self.headers.get("X-Hostrix-Token") == os.environ["HOSTRIX_CALL_TOKEN"]
+        self.send_response(200 if ours else 403)
+        self.send_header("Content-Length", str(len(said)))
+        self.end_headers()
+        self.wfile.write(said)
     def log_message(self, *a): pass
 print("version", VERSION, "listens", flush=True)
 http.server.ThreadingHTTPServer(("127.0.0.1", int(os.environ["PORT"])), H).serve_forever()
@@ -133,6 +140,7 @@ async fn journey_on(ports: u16, healing: &str, on_a_node: bool) -> Journey {
             Arc::clone(&clock),
         )
         .with_supervisor(node.supervisor().unwrap().clone())
+        .with_activity(deployer.activity.clone())
         .with_proxy(Arc::new(proxy.clone()), port, None),
     );
     let healer = Healer::new(
@@ -690,4 +698,90 @@ async fn the_databases_of_a_node_are_reached_and_follow_through_its_session() {
     there.away(Some("no disk"));
     let error = node.databases().await.unwrap_err().to_string();
     assert!(error.contains("no disk"), "{error}");
+}
+
+/// Nobody uses it: it stops, without anything being wrong. A visitor, then
+/// a call of HOSTRIX, start it again, and wait for it.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_application_nobody_uses_sleeps_until_it_is_asked() {
+    use hostrix_contracts::execution::{Attempts, ExecutionState};
+    use hostrix_executions::{Asked, Executions, Http};
+
+    let j = journey(24_500, "[healing.policy.process]\nafter_secs = 0\n").await;
+    j.deployer.activity.woken_by(Arc::new(j.deployer.clone()));
+    // Its release does not ask for it.
+    assert!(!j.deployer.sleep(j.app, None).await.unwrap());
+    let long = Some(Duration::from_secs(3600));
+    assert!(!j.deployer.sleep(j.app, long).await.unwrap());
+    let now = Some(Duration::ZERO);
+    assert!(j.deployer.sleep(j.app, now).await.unwrap());
+    assert!(j.running().is_empty(), "{:?}", j.running());
+    // The monitor looks four times a second: nothing is repaired.
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    assert!(j.deployer.activity.asleep(j.app));
+    assert!(j.repairs().await.is_empty(), "{:?}", j.repairs().await);
+    assert!(j.stores.incidents().open().await.unwrap().is_empty());
+
+    let deployments = async || {
+        j.stores
+            .deployments()
+            .recent(j.app, 50)
+            .await
+            .unwrap()
+            .len()
+    };
+    let before = deployments().await;
+    // Its domains can change meanwhile.
+    assert_eq!(j.deployer.reroute(j.app).await.unwrap(), 1);
+    // Ten visitors together: one start, and each gets the page.
+    let visits = (0..10).map(|_| {
+        let address = format!("http://127.0.0.1:{}/", j.port);
+        tokio::spawn(async move {
+            let client = reqwest::Client::builder().no_proxy().build().unwrap();
+            let request = client.get(address).header("host", "shop.com");
+            request.send().await.unwrap().text().await.unwrap()
+        })
+    });
+    for visit in visits.collect::<Vec<_>>() {
+        assert_eq!(visit.await.unwrap(), "v1");
+    }
+    assert_eq!(j.running().len(), 1);
+    assert_eq!(deployments().await, before, "no deployment is recorded");
+
+    // Asleep again, a call wakes it by its service port, and is known.
+    assert!(j.deployer.sleep(j.app, now).await.unwrap());
+    let places = CallPlaces {
+        network: j.deployer.network.clone(),
+        vault: j.deployer.secrets.clone().unwrap(),
+    };
+    let executions = Executions::new(
+        j.stores.clone(),
+        Arc::new(hostrix_contracts::events::NoEvents),
+        Arc::new(Http::new(places).unwrap()),
+    );
+    let asked = Asked {
+        payload: "{\"order\":7}".into(),
+        ..Asked::default()
+    };
+    let called = executions
+        .ask(j.app, "/orders", Attempts::default(), asked)
+        .await
+        .unwrap();
+    for one in executions.turn().await.unwrap() {
+        one.await.unwrap();
+    }
+    let (called, _) = executions.get(j.app, called.id).await.unwrap();
+    assert_eq!(called.state, ExecutionState::Succeeded, "{called:?}");
+    assert_eq!(called.answer.as_deref(), Some("{\"order\":7}"));
+    assert_eq!(j.running().len(), 1);
+
+    // Broken while it sleeps, it is not said to be at rest.
+    assert!(j.deployer.sleep(j.app, now).await.unwrap());
+    std::fs::write(j.dir.path().join("crash"), "").unwrap();
+    assert_eq!(j.page().await, None);
+    j.until("the fault is seen", 40, || async {
+        !j.stores.incidents().open().await.unwrap().is_empty()
+    })
+    .await;
+    j.ends().await;
 }

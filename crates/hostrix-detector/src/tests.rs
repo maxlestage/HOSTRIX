@@ -214,6 +214,85 @@ fn a_library_has_nothing_to_run() {
 }
 
 #[test]
+fn a_function_is_compiled_to_webassembly() {
+    let (_tmp, dir) = project(
+        "greet",
+        &[
+            (
+                "Cargo.toml",
+                "[package]\nname = \"greet\"\nversion = \"0.1.0\"\n\n[dependencies]\nwstd = \"0.7\"\n",
+            ),
+            ("Cargo.lock", ""),
+            ("src/main.rs", MAIN),
+        ],
+    );
+    let hints = rust(&dir).hints;
+    assert_eq!(
+        hints.build.as_deref(),
+        Some("cargo build --release --locked --bin greet --target wasm32-wasip2")
+    );
+    let file = "target/wasm32-wasip2/release/greet.wasm";
+    assert_eq!(hints.function.as_deref(), Some(file));
+    assert_eq!(hints.output.as_deref(), Some(file));
+    assert_eq!(hints.run, None, "HOSTRIX hosts it");
+
+    // A library that says it is one, in a workspace.
+    let (_tmp, dir) = project(
+        "tools",
+        &[
+            ("Cargo.toml", "[workspace]\nmembers = [\"a\", \"b\"]\n"),
+            (
+                "a/Cargo.toml",
+                "[package]\nname = \"a\"\nversion = \"0.1.0\"\n",
+            ),
+            ("a/src/lib.rs", ""),
+            (
+                "b/Cargo.toml",
+                "[package]\nname = \"send-mail\"\nversion = \"0.1.0\"\n[package.metadata.hostrix]\nfunction = true\n[lib]\ncrate-type = [\"cdylib\"]\n",
+            ),
+            ("b/src/lib.rs", ""),
+        ],
+    );
+    let hints = rust(&dir).hints;
+    assert_eq!(
+        hints.build.as_deref(),
+        Some("cargo build --release -p send-mail --lib --target wasm32-wasip2")
+    );
+    assert_eq!(
+        hints.function.as_deref(),
+        Some("target/wasm32-wasip2/release/send_mail.wasm")
+    );
+
+    // One that uses the crate for something else says so.
+    let (_tmp, dir) = project(
+        "server",
+        &[
+            (
+                "Cargo.toml",
+                "[package]\nname = \"server\"\nversion = \"0.1.0\"\n[package.metadata.hostrix]\nfunction = false\n[dependencies]\nwstd = \"0.7\"\n",
+            ),
+            ("src/main.rs", MAIN),
+        ],
+    );
+    assert_eq!(rust(&dir).hints.function, None);
+}
+
+#[test]
+fn a_component_is_a_function_a_module_is_not() {
+    let (_tmp, dir) = project("app", &[("index.html", "")]);
+    std::fs::write(dir.join("page.wasm"), b"\0asm\x01\0\0\0").unwrap();
+    assert!(wasm::detect(&dir).unwrap().is_none());
+    std::fs::write(dir.join("app.wasm"), b"\0asm\x0d\0\x01\0rest").unwrap();
+    let found = analyze(&dir, None).unwrap().chosen.unwrap().finding;
+    assert_eq!(found.detection.stack, Stack::Wasm);
+    assert_eq!(found.hints.function.as_deref(), Some("app.wasm"));
+    std::fs::write(dir.join("other.wasm"), b"\0asm\x0d\0\x01\0rest").unwrap();
+    let found = wasm::detect(&dir).unwrap().unwrap();
+    assert_eq!(found.hints.function, None);
+    assert!(found.detection.reasons[0].contains("app.wasm, other.wasm"));
+}
+
+#[test]
 fn other_projects_are_not_rust() {
     let (_tmp, dir) = project("site", &[("package.json", "{}")]);
     assert!(rust::detect(&dir).unwrap().is_none());

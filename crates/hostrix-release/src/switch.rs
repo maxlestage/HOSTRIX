@@ -139,6 +139,8 @@ mod tests {
             strategy: Default::default(),
             routing: Default::default(),
             canary: Default::default(),
+            triggers: Default::default(),
+            sleep_after_secs: None,
             migrations: None,
         }
     }

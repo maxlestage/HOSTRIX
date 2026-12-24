@@ -128,6 +128,7 @@ impl Server {
             safeguard: None,
             canaries: Default::default(),
             kept_in: Vec::new(),
+            activity: Default::default(),
             blue_green: Default::default(),
         };
         (deployer, bus, instances)

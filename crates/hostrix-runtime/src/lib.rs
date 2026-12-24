@@ -12,12 +12,14 @@
 //!   the simulated platform until the server is there.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
 use hostrix_contracts::events::{Event, EventKind, EventSink};
+use hostrix_contracts::function::HOST_VARIABLE;
 use hostrix_contracts::model::{ExecutionMode, InstanceSpec, InstanceState, InstanceStatus};
 use hostrix_contracts::node::HealthWatch;
 use hostrix_contracts::ports::{LogSink, Runtime};
@@ -77,6 +79,7 @@ pub struct Instances {
     events: Arc<dyn EventSink>,
     clock: Arc<dyn Clock>,
     tracked: Arc<Mutex<HashMap<InstanceId, Tracked>>>,
+    functions: Option<PathBuf>,
 }
 
 impl std::fmt::Debug for Instances {
@@ -101,7 +104,15 @@ impl Instances {
             events,
             clock,
             tracked: Arc::default(),
+            functions: None,
         }
+    }
+
+    /// The same, hosting functions with `program`: this one, that runs as
+    /// their host when it is asked to.
+    pub fn with_functions(mut self, program: impl Into<PathBuf>) -> Self {
+        self.functions = Some(program.into());
+        self
     }
 
     /// The same, running containers with `container`.
@@ -211,7 +222,18 @@ impl Instances {
                 state: InstanceState::Starting,
             },
         ));
-        match runtime.start(spec, logs).await {
+        // Its host is a program of this machine: only it knows where.
+        let mut hosted = None;
+        if let Some(program) = &self.functions
+            && let Some(command) = &spec.artifact.start_command
+            && command.contains(HOST_VARIABLE)
+        {
+            let mut spec = spec.clone();
+            spec.env
+                .insert(HOST_VARIABLE.to_owned(), program.display().to_string());
+            hosted = Some(spec);
+        }
+        match runtime.start(hosted.as_ref().unwrap_or(spec), logs).await {
             Ok(status) => self.record(spec.instance, status),
             Err(error) => {
                 let crashed = InstanceStatus {

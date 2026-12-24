@@ -29,6 +29,7 @@ pub mod buckets;
 pub mod copies;
 pub mod databases;
 pub mod disks;
+pub mod executions;
 pub mod github;
 pub mod i18n;
 pub mod machines;
@@ -274,6 +275,8 @@ pub enum AppTab {
     Secrets,
     /// Its backups.
     Backups,
+    /// What HOSTRIX calls of it.
+    Executions,
 }
 
 /// What an answer is for.
@@ -294,6 +297,10 @@ pub(crate) enum Key {
     VariablesChanged(String, String),
     Backups(String),
     Recovery(String),
+    Triggers(String),
+    Executions(String),
+    Execution(String),
+    ExecutionChanged(String),
     /// A backup asked for, or (`true`) a control restore.
     BackupAsked(String, bool),
     Users,
@@ -474,6 +481,12 @@ pub struct Dashboard {
     pub backups: Load<backups::Backups>,
     /// What would be lost of it, and how long it would take to be back.
     pub recovery: Load<backups::Recovery>,
+    /// What calls the application shown by itself.
+    pub triggers: Load<executions::Triggers>,
+    /// What was called of it.
+    pub executions: Load<Vec<executions::Execution>>,
+    /// The one shown whole.
+    pub execution: Load<executions::Whole>,
     /// What the server uses.
     pub host_metrics: Load<model::History<model::HostSample>>,
     /// Its domains.
@@ -640,6 +653,9 @@ impl Dashboard {
             app_usage: Load::NotAsked,
             backups: Load::NotAsked,
             recovery: Load::NotAsked,
+            triggers: Load::NotAsked,
+            executions: Load::NotAsked,
+            execution: Load::NotAsked,
             host_metrics: Load::NotAsked,
             domains: Load::NotAsked,
             new_domain: String::new(),
@@ -813,6 +829,9 @@ impl Dashboard {
         self.app_usage = Load::NotAsked;
         self.backups = Load::NotAsked;
         self.recovery = Load::NotAsked;
+        self.triggers = Load::NotAsked;
+        self.executions = Load::NotAsked;
+        self.execution = Load::NotAsked;
         self.host_metrics = Load::NotAsked;
         self.domains = Load::NotAsked;
         self.variables = Load::NotAsked;

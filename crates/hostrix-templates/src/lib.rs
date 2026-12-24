@@ -104,6 +104,12 @@ pub const TEMPLATES: &[Template] = &[
         stack: Stack::Rythme,
         files: files_of("rythme-app"),
     },
+    Template {
+        name: "rust-function",
+        title: "A function in Rust, compiled to WebAssembly",
+        stack: Stack::Rust,
+        files: files_of("rust-function"),
+    },
 ];
 
 /// The template named `name`.

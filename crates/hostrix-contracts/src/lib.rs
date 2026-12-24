@@ -4,14 +4,18 @@
 //! `hostrix-core` (errors, identifiers, clock, secrets): the data passed between
 //! the layers ([`model`]), the events they publish ([`events`]) and the
 //! interfaces between them ([`ports`]), the resources of the cloud and the
-//! operations on them ([`cloud`]), and the boundary between the Control
+//! operations on them ([`cloud`]), which applications are used or sleep
+//! ([`activity`]), and the boundary between the Control
 //! Plane and the Data Plane ([`node`]). A crate imports both with
 //! `use hostrix_contracts::prelude::*;`.
 
+pub mod activity;
 pub mod cloud;
 #[cfg(feature = "db")]
 mod db;
 pub mod events;
+pub mod execution;
+pub mod function;
 pub mod model;
 pub mod node;
 pub mod ports;

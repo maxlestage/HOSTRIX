@@ -2811,6 +2811,237 @@
         ],
         "type": "object"
       },
+      "Execution": {
+        "properties": {
+          "attempts": {
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "due_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "error": {
+            "description": "Why the last attempt failed.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "finished_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "An identifier starting with `exe_`.",
+            "type": "string"
+          },
+          "max_attempts": {
+            "type": "integer"
+          },
+          "name": {
+            "description": "The queue, the event, the schedule or the workflow; the path of one asked for.",
+            "type": "string"
+          },
+          "path": {
+            "description": "What is called; nothing for a workflow.",
+            "type": "string"
+          },
+          "source": {
+            "description": "What started it.",
+            "enum": [
+              "asked",
+              "queue",
+              "event",
+              "schedule",
+              "workflow",
+              "step"
+            ],
+            "type": "string"
+          },
+          "started_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "enum": [
+              "waiting",
+              "running",
+              "succeeded",
+              "failed",
+              "cancelled"
+            ],
+            "type": "string"
+          },
+          "status": {
+            "description": "Of the last answer.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "step": {
+            "description": "Of a workflow.",
+            "type": "string"
+          },
+          "timeout_secs": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "source",
+          "name",
+          "path",
+          "state",
+          "attempts",
+          "max_attempts",
+          "timeout_secs",
+          "created_at",
+          "due_at",
+          "started_at",
+          "finished_at",
+          "status",
+          "error"
+        ],
+        "type": "object"
+      },
+      "ExecutionStep": {
+        "properties": {
+          "answer": {
+            "description": "The last answer, 256 KiB at most.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "attempts": {
+            "type": "integer"
+          },
+          "content_type": {
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "due_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "error": {
+            "description": "Why the last attempt failed.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "finished_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "An identifier starting with `exe_`.",
+            "type": "string"
+          },
+          "max_attempts": {
+            "type": "integer"
+          },
+          "name": {
+            "description": "The queue, the event, the schedule or the workflow; the path of one asked for.",
+            "type": "string"
+          },
+          "path": {
+            "description": "What is called; nothing for a workflow.",
+            "type": "string"
+          },
+          "payload": {
+            "description": "What was sent.",
+            "type": "string"
+          },
+          "source": {
+            "description": "What started it.",
+            "enum": [
+              "asked",
+              "queue",
+              "event",
+              "schedule",
+              "workflow",
+              "step"
+            ],
+            "type": "string"
+          },
+          "started_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "enum": [
+              "waiting",
+              "running",
+              "succeeded",
+              "failed",
+              "cancelled"
+            ],
+            "type": "string"
+          },
+          "status": {
+            "description": "Of the last answer.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "step": {
+            "description": "Of a workflow.",
+            "type": "string"
+          },
+          "timeout_secs": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "source",
+          "name",
+          "path",
+          "state",
+          "attempts",
+          "max_attempts",
+          "timeout_secs",
+          "created_at",
+          "due_at",
+          "started_at",
+          "finished_at",
+          "status",
+          "error",
+          "content_type",
+          "payload",
+          "answer"
+        ],
+        "type": "object"
+      },
       "Github": {
         "properties": {
           "app": {
@@ -7222,6 +7453,127 @@
         ],
         "type": "object"
       },
+      "Triggers": {
+        "properties": {
+          "queues": {
+            "additionalProperties": {
+              "properties": {
+                "attempts": {
+                  "type": "integer"
+                },
+                "backoff_secs": {
+                  "type": "integer"
+                },
+                "concurrency": {
+                  "type": "integer"
+                },
+                "path": {
+                  "type": "string"
+                },
+                "running": {
+                  "type": "integer"
+                },
+                "timeout_secs": {
+                  "type": "integer"
+                },
+                "waiting": {
+                  "description": "The messages that wait, those to be tried again too.",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "path",
+                "waiting",
+                "running"
+              ],
+              "type": "object"
+            },
+            "description": "By name.",
+            "type": "object"
+          },
+          "triggers": {
+            "items": {
+              "properties": {
+                "attempts": {
+                  "type": "integer"
+                },
+                "backoff_secs": {
+                  "type": "integer"
+                },
+                "event": {
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string"
+                },
+                "schedule": {
+                  "description": "A cron expression, in UTC.",
+                  "type": "string"
+                },
+                "timeout_secs": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "path"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "workflows": {
+            "additionalProperties": {
+              "properties": {
+                "steps": {
+                  "items": {
+                    "properties": {
+                      "after": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "attempts": {
+                        "type": "integer"
+                      },
+                      "backoff_secs": {
+                        "type": "integer"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "path": {
+                        "type": "string"
+                      },
+                      "timeout_secs": {
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "path"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "steps"
+              ],
+              "type": "object"
+            },
+            "description": "By name.",
+            "type": "object"
+          }
+        },
+        "required": [
+          "queues",
+          "triggers",
+          "workflows"
+        ],
+        "type": "object"
+      },
       "Updates": {
         "properties": {
           "preparation": {
@@ -7853,6 +8205,137 @@
         "required": [
           "quota",
           "volumes"
+        ],
+        "type": "object"
+      },
+      "WholeExecution": {
+        "properties": {
+          "answer": {
+            "description": "The last answer, 256 KiB at most.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "attempts": {
+            "type": "integer"
+          },
+          "content_type": {
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "due_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "error": {
+            "description": "Why the last attempt failed.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "finished_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "An identifier starting with `exe_`.",
+            "type": "string"
+          },
+          "max_attempts": {
+            "type": "integer"
+          },
+          "name": {
+            "description": "The queue, the event, the schedule or the workflow; the path of one asked for.",
+            "type": "string"
+          },
+          "path": {
+            "description": "What is called; nothing for a workflow.",
+            "type": "string"
+          },
+          "payload": {
+            "description": "What was sent.",
+            "type": "string"
+          },
+          "source": {
+            "description": "What started it.",
+            "enum": [
+              "asked",
+              "queue",
+              "event",
+              "schedule",
+              "workflow",
+              "step"
+            ],
+            "type": "string"
+          },
+          "started_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "enum": [
+              "waiting",
+              "running",
+              "succeeded",
+              "failed",
+              "cancelled"
+            ],
+            "type": "string"
+          },
+          "status": {
+            "description": "Of the last answer.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "step": {
+            "description": "Of a workflow.",
+            "type": "string"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/ExecutionStep"
+            },
+            "type": "array"
+          },
+          "timeout_secs": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "source",
+          "name",
+          "path",
+          "state",
+          "attempts",
+          "max_attempts",
+          "timeout_secs",
+          "created_at",
+          "due_at",
+          "started_at",
+          "finished_at",
+          "status",
+          "error",
+          "content_type",
+          "payload",
+          "answer",
+          "steps"
         ],
         "type": "object"
       },
@@ -12482,6 +12965,637 @@
         ]
       }
     },
+    "/v1/apps/{id}/executions": {
+      "get": {
+        "description": "The calls HOSTRIX made to it, or will: asked by the API, messages of its queues, events, hours, workflows (their steps are in the detail). The newest first, 50 by default (500 at most); what ended is kept 14 days.",
+        "operationId": "listExecutions",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Those in this state",
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "enum": [
+                "waiting",
+                "running",
+                "succeeded",
+                "failed",
+                "cancelled"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "Those started by this",
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "enum": [
+                "asked",
+                "queue",
+                "event",
+                "schedule",
+                "workflow"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "Those of this queue, event, schedule, workflow or path",
+            "in": "query",
+            "name": "name",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Those older than this one",
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "description": "An identifier starting with `exe_`.",
+              "type": "string"
+            }
+          },
+          {
+            "description": "How many: 1 to 500",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "maximum": 500,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Execution"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The executions"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The server makes no executions"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "The executions of an application",
+        "tags": [
+          "apps"
+        ],
+        "x-hostrix-permission": "view_logs",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "developer",
+          "operator",
+          "security",
+          "admin",
+          "owner"
+        ]
+      },
+      "post": {
+        "description": "One of `path` (called as it is), `queue` (a message), `workflow` (a run) or `event` (one of applications, with a dot in its name: the applications of the same project that ask for it are called). HOSTRIX sends a POST with `payload`, and tries again after 408, 425, 429, 5xx or no answer, later each time. Made at least once: `X-Hostrix-Execution` is the same at each attempt. Answered at once (202) with what was started of this application; with a `key` used before, what was started then.",
+        "operationId": "startExecution",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "attempts": {
+                    "description": "With path only: 5 without it.",
+                    "maximum": 20,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "backoff_secs": {
+                    "description": "With path only: 10 without it. It doubles each time.",
+                    "maximum": 3600,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "content_type": {
+                    "description": "application/json without it.",
+                    "type": "string"
+                  },
+                  "delay_secs": {
+                    "description": "How long it waits first.",
+                    "maximum": 2592000,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "event": {
+                    "description": "As order.paid.",
+                    "type": "string"
+                  },
+                  "key": {
+                    "description": "Asked twice with the same one, it is made once.",
+                    "type": "string"
+                  },
+                  "path": {
+                    "description": "The path called, as /emails.",
+                    "type": "string"
+                  },
+                  "payload": {
+                    "description": "What is sent: any JSON; a text goes as it is with a content_type. 256 KiB at most."
+                  },
+                  "queue": {
+                    "type": "string"
+                  },
+                  "timeout_secs": {
+                    "description": "With path only: 60 without it.",
+                    "maximum": 3600,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "workflow": {
+                    "type": "string"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Execution"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "What was started"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The server makes no executions"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Has HOSTRIX call an application",
+        "tags": [
+          "apps"
+        ],
+        "x-hostrix-audit": "sometimes",
+        "x-hostrix-audit-note": "a call and a workflow; the messages of a queue and the events, which programs send by the thousand, are in the history of the executions",
+        "x-hostrix-permission": "deploy",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "operator",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/apps/{id}/executions/{execution}": {
+      "get": {
+        "description": "With what was sent, the last answer, and the steps of a workflow.",
+        "operationId": "getExecution",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Its id",
+            "in": "path",
+            "name": "execution",
+            "required": true,
+            "schema": {
+              "description": "An identifier starting with `exe_`.",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WholeExecution"
+                }
+              }
+            },
+            "description": "The execution"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The server makes no executions"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "One execution",
+        "tags": [
+          "apps"
+        ],
+        "x-hostrix-permission": "view_logs",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "developer",
+          "operator",
+          "security",
+          "admin",
+          "owner"
+        ]
+      },
+      "post": {
+        "description": "`retry`: one that failed or was cancelled, with all its attempts; of a workflow, the steps that did not succeed. `cancel`: one that waits or runs; the application may have done part of it. Audited.",
+        "operationId": "changeExecution",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Its id",
+            "in": "path",
+            "name": "execution",
+            "required": true,
+            "schema": {
+              "description": "An identifier starting with `exe_`.",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "do": {
+                    "enum": [
+                      "retry",
+                      "cancel"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "do"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Execution"
+                }
+              }
+            },
+            "description": "The execution, as it is now"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not in a state where this can be done"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The server makes no executions"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Tries an execution again, or stops it",
+        "tags": [
+          "apps"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "deploy",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "operator",
+          "admin",
+          "owner"
+        ]
+      }
+    },
     "/v1/apps/{id}/logs": {
       "get": {
         "description": "What its instances wrote, kept rotated and compressed: the last `limit` lines (200 by default, 5000 at most), or the first after the number `after`.",
@@ -16902,6 +18016,110 @@
           "apps"
         ],
         "x-hostrix-permission": "view_metrics",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "billing",
+          "developer",
+          "operator",
+          "security",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/apps/{id}/triggers": {
+      "get": {
+        "description": "Its queues, the events and the hours that call it, its workflows, as its release in production says (`[queues]`, `[[triggers]]`, `[workflows]` of `hostrix.toml`), with what waits in each queue.",
+        "operationId": "listTriggers",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Triggers"
+                }
+              }
+            },
+            "description": "What calls it"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The server makes no executions"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "What calls an application without a visitor",
+        "tags": [
+          "apps"
+        ],
+        "x-hostrix-permission": "view_apps",
         "x-hostrix-reach": "scoped",
         "x-hostrix-roles": [
           "viewer",

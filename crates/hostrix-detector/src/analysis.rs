@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::needs::Needs;
 use crate::{
-    Finding, docker, dotnet, go, java, node, php, python, ruby, rust, rythme, static_site,
+    Finding, docker, dotnet, go, java, node, php, python, ruby, rust, rythme, static_site, wasm,
 };
 
 /// Folders never looked into.
@@ -104,7 +104,7 @@ type Detect = fn(&Path) -> HostrixResult<Option<Finding>>;
 
 /// Every detector, on `dir`.
 fn findings(dir: &Path) -> HostrixResult<Vec<Finding>> {
-    let detectors: [Detect; 11] = [
+    let detectors: [Detect; 12] = [
         rust::detect,
         node::detect,
         python::detect,
@@ -114,6 +114,7 @@ fn findings(dir: &Path) -> HostrixResult<Vec<Finding>> {
         java::detect,
         dotnet::detect,
         rythme::detect,
+        wasm::detect,
         docker::detect,
         static_site::detect,
     ];

@@ -82,6 +82,18 @@ pub struct Buildpack {
 
 /// The buildpack of `plan`.
 pub fn buildpack(plan: &Plan) -> Buildpack {
+    let mut pack = by_stack(plan);
+    // Of a function, the component is enough, whatever made it.
+    if let Some(function) = &plan.function {
+        pack.package = Package::Output {
+            output: function.file.clone(),
+            alongside: &[],
+        };
+    }
+    pack
+}
+
+fn by_stack(plan: &Plan) -> Buildpack {
     let output = |default: &str| plan.output.clone().unwrap_or_else(|| default.to_owned());
     let compiled = |name, env, default: &str| Buildpack {
         name,
@@ -162,6 +174,14 @@ pub fn buildpack(plan: &Plan) -> Buildpack {
         Stack::Rythme => interpreted("rythme", &[("NO_COLOR", "1")], &[".cache"]),
         Stack::Static => Buildpack {
             name: "static",
+            env: &[("NO_COLOR", "1")],
+            package: Package::Output {
+                output: output("."),
+                alongside: &[],
+            },
+        },
+        Stack::Wasm => Buildpack {
+            name: "wasm",
             env: &[("NO_COLOR", "1")],
             package: Package::Output {
                 output: output("."),

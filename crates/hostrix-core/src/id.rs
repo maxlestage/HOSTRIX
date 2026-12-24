@@ -111,6 +111,8 @@ ids! {
     ReleaseId => "rel",
     /// A running instance of a release.
     InstanceId => "ins",
+    /// An execution: a call HOSTRIX makes to an application until it succeeds.
+    ExecutionId => "exe",
     /// A background task.
     TaskId => "tsk",
     /// An event of the event bus.

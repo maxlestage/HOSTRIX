@@ -37,6 +37,7 @@ hostrix-contracts = { workspace = true }
 hostrix-database = { workspace = true }
 hostrix-domains = { workspace = true }
 hostrix-events = { workspace = true }
+hostrix-executions = { workspace = true }
 hostrix-logs = { workspace = true }
 hostrix-monitor = { workspace = true }
 hostrix-objects = { workspace = true }

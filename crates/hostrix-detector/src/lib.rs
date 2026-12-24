@@ -17,6 +17,7 @@
 //! - [`java`]: Maven, Gradle, Spring Boot, Quarkus, Micronaut;
 //! - [`dotnet`]: `.csproj`, ASP.NET Core;
 //! - [`rythme`]: Facile applications and Rythme programs;
+//! - [`wasm`]: a WebAssembly component, hosted as a function;
 //! - [`docker`]: a `Dockerfile`, its port and health check;
 //! - [`static_site`]: plain files, Hugo, Zola, Jekyll, MkDocs.
 //!
@@ -48,6 +49,7 @@ pub mod ruby;
 pub mod rust;
 pub mod rythme;
 pub mod static_site;
+pub mod wasm;
 
 /// How to build and run what was detected.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -64,6 +66,10 @@ pub struct Hints {
     pub health: Option<String>,
     /// The version of the runtime or toolchain the project asks for.
     pub runtime_version: Option<String>,
+    /// The WebAssembly component to host as a function, relative to the
+    /// project, when it is one.
+    #[serde(default)]
+    pub function: Option<String>,
 }
 
 /// What a detector found.
@@ -140,6 +146,7 @@ detectors! {
     DotnetDetector => dotnet, ".NET";
     RythmeDetector => rythme, "Rythme and Facile";
     DockerDetector => docker, "Dockerfile";
+    WasmDetector => wasm, "WebAssembly";
     StaticDetector => static_site, "static site";
 }
 
