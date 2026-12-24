@@ -152,6 +152,48 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
     ),
     ("Update to {}", "Passer à {}", "Pasar a {}"),
     (
+        "Followed on {}, {} s behind",
+        "Suivie sur {}, {} s de retard",
+        "Seguida en {}, {} s de retraso",
+    ),
+    (
+        "Followed no more on {}",
+        "N'est plus suivie sur {}",
+        "Ya no se sigue en {}",
+    ),
+    (
+        "Being copied to {}",
+        "En cours de copie vers {}",
+        "Copiándose a {}",
+    ),
+    (
+        "It stayed on {}: {}",
+        "Elle est restée sur {} : {}",
+        "Se quedó en {}: {}",
+    ),
+    (
+        "Lost on {}: its standby on {} took its place",
+        "Perdue sur {} : sa base de secours sur {} a pris sa place",
+        "Perdida en {}: su base de reserva en {} tomó su lugar",
+    ),
+    ("To the server {}", "Vers le serveur {}", "Al servidor {}"),
+    (
+        "It stops for a few seconds, loses nothing, and keeps its address. If it is already lost, what was written last may be missing.",
+        "Elle s'arrête quelques secondes, ne perd rien et garde son adresse. Si elle est déjà perdue, ce qui a été écrit en dernier peut manquer.",
+        "Se detiene unos segundos, no pierde nada y conserva su dirección. Si ya está perdida, puede faltar lo último que se escribió.",
+    ),
+    (
+        "One more standby",
+        "Une base de secours de plus",
+        "Una base de reserva más",
+    ),
+    (
+        "One standby less",
+        "Une base de secours de moins",
+        "Una base de reserva menos",
+    ),
+    ("Go to {}", "Aller sur {}", "Ir a {}"),
+    (
         "It could not be put back: {} (UTC)",
         "Elle n'a pas pu revenir en arrière : {} (UTC)",
         "No pudo volver atrás: {} (UTC)",

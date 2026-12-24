@@ -23,6 +23,7 @@ use hostrix_agent_protocol::{
     Capacity, Command, HELLO, InstanceUsage, Machine, Message, Outcome, Receiver, Sender,
     TAKES_INSTANCES, VERSIONS, frame,
 };
+use hostrix_contracts::cloud::ResourceId;
 use hostrix_contracts::node::{DataPlane, NodeInfo, NodeInstance};
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::clock::SharedClock;
@@ -110,6 +111,9 @@ pub async fn execute(node: &dyn DataPlane, command: Command) -> Outcome {
         Command::Fetch { .. } | Command::Open { .. } | Command::Logs { .. } => Outcome::Failed {
             error: "this node does not take the instances of the deployments".into(),
         },
+        Command::Database { .. } | Command::OpenDatabase { .. } => Outcome::Failed {
+            error: "this node runs no database".into(),
+        },
         // Taken by the node itself, in its session.
         Command::UpdateOffer { .. } | Command::UpdateChunk { .. } | Command::UpdateSwitch => {
             Outcome::Failed {
@@ -144,6 +148,18 @@ pub struct NodeAgent {
     /// What it runs the instances of the deployments with; `None`: it
     /// takes none.
     pub outpost: Option<Arc<Outpost>>,
+    /// Its databases; `None`: it runs none.
+    pub databases: Option<Arc<dyn NodeDatabases>>,
+}
+
+/// The databases of a node.
+#[async_trait::async_trait]
+pub trait NodeDatabases: Send + Sync {
+    /// Does what is asked of them ([`Command::Database`]).
+    async fn call(&self, call: serde_json::Value) -> HostrixResult<serde_json::Value>;
+
+    /// The port of the loopback one listens on.
+    async fn port(&self, id: ResourceId) -> HostrixResult<u16>;
 }
 
 /// Between two looks at what runs.
@@ -407,6 +423,23 @@ impl NodeAgent {
             return execute(self.node.as_ref(), command).await;
         };
         let answer = match command {
+            Command::Database { call } => match &self.databases {
+                Some(databases) => {
+                    let done = databases.call(call).await;
+                    done.map(|answer| Outcome::Database { answer })
+                }
+                None => return execute(self.node.as_ref(), Command::Database { call }).await,
+            },
+            Command::OpenDatabase { id, ticket } => match &self.databases {
+                Some(databases) => match databases.port(id).await {
+                    Ok(port) => outpost.open(port, &ticket).await.map(|()| Outcome::Ok),
+                    Err(error) => Err(error),
+                },
+                None => {
+                    let command = Command::OpenDatabase { id, ticket };
+                    return execute(self.node.as_ref(), command).await;
+                }
+            },
             Command::Fetch { record, ticket } => {
                 let in_use: Vec<_> = self
                     .journal

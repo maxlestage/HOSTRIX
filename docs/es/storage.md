@@ -70,6 +70,41 @@ hostrix databases backup shop-db                                           # una
 - Ocupa sitio además del tamaño de la base: `hostrix databases backups` dice cuánto.
 - Con Valkey y Redis, el segundo es el de la orden; con los demás, el de la transacción.
 
+### Una base de reserva en otro servidor
+
+Una copia de una base la sigue en otra máquina, y toma su lugar si se pierde. La otra máquina es
+un [nodo de un clúster](servers.md#un-clúster) que da sitio a bases. En ella, como root:
+
+```sh
+usermod -aG docker hostrix   # las bases se ejecutan en Docker
+echo 'HOSTRIX_NODE_DATABASES=cpus=2,memory-mib=4096,disk-mib=20480' >> /etc/hostrix/node.env
+systemctl restart hostrix-node
+```
+
+Después, desde la página **Bases de datos** o un terminal:
+
+```bash
+hostrix databases standbys shop-db 1   # una copia; 2 como máximo, 0 para ninguna
+hostrix databases show shop-db         # Followed on node-1: 0 s behind
+hostrix databases switch shop-db       # va allí; no se pierde nada
+```
+
+- **Perdida con su servidor durante 30 segundos**, la base sigue desde su copia, en la misma
+  dirección, y se le avisa. Puede faltar lo escrito en los últimos instantes: la copia sigue, la
+  base no la espera.
+- **Con más de 30 segundos de retraso**, una copia no toma el relevo por sí sola, pues se perdería
+  demasiado: decide `switch`.
+- **Si se pide**, la base no escribe nada más, su copia lo recibe todo y toma el relevo: unos
+  segundos. Si no puede, la base sigue donde está, y dice por qué.
+- **La anterior la sigue** en cuanto vuelve su servidor. Lo que tenía se reemplaza, salvo aquello a
+  lo que puede volver.
+- **No abren ningún puerto**: las dos máquinas se hablan por la conexión del nodo, en TLS mutuo, y
+  las aplicaciones pasan por este servidor. Si es él quien se pierde, otro debe
+  [tomar el Control Plane](servers.md#el-control-plane-en-varios-servidores).
+- Una copia sigue también un error: para eso está volver a un segundo. Mientras una base está en
+  un nodo, es él quien guarda aquello a lo que puede volver: no está ni en `[copies]` ni en
+  `--move-out`. Haga que vuelva primero.
+
 ### De una sola organización
 
 Una base es de una organización, cuenta en lo que esta puede tener, y solo se da a sus
@@ -95,7 +130,7 @@ recibieron, antes de cualquier contraseña.
   dañaría.
 - **Sus datos nunca se rehacen en silencio**: una base cuyos archivos han desaparecido falla, y
   lo dice.
-- Una aplicación en [otro nodo](servers.md) no las alcanza: están en este servidor.
+- Una aplicación en [otro nodo](servers.md) no las alcanza: solo lo hace este servidor.
 - Los datos están en `/var/lib/hostrix/databases`, una carpeta para cada una. HOSTRIX no los
   cifra: cifre el disco del servidor si lo necesita.
 

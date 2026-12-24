@@ -69,6 +69,42 @@ hostrix databases backup shop-db                                           # one
 - With Valkey and Redis, a second is that of the command; with the others, that of the
   transaction.
 
+### A standby on another server
+
+A copy of a database follows it on another machine, and takes its place when it is lost. The
+other machine is a [node of a cluster](servers.md#a-cluster) that gives room to databases.
+There, as root:
+
+```sh
+usermod -aG docker hostrix   # the databases run in Docker
+echo 'HOSTRIX_NODE_DATABASES=cpus=2,memory-mib=4096,disk-mib=20480' >> /etc/hostrix/node.env
+systemctl restart hostrix-node
+```
+
+Then, from the **Databases** page or a terminal:
+
+```bash
+hostrix databases standbys shop-db 1   # one copy; 2 at most, 0 for none
+hostrix databases show shop-db         # Followed on node-1: 0 s behind
+hostrix databases switch shop-db       # it goes there; nothing is lost
+```
+
+- **Lost with its server for 30 seconds**, the database goes on from its copy, at the same
+  address, and you are told. What was written in the last instants may be missing: the copy
+  follows, the database does not wait for it.
+- **More than 30 seconds behind**, a copy does not take over by itself, for too much would be
+  lost: `switch` decides.
+- **Asked**, the database writes nothing more, its copy has all of it, then takes over: a few
+  seconds. If it cannot, the database goes on where it is, and says why.
+- **The one before follows** as soon as its server is back. What it had is replaced, but for what
+  it can go back to.
+- **They open no port**: the two machines speak through the connection of the node, over mutual
+  TLS, and the applications through this server. If this server is the one that is lost, another
+  has to [take over the Control Plane](servers.md#the-control-plane-on-several-servers).
+- A copy also follows a mistake: that is what going back to a second is for. While a database is
+  on a node, the node keeps what it can go back to: it is not in `[copies]` nor in `--move-out`.
+  Have it come back first.
+
 ### Of one organisation
 
 A database is of one organisation, counts in what it may have, and is given to its
@@ -92,7 +128,7 @@ applications that were not given it, before any password.
   of its connections. The disk is watched, not cut: a database without room for its writing
   would be damaged.
 - **Its data is never made again in silence**: a database whose files are gone fails, and says so.
-- An application on [another node](servers.md) does not reach them: they are on this server.
+- An application on [another node](servers.md) does not reach them: this server alone does.
 - The data is in `/var/lib/hostrix/databases`, one folder for each. It is not encrypted by
   HOSTRIX: encrypt the disk of the server if you need it.
 

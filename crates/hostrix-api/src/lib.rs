@@ -932,6 +932,16 @@ pub const ROUTES: &[RouteSpec] = &[
         Access::Needs(Permission::ManageApps),
     ),
     route(
+        "PUT",
+        "/v1/organizations/:org/databases/:database/standbys",
+        Access::Needs(Permission::ManageApps),
+    ),
+    route(
+        "POST",
+        "/v1/organizations/:org/databases/:database/switch",
+        Access::Needs(Permission::ManageApps),
+    ),
+    route(
         "GET",
         "/v1/organizations/:org/disks",
         Access::Needs(Permission::ViewApps),

@@ -416,8 +416,8 @@ Objectif : des bases de données managées, par des adaptateurs Rust autour des 
 - [x] 39.5 Isolation par organisation
 - [x] 39.6 Réseau privé et authentification ; l'application reçoit son adresse comme secret
 - [x] 39.7 Sauvegardes et restaurations, à un instant précis
-- [ ] 39.8 Réplication
-- [ ] 39.9 Haute disponibilité
+- [x] 39.8 Réplication
+- [x] 39.9 Haute disponibilité
 - [x] 39.10 Mise à jour contrôlée
 - [x] 39.11 Monitoring des bases
 - [x] 39.12 Migration entre serveurs

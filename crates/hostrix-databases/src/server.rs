@@ -22,8 +22,8 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use hostrix_container::{ContainerEngine, ContainerSpec, Ran};
 use hostrix_contracts::cloud::{
-    Capacity, CopyFile, DatabaseBackups, DatabaseHost, DatabasePlan, DatabaseState, DatabaseStatus,
-    DatabaseUse, Engine, ResourceId, ResourceKind,
+    Capacity, CopyFile, DatabaseBackups, DatabaseHost, DatabasePlan, DatabaseSource, DatabaseState,
+    DatabaseStatus, DatabaseUse, Engine, ResourceId, ResourceKind,
 };
 use hostrix_contracts::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -32,6 +32,7 @@ use tokio::sync::Mutex;
 use crate::archive::{self, Archive, Base};
 use crate::catalog;
 use crate::engines::{self, ARCHIVE, CONF, DATA, Launch, Order};
+use crate::standby::{Follows, Relay};
 
 /// The network of the databases: they do not reach each other there.
 pub const NETWORK: &str = "hostrix-databases";
@@ -60,44 +61,48 @@ pub struct ServerSettings {
     pub offers: Capacity,
     /// The ports of the loopback they listen on.
     pub ports: RangeInclusive<u16>,
+    /// What the names of their containers end with: that of the server,
+    /// when several share a Docker; else nothing.
+    pub suffix: String,
 }
 
 /// What is kept of a database beside its data.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct About {
-    name: String,
-    engine: Engine,
-    version: String,
-    capacity: Capacity,
-    port: u16,
+pub(crate) struct About {
+    pub(crate) name: String,
+    pub(crate) engine: Engine,
+    pub(crate) version: String,
+    pub(crate) capacity: Capacity,
+    pub(crate) port: u16,
     /// Whether it answered once: its files are whole.
     #[serde(default)]
-    made: bool,
+    pub(crate) made: bool,
     /// The line of its archive it writes.
-    line: u32,
+    pub(crate) line: u32,
     /// The line it begins, while it goes back to an instant: what it was is
     /// in `before`.
     #[serde(default)]
-    restoring: Option<u32>,
+    pub(crate) restoring: Option<u32>,
+    /// What it follows; none: it is the one written to.
+    #[serde(default)]
+    pub(crate) follows: Option<Follows>,
 }
 
 /// The databases of this server.
 #[derive(Debug)]
 pub struct Server {
     settings: ServerSettings,
-    engine: Arc<dyn ContainerEngine>,
+    pub(crate) engine: Arc<dyn ContainerEngine>,
     /// Held while a port is chosen.
     choosing: Mutex<()>,
     /// Held while the archive of a database is written.
-    archiving: Mutex<()>,
-}
-
-fn container(id: ResourceId) -> String {
-    format!("hostrix-db-{}", id.as_uuid().simple())
+    pub(crate) archiving: Mutex<()>,
+    /// What brings those that follow to the ones they follow.
+    pub(crate) relays: std::sync::Mutex<BTreeMap<ResourceId, Relay>>,
 }
 
 /// Writes a file whole, readable by its owner alone.
-fn write(path: &Path, content: &[u8]) -> HostrixResult<()> {
+pub(crate) fn write(path: &Path, content: &[u8]) -> HostrixResult<()> {
     use std::os::unix::fs::OpenOptionsExt as _;
     let partial = path.with_extension("partial");
     let _ = std::fs::remove_file(&partial);
@@ -125,7 +130,7 @@ fn weight(dir: &Path) -> u64 {
 }
 
 /// Empties a folder: nothing of it is a link that is followed.
-fn empty(dir: &Path) -> HostrixResult<()> {
+pub(crate) fn empty(dir: &Path) -> HostrixResult<()> {
     match std::fs::remove_dir_all(dir) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
         _ => {}
@@ -175,7 +180,16 @@ impl Server {
             engine,
             choosing: Mutex::default(),
             archiving: Mutex::default(),
+            relays: std::sync::Mutex::default(),
         })
+    }
+
+    pub(crate) fn container(&self, id: ResourceId) -> String {
+        format!(
+            "hostrix-db-{}{}",
+            id.as_uuid().simple(),
+            self.settings.suffix
+        )
     }
 
     pub(crate) fn folder(&self, id: ResourceId) -> PathBuf {
@@ -192,12 +206,12 @@ impl Server {
         }
     }
 
-    fn known(&self, id: ResourceId) -> HostrixResult<About> {
+    pub(crate) fn known(&self, id: ResourceId) -> HostrixResult<About> {
         self.about(id)?
             .ok_or_else(|| HostrixError::not_found("database here", id))
     }
 
-    fn keep(&self, id: ResourceId, about: &About) -> HostrixResult<()> {
+    pub(crate) fn keep(&self, id: ResourceId, about: &About) -> HostrixResult<()> {
         let text = serde_json::to_vec_pretty(about)
             .map_err(|e| HostrixError::other(format!("writing what is kept of {id}: {e}")))?;
         write(&self.folder(id).join("about.json"), &text)
@@ -235,14 +249,14 @@ impl Server {
 
     /// Runs an order beside the engine.
     async fn run(&self, id: ResourceId, order: &Order) -> HostrixResult<Ran> {
-        let name = container(id);
+        let name = self.container(id);
         self.engine
             .run_in(&name, &order.command, order.input.as_bytes())
             .await
     }
 
     /// The same, an error when it did not end well.
-    async fn done(&self, id: ResourceId, order: &Order) -> HostrixResult<String> {
+    pub(crate) async fn done(&self, id: ResourceId, order: &Order) -> HostrixResult<String> {
         let ran = self.run(id, order).await?;
         let out = String::from_utf8_lossy(&ran.out).into_owned();
         // The programs of Valkey and of Redis say errors as answers.
@@ -260,18 +274,22 @@ impl Server {
         )))
     }
 
-    async fn answers(&self, id: ResourceId, about: &About) -> bool {
+    pub(crate) async fn answers(&self, id: ResourceId, about: &About) -> bool {
         let (order, says) = engines::ready(about.engine, about.port);
         let asked = tokio::time::timeout(ANSWER, self.run(id, &order)).await;
         let Ok(Ok(ran)) = asked else { return false };
         ran.code == 0 && String::from_utf8_lossy(&ran.out).contains(says)
     }
 
-    async fn state(&self, id: ResourceId, about: &mut About) -> HostrixResult<DatabaseState> {
+    pub(crate) async fn state(
+        &self,
+        id: ResourceId,
+        about: &mut About,
+    ) -> HostrixResult<DatabaseState> {
         if about.restoring.is_some() {
             return Ok(DatabaseState::Stopped);
         }
-        let info = match self.engine.inspect(&container(id)).await {
+        let info = match self.engine.inspect(&self.container(id)).await {
             Ok(info) => info,
             Err(e) if e.kind() == ErrorKind::NotFound => return Ok(DatabaseState::Stopped),
             Err(e) => return Err(e),
@@ -320,7 +338,7 @@ impl Server {
     }
 
     /// Writes what the engine is told, in [`CONF`].
-    fn tell(&self, dir: &Path, files: &BTreeMap<String, String>) -> HostrixResult<()> {
+    pub(crate) fn tell(&self, dir: &Path, files: &BTreeMap<String, String>) -> HostrixResult<()> {
         let conf = dir.join("conf");
         std::fs::create_dir_all(conf.join("init"))?;
         for (name, content) in files {
@@ -330,7 +348,7 @@ impl Server {
     }
 
     /// Starts an engine in its container; `open`: reached from the server.
-    async fn begin(
+    pub(crate) async fn begin(
         &self,
         plan: &DatabasePlan,
         about: &About,
@@ -343,7 +361,7 @@ impl Server {
             tracing::info!(%image, "fetched");
             self.engine.pull(&image).await?;
         }
-        let name = container(plan.id);
+        let name = self.container(plan.id);
         self.engine.remove(&name).await?;
         self.tell(&dir, &launch.files)?;
         self.engine.ensure_network(NETWORK, true).await?;
@@ -379,7 +397,7 @@ impl Server {
     }
 
     /// The archive of a database, in its folder.
-    fn archive(&self, id: ResourceId) -> HostrixResult<(PathBuf, Archive)> {
+    pub(crate) fn archive(&self, id: ResourceId) -> HostrixResult<(PathBuf, Archive)> {
         let dir = self.folder(id).join("archive");
         let archive = Archive::read(&dir)?;
         Ok((dir, archive))
@@ -387,7 +405,7 @@ impl Server {
 
     /// Keeps the logs an engine wrote: those still written are kept too, as
     /// they are the same files. PostgreSQL does it itself.
-    fn link(&self, id: ResourceId, about: &About) -> HostrixResult<()> {
+    pub(crate) fn link(&self, id: ResourceId, about: &About) -> HostrixResult<()> {
         let from = match about.engine {
             Engine::Postgresql => return Ok(()),
             Engine::Mariadb | Engine::Mysql => "data/db",
@@ -555,8 +573,8 @@ impl Server {
 
     /// Waits for an engine that reads what it is put back from, however
     /// long that takes.
-    async fn awaited(&self, id: ResourceId, about: &About) -> HostrixResult<()> {
-        let name = container(id);
+    pub(crate) async fn awaited(&self, id: ResourceId, about: &About) -> HostrixResult<()> {
+        let name = self.container(id);
         loop {
             let info = self.engine.inspect(&name).await?;
             if !info.running {
@@ -796,7 +814,7 @@ impl Server {
         }
         let ended = DatabaseHost::stop(self, id, GRACE_SECS).await;
         if let Err(error) = done.and(ended) {
-            self.engine.remove(&container(id)).await?;
+            self.engine.remove(&self.container(id)).await?;
             self.undo(id, &mut about)?;
             return Err(error);
         }
@@ -811,7 +829,7 @@ impl Server {
     }
 
     /// The password of who administers a database, made once.
-    fn root(&self, dir: &Path) -> HostrixResult<String> {
+    pub(crate) fn root(&self, dir: &Path) -> HostrixResult<String> {
         let file = dir.join("conf/root");
         match std::fs::read_to_string(&file) {
             Ok(root) if !root.is_empty() => Ok(root),
@@ -846,6 +864,7 @@ impl DatabaseHost for Server {
             Ok(DatabaseStatus {
                 id,
                 state: self.state(id, &mut about).await?,
+                follows: self.how_follows(id, &mut about).await?,
                 version: about.version,
                 capacity: about.capacity,
                 port: about.port,
@@ -874,14 +893,18 @@ impl DatabaseHost for Server {
             made: false,
             line: 1,
             restoring: None,
+            follows: None,
         };
         self.keep(plan.id, &about)
     }
 
     async fn start(&self, plan: &DatabasePlan) -> HostrixResult<()> {
         let mut about = self.known(plan.id)?;
+        if about.follows.is_some() {
+            return Err(HostrixError::Conflict("it follows another one".into()));
+        }
         let dir = self.folder(plan.id);
-        self.engine.remove(&container(plan.id)).await?;
+        self.engine.remove(&self.container(plan.id)).await?;
         self.undo(plan.id, &mut about)?;
         if !about.made {
             // Its first start was stopped in the middle.
@@ -895,7 +918,7 @@ impl DatabaseHost for Server {
     }
 
     async fn stop(&self, id: ResourceId, grace_secs: u32) -> HostrixResult<()> {
-        let name = container(id);
+        let name = self.container(id);
         match self.engine.stop(&name, grace_secs).await {
             Err(e) if e.kind() != ErrorKind::NotFound => Err(e),
             // What is left of it would say that it crashed.
@@ -944,7 +967,7 @@ impl DatabaseHost for Server {
     async fn restore(&self, plan: &DatabasePlan, to: Option<DateTime<Utc>>) -> HostrixResult<()> {
         let mut about = self.known(plan.id)?;
         if about.restoring.is_some() {
-            self.engine.remove(&container(plan.id)).await?;
+            self.engine.remove(&self.container(plan.id)).await?;
             self.undo(plan.id, &mut about)?;
         }
         let (_, archive) = self.archive(plan.id)?;
@@ -981,11 +1004,38 @@ impl DatabaseHost for Server {
         tracing::warn!(%id, %error, "the version before is put back");
         let mut old = plan.clone();
         old.version.clone_from(&about.version);
-        self.engine.remove(&container(id)).await?;
+        self.engine.remove(&self.container(id)).await?;
         if self.tried(&old, &about).await.is_err() {
             self.go_back(&old, about, (line, &base), None).await?;
         }
         Err(error)
+    }
+
+    async fn lead(&self, plan: &DatabasePlan) -> HostrixResult<()> {
+        match engines::lead(plan) {
+            Some(order) => self.done(plan.id, &order).await.map(drop),
+            None => Ok(()),
+        }
+    }
+
+    async fn follow(&self, plan: &DatabasePlan, from: &DatabaseSource) -> HostrixResult<()> {
+        self.begin_following(plan, from).await
+    }
+
+    async fn hold(&self, id: ResourceId) -> HostrixResult<Option<u64>> {
+        let about = self.known(id)?;
+        let Some(order) = engines::hold(about.engine, about.port) else {
+            DatabaseHost::stop(self, id, GRACE_SECS).await?;
+            return Ok(None);
+        };
+        let said = self.done(id, &order).await?;
+        let written = engines::read_hold(about.engine, &said);
+        let written = written.ok_or_else(|| HostrixError::other("how far it wrote is not said"));
+        written.map(Some)
+    }
+
+    async fn promote(&self, plan: &DatabasePlan) -> HostrixResult<()> {
+        self.take_over(plan).await
     }
 
     async fn copy_out(&self, id: ResourceId, work: &Path) -> HostrixResult<Vec<CopyFile>> {
@@ -1087,7 +1137,7 @@ impl DatabaseHost for Server {
         DatabaseHost::prepare(self, plan).await?;
         let mut about = self.known(id)?;
         if about.restoring.is_some() {
-            self.engine.remove(&container(id)).await?;
+            self.engine.remove(&self.container(id)).await?;
             self.undo(id, &mut about)?;
         }
         // Its lines come after those there are, each with another number.
@@ -1122,7 +1172,8 @@ impl DatabaseHost for Server {
     }
 
     async fn remove(&self, id: ResourceId) -> HostrixResult<()> {
-        self.engine.remove(&container(id)).await?;
+        self.unrelay(id);
+        self.engine.remove(&self.container(id)).await?;
         let dir = self.folder(id);
         // Without this, it is no longer one of them, whatever is left.
         let about = dir.join("about.json");
@@ -1147,7 +1198,7 @@ impl DatabaseHost for Server {
             at: Utc::now(),
             ..DatabaseUse::default()
         };
-        let Ok(stats) = self.engine.stats(&container(id)).await else {
+        let Ok(stats) = self.engine.stats(&self.container(id)).await else {
             return Ok(used);
         };
         used.cpu_percent = stats.cpu_percent;

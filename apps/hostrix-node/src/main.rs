@@ -30,6 +30,8 @@
 //! `--trial-secs` ([`hostrix_nodes::software`]). The program installed
 //! only starts the one of the last update.
 
+mod databases;
+
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -81,6 +83,14 @@ struct Cli {
     /// those of the enrollment: it updates to what they signed only.
     #[arg(long, env = "HOSTRIX_NODE_RELEASE_KEYS", value_delimiter = ',')]
     release_keys: Vec<String>,
+    /// What it gives to databases, in containers: copies that follow those
+    /// of hostrixd and take their place. `cpus=2,memory-mib=4096,disk-mib=20480`;
+    /// nothing: it runs none.
+    #[arg(long, env = "HOSTRIX_NODE_DATABASES", value_parser = databases::gives)]
+    databases: Option<hostrix_contracts::cloud::Capacity>,
+    /// The ports of the loopback its databases listen on.
+    #[arg(long, default_value = "43000-43099")]
+    database_ports: String,
     /// Seconds the program of an update has to be welcomed by the Control
     /// Plane before the one before it runs again.
     #[arg(long, default_value_t = 240)]
@@ -256,11 +266,13 @@ async fn run(cli: Cli) -> HostrixResult<End> {
     // What the instances of the deployments run: received, installed.
     let logs = cli.data_dir.join("logs");
     let runtimes = cli.data_dir.join("runtimes");
+    let dialer = Dialer::new(control.clone(), &enrollment)?;
+    let databases = databases::databases(&cli, &enrollment.node, &dialer)?;
     let outpost = Outpost::new(
         hostrix_artifacts::ArtifactStore::new(cli.data_dir.join("artifacts"), Arc::clone(&clock)),
         &runtimes,
         &logs,
-        Dialer::new(control.clone(), &enrollment)?,
+        dialer,
     )
     .with_runtimes(Arc::new(hostrix_dependency::Installer::published(
         &runtimes,
@@ -303,6 +315,7 @@ async fn run(cli: Cli) -> HostrixResult<End> {
         journal,
         updates: Some(Arc::clone(&software)),
         outpost: Some(Arc::new(outpost)),
+        databases,
     };
     // Its applications go on, with or without the Control Plane.
     match agent.restore().await {

@@ -1939,6 +1939,14 @@ fn the_databases_have_their_page() {
             "updated": {"from": "17.12", "to": "18.7", "at": "2026-12-23T18:00:00Z",
                 "error": "it does not start"},
             "restored": {"to": null, "at": "2026-12-23T18:00:00Z", "error": "damaged"},
+            "standbys": 1,
+            "following": [
+                {"server": "node-1", "whole": true, "behind_secs": 1, "at": null, "note": null},
+                {"server": "node-2", "whole": true, "behind_secs": null, "at": null, "note": null},
+                {"server": "node-3", "whole": false, "behind_secs": null, "at": null, "note": null}
+            ],
+            "switched": {"from": "local-a", "to": null, "at": "2026-12-23T18:00:00Z",
+                "asked": true, "error": "no copy is near"},
             "created_at": "2026-12-23T18:00:00Z"
         }])
     };
@@ -2011,6 +2019,23 @@ fn the_databases_have_their_page() {
         serde_json::json!({"engine_version": "18.7"})
     );
     assert!(dashboard.databases.form.updating.is_none());
+
+    // Followed on another server, then there.
+    let standbys = format!("{all}/store/standbys");
+    fake.answer(&standbys, Ok("{}".into()));
+    fake.ok(all, database(false));
+    dashboard.follow_database("store", 2);
+    frames(&mut dashboard);
+    assert_eq!(sent(&standbys, "PUT"), serde_json::json!({"count": 2}));
+    let switch = format!("{all}/store/switch");
+    dashboard.databases.form.switching = Some(("store".into(), "node-1".into()));
+    frames(&mut dashboard);
+    fake.answer(&switch, Ok("{}".into()));
+    fake.ok(all, database(false));
+    dashboard.switch_database();
+    frames(&mut dashboard);
+    assert_eq!(sent(&switch, "POST"), serde_json::json!({"to": "node-1"}));
+    assert!(dashboard.databases.form.switching.is_none());
 
     // Put back as it was at a date, once it is one.
     let backups = format!("{all}/store/backups");

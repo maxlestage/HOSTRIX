@@ -7,7 +7,10 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
 
 use common::World;
-use hostrix_contracts::cloud::{Capacity, CopySource as _, DatabaseUse, Engine, ResourceState};
+use hostrix_contracts::cloud::{
+    Capacity, CopySource as _, DatabaseHost, DatabasePlan, DatabaseState, DatabaseUse, Engine,
+    ResourceId, ResourceKind, ResourceState,
+};
 use hostrix_contracts::prelude::*;
 use hostrix_databases::simulated::SimulatedServer;
 use hostrix_databases::{Ask, NewDatabase};
@@ -359,4 +362,231 @@ async fn a_database_goes_to_a_later_version_or_stays_as_it_was() {
     world.ask(id, Ask::Stop).await.unwrap();
     world.databases.settle().await.unwrap();
     assert!(world.ask(id, to("19.1")).await.is_err(), "it is stopped");
+}
+
+/// A server, two nodes, and a database on the server.
+async fn followed(
+    dir: &tempfile::TempDir,
+    count: u32,
+) -> (World, ResourceId, SimulatedServer, [SimulatedServer; 2]) {
+    let (here, one, two) = (server(), server(), server());
+    let nodes = common::Nodes::default();
+    for (name, node) in [("one", &one), ("two", &two)] {
+        let node: Arc<dyn DatabaseHost> = Arc::new(node.clone());
+        nodes.0.lock().unwrap().insert(name.to_owned(), node);
+    }
+    let host = Arc::new(here.clone());
+    let world = World::with(dir.path(), host, None, Some(Arc::new(nodes))).await;
+    let id = world.make("shop-db", Engine::Postgresql).await;
+    world.databases.settle().await.unwrap();
+    world.ask(id, Ask::Standbys(count)).await.unwrap();
+    rounds(&world, 3).await;
+    world.alerts.take();
+    (world, id, here, [one, two])
+}
+
+async fn rounds(world: &World, count: u32) {
+    for _ in 0..count {
+        world.databases.settle().await.unwrap();
+        tokio::time::advance(std::time::Duration::from_secs(5)).await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_copy_takes_the_place_of_one_lost_with_its_server() {
+    let dir = tempfile::tempdir().unwrap();
+    let (world, id, here, [one, two]) = followed(&dir, 1).await;
+    let (_, spec) = world.get(id).await;
+    assert_eq!(spec.seen.host.as_deref(), Some("server"), "made here");
+    let standby = &spec.seen.standbys["one"];
+    assert!(standby.follows.whole && standby.at.is_some(), "{standby:?}");
+    assert_eq!(one.sources(id).len(), 1, "copied once");
+    assert!(two.has(id).is_none());
+    let shop = world.app("shop").await;
+    world
+        .ask(id, Ask::Give(shop, "DATABASE_URL".into()))
+        .await
+        .unwrap();
+    rounds(&world, 1).await;
+
+    // For a moment: nothing changes.
+    here.away(Some("cut off"));
+    rounds(&world, 3).await;
+    here.away(None);
+    rounds(&world, 1).await;
+    let (_, spec) = world.get(id).await;
+    assert_eq!(spec.seen.host.as_deref(), Some("server"));
+    assert!(spec.seen.ready && spec.seen.switched.is_none());
+
+    // For longer: its copy takes its place, at an address given again.
+    world.alerts.take();
+    here.away(Some("on fire"));
+    one.behind(None);
+    rounds(&world, 10).await;
+    let (now, spec) = world.get(id).await;
+    assert_eq!(spec.seen.host.as_deref(), Some("one"));
+    assert_eq!(now.state, ResourceState::Active);
+    assert!(spec.seen.ready);
+    let switched = spec.seen.switched.unwrap();
+    assert!(!switched.asked);
+    assert_eq!(
+        (switched.from.as_str(), switched.to.as_deref()),
+        ("server", Some("one"))
+    );
+    assert!(one.has(id).unwrap().follows.is_none(), "written to");
+    let said = world.alerts.take();
+    assert!(
+        said.iter().any(|said| said.contains("takes its place")),
+        "{said:?}"
+    );
+    let url = world.secret(shop, "DATABASE_URL").await.unwrap();
+    assert!(
+        url.contains(&format!(":{}/", one.has(id).unwrap().port)),
+        "{url}"
+    );
+
+    // Back, the one before follows it, and is written to no more.
+    assert!(here.sources(id).is_empty());
+    here.away(None);
+    rounds(&world, 2).await;
+    let follows = here.has(id).unwrap().follows;
+    assert!(follows.is_some_and(|follows| follows.whole));
+    assert_eq!(here.sources(id)[0].at.port(), one.has(id).unwrap().port);
+    // Asked, it goes back there: nothing is lost.
+    world.alerts.take();
+    world.ask(id, Ask::Switch(None)).await.unwrap();
+    rounds(&world, 3).await;
+    let (_, spec) = world.get(id).await;
+    assert_eq!(spec.seen.host.as_deref(), Some("server"));
+    assert!(spec.seen.ready && spec.seen.switched.unwrap().asked);
+    assert!(here.has(id).unwrap().follows.is_none());
+    assert!(one.has(id).unwrap().follows.is_some());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_copy_too_far_behind_is_chosen_by_a_person() {
+    let dir = tempfile::tempdir().unwrap();
+    let (world, id, here, [one, _]) = followed(&dir, 1).await;
+    one.behind(Some(600));
+    rounds(&world, 2).await;
+    let said = world.alerts.take();
+    assert!(
+        said.iter().any(|said| said.contains("no copy follows")),
+        "{said:?}"
+    );
+    // Asked while it runs: it stays.
+    world.ask(id, Ask::Switch(None)).await.unwrap();
+    rounds(&world, 2).await;
+    let (_, spec) = world.get(id).await;
+    assert!(spec.seen.ready);
+    assert!(spec.seen.switched.unwrap().error.is_some());
+    // Its data lost: neither failed, nor another by itself.
+    here.lose(id);
+    rounds(&world, 4).await;
+    let (now, spec) = world.get(id).await;
+    assert_eq!(now.state, ResourceState::Unreachable);
+    assert_eq!(spec.seen.host.as_deref(), Some("server"));
+    let to = Ask::Switch(Some("two".into()));
+    assert!(world.ask(id, to).await.is_err(), "none there");
+    let to = Ask::Switch(Some("one".into()));
+    world.ask(id, to).await.unwrap();
+    rounds(&world, 3).await;
+    let (now, spec) = world.get(id).await;
+    assert_eq!(now.state, ResourceState::Active);
+    assert_eq!(spec.seen.host.as_deref(), Some("one"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn copies_are_made_anew_and_taken_away() {
+    let dir = tempfile::tempdir().unwrap();
+    let (world, id, _, [one, two]) = followed(&dir, 2).await;
+    assert!(one.has(id).is_some() && two.has(id).is_some());
+    assert!(world.ask(id, Ask::Standbys(3)).await.is_err());
+    // Other data: each is copied anew.
+    let marks = |of: &SimulatedServer| of.sources(id).len();
+    world.databases.back_up().await;
+    world.ask(id, Ask::Restore(None)).await.unwrap();
+    rounds(&world, 3).await;
+    assert_eq!((marks(&one), marks(&two)), (2, 2));
+    // Cut for long.
+    one.behind(None);
+    rounds(&world, 130).await;
+    assert_eq!(marks(&one), 3);
+    one.behind(Some(0));
+    rounds(&world, 2).await;
+    // A new password is theirs too.
+    world.ask(id, Ask::NewPassword).await.unwrap();
+    rounds(&world, 3).await;
+    let has = one.password(id).unwrap();
+    let (resource, _) = world.get(id).await;
+    let address = world.databases.address(&resource, "here").await.unwrap();
+    assert!(address.expose().contains(&has));
+    // Stopped, started, fewer, none.
+    world.ask(id, Ask::Stop).await.unwrap();
+    rounds(&world, 2).await;
+    assert_eq!(two.has(id).unwrap().state, DatabaseState::Stopped);
+    world.ask(id, Ask::Start).await.unwrap();
+    rounds(&world, 3).await;
+    assert_eq!(two.has(id).unwrap().state, DatabaseState::Ready);
+    world.ask(id, Ask::Standbys(1)).await.unwrap();
+    rounds(&world, 3).await;
+    assert_eq!(world.get(id).await.1.seen.standbys.len(), 1);
+    assert!(one.has(id).is_none() != two.has(id).is_none());
+    world.ask(id, Ask::Remove).await.unwrap();
+    rounds(&world, 3).await;
+    assert!(one.has(id).is_none() && two.has(id).is_none());
+}
+
+#[tokio::test]
+async fn the_databases_of_another_server_are_reached_from_here() {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let there = server();
+    let far = common::far(Arc::new(there.clone()));
+    assert_eq!(far.offers().await.unwrap().memory_mib, 2048);
+    let plan = DatabasePlan {
+        id: ResourceId::new(ResourceKind::Database),
+        name: "shop-db".into(),
+        engine: Engine::Valkey,
+        version: "9.2.2".into(),
+        capacity: Capacity::default(),
+        password: Secret::new("hidden".to_owned()),
+    };
+    let call = hostrix_databases::remote::Call::Start {
+        plan: (&plan).into(),
+    };
+    assert!(!format!("{call:?}").contains("hidden"));
+    far.prepare(&plan).await.unwrap();
+    far.start(&plan).await.unwrap();
+    let port = there.has(plan.id).unwrap().port;
+    let engine = tokio::net::TcpListener::bind(("127.0.0.1", port))
+        .await
+        .unwrap();
+    // It has a port of this server, the same each time.
+    let here = far.databases().await.unwrap()[0].port;
+    assert_ne!(here, port);
+    assert_eq!(far.databases().await.unwrap()[0].port, here);
+    let mut app = tokio::net::TcpStream::connect(("127.0.0.1", here))
+        .await
+        .unwrap();
+    app.write_all(b"PING").await.unwrap();
+    let mut said = [0u8; 4];
+    let (mut its, _) = engine.accept().await.unwrap();
+    its.read_exact(&mut said).await.unwrap();
+    assert_eq!(&said, b"PING");
+    let from = hostrix_contracts::cloud::DatabaseSource {
+        at: ([127, 0, 0, 1], here).into(),
+        nth: 1,
+        mark: "0.0".into(),
+    };
+    far.follow(&plan, &from).await.unwrap();
+    assert!(there.has(plan.id).unwrap().follows.is_some());
+    // Followed there at an address of its own, which comes back here.
+    let at = there.sources(plan.id)[0].at;
+    assert_ne!(at.port(), here);
+    assert!(tokio::net::TcpStream::connect(at).await.is_ok());
+    assert!(far.start(&plan).await.is_err());
+    assert!(!far.copies());
+    far.promote(&plan).await.unwrap();
+    far.remove(plan.id).await.unwrap();
+    assert!(far.databases().await.unwrap().is_empty());
 }

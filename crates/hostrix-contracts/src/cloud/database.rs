@@ -141,6 +141,15 @@ pub struct DatabaseSpec {
     /// The version it goes to; [`version`](Self::version) once it is there.
     #[serde(default)]
     pub update_to: Option<String>,
+    /// On how many other servers a copy follows it, to take its place.
+    #[serde(default)]
+    pub standbys: u32,
+    /// How many times one of them was asked to take its place.
+    #[serde(default)]
+    pub switches: u64,
+    /// The server it goes to; none: the one that is the least behind.
+    #[serde(default)]
+    pub switch_to: Option<String>,
     /// The applications it is given to, and the secret each reads its
     /// address in.
     #[serde(default)]
@@ -164,6 +173,9 @@ impl DatabaseSpec {
             restore_to: None,
             updates: 0,
             update_to: None,
+            standbys: 0,
+            switches: 0,
+            switch_to: None,
             apps: BTreeMap::new(),
             seen: DatabaseSeen::default(),
         }
@@ -171,6 +183,11 @@ impl DatabaseSpec {
 
     /// Checks what its owner wrote.
     pub fn check(&self) -> HostrixResult<()> {
+        if self.standbys > MAX_STANDBYS {
+            return Err(HostrixError::invalid(format!(
+                "a database is followed on {MAX_STANDBYS} other servers at most"
+            )));
+        }
         if self.apps.len() > MAX_APPS {
             return Err(HostrixError::invalid(format!(
                 "a database is given to {MAX_APPS} applications at most"
@@ -205,7 +222,7 @@ impl DatabaseSpec {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DatabaseSeen {
-    /// The host it is on, chosen once: its data is there.
+    /// The host it is on: its data is there.
     pub host: Option<String>,
     /// Whether it answers.
     pub ready: bool,
@@ -229,10 +246,53 @@ pub struct DatabaseSeen {
     pub updates: u64,
     /// The last time it was to have another version.
     pub updated: Option<DatabaseUpdated>,
+    /// Its copies that follow it, by host.
+    pub standbys: BTreeMap<String, DatabaseStandby>,
+    /// How many times its data became other than what it wrote: each copy
+    /// that follows it is then made anew.
+    pub epoch: u64,
+    /// How many of the [`switches`](DatabaseSpec::switches) asked were tried.
+    pub switches: u64,
+    /// The last time a copy took its place, or was to.
+    pub switched: Option<DatabaseSwitched>,
     /// The applications that have its address, and the secret it is in.
     pub given: BTreeMap<AppId, String>,
     /// What it waits for, or why it is not as it should be.
     pub note: Option<String>,
+}
+
+/// The most copies that follow a database.
+pub const MAX_STANDBYS: u32 = 2;
+
+/// A copy of a database that follows it on another host.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DatabaseStandby {
+    /// Which it is, from 1.
+    pub nth: u32,
+    /// How many times it was made anew as it could not go on.
+    pub again: u32,
+    /// How it was when it was last looked at.
+    pub follows: DatabaseFollows,
+    /// When that was.
+    pub at: Option<DateTime<Utc>>,
+    /// Why it is not as it should be.
+    pub note: Option<String>,
+}
+
+/// How a copy taking the place of a database went.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DatabaseSwitched {
+    /// The host it was on.
+    pub from: String,
+    /// The host it is on since; none: it stayed.
+    pub to: Option<String>,
+    /// When it was done.
+    pub at: DateTime<Utc>,
+    /// Whether it was asked; else it was lost there.
+    pub asked: bool,
+    /// Why it stayed.
+    pub error: Option<String>,
 }
 
 /// How a database going back to an instant went.
@@ -308,7 +368,7 @@ pub struct DatabasePlan {
 }
 
 /// How a database is.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DatabaseState {
     /// It answers.
     Ready,
@@ -320,8 +380,31 @@ pub enum DatabaseState {
     Crashed(String),
 }
 
+/// How a copy of a database that follows it, on another server, is.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DatabaseFollows {
+    /// Whether it had all of it once: it can take over.
+    pub whole: bool,
+    /// How far behind it is, in seconds; none: it does not follow now.
+    pub behind_secs: Option<u64>,
+    /// Where it is in what the other writes, as [`DatabaseHost::hold`] says
+    /// it; none: the engine sends all of it before it stops.
+    pub position: Option<u64>,
+}
+
+/// What a copy of a database that follows it is made from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DatabaseSource {
+    /// Where the other one listens, for the host itself.
+    pub at: std::net::SocketAddr,
+    /// Which it is among those that follow, from 1.
+    pub nth: u32,
+    /// What its data is of: another mark, and it is copied anew.
+    pub mark: String,
+}
+
 /// What a host says of a database it keeps.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DatabaseStatus {
     /// The database.
     pub id: ResourceId,
@@ -333,6 +416,8 @@ pub struct DatabaseStatus {
     pub capacity: Capacity,
     /// The port it listens on, on the loopback of its host.
     pub port: u16,
+    /// It follows the one of another server; none: it is the one written to.
+    pub follows: Option<DatabaseFollows>,
 }
 
 /// What a database takes now, and what it says of itself.
@@ -406,6 +491,29 @@ pub trait DatabaseHost: Send + Sync {
     /// whole copy of it made first. It answers, and is left stopped. When
     /// that fails, it is what it was before, at the version it had.
     async fn update(&self, plan: &DatabasePlan) -> HostrixResult<()>;
+
+    /// Lets others follow it, with its password. It answers. Done already:
+    /// nothing changes.
+    async fn lead(&self, plan: &DatabasePlan) -> HostrixResult<()>;
+
+    /// Makes a copy of the one that listens there, which follows it from
+    /// then on, in place of what this host had of it: what was kept of that
+    /// stays. Done already: nothing.
+    async fn follow(&self, plan: &DatabasePlan, from: &DatabaseSource) -> HostrixResult<()>;
+
+    /// Has it write nothing more until it is stopped, and says where those
+    /// that follow it have to be; none: they have all of it.
+    async fn hold(&self, id: ResourceId) -> HostrixResult<Option<u64>>;
+
+    /// Has one that follows another be the one written to: it is left
+    /// stopped, with all it was sent. It is already: nothing.
+    async fn promote(&self, plan: &DatabasePlan) -> HostrixResult<()>;
+
+    /// Whether [`DatabaseHost::copy_out`] and [`DatabaseHost::copy_in`] can
+    /// be asked of it.
+    fn copies(&self) -> bool {
+        true
+    }
 
     /// The files of a copy of it, as it is now: those made for the copy are
     /// written in `work`. It answers.

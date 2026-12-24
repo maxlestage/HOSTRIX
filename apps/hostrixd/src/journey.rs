@@ -92,7 +92,7 @@ async fn journey_on(ports: u16, healing: &str, on_a_node: bool) -> Journey {
             .serve(listener, stopped.clone(), Duration::from_secs(1)),
     );
     let nodes = if on_a_node {
-        let registry = cluster(&config, &stores, &clock, &events, &stopped, ports + 40).await;
+        let (registry, _) = cluster(&config, &stores, &clock, &events, &stopped, ports + 40).await;
         Some((registry, stopped.clone()))
     } else {
         None
@@ -212,7 +212,10 @@ async fn cluster(
     events: &Arc<EventBus>,
     stopped: &watch::Receiver<bool>,
     ports: u16,
-) -> hostrix_nodes::Registry {
+) -> (
+    hostrix_nodes::Registry,
+    hostrix_databases::simulated::SimulatedServer,
+) {
     use hostrix_agent_protocol::{Capacity, tls};
     use hostrix_nodes::agent::{FixedCapacity, NodeAgent};
     use hostrix_nodes::outpost::{Dialer, Outpost};
@@ -236,6 +239,15 @@ async fn cluster(
         Default::default(),
     )
     .unwrap();
+    let control = hostrix_nodes::controls::Controls::parse(&listen.to_string()).unwrap();
+    let dialer = Dialer::new(control, &enrollment).unwrap();
+    let gives = hostrix_contracts::cloud::Capacity {
+        cpu_millis: 4000,
+        memory_mib: 4096,
+        disk_mib: 40_000,
+        gpus: 0,
+    };
+    let databases = hostrix_databases::simulated::SimulatedServer::new(gives);
     let agent = NodeAgent {
         name: enrollment.node.clone(),
         key: enrollment.protocol_key().unwrap(),
@@ -251,15 +263,15 @@ async fn cluster(
         software: env!("CARGO_PKG_VERSION").to_owned(),
         journal,
         updates: None,
+        databases: Some(Arc::new(NodeOnes(hostrix_databases::remote::Served::new(
+            Arc::new(databases.clone()),
+            Arc::new(NodeDial(dialer.clone())),
+        )))),
         outpost: Some(Arc::new(Outpost::new(
             hostrix_artifacts::ArtifactStore::new(dir.join("artifacts"), Arc::clone(clock)),
             dir.join("runtimes"),
             dir.join("logs"),
-            Dialer::new(
-                hostrix_nodes::controls::Controls::parse(&listen.to_string()).unwrap(),
-                &enrollment,
-            )
-            .unwrap(),
+            dialer,
         ))),
     };
     let config = tls::client_config(&enrollment.ca_pem, &enrollment.identity()).unwrap();
@@ -277,7 +289,29 @@ async fn cluster(
     tokio::time::timeout(Duration::from_secs(20), ready)
         .await
         .unwrap();
-    registry
+    (registry, databases)
+}
+
+/// What `hostrix-node` has its databases with.
+struct NodeOnes(hostrix_databases::remote::Served);
+struct NodeDial(hostrix_nodes::outpost::Dialer);
+
+#[async_trait::async_trait]
+impl hostrix_databases::remote::Dial for NodeDial {
+    async fn dial(&self, ticket: &str) -> HostrixResult<hostrix_databases::remote::Wire> {
+        Ok(Box::new(self.0.dial(ticket).await?))
+    }
+}
+
+#[async_trait::async_trait]
+impl hostrix_nodes::agent::NodeDatabases for NodeOnes {
+    async fn call(&self, call: serde_json::Value) -> HostrixResult<serde_json::Value> {
+        self.0.call(call).await
+    }
+
+    async fn port(&self, id: hostrix_contracts::cloud::ResourceId) -> HostrixResult<u16> {
+        self.0.port(id).await
+    }
 }
 
 /// A server with python and nothing else.
@@ -565,4 +599,95 @@ async fn a_crash_loop_with_nothing_behind_is_left_to_a_person() {
     assert!(incident.timeline.contains("crashes in a loop"));
     assert!(incident.timeline.contains("left stopped"));
     j.ends().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_databases_of_a_node_are_reached_and_follow_through_its_session() {
+    use hostrix_contracts::cloud::{
+        DatabasePlan, DatabaseSource, Engine, ResourceId, ResourceKind,
+    };
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+    /// Answers what it is told, on a port of its own.
+    async fn echo(on: u16) -> u16 {
+        let engine = tokio::net::TcpListener::bind(("127.0.0.1", on)).await;
+        let engine = engine.unwrap();
+        let port = engine.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            while let Ok((stream, _)) = engine.accept().await {
+                let (mut read, mut write) = stream.into_split();
+                tokio::spawn(async move { tokio::io::copy(&mut read, &mut write).await });
+            }
+        });
+        port
+    }
+    async fn answers(port: u16) {
+        let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .unwrap();
+        for _ in 0..2 {
+            stream.write_all(b"hello").await.unwrap();
+            let mut said = [0u8; 5];
+            let read = stream.read_exact(&mut said);
+            let read = tokio::time::timeout(Duration::from_secs(10), read);
+            read.await.unwrap().unwrap();
+            assert_eq!(&said, b"hello");
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut config = HostrixConfig::default();
+    config.paths.data_dir = dir.path().join("data");
+    let clock: SharedClock = Arc::new(hostrix_core::clock::SystemClock);
+    let events = EventBus::new(16, 16);
+    let (_stop, stopped) = watch::channel(false);
+    std::fs::create_dir_all(config.paths.secrets()).unwrap();
+    let database = Arc::new(Database::open(database_options(&config)).unwrap());
+    hostrix_database::migrations::migrate(&database)
+        .await
+        .unwrap();
+    let stores = Stores::new(database, Arc::clone(&clock));
+    let (registry, there) = cluster(&config, &stores, &clock, &events, &stopped, 24_100).await;
+    let nodes = databases::nodes(registry, 24_140..=24_159);
+    let found = async {
+        loop {
+            if let Some(node) = nodes.hosts().remove("node-1") {
+                return node;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    let found = tokio::time::timeout(Duration::from_secs(20), found);
+    let node = found.await.unwrap();
+
+    let plan = DatabasePlan {
+        id: ResourceId::new(ResourceKind::Database),
+        name: "shop-db".into(),
+        engine: Engine::Valkey,
+        version: "9.2.2".into(),
+        capacity: hostrix_contracts::cloud::Capacity::default(),
+        password: Secret::new("hidden".to_owned()),
+    };
+    // It follows one of here: it reaches it from there, each time it likes.
+    let here = echo(0).await;
+    let from = DatabaseSource {
+        at: ([127, 0, 0, 1], here).into(),
+        nth: 1,
+        mark: "0.0".into(),
+    };
+    node.follow(&plan, &from).await.unwrap();
+    let inlet = there.sources(plan.id)[0].at.port();
+    answers(inlet).await;
+    answers(inlet).await;
+    // It takes its place: it is reached from here.
+    node.promote(&plan).await.unwrap();
+    node.start(&plan).await.unwrap();
+    echo(there.has(plan.id).unwrap().port).await;
+    let port = node.databases().await.unwrap()[0].port;
+    assert!((24_140..=24_159).contains(&port), "{port}");
+    answers(port).await;
+    // Why it could not is said.
+    there.away(Some("no disk"));
+    let error = node.databases().await.unwrap_err().to_string();
+    assert!(error.contains("no disk"), "{error}");
 }

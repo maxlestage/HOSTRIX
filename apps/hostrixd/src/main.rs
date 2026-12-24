@@ -2490,6 +2490,7 @@ async fn run(
         &stores,
         &secrets,
         deployer.network.clone(),
+        api_state.nodes.as_ref(),
         events.clone(),
         Arc::clone(&clock),
     )?;

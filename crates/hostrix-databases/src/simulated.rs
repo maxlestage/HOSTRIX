@@ -9,8 +9,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use hostrix_contracts::cloud::{
-    Capacity, CopyFile, DatabaseBackups, DatabaseBase, DatabaseHost, DatabasePlan, DatabaseSpan,
-    DatabaseState, DatabaseStatus, DatabaseUse, ResourceId,
+    Capacity, CopyFile, DatabaseBackups, DatabaseBase, DatabaseFollows, DatabaseHost, DatabasePlan,
+    DatabaseSource, DatabaseSpan, DatabaseState, DatabaseStatus, DatabaseUse, ResourceId,
 };
 use hostrix_contracts::prelude::*;
 
@@ -24,6 +24,8 @@ struct Pretended {
     bases: Vec<DateTime<Utc>>,
     /// What it was put back to.
     restored: Vec<Option<DateTime<Utc>>>,
+    /// What it was made to follow, each time.
+    sources: Vec<DatabaseSource>,
 }
 
 #[derive(Debug, Default)]
@@ -35,6 +37,8 @@ struct State {
     away: Option<String>,
     /// The version that does not start.
     broken: Option<String>,
+    /// How far behind those that follow are.
+    behind: Option<u64>,
 }
 
 /// The server. A clone is the same one.
@@ -49,7 +53,10 @@ impl SimulatedServer {
     pub fn new(offers: Capacity) -> Self {
         Self {
             offers,
-            state: Arc::default(),
+            state: Arc::new(Mutex::new(State {
+                behind: Some(0),
+                ..State::default()
+            })),
         }
     }
 
@@ -76,6 +83,27 @@ impl SimulatedServer {
     /// This version does not start from now on.
     pub fn breaks(&self, version: &str) {
         self.lock().broken = Some(version.to_owned());
+    }
+
+    /// How far behind those that follow are from now on; none: cut.
+    pub fn behind(&self, secs: Option<u64>) {
+        let mut state = self.lock();
+        state.behind = secs;
+        for it in state.all.values_mut() {
+            if let Some(follows) = &mut it.status.follows {
+                follows.behind_secs = secs;
+            }
+        }
+    }
+
+    /// What those that follow were made from.
+    pub fn sources(&self, id: ResourceId) -> Vec<DatabaseSource> {
+        self.at(id, |it| it.sources.clone()).unwrap_or_default()
+    }
+
+    /// Whether one is here, and how it is.
+    pub fn has(&self, id: ResourceId) -> Option<DatabaseStatus> {
+        self.lock().all.get(&id).map(|it| it.status.clone())
     }
 
     /// One ends by itself.
@@ -142,11 +170,13 @@ impl DatabaseHost for SimulatedServer {
                 version: plan.version.clone(),
                 capacity: plan.capacity,
                 port: 43_000 + state.next,
+                follows: None,
             },
             password: plan.password.expose().clone(),
             used: DatabaseUse::default(),
             bases: Vec::new(),
             restored: Vec::new(),
+            sources: Vec::new(),
         };
         state.all.insert(plan.id, made);
         Ok(())
@@ -154,10 +184,14 @@ impl DatabaseHost for SimulatedServer {
 
     async fn start(&self, plan: &DatabasePlan) -> HostrixResult<()> {
         self.at(plan.id, |it| {
+            if it.status.follows.is_some() {
+                return Err(HostrixError::Conflict("it follows another one".into()));
+            }
             it.status.state = DatabaseState::Ready;
             it.status.version.clone_from(&plan.version);
             it.status.capacity = plan.capacity;
-        })?;
+            Ok(())
+        })??;
         self.lock().starts += 1;
         Ok(())
     }
@@ -225,6 +259,42 @@ impl DatabaseHost for SimulatedServer {
         self.at(plan.id, |it| {
             it.status.state = DatabaseState::Stopped;
             it.status.version.clone_from(&plan.version);
+        })
+    }
+
+    async fn lead(&self, plan: &DatabasePlan) -> HostrixResult<()> {
+        self.at(plan.id, |_| ())
+    }
+
+    async fn follow(&self, plan: &DatabasePlan, from: &DatabaseSource) -> HostrixResult<()> {
+        self.prepare(plan).await?;
+        let behind_secs = self.lock().behind;
+        self.at(plan.id, |it| {
+            it.status.state = DatabaseState::Ready;
+            it.status.version.clone_from(&plan.version);
+            it.status.capacity = plan.capacity;
+            it.status.follows = Some(DatabaseFollows {
+                whole: true,
+                behind_secs,
+                position: Some(7),
+            });
+            it.password.clone_from(plan.password.expose());
+            if it.sources.last() != Some(from) {
+                it.sources.push(from.clone());
+            }
+        })
+    }
+
+    async fn hold(&self, id: ResourceId) -> HostrixResult<Option<u64>> {
+        self.at(id, |_| Some(7))
+    }
+
+    async fn promote(&self, plan: &DatabasePlan) -> HostrixResult<()> {
+        self.at(plan.id, |it| {
+            if it.status.follows.take().is_some() {
+                it.status.state = DatabaseState::Stopped;
+                it.password.clone_from(plan.password.expose());
+            }
         })
     }
 

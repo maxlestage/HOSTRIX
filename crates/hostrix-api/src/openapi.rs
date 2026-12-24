@@ -1853,7 +1853,7 @@ fn schemas(spec: OpenApi) -> OpenApi {
     .schema(
         "ManagedDatabase",
         object(
-            &["id", "name", "engine", "engine_version", "running_version", "state", "version", "capacity", "power", "ready", "host", "port", "note", "apps", "unsaved", "restored", "newer", "updated", "created_at"],
+            &["id", "name", "engine", "engine_version", "running_version", "state", "version", "capacity", "power", "ready", "host", "port", "note", "apps", "unsaved", "restored", "newer", "updated", "standbys", "following", "switched", "created_at"],
             json!({
                 "id": { "type": "string" },
                 "name": { "type": "string", "description": "That of its user and of what it opens too, dashes made underscores." },
@@ -1899,6 +1899,31 @@ fn schemas(spec: OpenApi) -> OpenApi {
                             "to": { "type": "string" },
                             "at": { "type": "string", "format": "date-time" },
                             "error": { "type": ["string", "null"], "description": "Why it did not: it is as it was before." }
+                        })),
+                        { "type": "null" }
+                    ]
+                },
+                "standbys": { "type": "integer", "minimum": 0, "maximum": 2, "description": "On how many other servers a copy is to follow it." },
+                "following": {
+                    "type": "array",
+                    "description": "The copies that follow it.",
+                    "items": object(&["server", "whole", "behind_secs", "at", "note"], json!({
+                        "server": { "type": "string" },
+                        "whole": { "type": "boolean", "description": "Whether it has all of it, and could take its place." },
+                        "behind_secs": { "type": ["integer", "null"], "minimum": 0, "description": "How far behind it is; null: it does not follow for now." },
+                        "at": { "type": ["string", "null"], "format": "date-time", "description": "When that was seen." },
+                        "note": { "type": ["string", "null"], "description": "Why it is not as it should be." }
+                    }))
+                },
+                "switched": {
+                    "description": "The last time a copy took its place, or was to.",
+                    "oneOf": [
+                        object(&["from", "to", "at", "asked", "error"], json!({
+                            "from": { "type": "string" },
+                            "to": { "type": ["string", "null"], "description": "The server it is on since; null: it stayed." },
+                            "at": { "type": "string", "format": "date-time" },
+                            "asked": { "type": "boolean", "description": "Whether it was asked; else it was lost with its server." },
+                            "error": { "type": ["string", "null"], "description": "Why it stayed." }
                         })),
                         { "type": "null" }
                     ]
@@ -5102,6 +5127,32 @@ fn describe(method: &str, path: &str) -> Operation {
                 .operation_id("updateDatabase")
                 .body(body(&[], json!({
                     "engine_version": { "type": ["string", "null"], "description": "The version, or its series; null: the newest of its own series." }
+                }))),
+        )),
+        ("PUT", "/v1/organizations/:org/databases/:database/standbys") => database_asked(invalid(
+            op.summary("Says on how many other servers a copy follows a database")
+                .description(
+                    "Each does what the database does, as it does it, and takes its place when it is \
+                     lost with its server for 30 seconds, at the same address, unless it was more than \
+                     30 seconds behind. The nodes that run databases say so \
+                     (`HOSTRIX_NODE_DATABASES`). Audited.",
+                )
+                .operation_id("setDatabaseStandbys")
+                .body(body(&["count"], json!({
+                    "count": { "type": "integer", "minimum": 0, "maximum": 2 }
+                }))),
+        )),
+        ("POST", "/v1/organizations/:org/databases/:database/switch") => database_asked(invalid(
+            op.summary("Has a copy take the place of a database")
+                .description(
+                    "The database writes nothing more, its copy has all of it, then takes its place: \
+                     a few seconds, nothing lost. The one before follows it. If the copy cannot, the \
+                     database goes on where it is, and `switched` says why. When the database is lost, \
+                     the copy takes its place however far behind it is. Audited.",
+                )
+                .operation_id("switchDatabase")
+                .body(body(&[], json!({
+                    "to": { "type": ["string", "null"], "description": "The server; null: the one whose copy is the least behind." }
                 }))),
         )),
         ("GET", "/v1/organizations/:org/machines") => missing(ok(
