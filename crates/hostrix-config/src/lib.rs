@@ -277,6 +277,14 @@ pub struct ProxySettings {
     pub header_timeout_secs: u32,
     /// How long an instance has to answer, in seconds.
     pub upstream_timeout_secs: u32,
+    /// The memory for the answers kept, of the applications that ask for it
+    /// (`[edge] cache = true`), in mebibytes; 0: none is kept.
+    pub cache_mib: u32,
+    /// The largest answer kept, in mebibytes.
+    pub cache_object_mib: u32,
+    /// How many connections an address may hold at once; 0: as many as it
+    /// likes.
+    pub connections_per_address: u32,
 }
 
 impl Default for ProxySettings {
@@ -292,6 +300,9 @@ impl Default for ProxySettings {
             max_connections: 10_000,
             header_timeout_secs: 10,
             upstream_timeout_secs: 60,
+            cache_mib: 128,
+            cache_object_mib: 8,
+            connections_per_address: 1000,
         }
     }
 }
@@ -507,7 +518,7 @@ impl Default for PluginsSettings {
     }
 }
 
-/// Who signs plugins.
+/// Who signs plugins, and services to install.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PublisherSettings {
@@ -518,7 +529,15 @@ pub struct PublisherSettings {
     pub keys: Vec<String>,
     /// The names of the plugins it may sign, and no other: a publisher cannot
     /// pass its program off as the one of another.
+    #[serde(default)]
     pub plugins: Vec<String>,
+    /// The names of the services it may sign, and no other.
+    #[serde(default)]
+    pub services: Vec<String>,
+    /// Where it puts what it signs: an address in https, or a folder of the
+    /// server. Without it, its plugins are put on the server by hand.
+    #[serde(default)]
+    pub url: Option<String>,
 }
 
 impl PublisherSettings {
@@ -594,6 +613,35 @@ impl PluginsSettings {
                     out.push(format!(
                         "{named}: key {} is also of `{}`: a key belongs to one publisher",
                         nth + 1,
+                        other.name
+                    ));
+                }
+            }
+            if publisher.plugins.is_empty() && publisher.services.is_empty() {
+                out.push(format!("{named}: nothing in `plugins` nor in `services`"));
+            }
+            match &publisher.url {
+                Some(url) => {
+                    let host = url.strip_prefix("https://");
+                    let whole = host.is_some_and(|rest| !rest.is_empty()) || url.starts_with('/');
+                    if !whole || url.contains(|c: char| c.is_whitespace() || c.is_control()) {
+                        out.push(format!(
+                            "{named}: `url` is an address in https, or the path of a folder"
+                        ));
+                    }
+                }
+                None if !publisher.services.is_empty() => {
+                    out.push(format!("{named}: no `url` to read its services from"));
+                }
+                None => {}
+            }
+            for service in &publisher.services {
+                if !is_slug(service) {
+                    out.push(format!("{named}: the service `{service}`: {NAME}"));
+                }
+                if let Some(other) = before.iter().find(|p| p.services.contains(service)) {
+                    out.push(format!(
+                        "{named}: the service `{service}` is also of `{}`: a service has one publisher",
                         other.name
                     ));
                 }
@@ -3149,6 +3197,40 @@ mod tests {
             for hidden in ["xyz", "tok-0001", &key[1..], &"g".repeat(64)] {
                 assert!(!problems[0].contains(hidden), "{problems:?}");
             }
+        }
+        // One who has services to install, and where they are read.
+        let shelf = |name: &str, key: &str, more: &str| {
+            format!("[[plugins.publishers]]\nname = \"{name}\"\nkeys = [\"{key}\"]\n{more}\n")
+        };
+        let notes = "services = [\"notes\"]\nurl = \"https://acme.example.org/hostrix\"";
+        assert!(problems_of(&shelf("acme", &key, notes)).is_empty());
+        let folder = "services = [\"notes\"]\nurl = \"/srv/acme\"";
+        assert!(problems_of(&shelf("acme", &key, folder)).is_empty());
+        for (text, said) in [
+            (
+                shelf("acme", &key, ""),
+                "nothing in `plugins` nor in `services`",
+            ),
+            (
+                shelf("acme", &key, "services = [\"notes\"]"),
+                "no `url` to read its services from",
+            ),
+            (
+                shelf("acme", &key, &notes.replace("https", "http")),
+                "`url` is an address in https, or the path of a folder",
+            ),
+            (
+                shelf("acme", &key, &notes.replace("notes", "../notes")),
+                "the service `../notes`: a name is",
+            ),
+            (
+                shelf("acme", &key, notes) + &shelf("evil", &other, notes),
+                "the service `notes` is also of `acme`",
+            ),
+        ] {
+            let problems = problems_of(&text);
+            assert_eq!(problems.len(), 1, "{text}: {problems:?}");
+            assert!(problems[0].contains(said), "{text}: {problems:?}");
         }
         // Two keys while one replaces the other.
         assert!(

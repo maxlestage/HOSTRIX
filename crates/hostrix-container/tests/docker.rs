@@ -1,0 +1,75 @@
+//! A container for real, on the Docker of this computer. Only when
+//! `HOSTRIX_DOCKER` is `1`.
+#![allow(missing_docs, clippy::unwrap_used)]
+
+use std::os::unix::fs::{MetadataExt as _, chown};
+use std::sync::Arc;
+use std::time::Duration;
+
+use hostrix_container::{ContainerRuntime, DOCKER_SOCKET, DockerEngine};
+use hostrix_contracts::model::{
+    Artifact, ExecutionMode, InstanceSpec, ResourceLimits, VolumeMount,
+};
+use hostrix_contracts::ports::{NullLogs, Runtime as _};
+use hostrix_core::clock::SystemClock;
+use hostrix_core::id::{AppId, BuildId, InstanceId, ReleaseId};
+use hostrix_storage::Storage;
+
+/// A server without any privilege makes the volume, the application writes
+/// there, then the server reads it, replaces it and removes it.
+#[tokio::test]
+async fn an_application_writes_in_its_volume_and_the_server_keeps_it() {
+    if std::env::var("HOSTRIX_DOCKER").as_deref() != Ok("1") {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let storage = Storage::new(dir.path().join("volumes"), 1 << 30).owned_by(10001, 10001);
+    let app = AppId::new();
+    let folder = storage.ensure(app, "data").unwrap();
+    if std::fs::metadata(dir.path()).unwrap().uid() == 0 {
+        // Root could give it to 10001: as for the service, it is not.
+        chown(&folder, Some(4242), Some(4242)).unwrap();
+    }
+    let spec = InstanceSpec {
+        placement: Default::default(),
+        instance: InstanceId::new(),
+        app,
+        release: ReleaseId::new(),
+        artifact: Artifact {
+            build: BuildId::new(),
+            location: "docker.io/library/alpine:3".into(),
+            sha256: "0".repeat(64),
+            mode: ExecutionMode::Container,
+            start_command: Some(
+                "mkdir -p /data/orders && id -u > /data/orders/one && exec sleep 60".into(),
+            ),
+        },
+        port: 48_123,
+        env: Default::default(),
+        limits: ResourceLimits::default(),
+        volumes: vec![VolumeMount {
+            name: "data".into(),
+            path: "/data".into(),
+        }],
+        secrets: Default::default(),
+    };
+    let engine = Arc::new(DockerEngine::connect(DOCKER_SOCKET).unwrap());
+    let runtime =
+        ContainerRuntime::new(engine, Arc::new(SystemClock)).with_storage(storage.clone());
+    runtime.start(&spec, &NullLogs).await.unwrap();
+    let written = folder.join("orders/one");
+    for _ in 0..100 {
+        if std::fs::read_to_string(&written).is_ok_and(|text| text.ends_with('\n')) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let who = std::fs::read_to_string(&written);
+    runtime.stop(spec.instance, 1).await.unwrap();
+    let owner = std::fs::metadata(&folder).unwrap().uid();
+    assert_eq!(who.unwrap().trim(), owner.to_string());
+    let put_back = |new: &std::path::Path| Ok(std::fs::write(new.join("two"), "2")?);
+    storage.replace(app, "data", put_back).unwrap();
+    assert!(!written.exists() && folder.join("two").exists());
+    assert!(storage.remove(app, "data").unwrap());
+}

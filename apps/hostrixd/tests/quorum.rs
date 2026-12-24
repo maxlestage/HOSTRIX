@@ -394,6 +394,7 @@ fn node(dir: &Path, given: &Value, control: &str) -> Arc<dyn hostrix_contracts::
         journal,
         updates: None,
         databases: None,
+        edge: None,
         outpost: Some(Arc::new(Outpost::new(
             hostrix_artifacts::ArtifactStore::new(dir.join("artifacts"), clock),
             dir.join("runtimes"),

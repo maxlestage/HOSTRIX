@@ -94,6 +94,76 @@ async fn a_registered_node_joins_and_beats() {
     drop(node);
 }
 
+/// Opens two ports, then becomes the program given with them, as systemd
+/// does with `hostrix-edge.socket`.
+const AS_SYSTEMD: &str = r#"
+import os, socket, sys
+sockets = [socket.create_server(("127.0.0.1", 0)) for _ in range(2)]
+ports = [s.getsockname()[1] for s in sockets]
+print(*ports, flush=True)
+kept = [os.dup2(s.fileno(), 30 + i) for i, s in enumerate(sockets)]
+for i, fd in enumerate(kept):
+    os.dup2(fd, 3 + i, inheritable=True)
+env = dict(os.environ, LISTEN_FDS="2", LISTEN_PID=str(os.getpid()))
+more = ["--edge-http", f"127.0.0.1:{ports[0]}", "--edge-https", f"127.0.0.1:{ports[1]}"]
+os.execve(sys.argv[1], sys.argv[1:] + more, env)
+"#;
+
+#[tokio::test]
+async fn an_edge_takes_the_ports_it_is_given() {
+    use std::io::BufRead as _;
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut o = DatabaseOptions::new(dir.path().join("db"), dir.path().join("key"));
+    o.sync = false;
+    let db = Database::open(o).unwrap();
+    migrations::migrate(&db).await.unwrap();
+    let registry = Registry::open(
+        &dir.path().join("cluster"),
+        Stores::new(Arc::new(db), Arc::new(SystemClock)),
+        Arc::new(SystemClock),
+        Arc::new(hostrix_contracts::events::NoEvents),
+        Duration::from_secs(30),
+    )
+    .unwrap();
+    let enrollment = registry.register("edge", None).await.unwrap();
+    let file = dir.path().join("node.json");
+    std::fs::write(&file, serde_json::to_vec(&enrollment).unwrap()).unwrap();
+    // Its server is not there: it answers all the same.
+    let mut program = Command::new("python3")
+        .args(["-c", AS_SYSTEMD, env!("CARGO_BIN_EXE_hostrix-node")])
+        .args(["--enrollment", file.to_str().unwrap()])
+        .args(["--control", "127.0.0.1:1"])
+        .arg("--data-dir")
+        .arg(dir.path().join("data"))
+        .args(["--ports", "39910-39919"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut said = String::new();
+    let mut out = std::io::BufReader::new(program.stdout.take().unwrap());
+    out.read_line(&mut said).unwrap();
+    let _killed = Killed(program);
+    let ports: Vec<u16> = said.split(' ').map(|p| p.trim().parse().unwrap()).collect();
+
+    let mut socket = tokio::net::TcpStream::connect(("127.0.0.1", ports[0]))
+        .await
+        .unwrap();
+    socket
+        .write_all(b"GET / HTTP/1.1\r\nHost: nobody.test\r\nConnection: close\r\n\r\n")
+        .await
+        .unwrap();
+    // Asked before it was ready: it waits in the queue, it is not refused.
+    let mut answer = String::new();
+    tokio::time::timeout(Duration::from_secs(20), socket.read_to_string(&mut answer))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(answer.starts_with("HTTP/1.1 404"), "{answer}");
+}
+
 #[test]
 fn a_file_that_is_not_an_enrollment_is_refused() {
     let dir = tempfile::tempdir().unwrap();

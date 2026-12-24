@@ -2,11 +2,14 @@
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
+use std::time::Duration;
 
 use hostrix_contracts::model::{Balance, Route, RouteChange};
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
+
+use crate::ORIGIN;
 
 /// The host of a `Host` header or an authority: lower case, without port
 /// or final dot.
@@ -30,7 +33,16 @@ pub(crate) struct Entry {
     next: AtomicUsize,
     /// The requests under way, by upstream.
     inflight: HashMap<String, Arc<AtomicUsize>>,
+    /// How long each takes to answer, over the last requests, in
+    /// microseconds; 0: not measured yet.
+    latency: HashMap<String, Arc<AtomicU64>>,
+    /// The networks refused.
+    pub(crate) blocked: Vec<ipnet::IpNet>,
 }
+
+/// Of the requests that go to the fastest, one in so many goes to each in
+/// turn: one that became faster is noticed.
+const EXPLORED: usize = 16;
 
 /// The cookie that keeps a client on its upstream.
 pub const AFFINITY_COOKIE: &str = "hostrix_affinity";
@@ -81,6 +93,7 @@ impl Entry {
             .filter(|e| e.route.upstreams == route.upstreams)
             .map_or(0, |e| e.next.load(Ordering::Relaxed));
         let mut inflight = HashMap::new();
+        let mut latency = HashMap::new();
         let all = route
             .upstreams
             .iter()
@@ -90,11 +103,23 @@ impl Entry {
                 .and_then(|e| e.inflight.get(upstream).cloned())
                 .unwrap_or_default();
             inflight.insert(upstream.clone(), counter);
+            let measure = before
+                .and_then(|e| e.latency.get(upstream).cloned())
+                .unwrap_or_default();
+            latency.insert(upstream.clone(), measure);
         }
+        let blocked = route
+            .edge
+            .block
+            .iter()
+            .filter_map(|text| hostrix_contracts::edge::network(text))
+            .collect();
         Entry {
             route,
             next: AtomicUsize::new(next),
             inflight,
+            latency,
+            blocked,
         }
     }
 
@@ -132,18 +157,21 @@ impl Entry {
         }
         let route = &self.route;
         let weight = |i: usize| route.weights.get(i).copied().unwrap_or(1);
+        // The server of an edge comes after what the edge runs itself.
+        let last = route.upstreams.iter().find(|u| *u == ORIGIN).cloned();
+        let here = || route.upstreams.iter().filter(|u| *u != ORIGIN);
         let mut candidates: Vec<(String, u32)> = route
             .upstreams
             .iter()
             .enumerate()
             .map(|(i, u)| (u.clone(), weight(i)))
-            .filter(|(_, w)| *w > 0)
+            .filter(|(u, w)| *w > 0 && u != ORIGIN)
             .collect();
         if candidates.is_empty() {
-            candidates = route.upstreams.iter().map(|u| (u.clone(), 1)).collect();
+            candidates = here().map(|u| (u.clone(), 1)).collect();
         }
         if candidates.is_empty() {
-            return Vec::new();
+            return last.into_iter().collect();
         }
         if route.sticky
             && let Some(wanted) = affinity
@@ -154,6 +182,7 @@ impl Entry {
             let kept = candidates.remove(at);
             let mut order = vec![kept.0];
             order.extend(candidates.into_iter().map(|(u, _)| u));
+            order.extend(last);
             return order;
         }
         let turn = self.next.fetch_add(1, Ordering::Relaxed);
@@ -166,6 +195,11 @@ impl Entry {
                     .min_by_key(|i| self.under_way(&candidates[*i].0))
                     .unwrap_or(0)
             }
+            Balance::Latency if turn % EXPLORED != EXPLORED - 1 => (0..count)
+                .map(|i| (turn + i) % count)
+                .min_by_key(|i| self.expected(&candidates[*i].0))
+                .unwrap_or(0),
+            Balance::Latency => (turn / EXPLORED) % count,
             Balance::RoundRobin => {
                 let total: u64 = candidates.iter().map(|(_, w)| u64::from(*w)).sum();
                 // Not `turn` itself: an instance of weight 90 would get 90
@@ -188,7 +222,35 @@ impl Entry {
         };
         (0..count)
             .map(|i| candidates[(first + i) % count].0.clone())
+            .chain(last)
             .collect()
+    }
+
+    /// What is expected of `upstream`: how long it takes, more when it has
+    /// requests under way; one not measured yet is tried first.
+    fn expected(&self, upstream: &str) -> u64 {
+        let took = self
+            .latency
+            .get(upstream)
+            .map_or(0, |l| l.load(Ordering::Relaxed));
+        took.saturating_mul(self.under_way(upstream) as u64 + 1)
+    }
+
+    /// `upstream` took `took` to answer.
+    pub(crate) fn measured(&self, upstream: &str, took: Duration) {
+        if let Some(latency) = self.latency.get(upstream) {
+            let took = u64::try_from(took.as_micros())
+                .unwrap_or(u64::MAX / 8)
+                .clamp(1, u64::MAX / 8);
+            let _ = latency.try_update(Ordering::Relaxed, Ordering::Relaxed, |before| {
+                // The last ones weigh more: each a fifth.
+                Some(if before == 0 {
+                    took
+                } else {
+                    (before * 4 + took) / 5
+                })
+            });
+        }
     }
 
     /// The requests under way to `upstream`.
@@ -265,9 +327,10 @@ pub(crate) fn checked(mut change: RouteChange) -> HostrixResult<RouteChange> {
             .iter()
             .chain(route.paths.iter().flat_map(|p| p.upstreams.iter()));
         for upstream in addresses {
-            let usable = upstream
-                .parse::<SocketAddr>()
-                .is_ok_and(|a| a.port() != 0 && !a.ip().is_unspecified());
+            let usable = upstream == ORIGIN
+                || upstream
+                    .parse::<SocketAddr>()
+                    .is_ok_and(|a| a.port() != 0 && !a.ip().is_unspecified());
             if !usable {
                 wrong.push(format!(
                     "{domain}: `{upstream}` is not an address and a port"

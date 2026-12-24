@@ -18,6 +18,7 @@ y las actualizaciones.
 | [Operaciones](operations.md) | Copias de seguridad, vigilancia, alertas, seguridad, cortafuegos, actualizaciones, solución de problemas |
 | [Arquitectura](architecture.md) | Los programas, el camino de un push, lo que se guarda y dónde, en qué se confía |
 | [Almacenamiento](storage.md) | Las bases de datos de las aplicaciones; los buckets, para los programas que hablan S3 |
+| [Servicios](services.md) | Instalados con un clic: un almacén de contraseñas, una vigilancia, un blog; los que otros publican |
 | [Varios servidores](servers.md) | Servidores en paralelo, un clúster y lo que hace hoy |
 | [API](api.md) | Autenticación, cada ruta, eventos en directo |
 | [Línea de comandos](cli.md) | `hostrix`: inicio de sesión, varios servidores, cada comando, scripts |

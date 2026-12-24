@@ -1,0 +1,21 @@
+{
+  "format": 1,
+  "name": "memos",
+  "version": "26.11.3",
+  "title": "Memos",
+  "category": "notes",
+  "about": {
+    "en": "Short notes, written fast and found again",
+    "fr": "Des notes courtes, vite écrites et retrouvées",
+    "es": "Notas cortas, escritas rápido y fáciles de encontrar"
+  },
+  "site": "https://usememos.com",
+  "licence": "MIT",
+  "databases": [],
+  "settings": [],
+  "first": {
+    "en": "Open it at once: the first account is the administrator.",
+    "fr": "Ouvrez-le tout de suite : le premier compte est administrateur.",
+    "es": "Ábralo enseguida: la primera cuenta es la administradora."
+  }
+}

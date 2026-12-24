@@ -23,6 +23,10 @@
 //! ([`hostrix_nodes::outpost`]): the node receives their artifacts, installs
 //! their runtimes and carries their traffic, over connections it opens.
 //!
+//! Told to (`--edge-http`, `--edge-https`), it is an **edge** too
+//! ([`edge`](mod@edge)): it answers the visitors near it, for the applications that
+//! ask for it.
+//!
 //! The Control Plane may give it the program of a newer release, signed by
 //! a key of the releases (those of the enrollment, or `--release-keys`):
 //! the node stops its instances, starts on it, starts them again, and goes
@@ -31,6 +35,7 @@
 //! only starts the one of the last update.
 
 mod databases;
+mod edge;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -91,6 +96,17 @@ struct Cli {
     /// The ports of the loopback its databases listen on.
     #[arg(long, default_value = "43000-43099")]
     database_ports: String,
+    /// Where it answers the visitors near it, as an edge, over HTTP
+    /// (`[::]:80`); nothing: it is not an edge.
+    #[arg(long, env = "HOSTRIX_NODE_EDGE_HTTP")]
+    edge_http: Option<std::net::SocketAddr>,
+    /// The same over HTTPS (`[::]:443`), with the certificates its server
+    /// gives it.
+    #[arg(long, env = "HOSTRIX_NODE_EDGE_HTTPS")]
+    edge_https: Option<std::net::SocketAddr>,
+    /// The memory for what it gives again as an edge, in MiB.
+    #[arg(long, env = "HOSTRIX_NODE_EDGE_CACHE_MIB", default_value_t = 512)]
+    edge_cache_mib: u64,
     /// Seconds the program of an update has to be welcomed by the Control
     /// Plane before the one before it runs again.
     #[arg(long, default_value_t = 240)]
@@ -119,6 +135,9 @@ enum End {
     Refused(String),
     /// It starts again on this program.
     Start(PathBuf),
+    /// systemd is to start it again: the ports it keeps open for it go to
+    /// the program it starts, which goes on to the one of the update.
+    Again,
 }
 
 /// What this machine has, read by sysinfo.
@@ -235,6 +254,37 @@ fn enrollment(cli: &Cli) -> HostrixResult<Enrollment> {
     })
 }
 
+/// What systemd starts again (`Restart=on-failure`).
+const AGAIN: u8 = 4;
+
+/// This node as an edge, when it is told to be one, and whether systemd
+/// gave it its ports.
+fn edge(
+    cli: &Cli,
+    dialer: Dialer,
+    node: &Arc<dyn DataPlane>,
+    stopped: &tokio::sync::watch::Receiver<bool>,
+) -> HostrixResult<(Option<Arc<dyn hostrix_nodes::agent::NodeEdge>>, bool)> {
+    if cli.edge_http.is_none() && cli.edge_https.is_none() {
+        return Ok((None, false));
+    }
+    let mut inherited = edge::inherited();
+    let given = !inherited.is_empty();
+    let edge = edge::Edge::open(
+        &cli.data_dir.join("edge"),
+        dialer,
+        Arc::clone(node),
+        hostrix_proxy::Limits {
+            cache: cli.edge_cache_mib.saturating_mul(1024 * 1024),
+            ..hostrix_proxy::Limits::default()
+        },
+    )?;
+    let http = edge::listener(cli.edge_http, &mut inherited)?;
+    let https = edge::listener(cli.edge_https, &mut inherited)?;
+    edge.serve(http, https, stopped)?;
+    Ok((Some(edge), given))
+}
+
 /// Its program, and those of its updates.
 fn software(cli: &Cli, enrollment: &Enrollment) -> HostrixResult<Software> {
     let keys = [enrollment.release_keys.as_slice(), &cli.release_keys].concat();
@@ -268,6 +318,7 @@ async fn run(cli: Cli) -> HostrixResult<End> {
     let runtimes = cli.data_dir.join("runtimes");
     let dialer = Dialer::new(control.clone(), &enrollment)?;
     let databases = databases::databases(&cli, &enrollment.node, &dialer)?;
+    let to_origin = dialer.clone();
     let outpost = Outpost::new(
         hostrix_artifacts::ArtifactStore::new(cli.data_dir.join("artifacts"), Arc::clone(&clock)),
         &runtimes,
@@ -296,6 +347,8 @@ async fn run(cli: Cli) -> HostrixResult<End> {
         },
     )?;
     let node: Arc<dyn DataPlane> = Arc::new(machine.node);
+    let (_serving, stopped) = tokio::sync::watch::channel(false);
+    let (edge, given) = edge(&cli, to_origin, &node, &stopped)?;
     let probe = hostrix_metrics::SystemProbe::new()
         .ok_or_else(|| HostrixError::Unavailable("the machine cannot be measured".into()))?;
     let cores = std::thread::available_parallelism().map_or(1, |n| n.get() as u64);
@@ -316,6 +369,7 @@ async fn run(cli: Cli) -> HostrixResult<End> {
         updates: Some(Arc::clone(&software)),
         outpost: Some(Arc::new(outpost)),
         databases,
+        edge,
     };
     // Its applications go on, with or without the Control Plane.
     match agent.restore().await {
@@ -324,7 +378,12 @@ async fn run(cli: Cli) -> HostrixResult<End> {
         Err(error) => tracing::warn!(%error, "the journal was not read"),
     }
     tracing::info!(node = %agent.name, version = version(), control = %cli.control, "hostrix-node starts");
-    let talking = talk(&agent, &connector, &control);
+    let talking = async {
+        match talk(&agent, &connector, &control).await {
+            End::Start(_) if given => End::Again,
+            end => end,
+        }
+    };
     tokio::pin!(talking);
     if let Some(ends) = trial_ends {
         // The program of an update: kept once welcomed, or not at all.
@@ -367,6 +426,10 @@ async fn talk(
     loop {
         match session(agent, connector, control).await {
             Ok(Ended::Refused(reason)) => return End::Refused(reason),
+            // Revoked while it was away, or while it was speaking.
+            Err(error) if tls::revoked(&error) => {
+                return End::Refused("the certificate of this node is revoked".into());
+            }
             Ok(Ended::Updated) => {
                 let program = agent.updates.as_ref().and_then(|updates| updates.chosen());
                 let Some(program) = program else {
@@ -439,6 +502,10 @@ fn main() -> ExitCode {
         tokio::select! {
             outcome = run(cli) => match outcome {
                 Ok(End::Start(program)) => Ok(program),
+                Ok(End::Again) => {
+                    tracing::info!("starting again on the program of the update");
+                    Err(ExitCode::from(AGAIN))
+                }
                 Ok(End::Refused(reason)) => {
                     eprintln!("hostrix-node: refused by the Control Plane: {reason}");
                     Err(ExitCode::from(3))

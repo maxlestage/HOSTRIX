@@ -200,7 +200,7 @@ fn the_routing_and_strategy_are_frozen_and_older_releases_still_read() {
     use hostrix_contracts::model::{Balance, Strategy};
 
     let manifest = format!(
-        "{MANIFEST}[deploy]\nstrategy = \"blue_green\"\n[routing]\nbalance = \"least_connections\"\nsticky = true\n"
+        "{MANIFEST}[deploy]\nstrategy = \"blue_green\"\n[routing]\nbalance = \"least_connections\"\nsticky = true\n[edge]\ncache = true\nnodes = true\n[placement]\ncountries = [\"FR\"]\n"
     );
     let config = ReleaseConfig::freeze(
         &plan(&manifest),
@@ -211,12 +211,17 @@ fn the_routing_and_strategy_are_frozen_and_older_releases_still_read() {
     assert_eq!(config.strategy, Strategy::BlueGreen);
     assert_eq!(config.routing.balance, Balance::LeastConnections);
     assert!(config.routing.sticky);
+    assert!(config.edge.cache && config.edge.nodes);
+    // Its data stays in its countries, at the edges too.
+    assert_eq!(config.edge.countries, ["FR"]);
     // A release frozen before these existed: the defaults.
     let mut older = config.to_value();
     let object = older.as_object_mut().unwrap();
     object.remove("strategy");
     object.remove("routing");
+    object.remove("edge");
     let back = ReleaseConfig::parse(&older.to_string()).unwrap();
     assert_eq!(back.strategy, Strategy::ZeroDowntime);
     assert_eq!(back.routing, Default::default());
+    assert!(back.edge.is_empty());
 }

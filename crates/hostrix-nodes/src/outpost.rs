@@ -25,6 +25,7 @@ use crate::controls::Controls;
 use base64::Engine as _;
 use hostrix_agent_protocol::{ARTIFACTS, LOGS_PART, Outcome, RUNTIMES, tls};
 use hostrix_artifacts::{ArtifactStore, StoredArtifact};
+use hostrix_contracts::edge::EdgeConfig;
 use hostrix_contracts::model::InstanceSpec;
 use hostrix_contracts::node::HealthWatch;
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
@@ -39,6 +40,9 @@ const DIAL_WITHIN: Duration = Duration::from_secs(10);
 /// What a bundle may take over the files of its artifact: its record, its
 /// headers, what does not compress.
 const BUNDLE_MARGIN: u64 = 64 * 1024 * 1024;
+
+/// The most the configuration of an edge may take.
+const EDGE_CONFIG_MAX: u64 = 256 * 1024 * 1024;
 
 /// How a node opens a stream to its Control Plane.
 #[derive(Clone)]
@@ -248,6 +252,26 @@ impl Outpost {
             tracing::warn!(app = %expected.app, %error, "old artifacts not removed");
         }
         Ok(())
+    }
+
+    /// What this node answers for as an edge, read from the stream of
+    /// `ticket`: whole, as its `digest` says.
+    pub async fn edge_config(&self, digest: &str, ticket: &str) -> HostrixResult<EdgeConfig> {
+        let mut bytes = Vec::new();
+        self.dialer
+            .dial(ticket)
+            .await?
+            .take(EDGE_CONFIG_MAX)
+            .read_to_end(&mut bytes)
+            .await?;
+        if crate::digest(&bytes) != digest {
+            return Err(HostrixError::invalid(
+                "the configuration of the edge did not come whole",
+            ));
+        }
+        serde_json::from_slice(&bytes).map_err(|e| {
+            HostrixError::invalid(format!("the configuration of the edge does not read: {e}"))
+        })
     }
 
     /// Joins the instance listening on `port` to the stream of `ticket`.

@@ -33,6 +33,7 @@ hostrix-rollback = { workspace = true }
 hostrix-secrets = { workspace = true }
 hostrix-storage = { workspace = true }
 hostrix-supervisor = { workspace = true }
+hostrix-templates = { workspace = true }
 hostrix-runtime = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

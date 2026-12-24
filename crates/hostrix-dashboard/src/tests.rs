@@ -38,11 +38,20 @@ impl Fake {
             ("/v1/clusters", "Cluster"),
             ("/v1/uplink", "Uplink"),
             ("/v1/quorum", "Quorum"),
+            ("/v1/edges", "Edge"),
+            ("/v1/apps/shop/edge", "AppEdge"),
             ("/v1/organizations", "Organization"),
             ("/v1/machine-images", "MachineImage"),
             ("/v1/organizations/acme/machines", "VirtualMachine"),
             ("/v1/database-engines", "DatabaseEngine"),
             ("/v1/organizations/acme/databases", "ManagedDatabase"),
+            ("/v1/catalog", "Catalog"),
+            ("/v1/catalog/notes", "CatalogEdition"),
+            ("/v1/organizations/acme/installations", "Installation"),
+            (
+                "/v1/organizations/acme/installations/mine",
+                "WholeInstallation",
+            ),
             ("/v1/organizations/acme/buckets", "Bucket"),
             ("/v1/organizations/acme/object-keys", "ObjectKey"),
             ("/v1/incidents?limit=50", "Incident"),
@@ -873,6 +882,61 @@ fn the_backups_of_an_application_and_how_far_it_is_from_its_objectives() {
     assert_eq!(d.recovery, Load::NotAsked);
 }
 
+fn edge_hour(requests: u64) -> serde_json::Value {
+    serde_json::json!({
+        "requests": requests, "errors": 1, "p50_ms": 25, "p95_ms": 100,
+        "cache": { "hits": 8, "stale": 1, "misses": 3, "passed": 0, "refused": 2, "bytes": 4096 }
+    })
+}
+
+#[test]
+fn what_answers_before_an_application_is_shown_and_emptied() {
+    let fake = server();
+    let (mut d, ctx) = on_shop(&fake);
+    let shown = |policy: serde_json::Value| {
+        serde_json::json!({
+            "policy": policy, "here": edge_hour(1)["cache"],
+            "regions": [{ "region": "paris", "edges": ["p 1"], "hour": edge_hour(12) }]
+        })
+    };
+    // Nothing asked for, then a cache.
+    for policy in [serde_json::json!({}), serde_json::json!({ "cache": true })] {
+        fake.ok("/v1/apps/shop/edge", shown(policy));
+        d.open_tab(AppTab::Metrics);
+        frame(&ctx, &mut d);
+        frame(&ctx, &mut d);
+    }
+    assert!(matches!(&d.app_edge, Load::Loaded(e) if e.regions[0].hour.requests == 12));
+
+    let purge = "/v1/apps/shop/edge/purge";
+    for (waiting, done) in [(vec![], true), (vec!["p 1"], false)] {
+        fake.ok(
+            purge,
+            serde_json::json!({ "removed": 9, "waiting": waiting }),
+        );
+        d.empty_cache();
+        let call = last_call(&fake, purge);
+        assert_eq!(call.method, "POST");
+        assert_eq!(call.body.as_deref(), Some(r#"{"everything":true}"#));
+        frame(&ctx, &mut d);
+        assert!(
+            matches!(&d.said, Some((ok, _)) if *ok == done),
+            "{:?}",
+            d.said
+        );
+    }
+    fake.answer(
+        purge,
+        Err(Failure {
+            status: 403,
+            message: "you may not".into(),
+        }),
+    );
+    d.empty_cache();
+    frame(&ctx, &mut d);
+    assert!(matches!(&d.said, Some((false, why)) if why.contains("may not")));
+}
+
 #[test]
 fn what_is_called_of_an_application_is_shown_tried_again_and_stopped() {
     let fake = server();
@@ -1305,6 +1369,7 @@ fn every_text_has_its_french_and_its_spanish() {
     use crate::i18n::{TEXTS, WORDS};
     let sources = [
         include_str!("backups.rs"),
+        include_str!("edge.rs"),
         include_str!("executions.rs"),
         include_str!("lib.rs"),
         include_str!("model.rs"),
@@ -1322,6 +1387,7 @@ fn every_text_has_its_french_and_its_spanish() {
         include_str!("buckets.rs"),
         include_str!("databases.rs"),
         include_str!("regions.rs"),
+        include_str!("services.rs"),
         include_str!("web.rs"),
     ];
     let used: std::collections::BTreeSet<String> =
@@ -1645,8 +1711,21 @@ fn the_regions_and_their_machines_are_managed_from_their_page() {
         )
     ]);
     fake.ok("/v1/regions", all.clone());
-    dashboard.open(Screen::Regions);
-    frame(&ctx, &mut dashboard);
+    let edge = |connected: bool, synchronized: bool| {
+        serde_json::json!({
+            "node": "p 1", "region": "paris", "country": "FR", "connected": connected,
+            "synchronized": synchronized, "synchronized_at": null,
+            "problems": ["shop.com: no certificate"], "hour": edge_hour(12)
+        })
+    };
+    // The last asked is that shown.
+    for one in [edge(false, false), edge(true, false), edge(true, true)] {
+        fake.ok("/v1/regions", all.clone());
+        fake.ok("/v1/edges", serde_json::json!([one]));
+        dashboard.open(Screen::Regions);
+        frame(&ctx, &mut dashboard);
+    }
+    assert!(dashboard.edges[0].synchronized, "{:?}", dashboard.edges);
     let Load::Loaded(regions) = dashboard.regions.clone() else {
         panic!("{:?}", dashboard.regions)
     };
@@ -2142,6 +2221,177 @@ fn a_copy_is_made_then_put_back() {
         frame(&ctx, &mut dashboard);
     }
     assert!(dashboard.copies.off);
+}
+
+#[test]
+fn a_service_is_read_installed_updated_and_removed_on_its_page() {
+    use crate::services::Purpose;
+    let fake = server();
+    let (mut dashboard, ctx) = with_apps(&fake);
+    let organization = serde_json::json!([{
+        "id": "org_1", "name": "acme", "title": "acme", "created_at": "2026-12-23T18:00:00Z",
+        "quotas": {}
+    }]);
+    let words = |text: &str| serde_json::json!({ "en": text, "fr": text, "es": text });
+    let service = |version: &str| {
+        serde_json::json!({
+            "format": 1, "name": "notes", "version": version, "title": "Notes",
+            "category": "notes", "about": words("Keeps notes"), "site": "https://example.org",
+            "licence": "MIT", "databases": [{ "engine": "postgresql", "secret": "DATABASE_URL" }],
+            "settings": [
+                { "name": "THEME", "about": words("Colours"), "default": "dark" },
+                { "name": "KEY", "about": words("A key"), "generate": 32 },
+                { "name": "SITE", "about": words("Where"), "fill": "url" },
+                { "name": "MAIL", "about": words("Whose") }
+            ],
+            "first": words("Open it"), "publisher": "acme", "versions": [version]
+        })
+    };
+    let catalog = serde_json::json!({
+        "services": [service("1.1.0")],
+        "infrastructures": [{
+            "format": 1, "name": "team", "title": words("A team"), "about": words("Several"),
+            "parts": [{ "name": "notes", "service": "notes" }]
+        }],
+        "troubles": { "other": "it does not answer" }
+    });
+    let read = |version: &str| {
+        let mut read = service(version);
+        read["digest"] = "d1".into();
+        read["files"] = serde_json::json!({ "Dockerfile": "FROM x" });
+        read["report"] = serde_json::json!({ "refused": [], "points": [
+            { "kind": "image", "image": "docker.io/acme/notes" },
+            { "kind": "runs", "command": "make" },
+            { "kind": "keeps", "volume": "data", "path": "/data" },
+            { "kind": "database", "engine": "postgresql" },
+            { "kind": "memory", "mib": 128 }, { "kind": "called" }
+        ] });
+        read
+    };
+    let one = |state: &str| {
+        let before = serde_json::json!({ "version": "0.9.0", "at": "2026-12-23T18:00:00Z" });
+        serde_json::json!({
+            "id": "inl_1", "name": "mine", "app": "app_1", "service": "notes", "title": "Notes",
+            "infrastructure": null, "publisher": "acme", "version": "1.0.0", "newer": "1.1.0",
+            "state": state, "error": "1.0.1 did not start", "databases": [], "before": before,
+            "url": "https://mine.example.org", "created_at": "2026-12-23T18:00:00Z"
+        })
+    };
+    let all = "/v1/organizations/acme/installations";
+    fake.ok("/v1/catalog", catalog);
+    fake.answer("/v1/organizations", Ok(organization.to_string()));
+    let projects = r#"[{"name": "tools"}, {"name": "web"}]"#;
+    fake.answer("/v1/organizations/acme/projects", Ok(projects.into()));
+    fake.answer(all, Ok("[]".into()));
+    dashboard.open(Screen::Services);
+    let frames = |dashboard: &mut Dashboard| (0..3).for_each(|_| frame(&ctx, dashboard));
+    frames(&mut dashboard);
+    let sent = |path: &str, method: &str| -> serde_json::Value {
+        let calls = fake.asked.lock().unwrap();
+        let mut calls = calls.iter().rev();
+        let call = calls.find(|c| c.path == path && c.method == method);
+        let call = call.unwrap_or_else(|| panic!("{method} {path}"));
+        serde_json::from_str(call.body.as_deref().unwrap_or("null")).unwrap()
+    };
+
+    // Read, then installed: that very one.
+    fake.ok("/v1/catalog/notes", read("1.1.0"));
+    dashboard.read_service("notes", Purpose::Install);
+    frames(&mut dashboard);
+    dashboard.services.form.name = " mine ".into();
+    let typed = &mut dashboard.services.form.settings;
+    typed.insert("MAIL".into(), "ada@example.org".into());
+    let mut made = one("preparing");
+    made["told"] = serde_json::json!({ "KEY": "made" });
+    fake.answer(all, Ok(serde_json::json!([made]).to_string()));
+    fake.ok(all, serde_json::json!([one("preparing")]));
+    dashboard.accept_service();
+    assert_eq!(
+        sent(all, "POST"),
+        serde_json::json!({
+            "service": "notes", "version": "1.1.0", "digest": "d1", "name": "mine",
+            "project": "tools", "settings": { "MAIL": "ada@example.org" }
+        })
+    );
+    frames(&mut dashboard);
+    let settled = |dashboard: &Dashboard, state: &str| matches!(&dashboard.services.all, Load::Loaded(all) if all[0].state == state);
+    assert!(settled(&dashboard, "preparing"));
+    assert_eq!(dashboard.services.told, [["mine", "KEY", "made"]]);
+    assert!(
+        dashboard.services.form.settings.is_empty(),
+        "nothing typed is kept"
+    );
+
+    // Updated, then back with its data.
+    let changed = |dashboard: &mut Dashboard, path: &str| {
+        fake.answer(path, Ok("{}".into()));
+        fake.ok(all, serde_json::json!([one("running")]));
+        dashboard.services.form.sending = false;
+    };
+    fake.ok("/v1/catalog/notes", read("1.1.0"));
+    dashboard.read_service("notes", Purpose::Update("mine".into()));
+    frames(&mut dashboard);
+    let update = format!("{all}/mine/update");
+    changed(&mut dashboard, &update);
+    dashboard.accept_service();
+    let asked = serde_json::json!({ "version": "1.1.0", "digest": "d1" });
+    assert_eq!(sent(&update, "POST"), asked);
+    frames(&mut dashboard);
+    assert!(settled(&dashboard, "running"));
+    dashboard.services.form.back = Some(("mine".into(), true));
+    frame(&ctx, &mut dashboard);
+    let back = format!("{all}/mine/rollback");
+    changed(&mut dashboard, &back);
+    dashboard.go_back_service();
+    assert_eq!(sent(&back, "POST"), serde_json::json!({ "data": true }));
+    frames(&mut dashboard);
+    let retry = format!("{all}/mine/retry");
+    changed(&mut dashboard, &retry);
+    dashboard.retry_service("mine");
+    sent(&retry, "POST");
+    frames(&mut dashboard);
+
+    // Removed, once what goes with it was read.
+    let mut whole = one("failed");
+    whole["removal"] = serde_json::json!({
+        "domains": ["mine.example.org"], "volumes": [{ "name": "data", "bytes": 2048 }],
+        "databases": [
+            { "engine": "postgresql", "secret": "A", "id": "dbs_1", "name": "mine-db" },
+            { "engine": "valkey", "secret": "B", "id": "dbs_2", "name": "shared" }
+        ],
+        "shared": ["shared"]
+    });
+    fake.ok(&format!("{all}/mine"), whole);
+    dashboard.leave_service("mine");
+    frames(&mut dashboard);
+    let goes = &dashboard.services.form.removing;
+    assert!(matches!(goes, Some((_, Load::Loaded(goes), false)) if goes.volumes.len() == 1));
+    let gone = format!("{all}/mine?confirm=mine&keep_data=false");
+    fake.answer(
+        &gone,
+        Err(Failure {
+            status: 409,
+            message: "it is being removed already".into(),
+        }),
+    );
+    dashboard.remove_service();
+    sent(&gone, "DELETE");
+    frames(&mut dashboard);
+    assert!(matches!(&dashboard.said, Some((false, why)) if why.contains("already")));
+
+    // Several at once.
+    let Load::Loaded(catalog) = &dashboard.services.catalog else {
+        panic!("the catalogue was read");
+    };
+    dashboard.services.form.infrastructure = Some(catalog.infrastructures[0].clone());
+    dashboard.services.form.name = "office".into();
+    frame(&ctx, &mut dashboard);
+    changed(&mut dashboard, all);
+    dashboard.accept_service();
+    assert_eq!(
+        sent(all, "POST"),
+        serde_json::json!({ "infrastructure": "team", "name": "office", "project": "tools" })
+    );
 }
 
 #[test]

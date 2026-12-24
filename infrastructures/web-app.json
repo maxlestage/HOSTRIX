@@ -1,0 +1,30 @@
+{
+  "format": 1,
+  "name": "web-app",
+  "title": {
+    "en": "A web application",
+    "fr": "Une application web",
+    "es": "Una aplicación web"
+  },
+  "about": {
+    "en": "An application to replace by yours, its PostgreSQL and its cache",
+    "fr": "Une application à remplacer par la vôtre, son PostgreSQL et son cache",
+    "es": "Una aplicación que cambiar por la suya, su PostgreSQL y su caché"
+  },
+  "parts": [
+    {
+      "name": "web",
+      "project": "node-api",
+      "databases": [
+        {
+          "engine": "postgresql",
+          "secret": "DATABASE_URL"
+        },
+        {
+          "engine": "valkey",
+          "secret": "REDIS_URL"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+[app]
+stack = "docker"
+mode = "container"
+
+[run]
+memory_mib = 128
+volumes = { cache = "/var/cache/ntfy" }
+
+[health]
+path = "/v1/health"
+grace_secs = 30
+
+[deploy]
+strategy = "standard"  # its data is written by one at a time
+
+[env]
+NTFY_CACHE_FILE = "/var/cache/ntfy/cache.db"
+NTFY_BEHIND_PROXY = "true"

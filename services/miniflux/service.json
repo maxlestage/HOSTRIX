@@ -1,0 +1,55 @@
+{
+  "format": 1,
+  "name": "miniflux",
+  "version": "2.3.7",
+  "title": "Miniflux",
+  "category": "reading",
+  "about": {
+    "en": "Reads the feeds of the sites you follow",
+    "fr": "Lit les flux des sites que vous suivez",
+    "es": "Lee los canales de los sitios que sigue"
+  },
+  "site": "https://miniflux.app",
+  "licence": "Apache-2.0",
+  "databases": [
+    {
+      "engine": "postgresql",
+      "secret": "DATABASE_URL"
+    }
+  ],
+  "settings": [
+    {
+      "name": "ADMIN_USERNAME",
+      "about": {
+        "en": "The name of the first account",
+        "fr": "Le nom du premier compte",
+        "es": "El nombre de la primera cuenta"
+      },
+      "default": "admin"
+    },
+    {
+      "name": "ADMIN_PASSWORD",
+      "about": {
+        "en": "The password of the first account",
+        "fr": "Le mot de passe du premier compte",
+        "es": "La contraseña de la primera cuenta"
+      },
+      "generate": 24,
+      "told": true
+    },
+    {
+      "name": "BASE_URL",
+      "about": {
+        "en": "Its address, for the links it writes",
+        "fr": "Son adresse, pour les liens qu'il écrit",
+        "es": "Su dirección, para los enlaces que escribe"
+      },
+      "fill": "url"
+    }
+  ],
+  "first": {
+    "en": "Sign in with the first account.",
+    "fr": "Connectez-vous avec le premier compte.",
+    "es": "Entre con la primera cuenta."
+  }
+}

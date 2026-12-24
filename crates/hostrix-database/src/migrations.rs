@@ -27,14 +27,15 @@ use memoire_orm::{Migration, Migrator};
 
 use crate::audit::AuditEntry;
 use crate::models::{
-    ApiToken, App, AppBackup, AppLink, AppProject, AppUsage, AutoscalePolicy, BackupCheck,
-    BackupPolicy, Build, BuildFingerprint, ClusterEvent, ClusterOrder, ClusterRecord, DataKey,
-    Deployment, Device, Domain, Environment, EnvironmentSettings, Execution, GrantRecord,
-    IncidentRecord, InstancePeak, Invitation, NeedDecision, NodeMachine, NodeRecord, NodeSettings,
-    ObjectKey, OperationRecord, Organization, Preview, Project, ProposalRecord, Quarantine,
-    RecoveryCode, RecoveryObjective, RecoveryPoint, Release, RepairRecord, ResourceRecord,
-    ScaleBounds, SecretEvent, SecretGiven, SecretRecord, SecretUse, Session, SessionDevice,
-    StoredObject, StrategyChoice, User, UserIdentity, VolumeHome, VolumeRestore, WebhookDelivery,
+    ApiToken, App, AppBackup, AppEdition, AppLink, AppProject, AppUsage, AutoscalePolicy,
+    BackupCheck, BackupPolicy, Build, BuildFingerprint, ClusterEvent, ClusterOrder, ClusterRecord,
+    DataKey, Deployment, Device, Domain, Environment, EnvironmentSettings, Execution, GrantRecord,
+    IncidentRecord, Installation, InstancePeak, Invitation, NeedDecision, NodeMachine, NodeRecord,
+    NodeSettings, ObjectKey, OperationRecord, Organization, Preview, Project, ProposalRecord,
+    Quarantine, RecoveryCode, RecoveryObjective, RecoveryPoint, Release, RepairRecord,
+    ResourceRecord, ScaleBounds, SecretEvent, SecretGiven, SecretRecord, SecretUse, Session,
+    SessionDevice, StoredObject, StrategyChoice, User, UserIdentity, VolumeHome, VolumeRestore,
+    WebhookDelivery,
 };
 use crate::{Database, db_error};
 
@@ -208,6 +209,9 @@ pub fn changes() -> Vec<Change> {
             .create_table::<StoredObject>()
             .create_table::<ObjectKey>(),
         Change::expand(35, "executions").create_table::<Execution>(),
+        Change::expand(36, "installations")
+            .create_table::<Installation>()
+            .create_table::<AppEdition>(),
     ]
 }
 

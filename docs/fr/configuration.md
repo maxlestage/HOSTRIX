@@ -49,6 +49,9 @@ défaut : un fichier vide fonctionne. L'exemple commenté est
 | `max_connections` | `10000` | Connexions clientes simultanées ; les suivantes attendent |
 | `header_timeout_secs` | `10` | Temps laissé à un client pour envoyer ses en-têtes |
 | `upstream_timeout_secs` | `60` | Temps laissé à une instance pour répondre |
+| `cache_mib` | `128` | La mémoire pour les réponses gardées, de toutes les applications ([`[edge]`](apps.md#devant-lapplication)) ; `0` : aucune |
+| `cache_object_mib` | `8` | La plus grande réponse gardée |
+| `connections_per_address` | `1000` | Connexions simultanées d'une adresse ; les suivantes sont fermées (`0` : pas de limite) |
 
 ## `[builds]`
 
@@ -194,7 +197,7 @@ Ce qui change ici compte au redémarrage de hostrixd.
 | `timeout_secs` | `20` | Le temps que peut prendre une exécution (5 à 60) |
 | `memory_mib` | `128` | La mémoire d'une exécution, sans compter les fichiers du plugin (32 à 1024) |
 | `private_hosts` | aucun | Les noms qui peuvent mener à une adresse privée (un ntfy chez vous) : refusée partout ailleurs |
-| `[[plugins.publishers]]` | aucun | À qui l'on fait confiance : `name`, `keys` (clés publiques, deux pendant un changement), `plugins` (les seuls noms qu'il peut signer) |
+| `[[plugins.publishers]]` | aucun | À qui l'on fait confiance : `name`, `keys` (clés publiques, deux pendant un changement), `plugins` et `services` (les seuls noms qu'il peut signer), `url` (où on les lit, nécessaire pour `services` : une adresse en https, ou un dossier du serveur). Voir [Services](services.md#les-services-que-dautres-publient) |
 | `[plugins.given.<plugin>]` | aucun | Ce qu'un plugin reçoit : `settings` (il les lit : jamais un secret), `secrets` (il ne les voit jamais ; plutôt par `HOSTRIX_PLUGINS__GIVEN__<PLUGIN>__SECRETS__<NOM>`), `hosts` (ce qu'est `$server` dans son manifeste) |
 
 ## `[repositories]`

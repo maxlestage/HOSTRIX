@@ -37,15 +37,26 @@ struct Node {
 
 impl Node {
     fn start(world: &World, name: &str, first_port: u16) -> Self {
+        Self::start_with(world, name, first_port, world.port, &[])
+    }
+
+    fn start_with(
+        world: &World,
+        name: &str,
+        first_port: u16,
+        control: u16,
+        more: &[String],
+    ) -> Self {
         let dir = world.dir.path();
         let program = Command::new(env!("CARGO_BIN_EXE_hostrix-node"))
             .arg("--enrollment")
             .arg(dir.join(format!("{name}.json")))
-            .args(["--control", &format!("127.0.0.1:{}", world.port)])
+            .args(["--control", &format!("127.0.0.1:{control}")])
             .arg("--data-dir")
             .arg(dir.join(name))
             .args(["--ports", &format!("{first_port}-{}", first_port + 49)])
             .args(["--heartbeat-secs", "1"])
+            .args(more)
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
@@ -89,7 +100,7 @@ impl Drop for World {
     }
 }
 
-async fn world(names: &[&str]) -> World {
+async fn world(names: &[&str], ports: std::ops::RangeInclusive<u16>) -> World {
     let dir = tempfile::tempdir().unwrap();
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
     let mut o = DatabaseOptions::new(dir.path().join("db"), dir.path().join("key"));
@@ -151,7 +162,7 @@ async fn world(names: &[&str]) -> World {
         },
     );
     tokio::spawn(supervisor.clone().run(stopped));
-    let ports = hostrix_process::Ports::new(39_700..=39_749).unwrap();
+    let ports = hostrix_process::Ports::new(ports).unwrap();
     World {
         dir,
         registry,
@@ -296,7 +307,7 @@ fn alive(pid: &str) -> bool {
 
 #[tokio::test]
 async fn a_deployment_runs_on_the_nodes_and_outlives_one() {
-    let world = world(&["node-a", "node-b"]).await;
+    let world = world(&["node-a", "node-b"], 39_700..=39_749).await;
     let app = AppId::new();
     let artifact = world.artifact(app).await;
     let first = Node::start(&world, "node-a", 39_600);
@@ -421,4 +432,262 @@ async fn a_deployment_runs_on_the_nodes_and_outlives_one() {
         .node
         .retire(one.instance, Duration::from_secs(5))
         .await;
+}
+
+/// An application on this machine that counts what it is asked, and says it
+/// may be kept.
+async fn counting(asked: Arc<std::sync::atomic::AtomicU64>) -> u16 {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            let n = 1 + asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            tokio::spawn(async move {
+                let mut request = [0; 4096];
+                let _ = socket.read(&mut request).await;
+                let body = format!("answer {n}");
+                let answer = format!(
+                    "HTTP/1.1 200 OK\r\nCache-Control: max-age=600\r\nContent-Length: {}\r\n\
+                     Connection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = socket.write_all(answer.as_bytes()).await;
+            });
+        }
+    });
+    port
+}
+
+/// What `GET /` of `host` answers on `stream`: its status and its body.
+async fn asked_on(
+    mut stream: impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+    host: &str,
+) -> Option<(u16, String)> {
+    let asking = async {
+        let request = format!("GET / HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n");
+        stream.write_all(request.as_bytes()).await.ok()?;
+        let mut answer = Vec::new();
+        let _ = stream.read_to_end(&mut answer).await;
+        let answer = String::from_utf8_lossy(&answer).into_owned();
+        let status = answer.split(' ').nth(1)?.parse().ok()?;
+        let (_, body) = answer.split_once("\r\n\r\n")?;
+        Some((status, body.trim().to_owned()))
+    };
+    tokio::time::timeout(Duration::from_secs(20), asking)
+        .await
+        .ok()?
+}
+
+async fn at(port: u16, host: &str) -> Option<(u16, String)> {
+    let socket = tokio::net::TcpStream::connect(("127.0.0.1", port))
+        .await
+        .ok()?;
+    asked_on(socket, host).await
+}
+
+/// A real `hostrix-node` as an edge: it answers with what it runs, asks this
+/// server for the rest, keeps what may be, forgets it when told, and goes on
+/// alone.
+#[tokio::test]
+async fn an_edge_answers_near_the_visitors() {
+    use hostrix_contracts::edge::{EdgeCertificate, EdgePolicy, Purge};
+    use hostrix_contracts::model::Route;
+    use hostrix_contracts::ports::Proxy as _;
+    use hostrix_ssl::Issuer as _;
+
+    let world = world(&["edge-a"], 39_850..=39_899).await;
+    let free = || {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.local_addr().unwrap().port()
+    };
+    let (http, https) = (free(), free());
+    let more = [
+        "--edge-http".to_owned(),
+        format!("127.0.0.1:{http}"),
+        "--edge-https".to_owned(),
+        format!("127.0.0.1:{https}"),
+    ];
+
+    // What this server answers for: one application here, one on the node,
+    // one that keeps to this server.
+    let proxy = hostrix_proxy::HttpProxy::new();
+    let answering = proxy.clone();
+    world.registry.answer_edges(move |stream| {
+        tokio::spawn(answering.clone().serve_edge(stream));
+    });
+    let issuer = hostrix_ssl::LocalIssuer::new().unwrap();
+    let issued = issuer
+        .issue("shop.test", &hostrix_ssl::Challenges::default())
+        .await
+        .unwrap();
+    let certificate = move |domain: &str| {
+        (domain == "shop.test").then(|| EdgeCertificate {
+            domain: domain.to_owned(),
+            chain_pem: issued.chain_pem.clone(),
+            key_pem: issued.key_pem.clone(),
+        })
+    };
+    let edges = hostrix_nodes::edges::Edges::new(
+        world.registry.clone(),
+        Arc::new(proxy.clone()),
+        Arc::new(certificate),
+    );
+    edges.with_instances_of(world.runtime.clone());
+    let asked = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let here = counting(Arc::clone(&asked)).await;
+    let edge = EdgePolicy {
+        cache: true,
+        nodes: true,
+        ..EdgePolicy::default()
+    };
+    let route = |domain: &str, app, port: u16, edge: &EdgePolicy| Route {
+        domain: domain.into(),
+        app,
+        upstreams: vec![format!("127.0.0.1:{port}")],
+        force_https: false,
+        weights: Vec::new(),
+        paths: Vec::new(),
+        balance: Default::default(),
+        sticky: false,
+        edge: edge.clone(),
+    };
+    let (shop, near, kept_here) = (AppId::new(), AppId::new(), AppId::new());
+    edges
+        .set_route(route("shop.test", shop, here, &edge))
+        .await
+        .unwrap();
+    edges
+        .set_route(route("own.test", kept_here, here, &EdgePolicy::default()))
+        .await
+        .unwrap();
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    tokio::spawn(edges.clone().follow(stopped));
+
+    let program = Node::start_with(&world, "edge-a", 39_800, world.port, &more);
+    world.online("edge-a").await;
+    // Nothing is said to the edges before the routes are all there.
+    until("the edge is known", async || {
+        let all = edges.all().await.unwrap();
+        (all.len() == 1).then_some(())
+    })
+    .await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(at(http, "shop.test").await.unwrap().0, 404);
+    edges.ready();
+    until("the edge answers", async || {
+        (at(http, "shop.test").await?.0 == 200).then_some(())
+    })
+    .await;
+
+    // Asked once of the application, whatever the visitors.
+    let first = at(http, "shop.test").await.unwrap().1;
+    for _ in 0..3 {
+        assert_eq!(at(http, "shop.test").await.unwrap().1, first);
+    }
+    // Over HTTPS, with the certificate of this server.
+    let mut roots = rustls::RootCertStore::empty();
+    use rustls::pki_types::pem::PemObject as _;
+    let root = rustls::pki_types::CertificateDer::from_pem_slice(issuer.root_pem().as_bytes());
+    roots.add(root.unwrap()).unwrap();
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let config = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    // It is kept apart from what is asked over HTTP.
+    let connector = tokio_rustls::TlsConnector::from(Arc::new(config));
+    let mut secure = Vec::new();
+    for _ in 0..2 {
+        let socket = tokio::net::TcpStream::connect(("127.0.0.1", https))
+            .await
+            .unwrap();
+        let name = "shop.test".try_into().unwrap();
+        let stream = connector.connect(name, socket).await.unwrap();
+        secure.push(asked_on(stream, "shop.test").await.unwrap());
+    }
+    assert_eq!(secure[0].0, 200);
+    assert_eq!(secure[0], secure[1]);
+    // What did not ask for the edges is not answered there.
+    assert_eq!(at(http, "own.test").await.unwrap().0, 404);
+
+    // Purged: asked again, everywhere, at the return of the call.
+    edges.purge(shop, &Purge::everything()).await.unwrap();
+    let second = at(http, "shop.test").await.unwrap().1;
+    assert_ne!(second, first);
+    assert_eq!(edges.behind(), Vec::<String>::new());
+
+    // HTTPS only: said there, and what comes over HTTPS is not sent back to
+    // it by this server.
+    let mut safe = route("shop.test", shop, here, &edge);
+    safe.force_https = true;
+    edges.set_route(safe).await.unwrap();
+    until("HTTP goes to HTTPS", async || {
+        (at(http, "shop.test").await?.0 == 308).then_some(())
+    })
+    .await;
+    edges.purge(shop, &Purge::everything()).await.unwrap();
+    let socket = tokio::net::TcpStream::connect(("127.0.0.1", https))
+        .await
+        .unwrap();
+    let name = "shop.test".try_into().unwrap();
+    let stream = connector.connect(name, socket).await.unwrap();
+    assert_eq!(asked_on(stream, "shop.test").await.unwrap().0, 200);
+    edges
+        .set_route(route("shop.test", shop, here, &edge))
+        .await
+        .unwrap();
+
+    // What the node runs answers there, without this server.
+    let artifact = world.artifact(near).await;
+    let spec = world.deploy(&artifact, on_nodes()).await;
+    assert_eq!(world.runtime.node_of(spec.instance).unwrap(), "edge-a");
+    let mut policy = edge.clone();
+    policy.cache = false;
+    edges
+        .set_route(route("near.test", near, spec.port, &policy))
+        .await
+        .unwrap();
+    until("the instance of the node answers", async || {
+        let (status, body) = at(http, "near.test").await?;
+        (status == 200 && body == "from the artifact").then_some(())
+    })
+    .await;
+
+    // Measured, by region.
+    let measured = until("measured", async || {
+        let mut regions = edges.regions(shop).await.unwrap();
+        (regions.first()?.hour.cache.hits >= 4).then(|| regions.remove(0))
+    })
+    .await;
+    assert_eq!(measured.region, "local");
+    assert_eq!(measured.edges, ["edge-a"]);
+    assert!(measured.hour.p95_ms.is_some(), "{measured:?}");
+    // It answers with what it was told before this server knows it did.
+    until("up to date", async || {
+        let view = edges.all().await.unwrap().remove(0);
+        (view.synchronized && view.problems.is_empty()).then_some(())
+    })
+    .await;
+    assert!(world.runs("edge-a", near).await.len() == 1);
+
+    // This server is gone, the edge started again: it goes on with what it
+    // was told.
+    stop.send(true).unwrap();
+    drop(program);
+    let _alone = Node::start_with(&world, "edge-a", 39_800, 1, &more);
+    until("alone, it answers with what it runs", async || {
+        let (status, body) = at(http, "near.test").await?;
+        (status == 200 && body == "from the artifact").then_some(())
+    })
+    .await;
+    // What only this server has: said unavailable, nothing hangs.
+    let (status, _) = at(http, "shop.test").await.unwrap();
+    assert!((500..600).contains(&status), "{status}");
+
+    // Its file holds the keys of the certificates: its own only.
+    use std::os::unix::fs::PermissionsExt as _;
+    let file = world.dir.path().join("edge-a/edge/config.json");
+    let mode = std::fs::metadata(file).unwrap().permissions().mode();
+    assert_eq!(mode & 0o077, 0);
 }

@@ -115,7 +115,7 @@ auto = true
 strategy = "zero_downtime" # standard, zero_downtime (défaut)
 
 [routing]
-balance = "round_robin"     # ou "least_connections"
+balance = "round_robin"     # ou "least_connections", "latency"
 sticky = false
 
 [placement]               # dans un cluster seulement
@@ -124,6 +124,22 @@ labels = {}               # { disk = "nvme" } : sur les nœuds ainsi étiquetés
 regions = []              # ["paris", "lyon"] : là seulement, la préférée d'abord
 countries = []            # ["FR"] : ses données n'en sortent pas (sans cluster aussi)
 spread = "node"           # node, zone, region : ce qui sépare ses instances
+
+[edge]                    # devant les instances : voir « Devant l'application »
+cache = false             # true : garde les réponses qui peuvent être partagées
+block = []                # ["203.0.113.0/24"] : refusés
+nodes = false             # true : les bordures du cluster répondent pour elle
+regions = []              # ["paris"] : celles de ces régions seulement
+countries = []            # ["FR"] : celles de ces pays seulement
+
+[edge.limit]              # requêtes d'une adresse ; sans elle, pas de limite
+per_second = 20
+burst = 60
+
+[[edge.rules]]            # avec cache = true
+path = "/assets/*"
+seconds = 86400
+stale_seconds = 3600
 
 [env]                     # réglages en clair ; les secrets vont dans le tableau de bord
 RUST_LOG = "info"
@@ -244,7 +260,10 @@ supprimez une colonne que quand plus aucune version en service ne la lit.
 ## Comment le proxy répartit les requêtes
 
 `[routing] balance` : `round_robin` (par défaut, chaque instance à son tour) ou
-`least_connections` (celle qui a le moins de requêtes en cours, corps compris).
+`least_connections` (celle qui a le moins de requêtes en cours, corps compris),
+ou `latency` (celle qui a répondu le plus vite ces derniers temps, pour des
+instances dans plusieurs régions ; les autres sont encore interrogées de temps en
+temps, pour savoir).
 `[routing] sticky = true` garde chaque client sur son instance : un cookie
 `hostrix_affinity` (HttpOnly, SameSite=Lax, Secure en HTTPS) la désigne par une
 empreinte, jamais par son adresse ; si cette instance disparaît, le client
@@ -252,6 +271,47 @@ change et reçoit un nouveau cookie. Le proxy sait aussi donner un poids à
 chaque instance (une instance à 0 ne reçoit rien) et envoyer des chemins
 ailleurs (le préfixe le plus long gagne, `/api` couvre `/api/…` mais pas
 `/apis`) ; les déploiements canari utilisent les poids.
+
+## Devant l'application
+
+`[edge]` dans `hostrix.toml` dit ce que le proxy fait avant d'interroger une
+instance. Sans elle, rien n'est gardé, ralenti ni refusé.
+
+**Le cache** (`cache = true`) redonne les réponses qui peuvent être partagées,
+comme leurs en-têtes le disent (`Cache-Control`, `Expires`, `Vary`, `ETag` :
+RFC 9111). Ce qui est `private` ou `no-store`, ce qui pose un cookie et ce qui
+est demandé avec `Authorization` n'est jamais gardé. Pour une application qui ne
+dit rien, `[[edge.rules]]` donne la durée : `/logo.svg`, ou `/assets/*` pour tout
+ce qui commence ainsi. Sous une règle, les cookies ne sont ni envoyés à
+l'application ni rendus au visiteur : réservez-la aux fichiers publics. Dix
+visiteurs qui demandent la même chose en même temps font une seule requête.
+Pendant `stale_seconds`, une réponse périmée est encore donnée le temps d'en
+redemander une, ou quand l'application ne répond pas. L'en-tête `Cache-Status`
+dit ce qui a été fait de chaque requête ; `[proxy] cache_mib` est la mémoire pour
+toutes les applications.
+
+**Le vider.** Chaque déploiement et chaque retour en arrière le fait. Entre les
+deux :
+
+```sh
+hostrix purge shop                      # tout
+hostrix purge shop --path '/news?page=2'
+hostrix purge shop --prefix /news/
+hostrix purge shop --tag product-42     # répondu avec Cache-Tag: product-42
+hostrix edge shop                       # ce qui est demandé, et ce que ça donne
+```
+
+Le bouton **Vider le cache** est dans l'onglet Supervision.
+
+**Les limites.** `[edge.limit]` donne à chaque adresse tant de requêtes par
+seconde, et `burst` d'un coup ; au-delà, 429 avec `Retry-After`. Un visiteur en
+IPv6 est compté par son /64. `block` refuse des adresses et des réseaux (403).
+Quoi que demande l'application, une adresse ouvre au plus `[proxy]
+connections_per_address` connexions. Cela arrête un visiteur insistant, pas une
+inondation qui remplit le lien du serveur : c'est à l'hébergeur de l'arrêter.
+
+**Près des visiteurs.** Avec `nodes = true`, les [bordures](servers.md#des-bordures)
+du cluster répondent aussi pour elle.
 
 ## Ce que reçoit une instance
 
@@ -737,6 +797,10 @@ version à l'autre, dans `data_dir`, dans la limite de
 `storage.volume_quota_mib`. `GET /v1/apps/:id/volumes` les liste ;
 `DELETE /v1/apps/:id/volumes/:name` en supprime un (et son contenu), réservé
 aux rôles qui peuvent supprimer des applications.
+
+Un conteneur avec un volume tourne sous l'utilisateur à qui est le volume, jamais
+root : celui de hostrixd, qui peut alors le mesurer, le sauvegarder et le retirer.
+Une image à qui il faut un utilisateur précis ne peut pas garder de données ici.
 
 ## Le site de HOSTRIX
 

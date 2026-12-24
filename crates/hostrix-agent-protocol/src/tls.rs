@@ -404,6 +404,22 @@ pub fn server_config(
     Ok(Arc::new(config))
 }
 
+/// Whether `error` is the Control Plane saying that the certificate it was
+/// shown is revoked. It comes when the connection is first read: with TLS
+/// 1.3, the handshake is over before for who dials.
+pub fn revoked(error: &HostrixError) -> bool {
+    let HostrixError::Io(error) = error else {
+        return false;
+    };
+    let said = error.get_ref().and_then(|e| e.downcast_ref());
+    matches!(
+        said,
+        Some(rustls::Error::AlertReceived(
+            rustls::AlertDescription::CertificateRevoked
+        ))
+    )
+}
+
 /// What a node uses: its `identity`, towards the Control Plane the
 /// authority of `ca_pem` issued.
 pub fn client_config(

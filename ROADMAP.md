@@ -460,16 +460,16 @@ Objectif : exécuter du code sans gérer de serveur.
 ### Phase 42 · Cloud Marketplace
 Objectif : un catalogue de services et de modèles.
 
-- [ ] 42.1 Catalogue des services
-- [ ] 42.2 Templates d'infrastructure
-- [ ] 42.3 Installation en un clic
-- [ ] 42.4 Applications communautaires
-- [ ] 42.5 Plugins signés
-- [ ] 42.6 Gestion des versions
-- [ ] 42.7 Mise à jour et retour arrière
-- [ ] 42.8 Vérification de sécurité
-- [ ] 42.9 Publication de plugins
-- [ ] 42.10 Désinstallation complète
+- [x] 42.1 Catalogue des services (dix livrés avec HOSTRIX, chacun essayé pour de vrai avec Docker : `hostrix services catalog`, la page *Services*, l'API)
+- [x] 42.2 Templates d'infrastructure (quatre : `watch`, `team`, `site`, `web-app` ; toutes les parties sont créées, ou aucune)
+- [x] 42.3 Installation en un clic (réglages, secrets, volumes, base et adresse compris ; un mot de passe fabriqué est dit une fois)
+- [x] 42.4 Applications communautaires (signées, seulement celles des éditeurs nommés dans `hostrix.toml`, lues puis acceptées par leur empreinte)
+- [x] 42.5 Plugins signés (`hostrix plugins available` et `bring` : ceux d'un éditeur, vérifiés, puis approuvés comme avant)
+- [x] 42.6 Gestion des versions (une version publiée ne change plus jamais ; le catalogue des éditeurs est relu chaque heure)
+- [x] 42.7 Mise à jour et retour arrière (volumes copiés avant, bases sauvegardées ; une version qui ne démarre pas laisse la précédente ; retour avec ou sans les données)
+- [x] 42.8 Vérification de sécurité (images figées par leur empreinte, rien lu sur le web à la construction, et ce que le service ferait est montré avant d'installer)
+- [x] 42.9 Publication de plugins (`hostrix plugin publish`, `hostrix service publish` : un dossier signé à servir en HTTPS)
+- [x] 42.10 Désinstallation complète (application, adresses, secrets, images, volumes, copies et bases ; `--keep-data` laisse les données)
 - [x] 42.11 L'adresse d'un aperçu dans un commentaire de sa pull request (un seul, tenu à jour à chaque déploiement ; jamais essayé encore avec un vrai dépôt)
 
 ## Version 3.2 — Global Network et Edge
@@ -477,16 +477,16 @@ Objectif : un catalogue de services et de modèles.
 ### Phase 43 · Edge Computing et CDN
 Objectif : les applications au plus près des utilisateurs.
 
-- [ ] 43.1 Edge Runtime
-- [ ] 43.2 Déploiement géographique
-- [ ] 43.3 Cache HTTP distribué
-- [ ] 43.4 CDN
-- [ ] 43.5 Routage selon la latence
-- [ ] 43.6 Purge des caches
-- [ ] 43.7 Distribution des certificats
-- [ ] 43.8 Protection contre les abus
-- [ ] 43.9 Synchronisation des configurations
-- [ ] 43.10 Mesure des performances par région
+- [x] 43.1 Edge Runtime (`hostrix-node` répond sur les ports du web de sa machine avec le proxy du serveur : son cache, puis les instances qu'il fait tourner, puis le serveur ; essayé avec un vrai programme, jamais encore entre deux machines éloignées)
+- [x] 43.2 Déploiement géographique (`[edge] nodes`, `regions`, `countries` ; les pays de `[placement]` valent quand `[edge]` n'en dit aucun)
+- [x] 43.3 Cache HTTP distribué (RFC 9111, sur le serveur et à chaque bordure : une seule demande pour dix visiteurs, une réponse périmée quand l'application ne répond pas)
+- [x] 43.4 CDN (règles par chemin, fichiers donnés par la bordure la plus proche que le DNS indique, `Cache-Status` sur chaque réponse)
+- [x] 43.5 Routage selon la latence (`[routing] balance = "latency"` entre les instances et leurs régions ; la bordure qu'un visiteur atteint dépend du DNS de son domaine)
+- [x] 43.6 Purge des caches (`hostrix purge` : tout, un chemin, un début, une étiquette ; à chaque déploiement aussi ; une bordure absente prend à son retour celles qu'elle a manquées)
+- [x] 43.7 Distribution des certificats (envoyés par TLS mutuel avec les réglages, à chaque renouvellement ; les défis de Let's Encrypt passent par la bordure)
+- [x] 43.8 Protection contre les abus (requêtes par seconde et par adresse, réseaux refusés, connexions par adresse ; une inondation du lien reste l'affaire de l'hébergeur)
+- [x] 43.9 Synchronisation des configurations (comparées par leur empreinte, renvoyées dès qu'elles diffèrent, gardées par la bordure, qui continue sans le serveur)
+- [x] 43.10 Mesure des performances par région (requêtes, erreurs, délais et part du cache dans la dernière heure : `hostrix edges`, `hostrix edge`, le tableau de bord)
 
 ### Phase 44 · Global Security et Identity
 Objectif : une sécurité transversale.

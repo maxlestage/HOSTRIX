@@ -108,6 +108,8 @@ impl Bench {
                 // As a person may copy it.
                 keys: vec![key.public().to_uppercase()],
                 plugins: vec!["pushover".into()],
+                services: Vec::new(),
+                url: None,
             }],
             given: [(
                 "pushover".to_owned(),

@@ -1,0 +1,40 @@
+{
+  "format": 1,
+  "name": "gitea",
+  "version": "28.5.0",
+  "title": "Gitea",
+  "category": "code",
+  "about": {
+    "en": "Keeps your Git repositories, with their issues and reviews",
+    "fr": "Garde vos dépôts Git, avec leurs tickets et relectures",
+    "es": "Guarda sus repositorios Git, con sus incidencias y revisiones"
+  },
+  "site": "https://about.gitea.com",
+  "licence": "MIT",
+  "databases": [],
+  "settings": [
+    {
+      "name": "GITEA__server__ROOT_URL",
+      "about": {
+        "en": "Its address, for the links it writes",
+        "fr": "Son adresse, pour les liens qu'il écrit",
+        "es": "Su dirección, para los enlaces que escribe"
+      },
+      "fill": "url"
+    },
+    {
+      "name": "GITEA__security__SECRET_KEY",
+      "about": {
+        "en": "What seals what it keeps secret",
+        "fr": "Ce qui scelle ce qu'il garde secret",
+        "es": "Lo que sella lo que guarda en secreto"
+      },
+      "generate": 48
+    }
+  ],
+  "first": {
+    "en": "Register at once: the first account is the administrator. Git goes through HTTPS, not SSH.",
+    "fr": "Inscrivez-vous tout de suite : le premier compte est administrateur. Git passe par HTTPS, pas SSH.",
+    "es": "Regístrate enseguida: la primera cuenta es la administradora. Git va por HTTPS, no por SSH."
+  }
+}

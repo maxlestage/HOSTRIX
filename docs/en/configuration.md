@@ -48,6 +48,9 @@ file works. The commented example is
 | `max_connections` | `10000` | Client connections at once; the next ones wait |
 | `header_timeout_secs` | `10` | Time for a client to send its headers |
 | `upstream_timeout_secs` | `60` | Time for an instance to answer |
+| `cache_mib` | `128` | The memory for the answers kept, of all the applications ([`[edge]`](apps.md#before-the-application)); `0`: none |
+| `cache_object_mib` | `8` | The largest answer kept |
+| `connections_per_address` | `1000` | Connections at once of one address; the next ones are closed (`0`: no limit) |
 
 ## `[builds]`
 
@@ -192,7 +195,7 @@ What is changed here counts once hostrixd restarts.
 | `timeout_secs` | `20` | How long one run may take (5 to 60) |
 | `memory_mib` | `128` | The memory of one run, the files of the plugin aside (32 to 1024) |
 | `private_hosts` | none | The names that may lead to a private address (a ntfy at home): refused everywhere else |
-| `[[plugins.publishers]]` | none | Who is trusted: `name`, `keys` (public keys, two while one changes), `plugins` (the only names they may sign) |
+| `[[plugins.publishers]]` | none | Who is trusted: `name`, `keys` (public keys, two while one changes), `plugins` and `services` (the only names they may sign), `url` (where they are read, needed for `services`: an address in https, or a folder of the server). See [Services](services.md#services-others-publish) |
 | `[plugins.given.<plugin>]` | none | What a plugin is given: `settings` (it reads them: never a secret), `secrets` (it never sees them; better as `HOSTRIX_PLUGINS__GIVEN__<PLUGIN>__SECRETS__<NAME>`), `hosts` (what `$server` is in its manifest) |
 
 ## `[repositories]`

@@ -95,7 +95,7 @@ impl Deployer {
             canary.environment,
             &upstreams,
             &weights,
-            canary.frozen.routing,
+            &crate::Front::of(canary.frozen),
         )
         .await
     }

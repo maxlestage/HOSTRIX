@@ -49,6 +49,7 @@ uuid_columns!(
     DeviceId,
     OrganizationId,
     ExecutionId,
+    InstallationId,
     ProjectId,
     ApiTokenId,
 );

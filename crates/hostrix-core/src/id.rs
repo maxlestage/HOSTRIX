@@ -113,6 +113,8 @@ ids! {
     InstanceId => "ins",
     /// An execution: a call HOSTRIX makes to an application until it succeeds.
     ExecutionId => "exe",
+    /// Something installed from the catalogue.
+    InstallationId => "inl",
     /// A background task.
     TaskId => "tsk",
     /// An event of the event bus.

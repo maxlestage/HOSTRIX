@@ -134,6 +134,46 @@ zonas, dice dónde está cada nodo, de qué está hecho y qué tiene libre. Una 
 ningún nodo responde está **inaccesible**: una alerta lo dice, y sus instancias
 arrancan en otra región permitida.
 
+### Bordes
+
+Un nodo puede responder a los visitantes cercanos a él, en los puertos de la web de
+su máquina. En esa máquina, ya un nodo, como root:
+
+```sh
+install -m 0644 hostrix-edge.socket /etc/systemd/system/
+cat >> /etc/hostrix/node.env <<END
+HOSTRIX_NODE_EDGE_HTTP=[::]:80
+HOSTRIX_NODE_EDGE_HTTPS=[::]:443
+HOSTRIX_NODE_EDGE_CACHE_MIB=512
+END
+systemctl daemon-reload && systemctl stop hostrix-node
+systemctl enable --now hostrix-edge.socket && systemctl start hostrix-node
+```
+
+Responde por las aplicaciones que tienen [`[edge] nodes = true`](apps.md#delante-de-la-aplicación),
+en las regiones y los países que aceptan (los de `[placement]` cuando `[edge]` no
+dice ninguno). Para cada petición, toma lo que tiene su caché; si no, una instancia
+que ejecuta él mismo; si no, pregunta al servidor, por el TLS mutuo que abre.
+
+- **Sus ajustes le llegan**: los dominios, sus límites, sus certificados y cada
+  renovación, en unos segundos. Los guarda en su disco, legibles solo por su
+  cuenta.
+- **Una purga**, y por tanto cada despliegue, llega a cada borde antes de que la
+  orden responda. Un borde ausente toma las que perdió al volver; hasta entonces,
+  sigue dando lo que guardó.
+- **Sin el servidor**, sigue con lo que sabe: su caché, las instancias que ejecuta.
+- `hostrix edges`, y la página Regiones: si cada uno está al día, lo que respondió
+  en la última hora, a qué velocidad, y la parte que vino de su caché. `hostrix edge
+  <app>` lo dice por región, para una aplicación.
+
+Un borde tiene las claves privadas de los certificados de los dominios por los que
+responde: haga uno solo de una máquina tan segura como el propio servidor.
+
+**A qué borde llega un visitante depende del DNS**, no de HOSTRIX: dé al dominio la
+dirección del servidor y de sus bordes, por país o por región con un proveedor de
+DNS que sepa hacerlo, o por turnos si no. Los certificados los sigue pidiendo el
+servidor: Let's Encrypt puede preguntar a un borde, que lo transmite.
+
 ### Un servidor completo por región
 
 Un nodo no decide nada: lejos de su servidor, conserva lo que funciona, sin más. Una

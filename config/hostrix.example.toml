@@ -42,6 +42,12 @@ max_body_mib = 100
 max_connections = 10000
 header_timeout_secs = 10
 upstream_timeout_secs = 60
+# The memory for the answers kept for the applications that ask for it
+# (`[edge] cache = true`), all together, and the largest one, in MiB.
+cache_mib = 128
+cache_object_mib = 8
+# Connections at once of one address; 0: no limit.
+connections_per_address = 1000
 
 [builds]
 max_parallel = 2

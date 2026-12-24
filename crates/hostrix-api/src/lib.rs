@@ -82,6 +82,7 @@ pub mod dashboard;
 pub mod databases;
 pub mod disks;
 pub mod domains;
+pub mod edge;
 pub mod environments;
 pub mod events;
 pub mod executions;
@@ -91,6 +92,7 @@ pub mod inventory;
 pub mod live;
 pub mod logs;
 pub mod machines;
+pub mod marketplace;
 pub mod metrics;
 pub mod needs;
 pub mod network;
@@ -714,6 +716,21 @@ pub const ROUTES: &[RouteSpec] = &[
     ),
     route(
         "GET",
+        "/v1/edges",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
+        "GET",
+        "/v1/apps/:id/edge",
+        Access::Needs(Permission::ViewApps),
+    ),
+    route(
+        "POST",
+        "/v1/apps/:id/edge/purge",
+        Access::Needs(Permission::Deploy),
+    ),
+    route(
+        "GET",
         "/v1/nodes",
         Access::Needs(Permission::ManageSettings),
     ),
@@ -867,6 +884,53 @@ pub const ROUTES: &[RouteSpec] = &[
         "POST",
         "/v1/organizations/:org/machines/:machine/snapshots/:snapshot/restore",
         Access::Needs(Permission::DeleteApps),
+    ),
+    route("GET", "/v1/catalog", Access::Signed),
+    route("GET", "/v1/catalog/:service", Access::Signed),
+    route(
+        "GET",
+        "/v1/organizations/:org/installations",
+        Access::Needs(Permission::ViewApps),
+    ),
+    route(
+        "POST",
+        "/v1/organizations/:org/installations",
+        Access::Needs(Permission::ManageApps),
+    ),
+    route(
+        "GET",
+        "/v1/organizations/:org/installations/:installation",
+        Access::Needs(Permission::ViewApps),
+    ),
+    route(
+        "DELETE",
+        "/v1/organizations/:org/installations/:installation",
+        Access::Needs(Permission::DeleteApps),
+    ),
+    route(
+        "POST",
+        "/v1/organizations/:org/installations/:installation/update",
+        Access::Needs(Permission::ManageApps),
+    ),
+    route(
+        "POST",
+        "/v1/organizations/:org/installations/:installation/rollback",
+        Access::Needs(Permission::DeleteApps),
+    ),
+    route(
+        "POST",
+        "/v1/organizations/:org/installations/:installation/retry",
+        Access::Needs(Permission::ManageApps),
+    ),
+    route(
+        "GET",
+        "/v1/plugin-offers",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
+        "POST",
+        "/v1/plugin-offers/:name",
+        Access::Needs(Permission::ManagePlugins),
     ),
     route("GET", "/v1/database-engines", Access::Signed),
     route(
@@ -1439,6 +1503,10 @@ pub struct ApiState {
     pub backups: Option<hostrix_backup::AppBackups>,
     /// The nodes of the cluster, when the server has one.
     pub nodes: Option<hostrix_nodes::Registry>,
+    /// Those that answer the visitors near them, when it has a cluster.
+    pub edges: Option<hostrix_nodes::edges::Edges>,
+    /// What answers before the instances, here and at the edges.
+    pub proxy: Option<edge::Front>,
     /// The link with a global Control Plane, when this server is in one of
     /// its regions.
     pub uplink: Option<Arc<hostrix_nodes::uplink::Uplink>>,
@@ -1450,6 +1518,8 @@ pub struct ApiState {
     pub networks: Option<hostrix_network::private::Networks>,
     /// What is called of the applications without a visitor.
     pub executions: Option<hostrix_executions::Executions>,
+    /// What is installed from the catalogue.
+    pub marketplace: Option<hostrix_marketplace::Marketplace>,
     /// The databases of the applications, when this server runs some.
     pub databases: Option<hostrix_databases::Databases>,
     /// The buckets, when this server has some.
@@ -1510,11 +1580,14 @@ impl ApiState {
             storage: None,
             backups: None,
             nodes: None,
+            edges: None,
+            proxy: None,
             uplink: None,
             quorum: None,
             compute: None,
             networks: None,
             executions: None,
+            marketplace: None,
             databases: None,
             buckets: None,
             copies: None,
@@ -1915,12 +1988,14 @@ pub fn app(state: ApiState) -> App {
     environments::routes(&mut app);
     templates::routes(&mut app);
     nodes::routes(&mut app);
+    edge::routes(&mut app);
     clusters::routes(&mut app);
     machines::routes(&mut app);
     disks::routes(&mut app);
     networks::routes(&mut app);
     copies::routes(&mut app);
     databases::routes(&mut app);
+    marketplace::routes(&mut app);
     buckets::routes(&mut app);
     quorum::routes(&mut app);
     regions::routes(&mut app);

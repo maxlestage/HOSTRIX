@@ -564,6 +564,7 @@ mod agent {
             updates: None,
             outpost: None,
             databases: None,
+            edge: None,
         }
     }
 
@@ -917,6 +918,7 @@ mod alone {
             updates: None,
             outpost: None,
             databases: None,
+            edge: None,
         }
     }
 
@@ -1585,4 +1587,266 @@ async fn a_node_says_what_it_is_made_of() {
     let machine: Machine = serde_json::from_str(&kept[0].machine).unwrap();
     assert_eq!(machine.cores, 8);
     assert!(machine.cpu.starts_with("AMDx") && machine.cpu.len() <= 100);
+}
+
+mod edges {
+    use std::sync::Mutex;
+
+    use hostrix_agent_protocol::{Command, Outcome};
+    use hostrix_contracts::edge::{CacheCounts, EdgePolicy, EdgeReport, EdgeTraffic, Purge};
+    use hostrix_contracts::model::{AppTraffic, Route};
+    use hostrix_contracts::ports::Proxy;
+    use hostrix_core::id::AppId;
+    use hostrix_testkit::MemoryProxy;
+
+    use super::*;
+    use crate::agent::AbortOnDrop;
+    use crate::edges::Edges;
+
+    /// What an edge heard, and what it says of itself.
+    #[derive(Default)]
+    struct Said {
+        config: Option<String>,
+        apps: Vec<EdgeTraffic>,
+        heard: Vec<String>,
+    }
+
+    type Told = Arc<Mutex<Said>>;
+
+    /// A node that answers as an edge does, or as one that is not an edge;
+    /// it leaves when what this gives is dropped.
+    fn joins(world: &World, name: &str, version: u16, told: Option<Told>) -> Leaves {
+        let (mut node, served) = connect(world, name);
+        let name = name.to_owned();
+        let talking = tokio::spawn(async move {
+            node.say(&hello(&name, vec![version])).await;
+            while let Some(message) = node.hear().await {
+                let Message::Command { id, command } = message else {
+                    node.say(&heartbeat(1024)).await;
+                    continue;
+                };
+                let outcome = match (&told, command) {
+                    (Some(told), Command::EdgeReport) => {
+                        let told = told.lock().unwrap();
+                        Outcome::Edge {
+                            report: Box::new(EdgeReport {
+                                config: told.config.clone(),
+                                problems: Vec::new(),
+                                apps: told.apps.clone(),
+                            }),
+                        }
+                    }
+                    (Some(told), Command::EdgeConfig { digest, .. }) => {
+                        let mut told = told.lock().unwrap();
+                        told.config = Some(digest);
+                        told.heard.push("config".into());
+                        Outcome::Ok
+                    }
+                    (Some(told), Command::EdgePurge { all, purges }) => {
+                        let paths = purges.into_iter().flat_map(|(_, purge)| purge.paths);
+                        let what = match all {
+                            true => "purge all".to_owned(),
+                            false => format!("purge {}", paths.collect::<Vec<_>>().join(" ")),
+                        };
+                        told.lock().unwrap().heard.push(what);
+                        Outcome::Ok
+                    }
+                    (Some(_), command) => panic!("{command:?}"),
+                    (None, command) => {
+                        assert!(version >= 5, "too old for {command:?}");
+                        Outcome::Failed {
+                            error: "this node is not an edge".into(),
+                        }
+                    }
+                };
+                node.say(&Message::Done { id, outcome }).await;
+            }
+        });
+        // Both ends of the pipe go with it.
+        Leaves {
+            _talking: AbortOnDrop(talking),
+            _served: AbortOnDrop(tokio::spawn(async move {
+                let _ = served.await;
+            })),
+        }
+    }
+
+    /// What makes a node leave when it is dropped.
+    struct Leaves {
+        _talking: AbortOnDrop,
+        _served: AbortOnDrop,
+    }
+
+    fn route(app: AppId, domain: &str, edge: EdgePolicy) -> Route {
+        Route {
+            domain: domain.into(),
+            app,
+            upstreams: vec!["127.0.0.1:4000".into()],
+            force_https: false,
+            weights: Vec::new(),
+            paths: Vec::new(),
+            balance: Default::default(),
+            sticky: false,
+            edge,
+        }
+    }
+
+    fn path(path: &str) -> Purge {
+        Purge {
+            paths: vec![path.into()],
+            ..Purge::default()
+        }
+    }
+
+    async fn hears(told: &Told, last: &str) -> Vec<String> {
+        for _ in 0..500 {
+            {
+                let mut told = told.lock().unwrap();
+                if told.heard.last().is_some_and(|h| h == last) {
+                    return std::mem::take(&mut told.heard);
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("never {last}: {:?}", told.lock().unwrap().heard);
+    }
+
+    #[tokio::test]
+    async fn an_edge_takes_what_it_missed() {
+        let world = world().await;
+        for name in ["edge-1", "old-1", "plain-1"] {
+            world.registry.register(name, None).await.unwrap();
+        }
+        let edges = Edges::new(
+            world.registry.clone(),
+            Arc::new(MemoryProxy::default()),
+            Arc::new(|_: &str| None),
+        );
+        let near = EdgePolicy {
+            nodes: true,
+            ..EdgePolicy::default()
+        };
+        let app = AppId::new();
+        edges
+            .set_route(route(app, "shop.test", near.clone()))
+            .await
+            .unwrap();
+        let (_stop, stopped) = tokio::sync::watch::channel(false);
+        tokio::spawn(edges.clone().follow(stopped));
+
+        let told = Told::default();
+        let edge = joins(&world, "edge-1", 5, Some(Arc::clone(&told)));
+        let _old = joins(&world, "old-1", 4, None);
+        let _plain = joins(&world, "plain-1", 5, None);
+        while edges.all().await.unwrap().is_empty() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        // Right after a start, it keeps what it has.
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        assert!(told.lock().unwrap().heard.is_empty());
+        edges.ready();
+        // What it kept from before this server started is not known.
+        assert_eq!(hears(&told, "purge all").await, ["config", "purge all"]);
+
+        // The routes of now before the purge: what is asked again is new.
+        edges
+            .set_route(route(app, "www.shop.test", near.clone()))
+            .await
+            .unwrap();
+        edges.purge(app, &path("/a")).await.unwrap();
+        assert_eq!(hears(&told, "purge /a").await, ["config", "purge /a"]);
+        assert!(edges.behind().is_empty());
+
+        // Away: it takes those it missed, in order.
+        drop(edge);
+        while world.registry.connected("edge-1") {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        for one in ["/b", "/c"] {
+            edges.purge(app, &path(one)).await.unwrap();
+        }
+        assert_eq!(edges.behind(), ["edge-1"]);
+        let edge = joins(&world, "edge-1", 5, Some(Arc::clone(&told)));
+        assert_eq!(hears(&told, "purge /b /c").await, ["purge /b /c"]);
+
+        // Away for too many: it empties its cache.
+        drop(edge);
+        while world.registry.connected("edge-1") {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        for one in 0..600 {
+            edges.purge(app, &path(&format!("/{one}"))).await.unwrap();
+        }
+        let _edge = joins(&world, "edge-1", 5, Some(Arc::clone(&told)));
+        assert_eq!(hears(&told, "purge all").await, ["purge all"]);
+
+        // Only one of the three is an edge.
+        let all = edges.all().await.unwrap();
+        assert_eq!(all.len(), 1, "{all:?}");
+        assert_eq!(
+            (all[0].node.as_str(), all[0].region.as_str()),
+            ("edge-1", "local")
+        );
+        assert!(all[0].connected && all[0].synchronized, "{all:?}");
+    }
+
+    #[tokio::test]
+    async fn each_region_is_measured() {
+        let world = world().await;
+        world.registry.register("edge-1", None).await.unwrap();
+        let (app, other) = (AppId::new(), AppId::new());
+        let edges = Edges::new(
+            world.registry.clone(),
+            Arc::new(MemoryProxy::default()),
+            Arc::new(|_: &str| None),
+        );
+        let answered = |requests: u64, hits: u64| {
+            let mut traffic = AppTraffic {
+                requests,
+                ..AppTraffic::default()
+            };
+            traffic.by_class[1] = requests;
+            traffic.buckets[0] = requests;
+            EdgeTraffic {
+                app,
+                traffic,
+                cache: CacheCounts {
+                    hits,
+                    ..CacheCounts::default()
+                },
+            }
+        };
+        let told = Told::default();
+        // Before this server started: not of the last hour, as far as known.
+        told.lock().unwrap().apps = vec![answered(1000, 900)];
+        let (_stop, stopped) = tokio::sync::watch::channel(false);
+        tokio::spawn(edges.clone().follow(stopped));
+        let _edge = joins(&world, "edge-1", 5, Some(Arc::clone(&told)));
+        let until = async |requests: u64| {
+            for _ in 0..1000 {
+                let regions = edges.regions(app).await.unwrap();
+                if let Some(region) = regions.first()
+                    && region.hour.requests == requests
+                {
+                    return region.clone();
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            panic!("never {requests}: {:?}", edges.regions(app).await);
+        };
+        until(0).await;
+        told.lock().unwrap().apps = vec![answered(1010, 905)];
+        let region = until(10).await;
+        assert_eq!(region.region, "local");
+        assert_eq!(region.edges, ["edge-1"]);
+        assert_eq!(region.hour.cache.hits, 5);
+        assert!(region.hour.p50_ms.is_some());
+        // It started again: it counts from nothing.
+        told.lock().unwrap().apps = vec![answered(3, 1)];
+        assert_eq!(until(13).await.hour.cache.hits, 6);
+        assert!(edges.regions(other).await.unwrap().is_empty());
+        // An hour later, that is not of the last hour any more.
+        world.clock.advance(Duration::from_secs(3700));
+        assert_eq!(edges.regions(app).await.unwrap()[0].hour.requests, 0);
+    }
 }

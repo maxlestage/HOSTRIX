@@ -1,0 +1,36 @@
+{
+  "format": 1,
+  "name": "umami",
+  "version": "3.5.1",
+  "title": "Umami",
+  "category": "analytics",
+  "about": {
+    "en": "Counts the visits of your sites, without cookies",
+    "fr": "Compte les visites de vos sites, sans cookies",
+    "es": "Cuenta las visitas de sus sitios, sin cookies"
+  },
+  "site": "https://umami.is",
+  "licence": "MIT",
+  "databases": [
+    {
+      "engine": "postgresql",
+      "secret": "DATABASE_URL"
+    }
+  ],
+  "settings": [
+    {
+      "name": "APP_SECRET",
+      "about": {
+        "en": "What signs its sessions",
+        "fr": "Ce qui signe ses sessions",
+        "es": "Lo que firma sus sesiones"
+      },
+      "generate": 48
+    }
+  ],
+  "first": {
+    "en": "Sign in as admin, password umami, and change it at once.",
+    "fr": "Connectez-vous en admin, mot de passe umami, et changez-le tout de suite.",
+    "es": "Entre como admin, contraseña umami, y cámbiela enseguida."
+  }
+}

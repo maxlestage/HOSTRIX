@@ -116,9 +116,14 @@ pub struct Manifest {
     /// When it is deployed.
     pub deploy: DeploySection,
     /// How the proxy spreads its requests: `balance = "round_robin"` (the
-    /// default) or `"least_connections"`, `sticky = true` to keep each
+    /// default), `"least_connections"` or `"latency"`, `sticky = true` to keep each
     /// client on its instance.
     pub routing: hostrix_contracts::model::Routing,
+    /// What is done before the instances: `cache = true` to give again the
+    /// answers that may be shared, `rules` for how long by path, `limit`
+    /// for how many requests an address makes, `block` for the networks
+    /// refused, `nodes = true` for the edges to answer for it.
+    pub edge: hostrix_contracts::edge::EdgePolicy,
     /// Where its instances run, in a cluster: `nodes = true` for the nodes
     /// (the server of hostrixd when none can), `labels = { zone = "a" }`
     /// for those that have these labels only.
@@ -373,6 +378,7 @@ impl Manifest {
             }
         }
         out.extend(self.triggers().problems());
+        out.extend(self.edge.problems());
         for trigger in &self.triggers {
             if let Some(schedule) = &trigger.schedule
                 && let Err(error) = Schedule::parse(schedule)

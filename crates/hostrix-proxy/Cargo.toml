@@ -15,20 +15,24 @@ hostrix-ssl = { workspace = true }
 async-compression = { workspace = true }
 async-trait = { workspace = true }
 bytes = { workspace = true }
+chrono = { workspace = true }
 futures-util = { workspace = true }
 http = { workspace = true }
 http-body-util = { workspace = true }
 hyper = { workspace = true }
 hyper-util = { workspace = true }
+ipnet = { workspace = true }
 rustls = { workspace = true }
 socket2 = { workspace = true }
 tokio = { workspace = true }
 tokio-rustls = { workspace = true }
 tokio-util = { workspace = true }
+tower-service = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
 flate2 = { workspace = true }
+tokio = { workspace = true, features = ["test-util"] }
 
 [lints]
 workspace = true

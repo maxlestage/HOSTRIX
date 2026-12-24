@@ -280,6 +280,9 @@ existe ou non.
 | `GET /v1/apps/:id/previews` | view_apps |
 | `GET /v1/templates` | view_apps |
 | `GET /v1/templates/:name` | view_apps |
+| `GET /v1/edges` | manage_settings |
+| `GET /v1/apps/:id/edge` | view_apps |
+| `POST /v1/apps/:id/edge/purge` | deploy |
 | `GET /v1/nodes` | manage_settings |
 | `POST /v1/nodes` | manage_settings |
 | `DELETE /v1/nodes/:name` | manage_settings |
@@ -321,6 +324,15 @@ existe ou non.
 | `DELETE /v1/organizations/:org/machines/:machine/snapshots/:snapshot` | delete_apps |
 | `POST /v1/organizations/:org/machines/:machine/snapshots/:snapshot/restore` | delete_apps |
 | `GET /v1/database-engines` | connecté |
+| `GET /v1/catalog` | view_apps |
+| `GET /v1/catalog/:service` | view_apps |
+| `GET /v1/organizations/:org/installations` | view_apps |
+| `POST /v1/organizations/:org/installations` | manage_apps |
+| `GET /v1/organizations/:org/installations/:installation` | view_apps |
+| `DELETE /v1/organizations/:org/installations/:installation` | delete_apps |
+| `POST /v1/organizations/:org/installations/:installation/update` | manage_apps |
+| `POST /v1/organizations/:org/installations/:installation/rollback` | delete_apps |
+| `POST /v1/organizations/:org/installations/:installation/retry` | manage_apps |
 | `GET /v1/organizations/:org/databases` | view_apps |
 | `POST /v1/organizations/:org/databases` | manage_apps |
 | `GET /v1/organizations/:org/databases/:database` | view_apps |
@@ -388,6 +400,8 @@ existe ou non.
 | `POST /v1/plugins/:name/enable` | manage_plugins |
 | `POST /v1/plugins/:name/disable` | manage_settings |
 | `DELETE /v1/plugins/:name` | manage_plugins |
+| `GET /v1/plugin-offers` | manage_settings |
+| `POST /v1/plugin-offers/:name` | manage_plugins |
 | `POST /v1/plugin-revocations` | manage_plugins |
 | `POST /v1/apps/:id/placement` | deploy |
 | `GET /v1/apps/:id/needs` | view_apps |

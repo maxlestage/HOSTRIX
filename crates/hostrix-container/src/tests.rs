@@ -766,6 +766,25 @@ async fn limits_volumes_and_a_non_root_user() {
         engine.spec_of(&id).unwrap().volumes,
         [(folder.display().to_string(), "/var/lib/data".to_owned())]
     );
+    // Of the user of its folder, or it could not write there; never root.
+    {
+        use std::os::unix::fs::{MetadataExt as _, chown};
+        let user = |id: &str| engine.spec_of(id).unwrap().user;
+        let of = std::fs::metadata(&folder).unwrap();
+        if of.uid() == 0 {
+            assert_eq!(user(&id).as_deref(), Some(DEFAULT_USER));
+            chown(&folder, Some(4242), Some(4343)).unwrap();
+        }
+        let of = std::fs::metadata(&folder).unwrap();
+        let again = InstanceSpec {
+            instance: InstanceId::new(),
+            port: spec.port + 2,
+            ..spec.clone()
+        };
+        let started = stored.start(&again, &NullLogs).await.unwrap();
+        let expected = format!("{}:{}", of.uid(), of.gid());
+        assert_eq!(user(&started.handle.unwrap()), Some(expected));
+    }
 
     // The image's own user, when asked.
     let root =

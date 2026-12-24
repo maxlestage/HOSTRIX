@@ -27,6 +27,8 @@ use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
+pub mod listing;
+
 use async_trait::async_trait;
 use aws_lc_rs::signature::{ED25519, Ed25519KeyPair, KeyPair as _, UnparsedPublicKey};
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
@@ -67,7 +69,7 @@ pub const MAX_PROGRAM: u64 = 512 * 1024 * 1024;
 const CONTEXT: &[u8] = b"hostrix release\n";
 
 /// `1.2.3` as numbers (what follows `-` or `+` left out).
-fn numbers(version: &str) -> Vec<u64> {
+pub fn numbers(version: &str) -> Vec<u64> {
     version
         .trim()
         .trim_start_matches('v')
@@ -100,7 +102,8 @@ pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn unhex(text: &str) -> Option<Vec<u8>> {
+/// The bytes written in hexadecimal; none when they are not.
+pub fn unhex(text: &str) -> Option<Vec<u8>> {
     let text = text.trim();
     if !text.len().is_multiple_of(2) || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
@@ -375,6 +378,20 @@ impl ReleaseKey {
 pub trait Releases: Send + Sync + std::fmt::Debug {
     /// The file `name` of the latest release.
     async fn fetch(&self, name: &str) -> HostrixResult<Vec<u8>>;
+
+    /// The same, refused over `max` bytes.
+    async fn fetch_at_most(&self, name: &str, max: u64) -> HostrixResult<Vec<u8>> {
+        let bytes = self.fetch(name).await?;
+        within(name, bytes.len() as u64, max)?;
+        Ok(bytes)
+    }
+}
+
+fn within(name: &str, bytes: u64, max: u64) -> HostrixResult<()> {
+    if bytes > max {
+        return Err(HostrixError::invalid(format!("{name}: over {max} bytes")));
+    }
+    Ok(())
 }
 
 /// Releases on the web (`https://…/releases/latest/download`).
@@ -414,6 +431,21 @@ impl Releases for HttpReleases {
             .map_err(failed)?;
         Ok(response.bytes().await.map_err(failed)?.to_vec())
     }
+
+    async fn fetch_at_most(&self, name: &str, max: u64) -> HostrixResult<Vec<u8>> {
+        let url = format!("{}/{name}", self.base);
+        let failed = |e: reqwest::Error| HostrixError::Unavailable(format!("{url}: {e}"));
+        let answer = self.client.get(&url).send().await;
+        let answer = answer.and_then(reqwest::Response::error_for_status);
+        let mut answer = answer.map_err(failed)?;
+        let mut bytes = Vec::new();
+        // Stopped as it comes: what it says it weighs may be wrong.
+        while let Some(more) = answer.chunk().await.map_err(failed)? {
+            bytes.extend_from_slice(&more);
+            within(name, bytes.len() as u64, max)?;
+        }
+        Ok(bytes)
+    }
 }
 
 /// Releases in a folder (`file:///srv/hostrix-releases`, or a path): a
@@ -428,6 +460,14 @@ impl Releases for DirReleases {
         tokio::fs::read(&file)
             .await
             .map_err(|e| HostrixError::Unavailable(format!("{}: {e}", file.display())))
+    }
+
+    async fn fetch_at_most(&self, name: &str, max: u64) -> HostrixResult<Vec<u8>> {
+        let file = self.0.join(name);
+        if let Ok(there) = tokio::fs::metadata(&file).await {
+            within(name, there.len(), max)?;
+        }
+        self.fetch(name).await
     }
 }
 

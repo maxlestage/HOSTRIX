@@ -911,6 +911,14 @@ fn every_model_reads_what_the_reference_promises() {
     reads::<RollingBack>(&doc, "RollingBack", &named("RollingBack"));
     reads::<Execution>(&doc, "Execution", &named("Execution"));
     reads::<WholeExecution>(&doc, "WholeExecution", &named("WholeExecution"));
+    reads::<Catalog>(&doc, "Catalog", &named("Catalog"));
+    reads::<CatalogEdition>(&doc, "CatalogEdition", &named("CatalogEdition"));
+    reads::<Installation>(&doc, "Installation", &named("Installation"));
+    reads::<Installed>(&doc, "Installed", &named("Installed"));
+    reads::<WholeInstallation>(&doc, "WholeInstallation", &named("WholeInstallation"));
+    reads::<PluginOffer>(&doc, "PluginOffer", &named("PluginOffer"));
+    let brought = answered("post", "/v1/plugin-offers/{name}", "201");
+    reads::<BroughtPlugin>(&doc, "BroughtPlugin", &brought);
     reads::<Triggers>(&doc, "Triggers", &named("Triggers"));
     reads::<LogLine>(&doc, "LogLine", &named("LogLine"));
     reads::<Domain>(&doc, "Domain", &named("Domain"));
@@ -924,6 +932,10 @@ fn every_model_reads_what_the_reference_promises() {
     reads::<Incident>(&doc, "Incident", &named("Incident"));
     reads::<Node>(&doc, "Node", &named("Node"));
     reads::<Region>(&doc, "Region", &named("Region"));
+    reads::<Edge>(&doc, "Edge", &named("Edge"));
+    reads::<AppEdge>(&doc, "AppEdge", &named("AppEdge"));
+    let purged = answered("post", "/v1/apps/{id}/edge/purge", "200");
+    reads::<Purged>(&doc, "Purged", &purged);
     reads::<Enrollment>(&doc, "Enrollment", &named("Enrollment"));
     reads::<Cluster>(&doc, "Cluster", &named("Cluster"));
     reads::<ClusterDetail>(&doc, "ClusterDetail", &named("ClusterDetail"));
@@ -1059,6 +1071,32 @@ fn every_model_reads_what_the_reference_promises() {
             "/v1/organizations/{org}/databases/{database}/usage",
             "200",
             "DatabaseUsage",
+        ),
+        ("get", "/v1/catalog", "200", "Catalog"),
+        ("get", "/v1/catalog/{service}", "200", "CatalogEdition"),
+        (
+            "get",
+            "/v1/organizations/{org}/installations/{installation}",
+            "200",
+            "WholeInstallation",
+        ),
+        (
+            "post",
+            "/v1/organizations/{org}/installations/{installation}/update",
+            "202",
+            "Installation",
+        ),
+        (
+            "post",
+            "/v1/organizations/{org}/installations/{installation}/rollback",
+            "202",
+            "Installation",
+        ),
+        (
+            "post",
+            "/v1/organizations/{org}/installations/{installation}/retry",
+            "202",
+            "Installation",
         ),
         ("get", "/v1/apps/{id}/triggers", "200", "Triggers"),
         (
@@ -1242,6 +1280,7 @@ fn every_model_reads_what_the_reference_promises() {
         ),
         ("post", "/v1/quorum/servers", "201", "QuorumTicket"),
         ("delete", "/v1/nodes/{name}", "200", "Node"),
+        ("get", "/v1/apps/{id}/edge", "200", "AppEdge"),
         ("post", "/v1/regions/{region}/drain", "200", "Region"),
         ("post", "/v1/regions/{region}/reintegrate", "200", "Region"),
         ("post", "/v1/nodes/{name}/drain", "200", "Node"),
@@ -1267,6 +1306,7 @@ fn every_model_reads_what_the_reference_promises() {
         ("/v1/incidents", "Incident"),
         ("/v1/nodes", "Node"),
         ("/v1/regions", "Region"),
+        ("/v1/edges", "Edge"),
         ("/v1/organizations/{org}/machines", "VirtualMachine"),
         (
             "/v1/organizations/{org}/machines/{machine}/snapshots",
@@ -1279,6 +1319,8 @@ fn every_model_reads_what_the_reference_promises() {
         ("/v1/organizations/{org}/copies", "Copy"),
         ("/v1/organizations/{org}/databases", "ManagedDatabase"),
         ("/v1/database-engines", "DatabaseEngine"),
+        ("/v1/organizations/{org}/installations", "Installation"),
+        ("/v1/plugin-offers", "PluginOffer"),
         (
             "/v1/organizations/{org}/disks/{disk}/snapshots",
             "MachineSnapshot",

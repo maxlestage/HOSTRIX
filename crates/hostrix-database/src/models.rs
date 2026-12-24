@@ -5,6 +5,7 @@
 
 use chrono::{DateTime, Utc};
 use hostrix_contracts::execution::{ExecutionState, Source};
+use hostrix_contracts::installation::InstallationState;
 use hostrix_contracts::prelude::*;
 use memoire_orm::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -1789,5 +1790,79 @@ pub struct ObjectKey {
     /// Who made it.
     pub created_by: Option<UserId>,
     /// When.
+    pub created_at: DateTime<Utc>,
+}
+
+/// Something installed from the catalogue: an application, deployed from an
+/// edition rather than from a repository.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "installations")]
+pub struct Installation {
+    /// The installation.
+    #[memoire(primary_key)]
+    pub id: InstallationId,
+    /// The organisation it is in.
+    #[memoire(index)]
+    pub organization: OrganizationId,
+    /// Its application.
+    #[memoire(unique)]
+    pub app: AppId,
+    /// The name of that application.
+    pub name: String,
+    /// The service it is; none: a project to replace by a repository.
+    #[memoire(index)]
+    pub service: Option<String>,
+    /// Its name, for people.
+    pub title: String,
+    /// The infrastructure it was installed with, and the name given to it.
+    pub infrastructure: Option<String>,
+    /// Who signed it; none: it comes with HOSTRIX.
+    pub publisher: Option<String>,
+    /// The edition it runs, or is to.
+    pub digest: String,
+    /// Its version.
+    pub version: String,
+    /// The edition it goes to, while its data is copied.
+    pub next: Option<String>,
+    /// Its databases, in JSON
+    /// ([`InstalledDatabase`](hostrix_contracts::installation::InstalledDatabase)).
+    pub databases: String,
+    /// What it was before its last update, in JSON
+    /// ([`BeforeUpdate`](hostrix_contracts::installation::BeforeUpdate)).
+    pub before: Option<String>,
+    /// Where it is.
+    #[memoire(index)]
+    pub state: InstallationState,
+    /// Since when.
+    pub since: DateTime<Utc>,
+    /// Whether its data stays once it is gone.
+    pub keeps_data: bool,
+    /// Why what was asked last was not done.
+    pub error: Option<String>,
+    /// Who asked for it.
+    pub created_by: Option<UserId>,
+    /// When.
+    pub created_at: DateTime<Utc>,
+}
+
+/// The files an application is deployed from when it has no repository, kept
+/// as long as it is: its releases are built again from them.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "app_editions", unique(app, digest))]
+pub struct AppEdition {
+    /// The record.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// The application.
+    #[memoire(index)]
+    pub app: AppId,
+    /// The SHA-256 of the files.
+    pub digest: String,
+    /// What stands for a commit: the first 40 digits of it.
+    #[memoire(index)]
+    pub commit: String,
+    /// The files, in JSON.
+    pub content: String,
+    /// When they were first used.
     pub created_at: DateTime<Utc>,
 }

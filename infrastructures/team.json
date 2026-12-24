@@ -1,0 +1,28 @@
+{
+  "format": 1,
+  "name": "team",
+  "title": {
+    "en": "The tools of a team",
+    "fr": "Les outils d'une équipe",
+    "es": "Las herramientas de un equipo"
+  },
+  "about": {
+    "en": "Gitea for the code, Memos for the notes, Vaultwarden for the passwords",
+    "fr": "Gitea pour le code, Memos pour les notes, Vaultwarden pour les mots de passe",
+    "es": "Gitea para el código, Memos para las notas, Vaultwarden para las contraseñas"
+  },
+  "parts": [
+    {
+      "name": "code",
+      "service": "gitea"
+    },
+    {
+      "name": "notes",
+      "service": "memos"
+    },
+    {
+      "name": "passwords",
+      "service": "vaultwarden"
+    }
+  ]
+}

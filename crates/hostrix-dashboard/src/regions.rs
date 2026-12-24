@@ -191,6 +191,7 @@ impl Dashboard {
         self.ask(Key::Clusters, "GET", "/v1/clusters".into(), None);
         self.ask(Key::Uplink, "GET", "/v1/uplink".into(), None);
         self.ask(Key::Quorum, "GET", "/v1/quorum".into(), None);
+        self.ask(Key::Edges, "GET", "/v1/edges".into(), None);
     }
 
     fn change_region(&mut self, method: &'static str, path: &str, body: Option<serde_json::Value>) {
@@ -572,6 +573,7 @@ fn machine(d: &mut Dashboard, ui: &mut egui::Ui, node: &Machine) {
         let held = fill(t("Takes no new instance: {}"), &[tw(why)]);
         ui.label(RichText::new(held).color(amber()));
     }
+    crate::edge::of_machine(d, ui, &node.name);
 }
 
 fn edit(d: &mut Dashboard, ui: &mut egui::Ui, region: &Region) {

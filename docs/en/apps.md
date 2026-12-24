@@ -110,7 +110,7 @@ auto = true
 strategy = "zero_downtime" # standard, zero_downtime (default)
 
 [routing]
-balance = "round_robin"     # or "least_connections"
+balance = "round_robin"     # or "least_connections", "latency"
 sticky = false
 
 [placement]               # in a cluster only
@@ -119,6 +119,22 @@ labels = {}               # { disk = "nvme" }: on the nodes labelled so
 regions = []              # ["paris", "lyon"]: there only, the preferred first
 countries = []            # ["FR"]: its data stays there (without a cluster too)
 spread = "node"           # node, zone, region: what keeps its instances apart
+
+[edge]                    # before the instances: see "Before the application"
+cache = false             # true: keeps the answers that may be shared
+block = []                # ["203.0.113.0/24"]: refused
+nodes = false             # true: the edges of the cluster answer for it
+regions = []              # ["paris"]: those of these regions only
+countries = []            # ["FR"]: those of these countries only
+
+[edge.limit]              # requests of one address; without it, no limit
+per_second = 20
+burst = 60
+
+[[edge.rules]]            # with cache = true
+path = "/assets/*"
+seconds = 86400
+stale_seconds = 3600
 
 [env]                     # plain settings; secrets go in the dashboard
 RUST_LOG = "info"
@@ -233,12 +249,52 @@ running reads it.
 
 `[routing] balance`: `round_robin` (the default, each instance in turn) or
 `least_connections` (the one with the fewest requests under way, its body
-included). `[routing] sticky = true` keeps each client on its instance: a
+included), or `latency` (the one that answered fastest lately, for instances in
+several regions; the others are still asked now and then, to know). `[routing] sticky = true` keeps each client on its instance: a
 `hostrix_affinity` cookie (HttpOnly, SameSite=Lax, Secure over HTTPS) names it
 by a hash, never its address; when that instance is gone, the client moves and
 gets a new cookie. The proxy also takes weights per instance (an instance at 0
 gets nothing) and paths sent elsewhere (the longest prefix wins, `/api` covers
 `/api/…` but not `/apis`); the canary deployments use the weights.
+
+## Before the application
+
+`[edge]` in `hostrix.toml` says what the proxy does before it asks an instance.
+Without it, nothing is kept, slowed down or refused.
+
+**The cache** (`cache = true`) gives again the answers that may be shared, as
+their headers say (`Cache-Control`, `Expires`, `Vary`, `ETag`: RFC 9111). What is
+`private` or `no-store`, what sets a cookie and what is asked with
+`Authorization` is never kept. For an application that says nothing,
+`[[edge.rules]]` says how long: `/logo.svg`, or `/assets/*` for all that starts
+so. Under a rule, cookies are neither sent to the application nor given back:
+give one to public files only. Ten visitors asking for the same thing at once
+make one request. During `stale_seconds`, what is past its time is still given
+while it is asked again, or when the application does not answer. The header
+`Cache-Status` says what was done with each request; `[proxy] cache_mib` is the
+memory for all the applications.
+
+**Emptying it.** Each deployment and each step back does it. In between:
+
+```sh
+hostrix purge shop                      # all of it
+hostrix purge shop --path '/news?page=2'
+hostrix purge shop --prefix /news/
+hostrix purge shop --tag product-42     # answered with Cache-Tag: product-42
+hostrix edge shop                       # what is asked for, and what it does
+```
+
+The button **Empty the cache** is on the Monitoring tab.
+
+**The limits.** `[edge.limit]` gives each address so many requests a second, and
+`burst` at once; past it, 429 with `Retry-After`. An IPv6 visitor counts by
+their /64. `block` refuses addresses and networks (403). Whatever the
+application asks for, an address opens at most `[proxy]
+connections_per_address` connections. This stops one insistent visitor, not a
+flood that fills the link of the server: that is stopped by its provider.
+
+**Near the visitors.** With `nodes = true`, the [edges](servers.md#edges) of the
+cluster answer for it too.
 
 ## What an instance receives
 
@@ -703,6 +759,10 @@ What an application in a container declares in `[run] volumes` is kept across it
 `data_dir`, within `storage.volume_quota_mib`. `GET /v1/apps/:id/volumes` lists
 them; `DELETE /v1/apps/:id/volumes/:name` removes one (and what it holds), and
 is kept to the roles allowed to delete applications.
+
+A container with a volume runs as the user the volume is of, not root: that of
+hostrixd, which can then measure it, back it up and remove it. An image that
+needs a user of its own to exist cannot keep data here.
 
 ## HOSTRIX's own site
 

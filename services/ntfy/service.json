@@ -1,0 +1,31 @@
+{
+  "format": 1,
+  "name": "ntfy",
+  "version": "2.39.0",
+  "title": "ntfy",
+  "category": "notifications",
+  "about": {
+    "en": "Sends notifications to your phone, with one request",
+    "fr": "Envoie des notifications à votre téléphone, d'une requête",
+    "es": "Envía notificaciones a su teléfono, con una petición"
+  },
+  "site": "https://ntfy.sh",
+  "licence": "Apache-2.0",
+  "databases": [],
+  "settings": [
+    {
+      "name": "NTFY_BASE_URL",
+      "about": {
+        "en": "Its address, for the links it writes",
+        "fr": "Son adresse, pour les liens qu'il écrit",
+        "es": "Su dirección, para los enlaces que escribe"
+      },
+      "fill": "url"
+    }
+  ],
+  "first": {
+    "en": "Who knows the name of a topic reads it: choose one nobody guesses.",
+    "fr": "Qui connaît le nom d'un sujet le lit : choisissez-en un que personne ne devine.",
+    "es": "Quien conoce el nombre de un tema lo lee: elija uno que nadie adivine."
+  }
+}

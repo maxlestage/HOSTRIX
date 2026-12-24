@@ -29,6 +29,7 @@ pub mod buckets;
 pub mod copies;
 pub mod databases;
 pub mod disks;
+pub mod edge;
 pub mod executions;
 pub mod github;
 pub mod i18n;
@@ -38,6 +39,7 @@ mod more;
 pub mod networks;
 mod pages;
 pub mod regions;
+pub mod services;
 mod ui;
 mod ui_more;
 mod ui_pages;
@@ -253,6 +255,8 @@ pub enum Screen {
     Machines,
     /// The databases of the applications.
     Databases,
+    /// What is installed from the catalogue.
+    Services,
     /// The buckets.
     Buckets,
 }
@@ -297,6 +301,10 @@ pub(crate) enum Key {
     VariablesChanged(String, String),
     Backups(String),
     Recovery(String),
+    /// What answers before the instances of an application.
+    AppEdge(String),
+    Purged(String),
+    Edges,
     Triggers(String),
     Executions(String),
     Execution(String),
@@ -337,6 +345,13 @@ pub(crate) enum Key {
     DatabaseEngines,
     /// Those of an organisation.
     Databases(String),
+    ServiceOrganizations,
+    ServiceProjects(String),
+    Catalog,
+    ServiceRead(String),
+    Installations(String),
+    InstallationRead(String),
+    InstallationChanged,
     /// Of that database.
     DatabaseUsage(String),
     /// What a database can be put back from.
@@ -481,6 +496,10 @@ pub struct Dashboard {
     pub backups: Load<backups::Backups>,
     /// What would be lost of it, and how long it would take to be back.
     pub recovery: Load<backups::Recovery>,
+    /// What answers before the instances of the application shown.
+    pub app_edge: Load<edge::AppEdge>,
+    /// The machines that answer the visitors near them.
+    pub edges: Vec<edge::Edge>,
     /// What calls the application shown by itself.
     pub triggers: Load<executions::Triggers>,
     /// What was called of it.
@@ -538,6 +557,8 @@ pub struct Dashboard {
     pub machines: machines::Machines,
     /// The databases of the applications.
     pub databases: databases::Databases,
+    /// What is installed from the catalogue.
+    pub services: services::Services,
     /// The buckets.
     pub buckets: buckets::Buckets,
     /// What is copied elsewhere.
@@ -615,6 +636,7 @@ impl Dashboard {
             region_form: regions::RegionForm::default(),
             machines: machines::Machines::default(),
             databases: databases::Databases::default(),
+            services: services::Services::default(),
             buckets: buckets::Buckets::default(),
             copies: copies::Copies::default(),
             incidents: Load::NotAsked,
@@ -653,6 +675,8 @@ impl Dashboard {
             app_usage: Load::NotAsked,
             backups: Load::NotAsked,
             recovery: Load::NotAsked,
+            app_edge: Load::NotAsked,
+            edges: Vec::new(),
             triggers: Load::NotAsked,
             executions: Load::NotAsked,
             execution: Load::NotAsked,
@@ -829,6 +853,8 @@ impl Dashboard {
         self.app_usage = Load::NotAsked;
         self.backups = Load::NotAsked;
         self.recovery = Load::NotAsked;
+        self.app_edge = Load::NotAsked;
+        self.edges.clear();
         self.triggers = Load::NotAsked;
         self.executions = Load::NotAsked;
         self.execution = Load::NotAsked;
@@ -850,6 +876,7 @@ impl Dashboard {
         self.region_form = regions::RegionForm::default();
         self.machines = machines::Machines::default();
         self.databases = databases::Databases::default();
+        self.services = services::Services::default();
         self.buckets = buckets::Buckets::default();
         self.copies = copies::Copies::default();
         self.incidents = Load::NotAsked;
@@ -899,6 +926,10 @@ impl Dashboard {
             Screen::Machines => {
                 self.said = None;
                 self.ask_machines();
+            }
+            Screen::Services => {
+                self.said = None;
+                self.ask_services();
             }
             Screen::Databases => {
                 self.said = None;
@@ -1203,6 +1234,7 @@ impl Dashboard {
             || self.region_form.sending
             || self.machines.waiting()
             || self.databases.waiting()
+            || self.services.waiting()
             || self.buckets.waiting()
             || self.copies.sending
             || matches!(self.incidents, Load::Loading)

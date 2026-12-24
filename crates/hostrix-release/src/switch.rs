@@ -138,6 +138,7 @@ mod tests {
             branch: None,
             strategy: Default::default(),
             routing: Default::default(),
+            edge: Default::default(),
             canary: Default::default(),
             triggers: Default::default(),
             sleep_after_secs: None,

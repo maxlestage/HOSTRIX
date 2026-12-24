@@ -62,7 +62,7 @@ impl Deployer {
         // From here a request waits for this turn, then starts it again.
         if let Some(proxy) = &self.proxy {
             let set = self
-                .routes_to(app, place.id, &[], &[], frozen.routing)
+                .routes_to(app, place.id, &[], &[], &crate::Front::of(&frozen))
                 .await?;
             if !set.is_empty() {
                 let change = RouteChange {

@@ -16,6 +16,7 @@ use hostrix_plugin_protocol::{
 };
 use hostrix_sdk::Client;
 use hostrix_sdk::models::{Plugin, PluginPackage, Plugins};
+use hostrix_update::listing::{self, Item, Offered};
 use hostrix_update::{Keys, ReleaseKey};
 
 use crate::{Done, Failure, NOT_FOUND, Out, REFUSED, USAGE, WRONG, day_time, table, write};
@@ -28,6 +29,21 @@ const TRY: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Subcommand)]
 pub enum Action {
+    /// The plugins the publishers of the server offer.
+    Available {
+        /// Asks them again.
+        #[arg(long)]
+        refresh: bool,
+    },
+    /// Brings a plugin a publisher offers to the server, where it waits to be
+    /// approved: `hostrix plugins install` does it.
+    Bring {
+        /// Its name.
+        name: String,
+        /// The version; the newest when not said.
+        #[arg(long)]
+        version: Option<String>,
+    },
     /// Installs a package waiting on the server.
     ///
     /// Says first who signed it and what it may do, and installs nothing.
@@ -93,6 +109,15 @@ pub enum Author {
         #[arg(long, value_name = "FILE")]
         output: Option<PathBuf>,
     },
+    /// Adds the plugin of a folder to those you offer, signed with the key in
+    /// PLUGIN_KEY.
+    Publish {
+        /// The folder: plugin.json and its files.
+        dir: PathBuf,
+        /// The folder you serve: the package and index.json are written there.
+        #[arg(long, value_name = "FOLDER")]
+        to: PathBuf,
+    },
     /// Says what a package holds and asks for.
     Read {
         /// The package.
@@ -112,7 +137,7 @@ pub enum Author {
     },
 }
 
-fn failure(code: u8) -> impl Fn(HostrixError) -> Failure {
+pub(crate) fn failure(code: u8) -> impl Fn(HostrixError) -> Failure {
     move |error| Failure {
         code,
         message: error.to_string(),
@@ -122,6 +147,34 @@ fn failure(code: u8) -> impl Fn(HostrixError) -> Failure {
 pub async fn plugins(hostrix: &Client, out: &Out, action: Option<Action>) -> Done {
     match action {
         None => out.show(&hostrix.plugins().await?, text),
+        Some(Action::Available { refresh }) => {
+            out.show(&hostrix.plugin_offers(refresh).await?, |all| {
+                if all.is_empty() {
+                    return "No plugin offered: see `url` of [[plugins.publishers]].\n".into();
+                }
+                let rows: Vec<Vec<String>> = all
+                    .iter()
+                    .map(|one| {
+                        vec![
+                            one.name.clone(),
+                            one.version.clone(),
+                            one.publisher.clone(),
+                            one.about.clone(),
+                        ]
+                    })
+                    .collect();
+                table(&["PLUGIN", "VERSION", "BY", "WHAT"], &rows)
+            })
+        }
+        Some(Action::Bring { name, version }) => {
+            let brought = hostrix.bring_plugin(&name, version.as_deref()).await?;
+            out.show(&brought, |it| {
+                format!(
+                    "{} {} waits to be approved: `hostrix plugins install {}`\n",
+                    it.offer.name, it.offer.version, it.offer.name
+                )
+            })
+        }
         Some(Action::Install {
             name,
             version,
@@ -180,7 +233,7 @@ pub async fn plugins(hostrix: &Client, out: &Out, action: Option<Action>) -> Don
     }
 }
 
-fn again(what: &str, confirm: &str) -> Done {
+pub(crate) fn again(what: &str, confirm: &str) -> Done {
     if what == confirm {
         return Ok(());
     }
@@ -350,6 +403,7 @@ pub async fn author(action: Author, json: bool) -> Done {
     match action {
         Author::Key { file } => key(&out, &file),
         Author::Pack { dir, output } => pack(&out, &dir, output),
+        Author::Publish { dir, to } => offer(&out, &dir, &to),
         Author::Read { file, key } => read(&out, &file, key.as_deref()),
         Author::Try { dir, settings } => try_it(&dir, &settings).await,
     }
@@ -374,12 +428,40 @@ fn key(out: &Out, file: &Path) -> Done {
     })
 }
 
-fn pack(out: &Out, dir: &Path, output: Option<PathBuf>) -> Done {
+/// The key what is offered is signed with.
+pub(crate) fn signing_key() -> Result<ReleaseKey, Failure> {
     let secret = std::env::var(KEY)
         .map_err(|_| Failure::usage(format!("{KEY} holds no key (see `hostrix plugin key`)")))?;
     // The error of a release key would speak of releases.
-    let key = ReleaseKey::parse(secret.trim())
-        .map_err(|_| Failure::usage(format!("{KEY} is not 64 hexadecimal digits")))?;
+    ReleaseKey::parse(secret.trim())
+        .map_err(|_| Failure::usage(format!("{KEY} is not 64 hexadecimal digits")))
+}
+
+fn offer(out: &Out, dir: &Path, to: &Path) -> Done {
+    let key = signing_key()?;
+    let (bytes, digest) = Package::pack(dir, &key).map_err(failure(REFUSED))?;
+    let (manifest, _) = Package::unverified(&mut bytes.as_slice()).map_err(failure(REFUSED))?;
+    let item = Item {
+        kind: Offered::Plugin,
+        name: manifest.name.clone(),
+        version: manifest.version.clone(),
+        about: manifest.summary.clone(),
+        file: manifest.file_name(),
+        sha256: String::new(),
+        bytes: 0,
+    };
+    listing::publish(to, vec![(item, bytes)], &key).map_err(failure(REFUSED))?;
+    let said = serde_json::json!({
+        "file": to.join(manifest.file_name()), "name": manifest.name,
+        "version": manifest.version, "digest": digest, "key": key.public(),
+    });
+    out.show(&said, |_| {
+        crate::services::offered(to, &manifest.name, &manifest.version)
+    })
+}
+
+fn pack(out: &Out, dir: &Path, output: Option<PathBuf>) -> Done {
+    let key = signing_key()?;
     let (bytes, digest) = Package::pack(dir, &key).map_err(failure(REFUSED))?;
     let (manifest, _) = Package::unverified(&mut bytes.as_slice()).map_err(failure(REFUSED))?;
     let file = output.unwrap_or_else(|| PathBuf::from(manifest.file_name()));

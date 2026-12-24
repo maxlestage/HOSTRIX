@@ -114,7 +114,7 @@ auto = true
 strategy = "zero_downtime" # standard, zero_downtime (por defecto)
 
 [routing]
-balance = "round_robin"     # o "least_connections"
+balance = "round_robin"     # o "least_connections", "latency"
 sticky = false
 
 [placement]               # solo en un clúster
@@ -123,6 +123,22 @@ labels = {}               # { disk = "nvme" }: en los nodos así etiquetados
 regions = []              # ["paris", "lyon"]: solo ahí, la preferida primero
 countries = []            # ["FR"]: sus datos no salen de ahí (también sin clúster)
 spread = "node"           # node, zone, region: lo que separa sus instancias
+
+[edge]                    # delante de las instancias: ver «Delante de la aplicación»
+cache = false             # true: guarda las respuestas que se pueden compartir
+block = []                # ["203.0.113.0/24"]: rechazadas
+nodes = false             # true: los bordes del clúster responden por ella
+regions = []              # ["paris"]: solo los de estas regiones
+countries = []            # ["FR"]: solo los de estos países
+
+[edge.limit]              # peticiones de una dirección; sin ella, sin límite
+per_second = 20
+burst = 60
+
+[[edge.rules]]            # con cache = true
+path = "/assets/*"
+seconds = 86400
+stale_seconds = 3600
 
 [env]                     # ajustes en claro; los secretos van en el panel
 RUST_LOG = "info"
@@ -238,7 +254,9 @@ servicio la lea.
 ## Cómo reparte el proxy las peticiones
 
 `[routing] balance`: `round_robin` (por defecto, cada instancia por turno) o
-`least_connections` (la que tiene menos peticiones en curso, cuerpo incluido).
+`least_connections` (la que tiene menos peticiones en curso, cuerpo incluido), o
+`latency` (la que respondió más rápido últimamente, para instancias en varias
+regiones; a las demás se les pregunta todavía de vez en cuando, para saber).
 `[routing] sticky = true` mantiene a cada cliente en su instancia: una cookie
 `hostrix_affinity` (HttpOnly, SameSite=Lax, Secure en HTTPS) la designa por una
 huella, nunca por su dirección; si esa instancia desaparece, el cliente cambia
@@ -246,6 +264,45 @@ y recibe una nueva cookie. El proxy también admite un peso por instancia (una
 instancia en 0 no recibe nada) y rutas enviadas a otro sitio (gana el prefijo
 más largo, `/api` cubre `/api/…` pero no `/apis`); los despliegues canario usan
 los pesos.
+
+## Delante de la aplicación
+
+`[edge]` en `hostrix.toml` dice lo que hace el proxy antes de preguntar a una
+instancia. Sin ella, nada se guarda, se frena ni se rechaza.
+
+**La caché** (`cache = true`) vuelve a dar las respuestas que se pueden compartir,
+como dicen sus cabeceras (`Cache-Control`, `Expires`, `Vary`, `ETag`: RFC 9111).
+Lo que es `private` o `no-store`, lo que pone una cookie y lo que se pide con
+`Authorization` nunca se guarda. Para una aplicación que no dice nada,
+`[[edge.rules]]` da la duración: `/logo.svg`, o `/assets/*` para todo lo que
+empieza así. Bajo una regla, las cookies no se envían a la aplicación ni se
+devuelven al visitante: resérvela a los ficheros públicos. Diez visitantes que
+piden lo mismo a la vez hacen una sola petición. Durante `stale_seconds`, una
+respuesta caducada se sigue dando mientras se pide otra, o cuando la aplicación
+no responde. La cabecera `Cache-Status` dice lo que se hizo con cada petición;
+`[proxy] cache_mib` es la memoria para todas las aplicaciones.
+
+**Vaciarla.** Cada despliegue y cada vuelta atrás lo hace. Entre tanto:
+
+```sh
+hostrix purge shop                      # todo
+hostrix purge shop --path '/news?page=2'
+hostrix purge shop --prefix /news/
+hostrix purge shop --tag product-42     # respondido con Cache-Tag: product-42
+hostrix edge shop                       # lo que se pide, y lo que da
+```
+
+El botón **Vaciar la caché** está en la pestaña Supervisión.
+
+**Los límites.** `[edge.limit]` da a cada dirección tantas peticiones por
+segundo, y `burst` de golpe; por encima, 429 con `Retry-After`. Un visitante en
+IPv6 cuenta por su /64. `block` rechaza direcciones y redes (403). Pida lo que
+pida la aplicación, una dirección abre como mucho `[proxy]
+connections_per_address` conexiones. Esto frena a un visitante insistente, no
+una inundación que llena el enlace del servidor: esa la para el proveedor.
+
+**Cerca de los visitantes.** Con `nodes = true`, los [bordes](servers.md#bordes)
+del clúster también responden por ella.
 
 ## Lo que recibe una instancia
 
@@ -718,6 +775,10 @@ Lo que una aplicación en contenedor declara en `[run] volumes` se conserva
 entre sus versiones, en `data_dir`, dentro de `storage.volume_quota_mib`.
 `GET /v1/apps/:id/volumes` los lista; `DELETE /v1/apps/:id/volumes/:name` borra
 uno (y su contenido), reservado a los roles que pueden borrar aplicaciones.
+
+Un contenedor con un volumen se ejecuta como el usuario dueño del volumen, nunca
+root: el de hostrixd, que así puede medirlo, copiarlo y quitarlo. Una imagen que
+necesita un usuario concreto no puede guardar datos aquí.
 
 ## El sitio de HOSTRIX
 

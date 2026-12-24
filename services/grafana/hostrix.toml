@@ -1,0 +1,14 @@
+[app]
+stack = "docker"
+mode = "container"
+
+[run]
+memory_mib = 512
+volumes = { data = "/var/lib/grafana" }
+
+[health]
+path = "/api/health"
+grace_secs = 90
+
+[deploy]
+strategy = "standard"  # its data is written by one at a time

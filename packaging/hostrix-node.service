@@ -1,7 +1,8 @@
 # A remote node of HOSTRIX, on a machine of the cluster (not that of
 # hostrixd): /etc/systemd/system/hostrix-node.service.
 #
-# It opens no port: it dials out to the Control Plane over mutual TLS.
+# It opens no port: it dials out to the Control Plane over mutual TLS. As an
+# edge, it answers on those of the web, given by hostrix-edge.socket.
 # /etc/hostrix/node.env says where (HOSTRIX_NODE_CONTROL=host:7443) and
 # with what (HOSTRIX_NODE_ENROLLMENT=/etc/hostrix/node.json, the answer of
 # POST /v1/nodes, readable by the user `hostrix` only). Refused by the

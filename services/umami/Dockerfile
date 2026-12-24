@@ -1,0 +1,1 @@
+FROM docker.io/umamisoftware/umami:3.5.1@sha256:d7cede5d0b2385330c6dbd8951b8dff0230b8788aac40e21cf2c41903ee745cd

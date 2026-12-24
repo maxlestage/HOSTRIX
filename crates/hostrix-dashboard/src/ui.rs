@@ -121,6 +121,7 @@ pub(crate) fn draw(d: &mut Dashboard, ui: &mut egui::Ui) {
                                     Screen::Database => crate::ui_more::database(d, ui),
                                     Screen::Machines => crate::machines::page(d, ui),
                                     Screen::Databases => crate::databases::page(d, ui),
+                                    Screen::Services => crate::services::page(d, ui),
                                     Screen::Buckets => crate::buckets::page(d, ui),
                                     Screen::Regions => crate::regions::page(d, ui),
                                     Screen::Github => crate::github::page(d, ui),

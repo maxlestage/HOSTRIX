@@ -82,6 +82,8 @@ struct Remote {
     memory_mib: u64,
     /// Its port on the node.
     port: u16,
+    /// Its port on this server.
+    here: u16,
     /// Since when the node runs it; what the node said before does not
     /// count. `None`: it starts.
     started: Option<Instant>,
@@ -192,6 +194,18 @@ impl ClusterRuntime {
     /// The node `instance` runs on; `None`: this server.
     pub fn node_of(&self, instance: InstanceId) -> Option<String> {
         self.lock().get(&instance).map(|r| r.node.clone())
+    }
+
+    /// The instances of `node` reached here through one of `ports`.
+    pub(crate) fn behind(&self, node: &str, ports: &BTreeSet<u16>) -> Vec<InstanceId> {
+        let mut found: Vec<InstanceId> = self
+            .lock()
+            .iter()
+            .filter(|(_, r)| r.node == node && r.started.is_some() && ports.contains(&r.here))
+            .map(|(instance, _)| *instance)
+            .collect();
+        found.sort();
+        found
     }
 
     fn now(&self) -> hostrix_core::clock::Timestamp {
@@ -305,6 +319,7 @@ impl ClusterRuntime {
                         app: spec.app,
                         memory_mib: request.memory_mib.max(64),
                         port: 0,
+                        here: spec.port,
                         started: None,
                         placed: Instant::now(),
                         since: self.now(),

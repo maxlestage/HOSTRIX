@@ -54,6 +54,7 @@ use hostrix_container::{ContainerEngine, image};
 use hostrix_contracts::cloud::{
     LOCAL_REGION, RegionSpec, ResourceKind, ResourceStore as _, SERVER_NAME,
 };
+use hostrix_contracts::edge::{EdgePolicy, Purge};
 use hostrix_contracts::events::{Event, EventKind, EventSink, Severity, StepStatus};
 use hostrix_contracts::model::{
     Artifact, ExecutionMode, KeptIn, Placement, Route, RouteChange, Routing,
@@ -63,7 +64,7 @@ use hostrix_contracts::ports::{LogSink, Proxy};
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::clock::Clock;
 use hostrix_core::id::{AppId, DeploymentId, EnvironmentId, InstanceId, ReleaseId};
-use hostrix_database::models::{RunStatus, Trigger};
+use hostrix_database::models::{AppEdition, RunStatus, Trigger};
 use hostrix_database::stores::Stores;
 use hostrix_dependency::Probe;
 use hostrix_events::{EventBus, Filter};
@@ -131,6 +132,22 @@ fn static_server(output: Option<&str>) -> String {
     // Quoted for the shell: the folder comes from the repository.
     let quoted = format!("'{}'", folder.replace('\'', "'\\''"));
     format!("python3 -m http.server \"$PORT\" --bind 127.0.0.1 --directory {quoted}")
+}
+
+/// What stands before the instances of a release.
+#[derive(Debug, Clone, Default)]
+struct Front {
+    routing: Routing,
+    edge: EdgePolicy,
+}
+
+impl Front {
+    fn of(release: &ReleaseConfig) -> Self {
+        Front {
+            routing: release.routing,
+            edge: release.edge.clone(),
+        }
+    }
 }
 
 /// What a deployment needs.
@@ -217,6 +234,33 @@ impl Queues {
         });
         self.0.insert(app, last);
     }
+}
+
+fn no_repository(app: &str) -> HostrixError {
+    HostrixError::invalid(format!("the application {app} has no repository"))
+}
+
+/// Writes the files of `edition` in the new folder `dir`, as a checkout.
+async fn written(
+    edition: AppEdition,
+    dir: std::path::PathBuf,
+) -> HostrixResult<hostrix_contracts::model::Checkout> {
+    let files = hostrix_templates::service::Edition::parse(&edition.content)?;
+    let path = dir.clone();
+    tokio::task::spawn_blocking(move || {
+        std::fs::create_dir_all(&dir)?;
+        files.write(&dir)
+    })
+    .await
+    .map_err(|e| HostrixError::other(e.to_string()))??;
+    Ok(hostrix_contracts::model::Checkout {
+        path,
+        repository: "catalogue".into(),
+        // The same files, the same tree.
+        tree: edition.commit.clone(),
+        commit: edition.commit,
+        branch: None,
+    })
 }
 
 /// The address of an instance of this server.
@@ -586,21 +630,30 @@ impl Deployer {
 
         // 2. Fetch the code.
         t.begin().await?;
-        let repository = record.repository.clone().ok_or_else(|| {
-            HostrixError::invalid(format!("the application {} has no repository", record.name))
-        })?;
+        // Without a repository, the files it was installed with.
+        let edition = match &record.repository {
+            Some(_) => None,
+            None => Some(self.edition_of(&record, Some(commit)).await?),
+        };
         let build = self.stores.builds().create(app, commit).await?;
         self.stores
             .deployments()
             .set_build(t.deployment, build.id)
             .await?;
         let workspace = self.workspaces.join(build.id.to_string());
-        let request = FetchRequest::commit((self.url_of)(&repository), commit)
-            .on_branch(record.branch.clone());
-        let checkout = self
-            .repositories
-            .checkout(&repository, request, &workspace)
-            .await?;
+        let checkout = match (&record.repository, edition) {
+            (Some(repository), _) => {
+                let request = FetchRequest::commit((self.url_of)(repository), commit)
+                    .on_branch(record.branch.clone());
+                self.repositories
+                    .checkout(repository, request, &workspace)
+                    .await?
+            }
+            (None, edition) => {
+                let edition = edition.ok_or_else(|| no_repository(&record.name))?;
+                written(edition, workspace.clone()).await?
+            }
+        };
         t.done();
 
         // 3. Read the manifest.
@@ -1308,6 +1361,25 @@ impl Deployer {
         Ok(names)
     }
 
+    /// The files `app`, that has no repository, was installed with: those of
+    /// `commit`, or those it runs now.
+    async fn edition_of(
+        &self,
+        app: &hostrix_database::models::App,
+        commit: Option<&str>,
+    ) -> HostrixResult<AppEdition> {
+        let installations = self.stores.installations();
+        let digest = match commit {
+            Some(commit) => Some(commit.to_owned()),
+            None => installations.of_app(app.id).await?.map(|its| its.digest),
+        };
+        let found = match digest {
+            Some(digest) => installations.edition(app.id, &digest).await?,
+            None => None,
+        };
+        found.ok_or_else(|| no_repository(&app.name))
+    }
+
     /// Deploys the environment `environment` of `app` as a person asked:
     /// `commit`, or else the tip of the branch the environment follows.
     pub async fn deploy_requested(
@@ -1322,16 +1394,15 @@ impl Deployer {
                 let record = self.stores.apps().get(app).await?;
                 let place = self.stores.environments().named(app, environment).await?;
                 let settings = self.stores.environments().settings(place.id).await?;
-                let branch = settings.branch.unwrap_or(record.branch);
-                let repository = record.repository.ok_or_else(|| {
-                    HostrixError::invalid(format!(
-                        "the application {} has no repository",
-                        record.name
-                    ))
-                })?;
-                self.repositories
-                    .tip(&repository, &(self.url_of)(&repository), &branch)
-                    .await?
+                let branch = settings.branch.unwrap_or_else(|| record.branch.clone());
+                match &record.repository {
+                    Some(repository) => {
+                        self.repositories
+                            .tip(repository, &(self.url_of)(repository), &branch)
+                            .await?
+                    }
+                    None => self.edition_of(&record, None).await?.commit,
+                }
             }
         };
         self.deploy_to(app, environment, &commit, Trigger::Manual)
@@ -1585,7 +1656,7 @@ impl Deployer {
                 environment,
                 release,
                 strategy,
-                frozen.routing,
+                &Front::of(frozen),
                 &started,
             )
             .await
@@ -1613,6 +1684,7 @@ impl Deployer {
                         return Err(error);
                     }
                 }
+                self.answers_changed(proxy.as_ref(), app).await;
                 t.done();
             }
         }
@@ -1710,14 +1782,14 @@ impl Deployer {
         environment: EnvironmentId,
         release: &hostrix_database::models::Release,
         strategy: hostrix_contracts::model::Strategy,
-        routing: Routing,
+        front: &Front,
         started: &[(InstanceId, u16)],
     ) -> HostrixResult<Switch> {
         let place = self.stores.environments().get(environment).await?;
         let new: Vec<InstanceId> = started.iter().map(|(instance, _)| *instance).collect();
         let upstreams: Vec<String> = started.iter().map(|(_, port)| local(*port)).collect();
         let routes = self
-            .routes_to(app, environment, &upstreams, &[], routing)
+            .routes_to(app, environment, &upstreams, &[], front)
             .await?;
         let previous = self.alive_in(app, environment, &new).await?;
         let before = place.current_release;
@@ -1772,10 +1844,29 @@ impl Deployer {
                 format!("the routes could not be put back: {error}"),
             );
         }
+        if let Some(proxy) = &self.proxy {
+            self.answers_changed(proxy.as_ref(), app).await;
+        }
         if production && !serving.is_empty() {
             self.expose(app, serving).await;
         }
         tokio::time::sleep(self.drain).await;
+    }
+
+    /// Another release answers for `app`: what was kept of the one before is
+    /// not given any more, here nor at the edges.
+    async fn answers_changed(&self, proxy: &dyn Proxy, app: AppId) {
+        match proxy.purge(app, &Purge::everything()).await {
+            Ok(0) => {}
+            Ok(answers) => {
+                tracing::debug!(%app, answers, "the cache of the release before is gone")
+            }
+            Err(error) => self.alert(
+                app,
+                Severity::Warning,
+                format!("answers of the release before may still be given: {error}"),
+            ),
+        }
     }
 
     /// The routes of the domains of `environment` to `upstreams`. HTTPS is
@@ -1787,7 +1878,7 @@ impl Deployer {
         environment: EnvironmentId,
         upstreams: &[String],
         weights: &[u32],
-        routing: Routing,
+        front: &Front,
     ) -> HostrixResult<Vec<Route>> {
         let mut routes = Vec::new();
         for domain in self.stores.domains().of_app(app).await? {
@@ -1813,8 +1904,9 @@ impl Deployer {
                 force_https,
                 weights: weights.to_vec(),
                 paths: Vec::new(),
-                balance: routing.balance,
-                sticky: routing.sticky,
+                balance: front.routing.balance,
+                sticky: front.routing.sticky,
+                edge: front.edge.clone(),
             });
         }
         Ok(routes)
@@ -2219,7 +2311,7 @@ impl Deployer {
             if production {
                 self.expose(app, &ports).await;
             }
-            let routing = match environment.current_release {
+            let front = match environment.current_release {
                 Some(current) => self
                     .stores
                     .releases()
@@ -2227,13 +2319,13 @@ impl Deployer {
                     .await
                     .ok()
                     .and_then(|r| ReleaseConfig::parse(&r.config).ok())
-                    .map(|c| c.routing)
+                    .map(|c| Front::of(&c))
                     .unwrap_or_default(),
-                None => Routing::default(),
+                None => Front::default(),
             };
             let upstreams: Vec<String> = ports.iter().map(|port| local(*port)).collect();
             let set = self
-                .routes_to(app, environment.id, &upstreams, &[], routing)
+                .routes_to(app, environment.id, &upstreams, &[], &front)
                 .await?;
             if set.is_empty() {
                 continue;
@@ -2349,11 +2441,11 @@ impl Deployer {
         let ids: Vec<InstanceId> = standby.instances.iter().map(|(id, _)| *id).collect();
         let ports: Vec<u16> = standby.instances.iter().map(|(_, p)| *p).collect();
         let upstreams: Vec<String> = ports.iter().map(|port| local(*port)).collect();
-        let routing = ReleaseConfig::parse(&release.config)
-            .map(|c| c.routing)
+        let front = ReleaseConfig::parse(&release.config)
+            .map(|c| Front::of(&c))
             .unwrap_or_default();
         let set = self
-            .routes_to(app, environment, &upstreams, &[], routing)
+            .routes_to(app, environment, &upstreams, &[], &front)
             .await?;
         let production = self.stores.environments().get(environment).await?.name == "production";
         let left = self.alive_in(app, environment, &ids).await?;
@@ -2365,6 +2457,7 @@ impl Deployer {
                     remove: Vec::new(),
                 };
                 undo = Some(proxy.apply(change).await?);
+                self.answers_changed(proxy.as_ref(), app).await;
                 t.done();
             }
             _ => t.skip("no route to switch"),

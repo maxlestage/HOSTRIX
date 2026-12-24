@@ -28,11 +28,13 @@ mod config;
 mod copies;
 mod databases;
 mod disks;
+mod edge;
 mod executions;
 mod machines;
 mod networks;
 mod plugins;
 mod quorum;
+mod services;
 
 use std::io::{BufRead, IsTerminal, Write as _};
 use std::path::PathBuf;
@@ -272,6 +274,27 @@ enum Command {
         /// The application.
         app: String,
     },
+    /// What answers before the instances of an application: its cache, its
+    /// limits, its edges.
+    Edge {
+        /// The application.
+        app: String,
+    },
+    /// Asks an application again for what its cache kept, here and at every
+    /// edge: all of it, unless you say what.
+    Purge {
+        /// The application.
+        app: String,
+        /// This path, as asked: `/news?page=2`.
+        #[arg(long = "path", value_name = "PATH")]
+        paths: Vec<String>,
+        /// What starts so: `/news/`.
+        #[arg(long = "prefix", value_name = "PREFIX")]
+        prefixes: Vec<String>,
+        /// What it answered with this tag (`Cache-Tag`).
+        #[arg(long = "tag", value_name = "TAG")]
+        tags: Vec<String>,
+    },
     /// Gives an environment more or fewer instances, memory or CPU.
     Scale {
         /// The application.
@@ -378,6 +401,8 @@ enum Command {
     },
     /// The nodes of the cluster.
     Nodes,
+    /// The nodes that answer the visitors near them.
+    Edges,
     /// The regions, their machines and what these have free.
     Regions {
         /// Takes this region out of placement, for a maintenance.
@@ -399,6 +424,13 @@ enum Command {
     /// The databases of the applications: PostgreSQL, MariaDB, MySQL, Valkey
     /// and Redis.
     Databases(databases::Databases),
+    /// Services installed in one click: a wiki, a monitor, a password store.
+    Services(services::Services),
+    /// Makes a service others can install.
+    Service {
+        #[command(subcommand)]
+        action: services::Author,
+    },
     /// The disks and the buckets copied away from the server, and put back.
     Copies(copies::Copies),
     /// Buckets: files kept by name, for the programs that speak S3.
@@ -786,6 +818,9 @@ async fn run(cli: Cli) -> Done {
     if let Command::Plugin { action } = cli.command {
         return plugins::author(action, cli.json).await;
     }
+    if let Command::Service { action } = cli.command {
+        return services::author(action, cli.json);
+    }
     let file = config::path(cli.config.as_deref());
     let servers = match &file {
         Some(file) => config::load(file).map_err(Failure::usage)?,
@@ -798,7 +833,7 @@ async fn run(cli: Cli) -> Done {
         asked: cli.server,
     };
     match cli.command {
-        Command::Completions { .. } | Command::Plugin { .. } => Ok(()),
+        Command::Completions { .. } | Command::Plugin { .. } | Command::Service { .. } => Ok(()),
         Command::Login {
             url,
             name,
@@ -1021,6 +1056,7 @@ async fn served(session: &Session, command: Command) -> Done {
         | Command::Servers
         | Command::Use { .. }
         | Command::Plugin { .. }
+        | Command::Service { .. }
         | Command::Completions { .. } => Ok(()),
         Command::Whoami => out.show(&hostrix.me().await?, |me| {
             format!(
@@ -1315,11 +1351,29 @@ async fn served(session: &Session, command: Command) -> Done {
                 &rows,
             )
         }),
+        Command::Edges => edge::list(&hostrix, out).await,
+        Command::Edge { app } => edge::of(&hostrix, out, &app).await,
+        Command::Purge {
+            app,
+            paths,
+            prefixes,
+            tags,
+        } => {
+            let everything = paths.is_empty() && prefixes.is_empty() && tags.is_empty();
+            let what = hostrix_sdk::models::Purge {
+                everything,
+                paths,
+                prefixes,
+                tags,
+            };
+            edge::purge(&hostrix, out, &app, &what).await
+        }
         Command::Clusters(asked) => clusters::run(&hostrix, out, asked).await,
         Command::Machines(asked) => machines::run(&hostrix, out, asked).await,
         Command::Networks(asked) => networks::run(&hostrix, out, asked).await,
         Command::Disks(asked) => disks::run(&hostrix, out, asked).await,
         Command::Databases(asked) => databases::run(&hostrix, out, asked).await,
+        Command::Services(asked) => services::run(&hostrix, out, asked).await,
         Command::Copies(asked) => copies::run(&hostrix, out, asked).await,
         Command::Buckets(asked) => buckets::run(&hostrix, out, asked).await,
         Command::Quorum(asked) => quorum::run(&hostrix, out, asked).await,

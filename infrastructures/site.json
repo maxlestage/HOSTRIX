@@ -1,0 +1,28 @@
+{
+  "format": 1,
+  "name": "site",
+  "title": {
+    "en": "A site and its visits",
+    "fr": "Un site et ses visites",
+    "es": "Un sitio y sus visitas"
+  },
+  "about": {
+    "en": "WordPress, Umami to count the visits, Uptime Kuma to watch it",
+    "fr": "WordPress, Umami pour compter les visites, Uptime Kuma pour le surveiller",
+    "es": "WordPress, Umami para contar las visitas, Uptime Kuma para vigilarlo"
+  },
+  "parts": [
+    {
+      "name": "site",
+      "service": "wordpress"
+    },
+    {
+      "name": "visits",
+      "service": "umami"
+    },
+    {
+      "name": "watch",
+      "service": "uptime-kuma"
+    }
+  ]
+}

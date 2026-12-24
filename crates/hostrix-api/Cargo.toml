@@ -45,6 +45,8 @@ hostrix-dependency = { workspace = true }
 hostrix-events = { workspace = true }
 hostrix-executions = { workspace = true }
 hostrix-github = { workspace = true }
+hostrix-marketplace = { workspace = true }
+hostrix-update = { workspace = true }
 hostrix-webhooks = { workspace = true }
 paquets = { workspace = true }
 serde = { workspace = true }
@@ -56,7 +58,6 @@ tracing = { workspace = true }
 hostrix-oidc = { workspace = true, features = ["testing"] }
 hostrix-plugin-protocol = { workspace = true }
 hostrix-plugins = { workspace = true, features = ["testing"] }
-hostrix-update = { workspace = true }
 hostrix-snapshot = { workspace = true }
 async-trait = { workspace = true }
 hostrix-config = { workspace = true }

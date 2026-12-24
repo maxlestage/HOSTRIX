@@ -260,14 +260,8 @@ async fn deploy_environment(req: Request) -> Result<Response, ApiError> {
         ))
         .into());
     }
-    if app.repository.is_none() {
-        return Err(HostrixError::invalid(format!(
-            "the application {} has no repository",
-            app.name
-        ))
-        .into());
-    }
     let stores = &state(&req).stores;
+    stores.installations().deployable(&app).await?;
     state(&req).events.publish(Event::new(
         stores.clock().as_ref(),
         Some(app.id),
