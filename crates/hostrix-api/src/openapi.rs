@@ -1007,7 +1007,7 @@ fn schemas(spec: OpenApi) -> OpenApi {
     .schema(
         "Incident",
         object(
-            &["id", "subject", "app", "node", "fault", "symptom", "level", "message", "confidence", "times", "started_at", "ended_at", "lasted_secs", "how", "outcome"],
+            &["id", "subject", "app", "node", "fault", "symptom", "level", "message", "confidence", "times", "started_at", "ended_at", "lasted_secs", "how", "outcome", "taken_by", "taken_by_name", "taken_at"],
             json!({
                 "id": { "type": "integer" },
                 "subject": { "type": "string", "description": "What was wrong, as in the status (app <name>…)." },
@@ -1023,7 +1023,35 @@ fn schemas(spec: OpenApi) -> OpenApi {
                 "ended_at": { "type": ["string", "null"], "format": "date-time" },
                 "lasted_secs": { "type": ["integer", "null"], "description": "How long it took to end." },
                 "how": { "type": ["string", "null"], "enum": ["repair", "deployment", "by_itself", "gone", null], "description": "How it ended." },
-                "outcome": { "type": ["string", "null"], "description": "What ended it, in words." }
+                "outcome": { "type": ["string", "null"], "description": "What ended it, in words." },
+                "taken_by": { "type": ["string", "null"], "description": "Who sees to it." },
+                "taken_by_name": { "type": ["string", "null"] },
+                "taken_at": nullable_date()
+            }),
+        ),
+    )
+    .schema(
+        "Approval",
+        object(
+            &["kind", "id", "action", "order", "subject", "app", "why", "evidence", "confidence", "risk", "monthly_cost", "currency", "rollback", "asked_at", "expires_at", "answer", "conditions"],
+            json!({
+                "kind": { "type": "string", "enum": ["repair", "recommendation", "measure"] },
+                "id": { "type": "integer" },
+                "action": { "type": "string", "description": "What approving does: `restart`, `scale`, `lock_account`…" },
+                "order": { "type": ["object", "null"], "description": "Of a recommendation: its `action`." },
+                "subject": { "type": "string" },
+                "app": { "type": ["string", "null"] },
+                "why": { "type": "string" },
+                "evidence": { "type": "array", "items": { "type": "string" } },
+                "confidence": { "type": ["integer", "null"], "description": "How sure it is, in percent." },
+                "risk": { "type": "string", "enum": ["safe", "interrupts", "discards", "destroys"] },
+                "monthly_cost": { "type": ["integer", "null"], "description": "What it changes to what is paid a month, in millionths of the currency, at most." },
+                "currency": { "type": ["string", "null"] },
+                "rollback": { "type": ["string", "null"], "description": "How to go back." },
+                "asked_at": date(),
+                "expires_at": date(),
+                "answer": { "type": "string", "description": "Where to answer: a `POST` with `decision` (`approve` or `refuse`), and `conditions` as they are here when there are some." },
+                "conditions": { "type": ["string", "null"] }
             }),
         ),
     )
@@ -1031,7 +1059,7 @@ fn schemas(spec: OpenApi) -> OpenApi {
         "IncidentDetail",
         json!({ "allOf": [
             schema("Incident"),
-            object(&["suggested", "timeline", "metrics", "logs", "repairs"], json!({
+            object(&["suggested", "timeline", "metrics", "logs", "repairs", "notes"], json!({
                 "suggested": { "type": "array", "items": { "type": "string" }, "description": "The repairs the diagnosis suggested." },
                 "timeline": { "type": "array", "items": object(&["at", "level", "message"], json!({
                     "at": { "type": "string", "format": "date-time" },
@@ -1040,7 +1068,14 @@ fn schemas(spec: OpenApi) -> OpenApi {
                 })) },
                 "metrics": { "type": ["object", "null"], "description": "The server when it began, and the application over the quarter of an hour before." },
                 "logs": { "type": "array", "items": { "type": "string" }, "description": "The last lines of the application when it began." },
-                "repairs": list_of("Repair")
+                "repairs": list_of("Repair"),
+                "notes": { "type": "array", "description": "What was done and said of it, the oldest first.", "items": object(&["at", "by", "by_name", "kind", "text"], json!({
+                    "at": date(),
+                    "by": { "type": "string" },
+                    "by_name": { "type": ["string", "null"], "description": "Null: the account is gone." },
+                    "kind": { "type": "string", "enum": ["take", "release", "note"] },
+                    "text": { "type": "string" }
+                })) }
             }))
         ]}),
     )
@@ -4013,6 +4048,32 @@ fn describe(method: &str, path: &str) -> Operation {
             "SignedIn",
         ))
         .response_json(401, "Wrong credentials, or a code is needed", schema("Problem")),
+        ("POST", "/v1/setup/look") => missing(invalid(ok(
+            op.summary("Until when the link of the first account works")
+                .description("The link of `hostrixd --setup-link`. 404 once it is used, replaced or expired.")
+                .tag("auth")
+                .operation_id("lookSetup")
+                .body(body(&["token"], json!({ "token": { "type": "string" } }))),
+            "Until when",
+            object(&["expires_at"], json!({ "expires_at": date() })),
+        ))),
+        ("POST", "/v1/setup") => missing(invalid(created(
+            op.summary("Makes the first account, and opens its session")
+                .description(
+                    "With the token of the link `hostrixd --setup-link` gives on the server: the \
+                     account made is the owner. It works once, while there is no account. Audited.",
+                )
+                .tag("auth")
+                .operation_id("setup")
+                .body(body(&["token", "email", "name", "password"], json!({
+                    "token": { "type": "string" },
+                    "email": { "type": "string" },
+                    "name": { "type": "string" },
+                    "password": { "type": "string", "minLength": 12 }
+                }))),
+            "The session",
+            "SignedIn",
+        ))),
         ("POST", "/v1/auth/oidc/start") => ok(
             op.summary("Begins a sign-in with the provider")
                 .description(
@@ -5287,6 +5348,37 @@ fn describe(method: &str, path: &str) -> Operation {
                 .path_param("id", "The incident", json!({ "type": "integer" }))
                 .response_json(200, "The incident", schema("IncidentDetail")),
         )),
+        ("POST", "/v1/incidents/:id") => missing(invalid(ok(
+            op.summary("Sees to an incident, or says something of it")
+                .description(
+                    "`take`: the caller sees to it, which the others are shown; `release`: nobody \
+                     does any more; `note`: only what is said. For whoever may deploy what it is \
+                     about; one about the server itself takes the role of the installation. Audited.",
+                )
+                .tag("system")
+                .operation_id("actOnIncident")
+                .path_param("id", "The incident", json!({ "type": "integer" }))
+                .body(body(&["action"], json!({
+                    "action": { "type": "string", "enum": ["take", "release", "note"] },
+                    "text": { "type": "string", "maxLength": 2000 }
+                }))),
+            "The incident",
+            schema("IncidentDetail"),
+        )))
+        .response_json(409, "Someone else sees to it, nobody does, or it is over", schema("Problem")),
+        ("GET", "/v1/approvals") => ok(
+            op.summary("What waits for the answer of who asks")
+                .description(
+                    "The repairs HOSTRIX asks to make, what it recommends and the measures of the \
+                     security incidents, in one list: only what the caller may answer now, what \
+                     expires first coming first. Each is answered by its own route, given in \
+                     `answer`, which checks it again.",
+                )
+                .tag("system")
+                .operation_id("listApprovals"),
+            "What waits",
+            list_of("Approval"),
+        ),
         ("GET", "/v1/recommendations") => invalid(ok(
             op.summary("What HOSTRIX recommends")
                 .description(

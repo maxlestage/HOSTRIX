@@ -156,6 +156,16 @@ impl Platform for Browser {
             .map_or(0.0, |p| p.now() / 1000.0)
     }
 
+    fn clock(&self) -> i64 {
+        #[expect(clippy::cast_possible_truncation)]
+        let seconds = (web_sys::js_sys::Date::now() / 1000.0) as i64;
+        seconds
+    }
+
+    fn address(&self) -> Option<String> {
+        web_sys::window()?.location().origin().ok()
+    }
+
     fn keep(&self, key: &str, value: Option<&str>) {
         if let Some(storage) = lasting() {
             let _ = match value {
@@ -246,6 +256,17 @@ impl Platform for Browser {
             state,
             code: query.get("code"),
         })
+    }
+
+    fn link(&self) -> Option<crate::welcome::Link> {
+        let window = web_sys::window()?;
+        let location = window.location();
+        let link = crate::welcome::Link::read(&location.hash().ok()?)?;
+        // Neither the address nor the history keep it.
+        let path = location.pathname().ok()?;
+        let history = window.history().ok()?;
+        let _ = history.replace_state_with_url(&JsValue::NULL, "", Some(&path));
+        Some(link)
     }
 
     fn door(&self) -> Option<crate::Door> {

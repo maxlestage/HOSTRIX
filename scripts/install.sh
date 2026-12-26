@@ -617,10 +617,19 @@ HOSTRIX is installed.
   firewall       $(firewall_state)
   dashboard      $(dashboard_at)
 EOF
-  if [ -z "$EMAIL" ] && [ -z "$MOVE_IN" ]; then
+  # A server that had its configuration has its account.
+  local link=""
+  if [ -z "$EMAIL" ] && [ -z "$MOVE_IN" ] && [ "$NEW_CONFIG" = 1 ]; then
+    link=$(as_hostrix --setup-link) || warn "no link for the first account: ask again with hostrixd --setup-link"
+  fi
+  if [ -n "$link" ]; then
     cat <<EOF
-  first account  sudo runuser -u hostrix -- /usr/local/bin/hostrixd --config $CONFIG --create-owner you@example.com
-                 (the service stopped meanwhile: systemctl stop hostrixd)
+
+Make the first account, that owns everything here, by opening this link (once,
+within a day; keep it for yourself):
+
+  $link
+
 EOF
   fi
 }

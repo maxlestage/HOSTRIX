@@ -34,6 +34,7 @@ mod disks;
 mod edge;
 mod executions;
 mod identities;
+mod incidents;
 mod machines;
 mod networks;
 mod plugins;
@@ -519,6 +520,15 @@ enum Command {
     },
     /// How the server and everything on it are; exits with 1 when critical.
     Status,
+    /// One incident, whole; or who sees to it, and what is said of it.
+    Incident {
+        /// Its number, as `hostrix incidents` gives it.
+        number: i64,
+        #[command(subcommand)]
+        action: Option<incidents::Doing>,
+    },
+    /// What waits for your answer: repairs, recommendations, measures.
+    Approvals,
     /// What went wrong lately.
     Incidents {
         /// Those of this application.
@@ -1539,6 +1549,10 @@ async fn served(session: &Session, command: Command) -> Done {
             }
             Ok(())
         }
+        Command::Incident { number, action } => {
+            incidents::incident(&hostrix, out, number, action).await
+        }
+        Command::Approvals => incidents::approvals(&hostrix, out).await,
         Command::Incidents { app, open, limit } => {
             let which = IncidentQuery { app, open, limit };
             out.show(&hostrix.incidents(&which).await?, |incidents| {
@@ -1549,6 +1563,7 @@ async fn served(session: &Session, command: Command) -> Done {
                     .iter()
                     .map(|i| {
                         vec![
+                            i.id.to_string(),
                             day_time(i.started_at),
                             match i.lasted_secs {
                                 Some(secs) => format!("{} min", secs / 60),
@@ -1560,7 +1575,10 @@ async fn served(session: &Session, command: Command) -> Done {
                         ]
                     })
                     .collect();
-                table(&["BEGAN (UTC)", "LASTED", "LEVEL", "WHAT", "FOUND"], &rows)
+                table(
+                    &["N°", "BEGAN (UTC)", "LASTED", "LEVEL", "WHAT", "FOUND"],
+                    &rows,
+                )
             })
         }
         Command::Nodes => out.show(&hostrix.nodes().await?, |nodes| {

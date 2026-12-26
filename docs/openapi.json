@@ -1172,6 +1172,124 @@
         ],
         "type": "object"
       },
+      "Approval": {
+        "properties": {
+          "action": {
+            "description": "What approving does: `restart`, `scale`, `lock_account`…",
+            "type": "string"
+          },
+          "answer": {
+            "description": "Where to answer: a `POST` with `decision` (`approve` or `refuse`), and `conditions` as they are here when there are some.",
+            "type": "string"
+          },
+          "app": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "asked_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "conditions": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "confidence": {
+            "description": "How sure it is, in percent.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "currency": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "evidence": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "repair",
+              "recommendation",
+              "measure"
+            ],
+            "type": "string"
+          },
+          "monthly_cost": {
+            "description": "What it changes to what is paid a month, in millionths of the currency, at most.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "order": {
+            "description": "Of a recommendation: its `action`.",
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "risk": {
+            "enum": [
+              "safe",
+              "interrupts",
+              "discards",
+              "destroys"
+            ],
+            "type": "string"
+          },
+          "rollback": {
+            "description": "How to go back.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "subject": {
+            "type": "string"
+          },
+          "why": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "id",
+          "action",
+          "order",
+          "subject",
+          "app",
+          "why",
+          "evidence",
+          "confidence",
+          "risk",
+          "monthly_cost",
+          "currency",
+          "rollback",
+          "asked_at",
+          "expires_at",
+          "answer",
+          "conditions"
+        ],
+        "type": "object"
+      },
       "AuditCollection": {
         "properties": {
           "forward": {
@@ -5065,6 +5183,26 @@
             "description": "What was seen first.",
             "type": "string"
           },
+          "taken_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "taken_by": {
+            "description": "Who sees to it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "taken_by_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "times": {
             "description": "How many times it came back before it was over.",
             "type": "integer"
@@ -5085,7 +5223,10 @@
           "ended_at",
           "lasted_secs",
           "how",
-          "outcome"
+          "outcome",
+          "taken_by",
+          "taken_by_name",
+          "taken_at"
         ],
         "type": "object"
       },
@@ -5109,6 +5250,47 @@
                   "object",
                   "null"
                 ]
+              },
+              "notes": {
+                "description": "What was done and said of it, the oldest first.",
+                "items": {
+                  "properties": {
+                    "at": {
+                      "format": "date-time",
+                      "type": "string"
+                    },
+                    "by": {
+                      "type": "string"
+                    },
+                    "by_name": {
+                      "description": "Null: the account is gone.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "kind": {
+                      "enum": [
+                        "take",
+                        "release",
+                        "note"
+                      ],
+                      "type": "string"
+                    },
+                    "text": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "at",
+                    "by",
+                    "by_name",
+                    "kind",
+                    "text"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
               },
               "repairs": {
                 "items": {
@@ -5152,7 +5334,8 @@
               "timeline",
               "metrics",
               "logs",
-              "repairs"
+              "repairs",
+              "notes"
             ],
             "type": "object"
           }
@@ -13251,6 +13434,61 @@
           "security",
           "admin",
           "owner"
+        ]
+      }
+    },
+    "/v1/approvals": {
+      "get": {
+        "description": "The repairs HOSTRIX asks to make, what it recommends and the measures of the security incidents, in one list: only what the caller may answer now, what expires first coming first. Each is answered by its own route, given in `answer`, which checks it again.",
+        "operationId": "listApprovals",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Approval"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "What waits"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "What waits for the answer of who asks",
+        "tags": [
+          "system"
         ]
       }
     },
@@ -28721,6 +28959,144 @@
           "developer",
           "operator",
           "security",
+          "admin",
+          "owner"
+        ]
+      },
+      "post": {
+        "description": "`take`: the caller sees to it, which the others are shown; `release`: nobody does any more; `note`: only what is said. For whoever may deploy what it is about; one about the server itself takes the role of the installation. Audited.",
+        "operationId": "actOnIncident",
+        "parameters": [
+          {
+            "description": "The incident",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "action": {
+                    "enum": [
+                      "take",
+                      "release",
+                      "note"
+                    ],
+                    "type": "string"
+                  },
+                  "text": {
+                    "maxLength": 2000,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "action"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IncidentDetail"
+                }
+              }
+            },
+            "description": "The incident"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Someone else sees to it, nobody does, or it is over"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Sees to an incident, or says something of it",
+        "tags": [
+          "system"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "deploy",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "operator",
           "admin",
           "owner"
         ]
@@ -49999,6 +50375,195 @@
           "admin",
           "owner"
         ]
+      }
+    },
+    "/v1/setup": {
+      "post": {
+        "description": "With the token of the link `hostrixd --setup-link` gives on the server: the account made is the owner. It works once, while there is no account. Audited.",
+        "operationId": "setup",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "email": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "password": {
+                    "minLength": 12,
+                    "type": "string"
+                  },
+                  "token": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "token",
+                  "email",
+                  "name",
+                  "password"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignedIn"
+                }
+              }
+            },
+            "description": "The session"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "security": [],
+        "summary": "Makes the first account, and opens its session",
+        "tags": [
+          "auth"
+        ],
+        "x-hostrix-audit": "always"
+      }
+    },
+    "/v1/setup/look": {
+      "post": {
+        "description": "The link of `hostrixd --setup-link`. 404 once it is used, replaced or expired.",
+        "operationId": "lookSetup",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "token": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "token"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "expires_at": {
+                      "format": "date-time",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "expires_at"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Until when"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "security": [],
+        "summary": "Until when the link of the first account works",
+        "tags": [
+          "auth"
+        ],
+        "x-hostrix-audit": "never",
+        "x-hostrix-audit-note": "it only says until when the link of the first account works"
       }
     },
     "/v1/status": {

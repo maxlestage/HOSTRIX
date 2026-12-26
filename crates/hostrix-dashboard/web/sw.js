@@ -1,6 +1,8 @@
 // The dashboard, installed: its files are kept, so that it opens without the
 // network and says the server cannot be reached. What the API answers is
-// never kept: it holds what only a signed-in person may read.
+// never kept here: it holds what only a signed-in person may read. Who asks
+// for it, in their account, keeps a little of it on their device, erased when
+// they sign out (src/offline.rs).
 const CACHE = "hostrix-dashboard-v1";
 const FILES = [
   "./",

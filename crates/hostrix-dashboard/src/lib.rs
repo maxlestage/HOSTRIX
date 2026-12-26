@@ -26,31 +26,43 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 pub mod advice;
+pub mod approvals;
 pub mod backups;
 pub mod bills;
 pub mod buckets;
+pub mod cluster;
 pub mod copies;
 pub mod databases;
+pub mod deploy;
 pub mod disks;
 pub mod edge;
 pub mod executions;
+pub mod extensions;
 pub mod github;
 pub mod i18n;
 pub mod identities;
+pub mod incident;
+pub mod journal;
 pub mod machines;
+pub mod manage;
+pub mod me;
 pub mod model;
 mod more;
 pub mod networks;
+pub mod offline;
+pub mod organizations;
 mod pages;
 pub mod regions;
 pub mod security;
 pub mod services;
+pub mod settings;
 mod ui;
 mod ui_more;
 mod ui_pages;
 pub mod variables;
 #[cfg(target_arch = "wasm32")]
 pub mod web;
+pub mod welcome;
 
 pub use i18n::Lang;
 pub use model::{Info, LiveDeployments};
@@ -157,6 +169,14 @@ pub trait Platform: Send + Sync {
     fn now(&self) -> f64 {
         0.0
     }
+    /// The time of the day, in seconds since 1970: how old a copy is.
+    fn clock(&self) -> i64 {
+        0
+    }
+    /// The address the page is at, without what follows (`https://…`).
+    fn address(&self) -> Option<String> {
+        None
+    }
     /// Keeps a preference of this browser beyond the tab: the language,
     /// the colors, the favorites (`None`: forgets it). Never a credential.
     fn keep(&self, _key: &str, _value: Option<&str>) {}
@@ -189,6 +209,10 @@ pub trait Platform: Send + Sync {
     /// The way back to it is known: it is forgotten, and the page left for
     /// `url`, when there is one.
     fn door_open(&self, _url: Option<&str>) {}
+    /// The link the page was opened with, once: the address forgets it.
+    fn link(&self) -> Option<welcome::Link> {
+        None
+    }
     /// The page around the drawing follows: light or dark, in `lang`.
     fn page(&self, _light: bool, _lang: Lang) {}
 }
@@ -285,6 +309,20 @@ pub enum Screen {
     Advice,
     /// The buckets.
     Buckets,
+    /// What waits for the answer of the person.
+    Approvals,
+    /// One incident, by number.
+    Incident(i64),
+    /// One's own account.
+    Me,
+    /// The organisations.
+    Organizations,
+    /// Who did what.
+    Journal,
+    /// The plugins and the updates.
+    Extensions,
+    /// The server of a region, by name.
+    Cluster(String),
 }
 
 /// The tabs of an application.
@@ -309,6 +347,8 @@ pub enum AppTab {
     Executions,
     /// The vulnerabilities known in what it runs.
     Security,
+    /// What it needs, follows and keeps.
+    Settings,
 }
 
 /// What an answer is for.
@@ -428,6 +468,36 @@ pub(crate) enum Key {
     BucketKeyMade,
     BucketChanged,
     Incidents,
+    /// That one, whole.
+    Incident(i64),
+    IncidentActed(i64),
+    Approvals,
+    ApprovalAnswered,
+    /// Of that application.
+    Releases(String),
+    Estimate(String),
+    Acted(String),
+    Sessions,
+    SessionEnded,
+    FactorBegun,
+    FactorEnabled,
+    PasswordChanged,
+    Tokens,
+    /// Something changed from that page.
+    Managed(Screen),
+    OrganizationList,
+    /// Of that organisation.
+    Organization(String, organizations::Part),
+    /// The log; `true`: what came before what is read.
+    Journal(bool),
+    JournalChecked,
+    Plugins,
+    Offers,
+    Updates,
+    Cluster(String),
+    /// Of that application.
+    Settings(String, settings::Part),
+    AppDeleted,
     Alerts,
     AlertsTested,
     Runtimes,
@@ -506,13 +576,29 @@ enum Message {
     Ticket(Answer),
     /// The way back to an application.
     Door(Answer),
+    /// What a link is worth.
+    Welcomed(Answer),
+    /// The account of a link is made, or the organisation joined.
+    AccountMade(Answer),
+    Live(Live),
+}
+
+/// What arrived since the last frame.
+enum Arrived {
+    /// The answer to that request, and what it is for.
+    Answer(
+        &'static str,
+        String,
+        Answer,
+        Box<dyn FnOnce(Answer) -> Message + Send>,
+    ),
     Live(Live),
 }
 
 /// The dashboard.
 pub struct Dashboard {
     platform: Arc<dyn Platform>,
-    inbox: Arc<Mutex<Vec<Message>>>,
+    inbox: Arc<Mutex<Vec<Arrived>>>,
     token: Option<String>,
     /// The application someone came from, and goes back to.
     door: Option<Door>,
@@ -593,6 +679,8 @@ pub struct Dashboard {
     pub users: Load<Vec<model::User>>,
     /// A user being created.
     pub user_form: UserForm,
+    /// The user being changed, and the role chosen.
+    pub user_changed: Option<(String, String)>,
     /// What the last action said (an error, or what to do next).
     pub said: Option<(bool, String)>,
     /// The language of the interface.
@@ -600,6 +688,8 @@ pub struct Dashboard {
     /// Light colors instead of dark ones.
     pub light: bool,
     painted: Option<(bool, Lang)>,
+    /// Whether the menu is unfolded, on a phone.
+    pub menu_open: bool,
     /// What is searched everywhere.
     pub search: String,
     /// The applications kept first.
@@ -636,6 +726,30 @@ pub struct Dashboard {
     pub copies: copies::Copies,
     /// The incidents, the newest first.
     pub incidents: Load<Vec<model::Incident>>,
+    /// The one shown whole.
+    pub incident: incident::Shown,
+    /// What waits for the answer of the person.
+    pub approvals: approvals::Approvals,
+    /// What is about to be done to the application shown.
+    pub acting: deploy::Acting,
+    /// One's own account.
+    pub mine: me::Me,
+    /// A change made from one of the pages below.
+    pub managing: manage::Manage,
+    /// The organisations.
+    pub organizations: organizations::Organizations,
+    /// Who did what.
+    pub journal: journal::Journal,
+    /// The plugins and the updates.
+    pub extensions: extensions::Extensions,
+    /// The server of a region.
+    pub cluster: cluster::Shown,
+    /// What the application shown needs, follows and keeps.
+    pub settings: settings::Settings,
+    /// What is kept on this device.
+    pub offline: offline::Offline,
+    /// The link the page was opened with.
+    pub welcome: Option<welcome::Welcome>,
     /// The channels of the alerts and their last deliveries.
     pub alerts: Load<model::Alerts>,
     /// The language runtimes.
@@ -695,6 +809,7 @@ impl Dashboard {
             lang,
             light,
             painted: None,
+            menu_open: false,
             search: String::new(),
             favorites,
             selected: std::collections::BTreeSet::new(),
@@ -713,6 +828,18 @@ impl Dashboard {
             buckets: buckets::Buckets::default(),
             copies: copies::Copies::default(),
             incidents: Load::NotAsked,
+            incident: incident::Shown::default(),
+            approvals: approvals::Approvals::default(),
+            acting: deploy::Acting::default(),
+            mine: me::Me::default(),
+            managing: manage::Manage::default(),
+            organizations: organizations::Organizations::default(),
+            journal: journal::Journal::default(),
+            extensions: extensions::Extensions::default(),
+            cluster: cluster::Shown::default(),
+            settings: settings::Settings::default(),
+            offline: offline::Offline::kept(platform.as_ref()),
+            welcome: None,
             alerts: Load::NotAsked,
             runtimes: Load::NotAsked,
             database: Load::NotAsked,
@@ -766,6 +893,7 @@ impl Dashboard {
             variable_form: variables::VariableForm::default(),
             secrets: Load::NotAsked,
             users: Load::NotAsked,
+            user_changed: None,
             user_form: UserForm {
                 role: "developer".into(),
                 ..UserForm::default()
@@ -775,6 +903,9 @@ impl Dashboard {
         dashboard.door = dashboard.platform.door();
         dashboard.knock();
         dashboard.arrive();
+        if let Some(link) = dashboard.platform.link() {
+            dashboard.welcome_with(link);
+        }
         dashboard
     }
 
@@ -791,20 +922,23 @@ impl Dashboard {
         wrap: impl FnOnce(Answer) -> Message + Send + 'static,
     ) {
         let inbox = Arc::clone(&self.inbox);
-        self.platform.call(
-            Call {
-                method,
-                path,
-                body,
-                token: self.token.clone(),
-            },
-            Box::new(move |answer| {
-                inbox
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .push(wrap(answer));
-            }),
-        );
+        let (asked, wrap) = (path.clone(), Box::new(wrap));
+        let done = move |answer| {
+            inbox
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(Arrived::Answer(method, asked, answer, wrap));
+        };
+        if let Some(held) = self.held_back(method, &path) {
+            return done(Err(held));
+        }
+        let call = Call {
+            method,
+            path,
+            body,
+            token: self.token.clone(),
+        };
+        self.platform.call(call, Box::new(done));
     }
 
     /// Asks `/v1/info` (again).
@@ -951,6 +1085,7 @@ impl Dashboard {
     }
 
     fn forget_session(&mut self, notice: Option<String>) {
+        self.erase_copies();
         self.token = None;
         self.platform.remember(None);
         self.me = Load::NotAsked;
@@ -983,6 +1118,7 @@ impl Dashboard {
         self.secrets = Load::NotAsked;
         self.secret_form = (String::new(), String::new());
         self.users = Load::NotAsked;
+        self.user_changed = None;
         self.said = None;
         self.search.clear();
         self.selected.clear();
@@ -1000,6 +1136,16 @@ impl Dashboard {
         self.buckets = buckets::Buckets::default();
         self.copies = copies::Copies::default();
         self.incidents = Load::NotAsked;
+        self.incident = incident::Shown::default();
+        self.approvals = approvals::Approvals::default();
+        self.acting = deploy::Acting::default();
+        self.mine = me::Me::default();
+        self.managing = manage::Manage::default();
+        self.organizations = organizations::Organizations::default();
+        self.journal = journal::Journal::default();
+        self.extensions = extensions::Extensions::default();
+        self.cluster = cluster::Shown::default();
+        self.settings = settings::Settings::default();
         self.alerts = Load::NotAsked;
         self.runtimes = Load::NotAsked;
         self.database = Load::NotAsked;
@@ -1010,6 +1156,12 @@ impl Dashboard {
 
     /// Shows `screen`, asking what it needs.
     pub fn open(&mut self, screen: Screen) {
+        self.another_screen();
+        self.managing.armed = None;
+        if self.screen != screen {
+            // Shown once: not again from another page.
+            self.managing.given = None;
+        }
         match &screen {
             Screen::Overview => {
                 self.status = Load::Loading;
@@ -1031,6 +1183,7 @@ impl Dashboard {
             }
             Screen::Users => {
                 self.users = Load::Loading;
+                self.said = None;
                 self.ask(Key::Users, "GET", "/v1/users".into(), None);
                 self.ask_identities();
             }
@@ -1065,6 +1218,43 @@ impl Dashboard {
                 self.said = None;
                 self.ask_databases();
             }
+            Screen::Approvals => {
+                self.said = None;
+                self.approvals.answering = None;
+                self.ask_approvals();
+            }
+            Screen::Incident(id) => {
+                self.said = None;
+                self.ask_incident(*id);
+            }
+            Screen::Me => {
+                self.said = None;
+                self.mine.form = me::MeForm::default();
+                self.mine.factor = None;
+                self.ask_sessions();
+                self.ask_tokens();
+            }
+            Screen::Organizations => {
+                self.said = None;
+                self.ask_organizations();
+            }
+            Screen::Journal => {
+                self.said = None;
+                self.journal = journal::Journal::default();
+                self.ask_journal(false);
+                if self.users == Load::NotAsked {
+                    // Who the numbers of the log are.
+                    self.ask(Key::Users, "GET", "/v1/users".into(), None);
+                }
+            }
+            Screen::Extensions => {
+                self.said = None;
+                self.ask_extensions();
+            }
+            Screen::Cluster(name) => {
+                self.said = None;
+                self.ask_cluster(name);
+            }
             Screen::Buckets => {
                 self.said = None;
                 self.ask_buckets();
@@ -1096,6 +1286,8 @@ impl Dashboard {
                 self.variable_form = variables::VariableForm::default();
                 self.following = false;
                 self.said = None;
+                self.acting = deploy::Acting::default();
+                self.settings = settings::Settings::default();
                 self.app = Load::Loading;
                 self.deployments = Load::Loading;
                 let shown = name.clone();
@@ -1106,6 +1298,7 @@ impl Dashboard {
             }
         }
         self.search.clear();
+        self.menu_open = false;
         self.screen = screen;
     }
 
@@ -1135,10 +1328,16 @@ impl Dashboard {
 
     /// Takes the answers arrived since the last frame.
     pub fn receive(&mut self) {
-        let messages: Vec<Message> =
+        let arrived: Vec<Arrived> =
             std::mem::take(&mut *self.inbox.lock().unwrap_or_else(PoisonError::into_inner));
-        for message in messages {
-            self.take(message);
+        for one in arrived {
+            match one {
+                Arrived::Answer(method, path, answer, wrap) => {
+                    let answer = self.through(method, &path, answer);
+                    self.take(wrap(answer));
+                }
+                Arrived::Live(live) => self.take(Message::Live(live)),
+            }
         }
     }
 
@@ -1188,6 +1387,8 @@ impl Dashboard {
                 }
             }
             Message::Door(answer) => self.go_back(&answer),
+            Message::Welcomed(answer) => self.welcomed(&answer),
+            Message::AccountMade(answer) => self.account_made(answer),
             Message::Live(Live::Opened) => self.live_state = LiveState::On,
             Message::Live(Live::Closed) => {
                 self.live_state = LiveState::Closed(self.platform.now());
@@ -1206,6 +1407,7 @@ impl Dashboard {
                         self.platform.keep_device(device);
                     }
                     self.token = Some(signed.token);
+                    self.copies_of(&signed.user.id);
                     self.me = Load::Loaded(signed.user);
                     self.form = SignInForm {
                         email: self.form.email.clone(),
@@ -1213,6 +1415,10 @@ impl Dashboard {
                     };
                     self.notice = None;
                     self.open(Screen::Overview);
+                    if let Some(screen) = self.landing.take() {
+                        self.open(screen);
+                    }
+                    self.ask_approvals();
                     self.open_live();
                     self.knock();
                 }
@@ -1246,14 +1452,14 @@ impl Dashboard {
         let inbox = Arc::clone(&self.inbox);
         self.platform.live(
             &format!(
-                "/v1/events?ticket={}&replay=true&kinds=deployment_queued,deployment_step,deployment_succeeded,deployment_failed",
+                "/v1/events?ticket={}&replay=true&kinds=deployment_queued,deployment_step,deployment_succeeded,deployment_failed,repair_changed,recommendation_changed",
                 ticket.ticket
             ),
             Box::new(move |live| {
                 inbox
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
-                    .push(Message::Live(live));
+                    .push(Arrived::Live(live));
             }),
         );
     }
@@ -1262,6 +1468,14 @@ impl Dashboard {
         let Ok(event) = serde_json::from_str::<model::LiveEvent>(text) else {
             return;
         };
+        if matches!(
+            event.kind.as_str(),
+            "repair_changed" | "recommendation_changed"
+        ) {
+            // Something may wait, or wait no more.
+            self.ask_approvals();
+            return;
+        }
         let finished = matches!(
             event.kind.as_str(),
             "deployment_succeeded" | "deployment_failed"
@@ -1282,6 +1496,7 @@ impl Dashboard {
         if self.info == Load::NotAsked {
             self.ask_info();
         }
+        self.try_again();
         if self.token.is_some() {
             if self.me == Load::Loading && self.status == Load::NotAsked {
                 // A session kept by the tab: who is it, is it still valid?
@@ -1290,6 +1505,7 @@ impl Dashboard {
                 if let Some(screen) = self.landing.take() {
                     self.open(screen);
                 }
+                self.ask_approvals();
                 self.open_live();
             }
             if let LiveState::Closed(at) = self.live_state
@@ -1371,6 +1587,23 @@ impl Dashboard {
             || self.advice.waiting()
             || self.buckets.waiting()
             || self.copies.sending
+            || self.approvals.sending
+            || matches!(self.approvals.waiting, Load::Loading)
+            || self.acting.sending
+            || matches!(self.acting.releases, Load::Loading)
+            || matches!(self.acting.estimate, Load::Loading)
+            || self.mine.waiting()
+            || self.managing.sending
+            || self.organizations.waiting()
+            || matches!(self.journal.entries, Load::Loading)
+            || matches!(self.journal.integrity, Load::Loading)
+            || matches!(self.extensions.plugins, Load::Loading)
+            || matches!(self.extensions.offers, Load::Loading)
+            || matches!(self.cluster.whole, Load::Loading)
+            || self.offline.reading()
+            || self.incident.sending
+            || matches!(self.incident.whole, Load::Loading)
+            || self.welcome.as_ref().is_some_and(welcome::Welcome::waiting)
             || matches!(self.incidents, Load::Loading)
             || matches!(self.runtimes, Load::Loading)
             || matches!(self.database, Load::Loading)

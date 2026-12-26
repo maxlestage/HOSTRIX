@@ -265,6 +265,7 @@ pub(crate) fn alerts(d: &mut Dashboard, ui: &mut egui::Ui) {
     }
     said(d, ui);
     ui.label(RichText::new(t("Incidents")).strong());
+    let mut whole = None;
     if !loading(ui, &d.incidents)
         && let Load::Loaded(list) = &d.incidents
     {
@@ -272,7 +273,7 @@ pub(crate) fn alerts(d: &mut Dashboard, ui: &mut egui::Ui) {
             ui.label(RichText::new(t("No incident.")).color(muted()));
         }
         for incident in list {
-            egui::Frame::group(ui.style()).show(ui, |ui| {
+            let shown = egui::Frame::group(ui.style()).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal_wrapped(|ui| {
                     let open = incident.ended_at.is_none();
@@ -303,8 +304,26 @@ pub(crate) fn alerts(d: &mut Dashboard, ui: &mut egui::Ui) {
                     }
                     ui.label(RichText::new(ended).small().color(muted()));
                 }
+                ui.horizontal_wrapped(|ui| {
+                    if incident.ended_at.is_none() {
+                        let (who, color) = match &incident.taken_by_name {
+                            Some(name) => (fill(t("{} sees to it"), &[name]), accent()),
+                            None => (t("Nobody sees to it yet").to_owned(), amber()),
+                        };
+                        ui.label(RichText::new(who).small().color(color));
+                    }
+                    ui.button(t("See it whole")).clicked()
+                })
+                .inner
             });
+            if shown.inner {
+                whole = Some(incident.id);
+            }
         }
+    }
+    if let Some(id) = whole {
+        d.open(Screen::Incident(id));
+        return;
     }
     ui.add_space(8.0);
     ui.label(RichText::new(t("Notifications")).strong());

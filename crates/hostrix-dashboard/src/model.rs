@@ -42,6 +42,12 @@ pub struct User {
     /// Whether it is a program.
     #[serde(default)]
     pub service: bool,
+    /// Whether a code is asked at each sign-in.
+    #[serde(default)]
+    pub two_factor: bool,
+    /// Whether it is locked out.
+    #[serde(default)]
+    pub disabled: bool,
 }
 
 /// The answer to a sign-in.
@@ -589,6 +595,12 @@ pub struct Incident {
     /// What the repair said.
     #[serde(default)]
     pub outcome: Option<String>,
+    /// Who sees to it.
+    #[serde(default)]
+    pub taken_by: Option<String>,
+    /// Their name.
+    #[serde(default)]
+    pub taken_by_name: Option<String>,
 }
 
 /// A notification sent, or not.

@@ -4639,7 +4639,11 @@ async fn the_dashboard_is_served_beside_the_api() {
     );
     let wasm = client.get("/hostrix_dashboard_bg.wasm").await;
     assert_eq!(wasm.header("content-type"), Some("application/wasm"));
-    assert_eq!(wasm.header("cache-control"), Some("public, max-age=300"));
+    assert_eq!(wasm.header("cache-control"), Some("no-cache"));
+    assert!(
+        wasm.header("etag").is_some(),
+        "sent again only when changed"
+    );
     assert!(
         client
             .get("/hostrix_dashboard.js")
@@ -5994,6 +5998,37 @@ async fn a_repair_is_answered_by_who_may_bear_its_cost() {
         assert_eq!(repair["evidence"], serde_json::json!(["seen"]));
         repair["id"].as_i64().unwrap()
     };
+    // Each is shown, all in one place, what they may answer.
+    let doc: Value = client.get(openapi::PATH).await.json();
+    for (role, token) in &sessions {
+        let waiting: Value = client
+            .get("/v1/approvals")
+            .header("authorization", token)
+            .await
+            .json();
+        documented::conforms(&doc, "GET", "/v1/approvals", 200, &waiting);
+        let mut shown: Vec<&str> = waiting
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|one| one["action"].as_str().unwrap())
+            .collect();
+        shown.sort_unstable();
+        let mut may = Vec::new();
+        for (action, needed) in [
+            ("clean_up", Permission::ManageSettings),
+            ("restart", Permission::Deploy),
+            ("restore_database", Permission::ManageOwners),
+        ] {
+            let all = [Permission::ViewApps, Permission::Deploy, needed];
+            if all.iter().all(|p| hostrix_permissions::allows(*role, *p)) {
+                may.push(action);
+                let path = format!("/v1/repairs/{}", id_of(action));
+                assert!(waiting.to_string().contains(&path), "{waiting}");
+            }
+        }
+        assert_eq!(shown, may, "{role:?}");
+    }
     for (action, needed) in [
         ("restart", Permission::Deploy),
         ("clean_up", Permission::ManageSettings),
@@ -6036,6 +6071,67 @@ async fn a_repair_is_answered_by_who_may_bear_its_cost() {
     assert_eq!(answer("999", "approve").await.status(), 404);
     assert_eq!(answer("one", "approve").await.status(), 400);
     assert_eq!(answer("1", "perhaps").await.status(), 400);
+    // Answered: nothing waits any more.
+    let owner = &sessions[3].1;
+    let left = client.get("/v1/approvals").header("authorization", owner);
+    assert_eq!(left.await.json::<Value>(), serde_json::json!([]));
+}
+
+#[tokio::test]
+async fn the_first_account_is_made_once_with_the_link_of_the_server() {
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut o = DatabaseOptions::new(dir.path().join("db"), dir.path().join("key"));
+    o.sync = false;
+    let db = Database::open(o).unwrap();
+    migrations::migrate(&db).await.unwrap();
+    let stores = Stores::new(Arc::new(db), Arc::new(ManualClock::default()));
+    let mut state = ApiState::new(stores.clone());
+    let kept = dir.path().join("secrets/first-account.json");
+    let link = Arc::new(hostrix_auth::setup::FirstAccount::new(kept.clone()));
+    state.first_account = Some(Arc::clone(&link));
+    let client = TestClient::new(app(state));
+    let doc: Value = client.get(openapi::PATH).await.json();
+    let post = |path: &str, body: Value| client.post(path).json(&body);
+    let with = |token: &str, password: &str| {
+        json!({
+            "token": token, "email": "max@example.com", "name": "Max", "password": password,
+        })
+    };
+    let look = "/v1/setup/look";
+
+    // No link was made: there is nothing to come with.
+    assert_eq!(post(look, json!({ "token": "x" })).await.status(), 404);
+    let before = link.make(stores.now()).unwrap();
+    let token = link.make(stores.now()).unwrap();
+    let old = post("/v1/setup", with(&before, PASSWORD)).await;
+    assert_eq!(old.status(), 404, "the last one alone works");
+    let found = post(look, json!({ "token": token })).await;
+    assert_eq!(found.status(), 200);
+    documented::conforms(&doc, "POST", look, 200, &found.json());
+    // Too short: the link still works.
+    let short = post("/v1/setup", with(&token, "short")).await;
+    assert_eq!(short.status(), 400, "{}", short.text());
+
+    let made = post("/v1/setup", with(&token, PASSWORD)).await;
+    assert_eq!(made.status(), 201, "{}", made.text());
+    let made: Value = made.json();
+    documented::conforms(&doc, "POST", "/v1/setup", 201, &made);
+    assert_eq!(made["user"]["role"], "owner");
+    let signed = format!("Bearer {}", made["token"].as_str().unwrap());
+    let me = client.get("/v1/me").header("authorization", &signed).await;
+    assert_eq!(me.status(), 200);
+    // Once: neither the same link, nor another made since.
+    assert!(!kept.exists());
+    let again = link.make(stores.now()).unwrap();
+    for token in [&token, &again] {
+        let twice = post("/v1/setup", with(token, PASSWORD)).await;
+        assert_eq!(twice.status(), 404, "{}", twice.text());
+    }
+    assert_eq!(stores.users().list().await.unwrap().len(), 1);
+    let log = stores.audit().list(&Default::default()).await.unwrap();
+    assert!(log.iter().any(|entry| entry.action == "user.bootstrap"));
 }
 
 #[tokio::test]
@@ -6131,6 +6227,48 @@ async fn an_incident_is_read_whole_with_its_repairs() {
     assert_eq!(whole["suggested"][0], "restart");
     assert_eq!(whole["repairs"].as_array().unwrap().len(), 1, "its own");
     assert_eq!(get("/v1/incidents/99".into()).await.status(), 404);
+    let doc: Value = client.get(openapi::PATH).await.json();
+    let route = "/v1/incidents/:id";
+
+    // Someone sees to it, says something, and hands it over.
+    let act = |who: usize, id: i64, action: &str, text: &str| {
+        client
+            .post(&format!("/v1/incidents/{id}"))
+            .header("authorization", &sessions[who].1)
+            .json(&serde_json::json!({ "action": action, "text": text }))
+    };
+    assert_eq!(act(0, open.id, "take", "").await.status(), 403, "a viewer");
+    assert_eq!(act(1, over.id, "take", "").await.status(), 409, "over");
+    assert_eq!(act(1, open.id, "release", "").await.status(), 409);
+    assert_eq!(act(1, open.id, "note", " ").await.status(), 400);
+    let long = "a".repeat(2001);
+    assert_eq!(act(1, open.id, "note", &long).await.status(), 400);
+    let taken = act(1, open.id, "take", "on my way").await;
+    assert_eq!(taken.status(), 200, "{}", taken.text());
+    let taken: Value = taken.json();
+    documented::conforms(&doc, "POST", route, 200, &taken);
+    assert_eq!(taken["taken_by_name"], "Someone");
+    assert_eq!(act(2, open.id, "take", "").await.status(), 409, "had");
+    let noted: Value = act(2, open.id, "note", "the disk is ordered").await.json();
+    assert_eq!(noted["taken_by"], taken["taken_by"], "a note takes nothing");
+    let listed: Value = get("/v1/incidents".into()).await.json();
+    documented::conforms(&doc, "GET", "/v1/incidents", 200, &listed);
+    assert_eq!(listed[0]["taken_by"], taken["taken_by"]);
+    assert_eq!(listed[1]["taken_by"], Value::Null);
+    // Whoever may act may free it: who had it may be asleep.
+    let freed: Value = act(2, open.id, "release", "").await.json();
+    assert_eq!(freed["taken_by"], Value::Null);
+    let said: Vec<&str> = freed["notes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|note| note["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(said, ["take", "note", "release"]);
+    let log = stores.audit().list(&Default::default()).await.unwrap();
+    let written = |action: &str| log.iter().filter(|e| e.action == action).count();
+    assert_eq!(written("incident.take"), 1);
+    assert_eq!(written("incident.note"), 1);
 
     // Someone given a role on the shop alone is shown what is about it,
     // and of that what the role reads: no logs for who keeps the accounts.
@@ -7270,6 +7408,7 @@ mod audited {
         assert_eq!(
             quiet,
             [
+                "/v1/setup/look",
                 "/v1/auth/oidc/start",
                 "/v1/me/totp/setup",
                 "/v1/invitations/look",
@@ -7810,6 +7949,14 @@ async fn what_is_recommended_is_seen_by_who_may_and_approved_by_who_may() {
     );
     assert!(one["monthly_cost"].is_null(), "nothing has a price");
     let path = format!("/v1/recommendations/{}", one["id"]);
+    let waits: Value = get("/v1/approvals", dev).await.json();
+    documented::conforms(&doc, "GET", "/v1/approvals", 200, &waits);
+    assert_eq!(
+        (&waits[0]["answer"], &waits[0]["conditions"]),
+        (&path.as_str().into(), &one["conditions"])
+    );
+    let waits: Value = get("/v1/approvals", viewer).await.json();
+    assert_eq!(waits, serde_json::json!([]), "a viewer answers nothing");
     // Another application's: it is not there.
     let hidden: Value = get("/v1/recommendations?state=all", &hers).await.json();
     assert_eq!(hidden, serde_json::json!([]));
@@ -13119,6 +13266,20 @@ async fn a_security_incident_is_contained_by_who_may_and_closed() {
         found.unwrap()["id"].as_i64().unwrap()
     };
     let path = |id: i64| format!("{ALL}/{}/measures/{id}", made["id"]);
+    // Among what waits, for who may answer.
+    let waiting = async |role: Role| -> Value {
+        let request = client.get("/v1/approvals");
+        request.header("authorization", &of(role)).await.json()
+    };
+    assert_eq!(waiting(Role::Developer).await, json!([]));
+    let wanted = path(measure("lock_account"));
+    let asked = waiting(Role::Security).await;
+    let mut found = asked.as_array().unwrap().iter();
+    let one = found.find(|one| one["answer"] == wanted.as_str()).unwrap();
+    assert_eq!(
+        (&one["kind"], &one["risk"]),
+        (&json!("measure"), &json!("interrupts"))
+    );
     let approve = json!({ "decision": "approve" });
     let lock = path(measure("lock_account"));
     let done = post(Role::Security, &lock, approve.clone()).await;
@@ -13138,6 +13299,8 @@ async fn a_security_incident_is_contained_by_who_may_and_closed() {
     let owner: Value = owner.json();
     if let Some(one) = owner["measures"].as_array().unwrap().first() {
         let path = format!("{ALL}/{}/measures/{}", owner["id"], one["id"]);
+        assert!(!waiting(Role::Admin).await.to_string().contains(&path));
+        assert!(waiting(Role::Owner).await.to_string().contains(&path));
         assert_eq!(post(Role::Admin, &path, approve).await.status(), 403);
     }
 

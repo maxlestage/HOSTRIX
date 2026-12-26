@@ -86,6 +86,15 @@ pub struct Region {
     pub elsewhere: Vec<Machine>,
 }
 
+/// A machine of the cluster of a region.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct There {
+    /// Its name.
+    pub name: String,
+    /// `registered`, `online` or `lost`.
+    pub state: String,
+}
+
 /// The cluster of a region: a server of HOSTRIX of its own.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Cluster {
@@ -101,6 +110,10 @@ pub struct Cluster {
     pub orders: bool,
     /// How many applications it has, in all their environments.
     pub apps: usize,
+    /// What is left on it.
+    pub capacity: Room,
+    /// Its machines.
+    pub nodes: Vec<There>,
     /// When it was last heard from.
     pub last_seen_at: Option<String>,
     /// When it last said what it runs.
@@ -192,6 +205,7 @@ impl Dashboard {
         self.ask(Key::Uplink, "GET", "/v1/uplink".into(), None);
         self.ask(Key::Quorum, "GET", "/v1/quorum".into(), None);
         self.ask(Key::Edges, "GET", "/v1/edges".into(), None);
+        self.ask(Key::Incidents, "GET", "/v1/incidents?limit=50".into(), None);
     }
 
     fn change_region(&mut self, method: &'static str, path: &str, body: Option<serde_json::Value>) {
@@ -330,7 +344,7 @@ impl Dashboard {
 }
 
 /// A state, in its color.
-fn state(ui: &mut egui::Ui, state: &str) {
+pub(crate) fn state(ui: &mut egui::Ui, state: &str) {
     let color = match state {
         "active" | "online" | "connected" => accent(),
         "unreachable" | "lost" | "failed" | "refused" => red(),
@@ -374,6 +388,8 @@ pub(crate) fn page(d: &mut Dashboard, ui: &mut egui::Ui) {
         quorum(d, ui, &state);
         ui.add_space(12.0);
     }
+    everywhere(d, ui, &regions);
+    ui.add_space(12.0);
     for region in &regions {
         egui::Frame::group(ui.style()).show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -382,6 +398,86 @@ pub(crate) fn page(d: &mut Dashboard, ui: &mut egui::Ui) {
     }
     ui.add_space(12.0);
     new_region(d, ui);
+}
+
+/// Every region at a glance: what is well, what runs, what is left, and
+/// what goes wrong, before each one.
+fn everywhere(d: &mut Dashboard, ui: &mut egui::Ui, regions: &[Region]) {
+    let well = regions.iter().filter(|r| r.state == "active").count();
+    let mut states: Vec<&str> = Vec::new();
+    let mut free = Room::default();
+    let mut add = |room: &Room| {
+        free.cpu_millis += room.cpu_millis;
+        free.memory_mib += room.memory_mib;
+        free.disk_mib += room.disk_mib;
+    };
+    for region in regions {
+        add(&region.free);
+        let nodes = region.zones.iter().flat_map(|zone| &zone.nodes);
+        states.extend(
+            nodes
+                .chain(&region.elsewhere)
+                .map(|node| node.state.as_str()),
+        );
+    }
+    for cluster in &d.clusters {
+        add(&cluster.capacity);
+        states.extend(cluster.nodes.iter().map(|node| node.state.as_str()));
+    }
+    let online = states.iter().filter(|state| **state == "online").count();
+    let lost = d.clusters.iter().filter(|c| c.state == "lost").count();
+    let there: usize = d.clusters.iter().map(|cluster| cluster.apps).sum();
+    let open = match &d.incidents {
+        Load::Loaded(all) => all.iter().filter(|one| one.ended_at.is_none()).count(),
+        _ => 0,
+    };
+    let of = |some: usize, all: usize| format!("{some} / {all}");
+    ui.label(RichText::new(t("Everywhere")).strong());
+    let mut line = |text: String, fine: bool| {
+        let color = if fine { accent() } else { amber() };
+        ui.label(RichText::new(text).color(color));
+    };
+    let regions_well = of(well, regions.len());
+    line(
+        fill(t("Regions that are well: {}"), &[&regions_well]),
+        well == regions.len(),
+    );
+    if !states.is_empty() {
+        line(
+            fill(t("Machines online: {}"), &[&of(online, states.len())]),
+            online == states.len(),
+        );
+        let room = fill(
+            t("Free on its nodes: {} cores, {} GiB of memory, {} GiB of disk"),
+            &[
+                &(free.cpu_millis / 1000).to_string(),
+                &gib(free.memory_mib),
+                &gib(free.disk_mib),
+            ],
+        );
+        line(room, true);
+    }
+    if !d.clusters.is_empty() {
+        line(
+            fill(
+                t("Applications on the other servers: {}"),
+                &[&there.to_string()],
+            ),
+            true,
+        );
+    }
+    if lost > 0 {
+        line(
+            fill(t("Servers that say nothing: {}"), &[&lost.to_string()]),
+            false,
+        );
+    }
+    if open > 0 {
+        let text = fill(t("Incidents that go on: {}"), &[&open.to_string()]);
+        if ui.button(RichText::new(text).color(red())).clicked() {
+            d.open(Screen::Alerts);
+        }
+    }
 }
 
 /// How this server is joined to a global one.
@@ -454,10 +550,12 @@ fn quorum(d: &mut Dashboard, ui: &mut egui::Ui, quorum: &Quorum) {
 }
 
 /// The server of a region.
-fn cluster(ui: &mut egui::Ui, cluster: &Cluster) {
+fn cluster(d: &mut Dashboard, ui: &mut egui::Ui, cluster: &Cluster) {
     ui.add_space(4.0);
     ui.horizontal_wrapped(|ui| {
-        ui.label(fill(t("Server {}"), &[&cluster.name]));
+        if ui.button(fill(t("Server {}"), &[&cluster.name])).clicked() {
+            d.open(Screen::Cluster(cluster.name.clone()));
+        }
         state(ui, &cluster.state);
         if cluster.reported_at.is_some() {
             ui.label(fill(t("{} application(s)"), &[&cluster.apps.to_string()]));
@@ -499,8 +597,10 @@ fn one(d: &mut Dashboard, ui: &mut egui::Ui, region: &Region) {
         );
         ui.label(RichText::new(free).color(muted()));
     }
-    for server in d.clusters.iter().filter(|c| c.region == region.name) {
-        cluster(ui, server);
+    for server in d.clusters.clone() {
+        if server.region == region.name {
+            cluster(d, ui, &server);
+        }
     }
     for zone in &region.zones {
         ui.add_space(4.0);

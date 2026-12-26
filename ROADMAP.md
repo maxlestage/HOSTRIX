@@ -544,14 +544,14 @@ Objectif : tout administrer depuis un téléphone ou une tablette.
 - [ ] 47.2 ⏸ Application iPadOS
 - [ ] 47.3 ⏸ Application Android
 - [ ] 47.4 ⏸ Application Android tablette
-- [ ] 47.5 Authentification sécurisée ; premier compte créé dans le navigateur avec un lien à usage unique
+- [x] 47.5 Authentification sécurisée ; premier compte créé dans le navigateur avec un lien à usage unique
 - [ ] 47.6 ⏸ Notifications push
-- [ ] 47.7 Approbation des actions sensibles
-- [ ] 47.8 Déploiement depuis un mobile
-- [ ] 47.9 Gestion du cloud complet
-- [ ] 47.10 Gestion des incidents
-- [ ] 47.11 Dashboard multi-régions
-- [ ] 47.12 Mode hors ligne en lecture seule, synchronisation contrôlée
+- [x] 47.7 Approbation des actions sensibles
+- [x] 47.8 Déploiement depuis un mobile
+- [x] 47.9 Gestion du cloud complet
+- [x] 47.10 Gestion des incidents
+- [x] 47.11 Dashboard multi-régions
+- [x] 47.12 Mode hors ligne en lecture seule, synchronisation contrôlée
 
 ### Phase 48 · Ultimate Cloud Production
 Objectif : prouver, puis publier.

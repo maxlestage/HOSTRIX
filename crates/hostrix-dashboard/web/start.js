@@ -9,7 +9,7 @@ init().then(
 );
 
 // Installed (added to the home screen), the dashboard opens without the
-// network: sw.js keeps its files, never what the API answers.
+// network: sw.js keeps its files, not what the API answers.
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("sw.js").catch(() => {});
 }

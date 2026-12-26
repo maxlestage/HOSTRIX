@@ -72,6 +72,7 @@ pub const VERSION_HEADER: &str = "hostrix-api-version";
 pub mod access;
 pub mod advice;
 pub mod alerts;
+pub mod approvals;
 pub mod apps;
 pub mod auth;
 pub mod backups;
@@ -116,6 +117,7 @@ pub mod reports;
 pub mod rules;
 pub mod secrets;
 pub mod security;
+pub mod setup;
 pub mod status;
 pub mod templates;
 pub mod traces;
@@ -231,6 +233,9 @@ pub const ROUTES: &[RouteSpec] = &[
     route("GET", "/health/leader", Access::Public),
     route("GET", "/v1/info", Access::Public),
     route("GET", "/v1/openapi.json", Access::Public),
+    route("POST", "/v1/setup/look", Access::Public)
+        .unaudited("it only says until when the link of the first account works"),
+    route("POST", "/v1/setup", Access::Public),
     route("POST", "/v1/auth/sign-in", Access::Public),
     route("POST", "/v1/auth/oidc/start", Access::Public)
         .unaudited("it only gives the address to sign in at: `finish` is what signs in"),
@@ -640,6 +645,12 @@ pub const ROUTES: &[RouteSpec] = &[
         "/v1/incidents/:id",
         Access::Needs(Permission::ViewApps),
     ),
+    route(
+        "POST",
+        "/v1/incidents/:id",
+        Access::Needs(Permission::Deploy),
+    ),
+    route("GET", "/v1/approvals", Access::Signed),
     route(
         "GET",
         "/v1/recommendations",
@@ -1749,6 +1760,10 @@ pub struct ApiState {
     pub healer: Option<std::sync::Arc<hostrix_healing::Healer>>,
     /// What recommends, and says what things would cost.
     pub advisor: Option<std::sync::Arc<hostrix_healing::Advisor>>,
+    /// One writes of an incident at a time.
+    pub incident_notes: std::sync::Arc<tokio::sync::Mutex<()>>,
+    /// The link that makes the first account.
+    pub first_account: Option<std::sync::Arc<hostrix_auth::setup::FirstAccount>>,
     /// Who is told what happens.
     pub alerts: Option<std::sync::Arc<hostrix_alerts::Alerter>>,
     /// The folder of the dashboard, served at `/` when set.
@@ -1823,6 +1838,8 @@ impl ApiState {
             network: None,
             healer: None,
             advisor: None,
+            incident_notes: Default::default(),
+            first_account: None,
             alerts: None,
             dashboard_dir: None,
         }
@@ -2236,6 +2253,8 @@ pub fn app(state: ApiState) -> App {
     billing::routes(&mut app);
     bills::routes(&mut app);
     incidents::routes(&mut app);
+    approvals::routes(&mut app);
+    setup::routes(&mut app);
     executions::routes(&mut app);
     repairs::routes(&mut app);
     identities::routes(&mut app);

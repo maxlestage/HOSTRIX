@@ -85,6 +85,11 @@ pub(crate) fn told(
     access.allows(Permission::ViewMetrics, &place)
 }
 
+/// Whether `access` may answer `one` now.
+pub(crate) fn answerable(access: &Access, one: &RecommendationRecord) -> bool {
+    one.state == stage::OPEN && access.allows(needs(one), &place(one))
+}
+
 #[derive(Debug, Serialize)]
 struct RecommendationView {
     id: i64,
@@ -127,7 +132,7 @@ fn view(access: &Access, one: RecommendationRecord) -> RecommendationView {
     let needs = needs(&one);
     RecommendationView {
         id: one.id,
-        answerable: one.state == stage::OPEN && access.allows(needs, &place(&one)),
+        answerable: answerable(access, &one),
         kind: one.kind,
         subject: one.subject,
         app: one.app,

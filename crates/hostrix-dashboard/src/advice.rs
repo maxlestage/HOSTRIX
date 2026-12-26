@@ -79,23 +79,28 @@ pub struct Recommendation {
 impl Recommendation {
     /// What approving does, in the language spoken.
     pub(crate) fn does(&self) -> String {
-        match &self.action {
-            Some(Order::Scale {
-                instances,
-                memory_mib,
-                cpu_millis,
-            }) => {
-                let given = [
-                    instances.map(|v| fill(t("{} instance(s)"), &[&v.to_string()])),
-                    memory_mib.map(|v| fill(t("{} MiB of memory each"), &[&v.to_string()])),
-                    cpu_millis.map(|v| fill(t("{} thousandths of a CPU each"), &[&v.to_string()])),
-                ];
-                let given: Vec<String> = given.into_iter().flatten().collect();
-                fill(t("Runs it with {}"), &[&given.join(", ")])
-            }
-            Some(Order::Restart) => t("Places its instances again").to_owned(),
-            _ => t("Does nothing by itself: you take it up").to_owned(),
+        does(self.action.as_ref())
+    }
+}
+
+/// What `order` does, in the language spoken.
+pub(crate) fn does(order: Option<&Order>) -> String {
+    match order {
+        Some(Order::Scale {
+            instances,
+            memory_mib,
+            cpu_millis,
+        }) => {
+            let given = [
+                instances.map(|v| fill(t("{} instance(s)"), &[&v.to_string()])),
+                memory_mib.map(|v| fill(t("{} MiB of memory each"), &[&v.to_string()])),
+                cpu_millis.map(|v| fill(t("{} thousandths of a CPU each"), &[&v.to_string()])),
+            ];
+            let given: Vec<String> = given.into_iter().flatten().collect();
+            fill(t("Runs it with {}"), &[&given.join(", ")])
         }
+        Some(Order::Restart) => t("Places its instances again").to_owned(),
+        _ => t("Does nothing by itself: you take it up").to_owned(),
     }
 }
 

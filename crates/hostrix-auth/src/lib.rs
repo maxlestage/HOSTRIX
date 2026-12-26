@@ -71,6 +71,7 @@ pub mod identities;
 pub mod invitations;
 pub mod rules;
 pub mod services;
+pub mod setup;
 pub mod throttle;
 pub mod totp;
 

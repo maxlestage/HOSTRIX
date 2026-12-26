@@ -72,7 +72,18 @@ systemctl reload hostrix-agent       # applique de nouveau le pare-feu
 
 ## Le compte propriétaire
 
-Si `HOSTRIX_EMAIL` n'a pas été donné :
+Si `HOSTRIX_EMAIL` n'a pas été donné, l'installation se termine par un lien :
+ouvrez-le dans un navigateur, depuis un téléphone aussi, pour créer le premier
+compte. Il sert une fois, pendant un jour, et seulement tant que le serveur n'a
+aucun compte ; qui le tient possède le serveur, gardez-le donc pour vous. Pour
+en avoir un autre (le précédent ne sert plus) :
+
+```sh
+runuser -u hostrix -- hostrixd --config /etc/hostrix/hostrix.toml --setup-link
+```
+
+Le tableau de bord s'ouvre ensuite sur votre compte : activez-y un second
+facteur, et gardez ses codes de secours. Ou bien, en ligne de commande :
 
 ```sh
 systemctl stop hostrixd
@@ -119,6 +130,18 @@ Ce qu'il montre et ce qu'il fait :
   les alertes (incidents, ce qui est parti vers chaque canal, un test), le
   serveur, les runtimes installés, NUAGE (la base embarquée, son chiffrement,
   sa sauvegarde), les utilisateurs.
+- **Tout le cloud depuis un téléphone** : ce qui attend votre réponse (**À
+  approuver** : réparations, recommandations, mesures de sécurité, chacune avec sa
+  raison, son risque et son coût), déployer, redémarrer, revenir en arrière et
+  redimensionner une application, ses réglages (ce qu'elle demande, son canary, ses
+  aperçus, ses volumes), un incident pris en charge et ce qui en a été dit, les
+  organisations (membres, invitations, projets, limites), le journal, les
+  extensions et les mises à jour.
+- **Plusieurs régions d'un seul regard** (**Régions**) : ce qui va bien, ce qui est
+  en ligne, ce qui reste, ce qui va mal ; chaque serveur d'une région s'ouvre, avec
+  ce qu'il fait tourner, ce qui s'y est passé et ce qui lui est demandé.
+- **Votre compte** : le second facteur (un code à scanner), le mot de passe, où vous
+  êtes connecté, les jetons de l'API.
 - **Un seul champ de recherche** pour les applications, les nœuds et les pages.
 - **Les favoris** (l'étoile) passent en tête de la liste ; **cochez plusieurs
   applications** pour les redémarrer ou les déployer (leur environnement
@@ -129,8 +152,13 @@ Ce qu'il montre et ce qu'il fait :
   et les favoris sont gardés par le navigateur, pas par le serveur.
 - **Installé comme une application**, depuis le menu du navigateur (« Ajouter
   à l'écran d'accueil ») : il faut HTTPS, ou `localhost`. Il s'ouvre alors même
-  sans réseau, pour dire que le serveur est injoignable ; rien de ce que
-  répond l'API n'est gardé sur l'appareil.
+  sans réseau, pour dire que le serveur est injoignable.
+- **Lire sans le réseau**, si vous le demandez (**Mon compte**) : l'état du serveur,
+  des applications et des incidents est gardé sur cet appareil, une semaine au
+  plus, et montré avec son âge. Aucun secret ni aucune valeur de variable n'est
+  gardé. Rien n'est fait pendant ce temps, ni mis de côté pour plus tard ; le
+  serveur est interrogé de nouveau dès qu'il répond. Se déconnecter l'efface. Qui
+  tient l'appareil peut le lire : ne l'activez pas sur un appareil partagé.
 
 ## Relier GitHub
 

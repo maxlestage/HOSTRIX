@@ -828,6 +828,26 @@ pub struct IncidentRecord {
     pub outcome: Option<String>,
 }
 
+/// What a person did, or said, of an incident.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "incident_notes")]
+pub struct IncidentNote {
+    /// The note.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// The incident.
+    #[memoire(index)]
+    pub incident: i64,
+    /// Who.
+    pub by: UserId,
+    /// `take`: they see to it; `release`: nobody does any more; `note`.
+    pub kind: String,
+    /// What they said.
+    pub text: String,
+    /// When.
+    pub at: DateTime<Utc>,
+}
+
 /// An application left stopped, not started again until a person looks at
 /// it.
 #[derive(Model, Debug, Clone, PartialEq)]

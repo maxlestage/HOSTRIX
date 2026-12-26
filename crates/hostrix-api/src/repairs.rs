@@ -14,7 +14,7 @@ use hostrix_contracts::prelude::*;
 use hostrix_database::audit::{Actor, NewEntry};
 use hostrix_database::models::RepairRecord;
 use hostrix_healing::{Action, Healer, Risk};
-use hostrix_permissions::{Permission, Place};
+use hostrix_permissions::{Access, Permission, Place};
 use paquets::vitesse::{App, IntoResponse, Json, Request, Response};
 use serde::{Deserialize, Serialize};
 
@@ -28,6 +28,18 @@ fn permission(risk: Risk) -> Permission {
         Risk::Discards => Permission::ManageSettings,
         Risk::Destroys => Permission::ManageOwners,
     }
+}
+
+/// The risk of `action`; the highest for one this version does not know.
+pub(crate) fn risk_of(action: Option<Action>) -> Risk {
+    action.map_or(Risk::Destroys, Action::risk)
+}
+
+/// Whether `access` may answer `asked`.
+pub(crate) fn answerable(access: &Access, asked: &RepairRecord) -> bool {
+    let place = asked.app.map_or(Place::INSTALLATION, Place::app);
+    let needs = permission(risk_of(Action::named(&asked.action)));
+    access.allows(Permission::Deploy, &place) && access.allows(needs, &place)
 }
 
 #[derive(Debug, Serialize)]
@@ -129,7 +141,7 @@ async fn answer_repair(req: Request) -> Result<Response, ApiError> {
     // An action this version does not know: only an owner. Whoever deploys
     // one application answers for it; what deletes or may lose data takes
     // the role of the installation.
-    let risk = Action::named(&asked.action).map_or(Risk::Destroys, Action::risk);
+    let risk = risk_of(Action::named(&asked.action));
     let place = asked.app.map_or(Place::INSTALLATION, Place::app);
     caller.access.check(permission(risk), &place)?;
     let who = caller.who;

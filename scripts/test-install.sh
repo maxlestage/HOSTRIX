@@ -40,6 +40,10 @@ answers() {
   grep -q '"ok"' /tmp/health
   curl --noproxy '*' -fsS http://127.0.0.1:$PORT/ > /tmp/page
   grep -q 'id="hostrix"' /tmp/page
+  if [ -n "${FIRST:-}" ]; then
+    curl --noproxy '*' -fsS -X POST http://127.0.0.1:$PORT/v1/setup -H 'content-type: application/json' \
+      -d "$FIRST" > /tmp/made || { cat /tmp/run.log >&2; exit 1; }
+  fi
   curl --noproxy '*' -fsS -X POST http://127.0.0.1:$PORT/v1/auth/sign-in -H 'content-type: application/json' \
     -d '{"email":"max@example.com","password":"correct horse battery staple"}' > /tmp/signed
   grep -q '"token"' /tmp/signed
@@ -52,6 +56,10 @@ export HOSTRIX_EMAIL=max@example.com HOSTRIX_PASSWORD='correct horse battery sta
 bash /src/scripts/install.sh > /tmp/first.log
 grep -q "owner account: max@example.com" /tmp/first.log
 grep -q "configuration made" /tmp/first.log
+# The account is there: no link to make the first one.
+if grep -q "#setup=" /tmp/first.log; then
+  echo "a link for the first account, that is there" >&2; exit 1
+fi
 
 # Owners and modes.
 [ "$(stat -c '%U:%G %a' /etc/hostrix/hostrix.toml)" = "root:hostrix 640" ]
@@ -125,6 +133,19 @@ if HOSTRIX_EMAIL= HOSTRIX_MOVE_IN=/root/hostrix-move HOSTRIX_MOVE_PASSPHRASE="a 
   echo "a server was overwritten" >&2; exit 1
 fi
 grep -q "nothing is brought over it" /tmp/over.log
+
+# A new server, nobody named: it ends with the link of the first account, of
+# which only the hash is kept, and the account is made with it.
+rm -rf /var/lib/hostrix /etc/hostrix
+HOSTRIX_EMAIL= HOSTRIX_PASSWORD= bash /src/scripts/install.sh > /tmp/link.log
+token=$(sed -n 's/.*#setup=\(hxf_[A-Za-z0-9_-]*\)$/\1/p' /tmp/link.log)
+[ -n "$token" ] || { cat /tmp/link.log >&2; exit 1; }
+if grep -rq "$token" /var/lib/hostrix /etc/hostrix; then
+  echo "the link of the first account is kept as it is" >&2; exit 1
+fi
+FIRST="{\"token\":\"$token\",\"email\":\"max@example.com\",\"name\":\"Max\",\"password\":\"correct horse battery staple\"}"
+answers
+FIRST=
 
 # An archive altered is refused.
 mkdir -p /tmp/bad && cp /src/dist/SHA256SUMS /tmp/bad/

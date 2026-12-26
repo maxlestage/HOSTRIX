@@ -443,6 +443,64 @@ pub(crate) fn server(d: &mut Dashboard, ui: &mut egui::Ui) {
     }
 }
 
+/// Someone, and what may be done to their account.
+fn one_user(d: &mut Dashboard, ui: &mut egui::Ui, user: &crate::model::User) {
+    let me = matches!(&d.me, Load::Loaded(me) if me.id == user.id);
+    let changed = d.user_changed.as_ref().filter(|(id, _)| *id == user.id);
+    let mut role = changed.map(|(_, role)| role.clone());
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new(&user.name).strong());
+        ui.label(RichText::new(&user.email).color(muted()));
+        ui.label(RichText::new(tw(&user.role)).color(accent()));
+        if user.disabled {
+            ui.label(RichText::new(t("locked out")).color(red()));
+        } else if !user.two_factor {
+            ui.label(RichText::new(t("no second factor")).small().color(amber()));
+        }
+        // One's own account is on its own page.
+        if !me && role.is_none() && ui.small_button(t("Change")).clicked() {
+            d.user_changed = Some((user.id.clone(), user.role.clone()));
+        }
+    });
+    let Some(role) = &mut role else { return };
+    let path = format!("/v1/users/{}", crate::model::encode(&user.id));
+    crate::manage::roles(ui, &["viewer", "developer", "admin", "owner"], role);
+    let before = d.managing.sending;
+    ui.horizontal_wrapped(|ui| {
+        let ready = *role != user.role && !d.managing.sending;
+        let give = egui::Button::new(t("Give this role"));
+        if ui.add_enabled(ready, give).clicked() {
+            let body = serde_json::json!({ "role": role });
+            d.manage("PATCH", path.clone(), Some(body));
+        }
+        if user.disabled {
+            if ui.button(t("Let in again")).clicked() {
+                let body = serde_json::json!({ "disabled": false });
+                d.manage("PATCH", path.clone(), Some(body));
+            }
+        } else {
+            let id = format!("lock {}", user.id);
+            if crate::manage::sure(ui, &mut d.managing, &id, t("Lock out")) {
+                d.manage("POST", format!("{path}/lock"), None);
+            }
+        }
+        if user.two_factor {
+            let id = format!("factor {}", user.id);
+            let text = t("Take the second factor off");
+            if crate::manage::sure(ui, &mut d.managing, &id, text) {
+                d.manage("POST", format!("{path}/totp/reset"), None);
+            }
+        }
+        let close = ui.button(t("Close")).clicked();
+        // Sent: the list comes back as it is now.
+        d.user_changed = if close || (d.managing.sending && !before) {
+            None
+        } else {
+            Some((user.id.clone(), role.clone()))
+        };
+    });
+}
+
 pub(crate) fn users(d: &mut Dashboard, ui: &mut egui::Ui) {
     if title(ui, t("Users")) {
         d.open(crate::Screen::Users);
@@ -450,15 +508,11 @@ pub(crate) fn users(d: &mut Dashboard, ui: &mut egui::Ui) {
     }
     said(d, ui);
     if !loading(ui, &d.users)
-        && let Load::Loaded(list) = &d.users
+        && let Load::Loaded(list) = d.users.clone()
     {
         // The programs are below.
         for user in list.iter().filter(|user| !user.service) {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new(&user.name).strong());
-                ui.label(RichText::new(&user.email).color(muted()));
-                ui.label(RichText::new(tw(&user.role)).color(accent()));
-            });
+            one_user(d, ui, user);
         }
     }
     ui.add_space(8.0);

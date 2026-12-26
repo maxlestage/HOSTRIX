@@ -12,6 +12,7 @@
 //! hostrixd --backup-now           # a backup now (hostrixd stopped), proved to restore
 //! hostrixd --list-backups         # the backups of the server, the newest first
 //! hostrixd --restore-backup hostrix-20261220T030000Z-snp_….hxb   # database and volumes
+//! hostrixd --setup-link           # a link that makes the first account in a browser
 //! echo "$PASSWORD" | hostrixd --create-owner max@example.com --name Max   # the first account
 //! ```
 
@@ -129,6 +130,11 @@ struct Cli {
     /// Stopped, it has them all shut down.
     #[arg(long)]
     machines: bool,
+    /// Gives a link that makes the first account in a browser, then exits. It
+    /// works once, for a day, while there is no account; asked again, the one
+    /// before works no more. hostrixd may be running.
+    #[arg(long, conflicts_with = "create_owner")]
+    setup_link: bool,
     /// Creates the owner, the first account, then exits. The password is read
     /// from HOSTRIX_OWNER_PASSWORD, or else from the first line of the input.
     #[arg(long, value_name = "EMAIL")]
@@ -257,6 +263,9 @@ fn main() -> ExitCode {
     }
     if cli.machines {
         return machines::command(&config);
+    }
+    if cli.setup_link {
+        return setup_link(&config);
     }
     if let Some(email) = &cli.create_owner {
         return create_owner(&config, email, &cli.name);
@@ -490,6 +499,29 @@ fn move_command(
             ExitCode::from(2)
         }
     }
+}
+
+/// What makes the first account in a browser.
+fn first_account(config: &HostrixConfig) -> hostrix_auth::setup::FirstAccount {
+    hostrix_auth::setup::FirstAccount::new(config.paths.secrets().join("first-account.json"))
+}
+
+/// `--setup-link`: only its hash is kept, and the service, that has the
+/// database open, reads it when someone comes with it.
+fn setup_link(config: &HostrixConfig) -> ExitCode {
+    let token = match first_account(config).make(SystemClock.now()) {
+        Ok(token) => token,
+        Err(e) => {
+            eprintln!("hostrixd: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let at = match &config.api.public_url {
+        Some(url) => url.trim_end_matches('/').to_owned(),
+        None => format!("http://localhost:{}", config.api.listen.port()),
+    };
+    println!("{at}/#setup={token}");
+    ExitCode::SUCCESS
 }
 
 /// `--create-owner`: the first account.
@@ -3064,6 +3096,7 @@ async fn run(
         deciding: tokio::sync::Mutex::default(),
     });
     api_state.advisor = Some(Arc::clone(&advisor));
+    api_state.first_account = Some(Arc::new(first_account(&config)));
     tokio::spawn(advising(advisor, config.healing.advice, stopped.clone()));
     // And what went wrong is kept, with what was measured and said then.
     let recorder = hostrix_healing::Recorder {

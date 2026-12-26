@@ -858,6 +858,82 @@ pub struct Incident {
     pub how: Option<String>,
     /// What the repair said.
     pub outcome: Option<String>,
+    /// The account of who sees to it.
+    #[serde(default)]
+    pub taken_by: Option<String>,
+    /// Their name.
+    #[serde(default)]
+    pub taken_by_name: Option<String>,
+    /// Since when.
+    #[serde(default)]
+    pub taken_at: Option<DateTime<Utc>>,
+}
+
+/// What a person did, or said, of an incident.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IncidentNote {
+    /// When.
+    pub at: DateTime<Utc>,
+    /// Their account.
+    pub by: String,
+    /// Their name; none: the account is gone.
+    pub by_name: Option<String>,
+    /// `take`, `release` or `note`.
+    pub kind: String,
+    /// What they said.
+    pub text: String,
+}
+
+/// An incident with what was seen, said and done of it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct IncidentDetail {
+    /// The incident.
+    #[serde(flatten)]
+    pub incident: Incident,
+    /// How it changed.
+    pub timeline: serde_json::Value,
+    /// The last lines of the application when it began.
+    pub logs: serde_json::Value,
+    /// What was done and said of it, the oldest first.
+    #[serde(default)]
+    pub notes: Vec<IncidentNote>,
+}
+
+/// Something that waits for the answer of who asks.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Approval {
+    /// `repair`, `recommendation` or `measure`.
+    pub kind: String,
+    /// Its number, among those of its kind.
+    pub id: i64,
+    /// What approving does.
+    pub action: String,
+    /// What it is about.
+    pub subject: String,
+    /// The application, if any.
+    pub app: Option<String>,
+    /// Why it is asked.
+    pub why: String,
+    /// What was measured.
+    pub evidence: Vec<String>,
+    /// How sure it is, in percent.
+    pub confidence: Option<i64>,
+    /// `safe`, `interrupts`, `discards` or `destroys`.
+    pub risk: String,
+    /// What it changes to what is paid a month, in millionths, at most.
+    pub monthly_cost: Option<i64>,
+    /// The currency.
+    pub currency: Option<String>,
+    /// How to go back.
+    pub rollback: Option<String>,
+    /// When it was asked.
+    pub asked_at: DateTime<Utc>,
+    /// Until when it can be answered.
+    pub expires_at: DateTime<Utc>,
+    /// Where to answer.
+    pub answer: String,
+    /// What it holds for: sent back to approve it.
+    pub conditions: Option<String>,
 }
 
 /// Which incidents to read.

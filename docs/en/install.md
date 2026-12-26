@@ -71,7 +71,17 @@ systemctl reload hostrix-agent       # applies the firewall again
 
 ## The owner account
 
-If `HOSTRIX_EMAIL` was not given:
+If `HOSTRIX_EMAIL` was not given, the installation ends with a link: open it in
+a browser, on a phone too, to make the first account. It works once, for a day,
+and only while the server has no account; whoever holds it owns the server, so
+keep it for yourself. For another one (the one before no longer works):
+
+```sh
+runuser -u hostrix -- hostrixd --config /etc/hostrix/hostrix.toml --setup-link
+```
+
+The dashboard then opens on your account: turn on a second factor there, and keep
+its recovery codes. Or, from the command line:
 
 ```sh
 systemctl stop hostrixd
@@ -118,6 +128,17 @@ What it shows and does:
   (incidents, what was sent to each channel, a test), the server, the
   runtimes installed, NUAGE (the embedded database, its encryption, its
   backup), the users.
+- **The whole cloud from a phone**: what waits for your answer (**To approve**:
+  repairs, recommendations, security measures, each with its reason, its risk and
+  its cost), deploying, starting again, going back and scaling an application, its
+  settings (what it asks for, its canary, its previews, its volumes), an incident
+  taken by someone and what was said of it, the organisations (members,
+  invitations, projects, limits), the journal, the plugins and the updates.
+- **Several regions in one view** (**Regions**): what is well, what is online,
+  what is left, what goes wrong; each server of a region opens, with what it runs,
+  what happened there, and what is asked of it.
+- **Your account**: the second factor (a code to scan), the password, where you are
+  signed in, the tokens of the API.
 - **One search field** for the applications, the nodes and the pages.
 - **Favorites** (the star) come first in the list; **tick several
   applications** to restart them or deploy them (their `production`
@@ -128,8 +149,13 @@ What it shows and does:
   kept by the browser, not by the server.
 - **Installed like an application**, from the menu of the browser ("Add to
   Home Screen"): this takes HTTPS, or `localhost`. It then opens even without
-  the network, to say the server cannot be reached; nothing the API answers
-  is kept on the device.
+  the network, to say the server cannot be reached.
+- **To read without the network**, if you ask for it (**My account**): how the
+  server, the applications and the incidents are is kept on this device, a week
+  at most, and shown with its age. No secret and no value of a variable is kept.
+  Nothing is done meanwhile, nor kept to be done later; the server is asked again
+  as soon as it answers. Signing out erases it. Whoever holds the device can read
+  it: leave it off on one you share.
 
 ## Connecting GitHub
 

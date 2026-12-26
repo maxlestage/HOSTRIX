@@ -32,11 +32,11 @@ use crate::models::{
     BudgetRecord, Build, BuildFingerprint, BuildParts, ClusterEvent, ClusterOrder, ClusterRecord,
     CollectedAudit, CollectedEntry, ComplianceRecord, ContainmentRecord, CreditRecord, DataKey,
     Deployment, Device, DiscountRecord, Domain, Environment, EnvironmentSettings, Execution,
-    GoneOrganization, GrantRecord, IncidentRecord, Installation, InstancePeak, Invitation,
-    InvoiceRecord, NeedDecision, NodeMachine, NodeRecord, NodeSettings, ObjectKey, OperationRecord,
-    Organization, PartList, PlanRecord, Preview, Project, ProposalRecord, Quarantine,
-    RecommendationRecord, RecoveryCode, RecoveryObjective, RecoveryPoint, Release, RepairRecord,
-    ResourceRecord, ScaleBounds, SecretEvent, SecretGiven, SecretRecord, SecretUse,
+    GoneOrganization, GrantRecord, IncidentNote, IncidentRecord, Installation, InstancePeak,
+    Invitation, InvoiceRecord, NeedDecision, NodeMachine, NodeRecord, NodeSettings, ObjectKey,
+    OperationRecord, Organization, PartList, PlanRecord, Preview, Project, ProposalRecord,
+    Quarantine, RecommendationRecord, RecoveryCode, RecoveryObjective, RecoveryPoint, Release,
+    RepairRecord, ResourceRecord, ScaleBounds, SecretEvent, SecretGiven, SecretRecord, SecretUse,
     SecurityIncident, ServiceAccount, ServiceTrust, Session, SessionDevice, StoredObject,
     StrategyChoice, SubscriptionRecord, TariffRecord, TokenLimit, UsageDay, User, UserIdentity,
     VolumeHome, VolumeRestore, VulnerabilitiesTold, VulnerabilityWaiver, WebhookDelivery,
@@ -247,6 +247,7 @@ pub fn changes() -> Vec<Change> {
             .create_table::<BudgetRecord>()
             .create_table::<GoneOrganization>(),
         Change::expand(45, "recommendations").create_table::<RecommendationRecord>(),
+        Change::expand(46, "incident_notes").create_table::<IncidentNote>(),
     ]
 }
 

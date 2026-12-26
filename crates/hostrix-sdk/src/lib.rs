@@ -46,22 +46,22 @@ pub mod models;
 
 use models::{
     AccessAsked, AccessRule, Anomaly, App, AppBackups, AppChange, AppDetail, AppEdge,
-    AppVulnerabilities, AuditCollection, AuditEntry, BackupPolicy, BroughtPlugin, Bucket,
+    AppVulnerabilities, Approval, AuditCollection, AuditEntry, BackupPolicy, BroughtPlugin, Bucket,
     BucketListing, BucketSettings, Catalog, CatalogEdition, Cluster, ClusterDetail,
     ClusterEnrollment, ClusterOrder, ClusterWork, CollectedEntry, ComplianceRule, CopiesOf,
     CreatedToken, DatabaseAddress, DatabaseBackups, DatabaseEngine, DatabaseSize, DatabaseUsage,
     Deploying, Deployment, Disk, Domain, DomainChecked, Edge, Enrollment, EnvironmentDetail,
-    Exchanged, Execution, ExecutionQuery, Health, Incident, IncidentQuery, Info, Installation,
-    Installed, JoinNetwork, LogLine, LogQuery, MachineConsole, MachineHost, MachineImage,
-    MachineSize, MachineSnapshot, MachineUsage, ManagedDatabase, Me, NetworkChange, NetworkChecked,
-    NetworkWelcome, NewApp, NewDatabase, NewDisk, NewInstallation, NewMachine, NewNetworkPeer,
-    NewObjectKey, Node, ObjectKey, ObjectLink, ObjectQuery, Organization, Plugin, PluginOffer,
-    PluginRevocation, Plugins, PrivateNetwork, ProvenanceKey, Purge, Purged, QuorumState,
-    QuorumTicket, Recovery, RecoveryOverview, Region, Release, Restarting, Restorable, RollingBack,
-    RotatedKey, Scale, SecurityIncident, ServerKey, ServiceAccount, SignedIn, StartExecution,
-    Status, Token, TokenLimits, Triggers, Trust, Updates, Uplink, Variables, VariablesChange,
-    VariablesChanged, VirtualMachine, VulnerabilityCount, VulnerabilityWaiver, WholeExecution,
-    WholeInstallation,
+    Exchanged, Execution, ExecutionQuery, Health, Incident, IncidentDetail, IncidentQuery, Info,
+    Installation, Installed, JoinNetwork, LogLine, LogQuery, MachineConsole, MachineHost,
+    MachineImage, MachineSize, MachineSnapshot, MachineUsage, ManagedDatabase, Me, NetworkChange,
+    NetworkChecked, NetworkWelcome, NewApp, NewDatabase, NewDisk, NewInstallation, NewMachine,
+    NewNetworkPeer, NewObjectKey, Node, ObjectKey, ObjectLink, ObjectQuery, Organization, Plugin,
+    PluginOffer, PluginRevocation, Plugins, PrivateNetwork, ProvenanceKey, Purge, Purged,
+    QuorumState, QuorumTicket, Recovery, RecoveryOverview, Region, Release, Restarting, Restorable,
+    RollingBack, RotatedKey, Scale, SecurityIncident, ServerKey, ServiceAccount, SignedIn,
+    StartExecution, Status, Token, TokenLimits, Triggers, Trust, Updates, Uplink, Variables,
+    VariablesChange, VariablesChanged, VirtualMachine, VulnerabilityCount, VulnerabilityWaiver,
+    WholeExecution, WholeInstallation,
 };
 
 /// How long an answer is waited for, unless said otherwise.
@@ -1261,6 +1261,31 @@ impl Client {
             query.push(("limit", limit.to_string()));
         }
         self.get(&["v1", "incidents"], &query).await
+    }
+
+    /// One incident, with what was seen, said and done of it.
+    pub async fn incident(&self, id: i64) -> Result<IncidentDetail> {
+        self.get(&["v1", "incidents", &id.to_string()], &[]).await
+    }
+
+    /// Sees to an incident (`take`), no longer does (`release`), or says
+    /// something of it (`note`).
+    pub async fn act_on_incident(
+        &self,
+        id: i64,
+        action: &str,
+        text: &str,
+    ) -> Result<IncidentDetail> {
+        let id = id.to_string();
+        let body = serde_json::json!({ "action": action, "text": text });
+        self.call(Method::POST, &["v1", "incidents", &id], &[], Some(&body))
+            .await
+    }
+
+    /// What waits for the answer of who asks, what expires first coming
+    /// first.
+    pub async fn approvals(&self) -> Result<Vec<Approval>> {
+        self.get(&["v1", "approvals"], &[]).await
     }
 
     /// The processor, memory, disk and network of the server over a window

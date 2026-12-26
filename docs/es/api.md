@@ -264,6 +264,8 @@ Sin él, la respuesta es 403, exista o no la aplicación.
 | `DELETE /v1/organizations/:org/invitations/:invitation` | manage_access |
 | `POST /v1/invitations/look` | público |
 | `POST /v1/invitations/accept` | público |
+| `POST /v1/setup/look` | público |
+| `POST /v1/setup` | público |
 | `GET /v1/organizations/:org/projects` | view_apps |
 | `POST /v1/organizations/:org/projects` | manage_apps |
 | `GET /v1/organizations/:org/projects/:project` | view_apps |
@@ -480,6 +482,8 @@ Sin él, la respuesta es 403, exista o no la aplicación.
 | `GET /v1/status` | view_apps |
 | `GET /v1/incidents` | view_apps |
 | `GET /v1/incidents/:id` | view_apps |
+| `POST /v1/incidents/:id` | deploy |
+| `GET /v1/approvals` | con sesión |
 | `GET /v1/repairs` | view_apps |
 | `POST /v1/repairs/:id` | deploy, manage_settings o manage_owners, según lo que cuesta la reparación |
 | `GET /v1/recommendations` | view_metrics |
