@@ -58,6 +58,27 @@ fn app_backups(
     )
 }
 
+/// Costs nothing.
+struct Free;
+
+#[async_trait::async_trait]
+impl hostrix_contracts::usage::Costing for Free {
+    async fn price(
+        &self,
+        _: &str,
+        _: hostrix_contracts::usage::Quantities,
+    ) -> HostrixResult<Option<hostrix_contracts::usage::Cost>> {
+        Ok(None)
+    }
+
+    async fn spent(
+        &self,
+        _: chrono::DateTime<chrono::Utc>,
+    ) -> HostrixResult<Vec<hostrix_contracts::usage::Spent>> {
+        Ok(Vec::new())
+    }
+}
+
 async fn served() -> Served {
     served_with(|_, state| std::future::ready(state)).await
 }
@@ -112,6 +133,24 @@ where
         bus,
         clock,
     )));
+    let machine = Box::new(hostrix_metrics::SystemProbe::new().unwrap());
+    let none = hostrix_runtime::Instances::new(
+        hostrix_runtime::MemoryRuntime::new(),
+        hostrix_events::EventBus::new(16, 16),
+        Arc::new(hostrix_core::clock::SystemClock),
+    );
+    let metrics = hostrix_metrics::Metrics::new(machine, none, None, None, dir.path());
+    metrics.sample().await;
+    state.advisor = Some(Arc::new(hostrix_healing::Advisor {
+        stores: stores.clone(),
+        metrics: Some(Arc::new(metrics)),
+        instances: None,
+        nodes: None,
+        costs: Arc::new(Free),
+        events: hostrix_events::EventBus::new(16, 16),
+        valid: chrono::Duration::days(7),
+        deciding: tokio::sync::Mutex::default(),
+    }));
     let state = with(dir.path().to_owned(), state).await;
     let server = hostrix_api::bind(hostrix_api::app(state), "127.0.0.1:0".parse().unwrap())
         .await
@@ -547,6 +586,94 @@ async fn a_person_works_on_a_server_from_a_terminal() {
     );
     assert_eq!(ok!("anomalies").out, "Nothing unusual.\n");
     assert!(ok!("compliance").out.starts_with("Nothing is asked"));
+    // What could be better, and what would happen if.
+    assert_eq!(ok!("recommendations").out, "Nothing is recommended.\n");
+    let now = chrono::Utc::now();
+    let found = hostrix_database::models::RecommendationRecord {
+        id: 0,
+        key: "unused:vol_1".into(),
+        kind: "unused".into(),
+        subject: "volume old".into(),
+        app: None,
+        environment: None,
+        organization: None,
+        project: None,
+        cause: "nothing has it, for more than two weeks".into(),
+        evidence: r#"["1000 MiB of disk kept"]"#.into(),
+        confidence: 80,
+        action: r#"{"do":"look"}"#.into(),
+        conditions: "it's detached".into(),
+        risk: "safe".into(),
+        cost: Some(-3_200_000),
+        currency: Some("EUR".into()),
+        rollback: "nothing to undo".into(),
+        state: "open".into(),
+        created_at: now,
+        updated_at: now,
+        expires_at: now + chrono::Duration::days(7),
+        decided_by: None,
+        decided_at: None,
+        note: None,
+        ended_at: None,
+        outcome: None,
+        result: None,
+        result_note: None,
+        judged_at: None,
+    };
+    let store = served.stores.recommendations();
+    let id = store.create(found).await.unwrap().id.to_string();
+    let listed = ok!("recommendations").out;
+    assert!(listed.contains("-3.20 EUR a month"), "{listed}");
+    let read = ok!("recommendations", &id).out;
+    let how = format!("recommendations approve {id} --as 'it'\\''s detached'\n");
+    assert!(
+        read.contains("- 1000 MiB of disk kept\n") && read.ends_with(&how),
+        "{read}"
+    );
+    // Not what it holds for: nothing is done.
+    let other = run(&["recommendations", "approve", &id, "--as", "another"]).await;
+    assert_eq!(other.code, 5, "{}", other.err);
+    let no = ok!(
+        "recommendations",
+        "refuse",
+        &id,
+        "--note",
+        "kept for the audit"
+    )
+    .out;
+    assert!(
+        no.contains(", refused)") && no.contains(": kept for the audit\n"),
+        "{no}"
+    );
+    assert_eq!(ok!("recommendations").out, "Nothing is recommended.\n");
+    assert!(ok!("recommendations", "--all").out.contains("volume old"));
+    let made = ok!(
+        "estimate",
+        "shop",
+        "--instances",
+        "2",
+        "--memory-mib",
+        "256"
+    )
+    .out;
+    assert!(
+        made.starts_with("Then: 2 instance(s), 256 MiB and no limit each\nNo price"),
+        "{made}"
+    );
+    let nothing = run(&["simulate"]).await;
+    assert_eq!(nothing.code, 2, "{}", nothing.err);
+    let after = ok!("simulate", "--add", "2x4096/4000", "--place", "3x2048/500").out;
+    assert!(after.starts_with("Room: "), "{after}");
+    let full = run(&[
+        "simulate",
+        "--add",
+        "1x1024/4000",
+        "--place",
+        "3x99999999/500",
+    ])
+    .await;
+    assert_eq!(full.code, 1, "{}", full.err);
+    assert!(full.out.starts_with("No room: "), "{}", full.out);
     let used = ok!("consumption", "--month", "2026-11").out;
     assert_eq!(
         used,

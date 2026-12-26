@@ -54,6 +54,13 @@ repository variable `PUBLISH_RELEASES` is `true`
   thing; plans, credits and discounts; invoices that no longer change, as CSV, Markdown or a
   page to print; where the month is going, budgets that are told of; and a check that what
   was counted adds up.
+- What could be better is recommended (`hostrix recommendations`, and the page
+  Recommendations): what is given too much, what will soon lack, instances all in one place,
+  a day that cost far more, what keeps breaking, what nobody uses. Each says why, how sure it
+  is, what it risks and costs, how to go back. Nothing is done before a person approves it,
+  as they read it; then it is said whether it held.
+- Before deploying: where the needs are going (`hostrix forecast`), what it would cost
+  (`hostrix estimate`), what a node lost or added would change (`hostrix simulate`).
 - MicroVMs: their disk could wait for ever for an answer lost between KVM and QEMU.
 - Before the application (`[edge]`): the proxy keeps the answers that may be shared, as
   their headers or its rules say, and gives them again, even while the application does not

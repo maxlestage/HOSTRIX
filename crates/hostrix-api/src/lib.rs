@@ -108,6 +108,7 @@ pub mod openapi;
 pub mod organizations;
 pub mod plugins;
 pub mod quorum;
+pub mod recommendations;
 pub mod recovery;
 pub mod regions;
 pub mod repairs;
@@ -639,6 +640,37 @@ pub const ROUTES: &[RouteSpec] = &[
         "/v1/incidents/:id",
         Access::Needs(Permission::ViewApps),
     ),
+    route(
+        "GET",
+        "/v1/recommendations",
+        Access::Needs(Permission::ViewMetrics),
+    ),
+    route(
+        "GET",
+        "/v1/recommendations/:id",
+        Access::Needs(Permission::ViewMetrics),
+    ),
+    route(
+        "POST",
+        "/v1/recommendations/:id",
+        Access::Needs(Permission::ViewMetrics),
+    ),
+    route(
+        "GET",
+        "/v1/apps/:id/environments/:env/forecast",
+        Access::Needs(Permission::ViewMetrics),
+    ),
+    route(
+        "GET",
+        "/v1/apps/:id/environments/:env/estimate",
+        Access::Needs(Permission::ViewMetrics),
+    ),
+    route(
+        "POST",
+        "/v1/capacity/simulate",
+        Access::Needs(Permission::ManageSettings),
+    )
+    .unaudited("it only says what would happen: nothing is changed"),
     route("GET", "/v1/repairs", Access::Needs(Permission::ViewApps)),
     route("POST", "/v1/repairs/:id", Access::Needs(Permission::Deploy)),
     route(
@@ -1715,6 +1747,8 @@ pub struct ApiState {
     pub network: Option<hostrix_network::Network>,
     /// What repairs what goes wrong.
     pub healer: Option<std::sync::Arc<hostrix_healing::Healer>>,
+    /// What recommends, and says what things would cost.
+    pub advisor: Option<std::sync::Arc<hostrix_healing::Advisor>>,
     /// Who is told what happens.
     pub alerts: Option<std::sync::Arc<hostrix_alerts::Alerter>>,
     /// The folder of the dashboard, served at `/` when set.
@@ -1788,6 +1822,7 @@ impl ApiState {
             audit_copy: None,
             network: None,
             healer: None,
+            advisor: None,
             alerts: None,
             dashboard_dir: None,
         }
@@ -2194,6 +2229,7 @@ pub fn app(state: ApiState) -> App {
     inventory::routes(&mut app);
     metrics::routes(&mut app);
     advice::routes(&mut app);
+    recommendations::routes(&mut app);
     traces::routes(&mut app);
     recovery::routes(&mut app);
     reports::routes(&mut app);

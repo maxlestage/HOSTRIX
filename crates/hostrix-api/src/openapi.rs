@@ -1365,6 +1365,128 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ),
     )
     .schema(
+        "Recommendation",
+        object(
+            &[
+                "id", "kind", "subject", "app", "environment", "organization", "cause", "evidence", "confidence", "action",
+                "conditions", "risk", "monthly_cost", "currency", "rollback", "needs", "answerable", "state", "created_at",
+                "updated_at", "expires_at", "decided_by", "decided_at", "note", "ended_at", "outcome", "result",
+                "result_note", "judged_at",
+            ],
+            json!({
+                "id": { "type": "integer" },
+                "kind": { "type": "string", "description": "`oversized` (given more than it takes), `tight` (it nearly reached its limit), `growth` (it will), `placement` (its instances are not where they should be), `cost` (a day that cost far more than usual), `recurring` (what goes wrong again and again), `unused` (kept, and used by nobody), `capacity` (this server will be full)." },
+                "subject": { "type": "string", "description": "What it is about: `shop, production`." },
+                "app": { "type": ["string", "null"] },
+                "environment": { "type": ["string", "null"] },
+                "organization": { "type": ["string", "null"] },
+                "cause": { "type": "string", "description": "Why it is recommended." },
+                "evidence": { "type": "array", "items": { "type": "string" }, "description": "What was measured." },
+                "confidence": { "type": "integer", "description": "How sure it is, in percent." },
+                "action": { "type": ["object", "null"], "description": "What approving does: `{do: \"scale\", instances, memory_mib, cpu_millis}` (null: unchanged), `{do: \"restart\"}` (placed again), or `{do: \"look\"}`: nothing, a person takes it up." },
+                "conditions": { "type": "string", "description": "What it holds for: sent back to approve it." },
+                "risk": { "type": "string", "description": "`safe` or `interrupts`." },
+                "monthly_cost": { "type": ["integer", "null"], "description": "What it changes to what is paid a month, in millionths of the currency, at most; negative: less. For a day that cost too much, what it comes to over a month. Null: there is no price." },
+                "currency": { "type": ["string", "null"] },
+                "rollback": { "type": "string", "description": "How to go back." },
+                "needs": { "type": "string", "description": "The permission it takes to answer." },
+                "answerable": { "type": "boolean", "description": "Whether the caller may answer it now." },
+                "state": { "type": "string", "enum": ["open", "applying", "done", "failed", "refused", "expired", "obsolete"] },
+                "created_at": date(),
+                "updated_at": date(),
+                "expires_at": date(),
+                "decided_by": { "type": ["string", "null"] },
+                "decided_at": nullable_date(),
+                "note": { "type": ["string", "null"], "description": "What who answered said." },
+                "ended_at": nullable_date(),
+                "outcome": { "type": ["string", "null"], "description": "How it ended." },
+                "result": { "type": ["string", "null"], "description": "What it gave, looked at a day later or more: `held`, `not_held`, `unknown`; null: not yet, or it was not applied." },
+                "result_note": { "type": ["string", "null"] },
+                "judged_at": nullable_date()
+            }),
+        ),
+    )
+    .schema(
+        "Outlook",
+        object(
+            &["setting", "limit", "days", "trend", "grows", "in_30_days", "reaches_limit_on"],
+            json!({
+                "setting": { "type": "string", "enum": ["memory_mib", "cpu_millis"], "description": "Of one instance." },
+                "limit": { "type": ["integer", "null"], "description": "What an instance may take; null: no limit." },
+                "days": { "type": "array", "description": "The highest of each whole day, the oldest first, 30 at most.", "items": object(&["day", "peak"], json!({
+                    "day": date(),
+                    "peak": { "type": "integer" }
+                })) },
+                "trend": { "type": ["object", "null"], "description": "The median of what it gains between two days, all of them compared; null under 7 days.", "properties": {
+                    "days": { "type": "integer" },
+                    "level": { "type": "integer", "description": "Where it is." },
+                    "per_day_micros": { "type": "integer", "description": "What it takes more each day, in millionths." },
+                    "spread": { "type": "integer", "description": "How far the days are from it." },
+                    "rising": { "type": "integer", "description": "Of the days compared two by two, how many went up, in percent." },
+                    "span": { "type": "integer", "description": "From the first to the last, in days." }
+                } },
+                "grows": { "type": "boolean", "description": "Whether it really goes up, more than the days differ." },
+                "in_30_days": { "type": ["integer", "null"] },
+                "reaches_limit_on": nullable_date()
+            }),
+        ),
+    )
+    .schema(
+        "Fits",
+        object(
+            &["fits", "nodes", "refused", "more"],
+            json!({
+                "fits": { "type": "boolean" },
+                "nodes": { "type": "object", "additionalProperties": { "type": "integer" }, "description": "Where they would go; `this-server` without a cluster." },
+                "refused": { "type": "array", "items": { "type": "string" }, "description": "Why they could not." },
+                "more": { "type": "integer", "description": "How many more like these would go in after, 1000 at most." }
+            }),
+        ),
+    )
+    .schema(
+        "Estimate",
+        object(
+            &["given", "wanted", "currency", "measured", "now", "then", "room"],
+            json!({
+                "given": { "oneOf": [schema("Allocation"), { "type": "null" }], "description": "Null: nothing runs." },
+                "wanted": schema("Allocation"),
+                "currency": { "type": ["string", "null"], "description": "Null: there is no price." },
+                "measured": { "type": "boolean", "description": "Whether what it takes was measured for a day or more." },
+                "now": { "type": ["object", "null"], "properties": {
+                    "usual": { "type": ["integer", "null"] },
+                    "most": { "type": ["integer", "null"] }
+                } },
+                "then": object(&["usual", "most"], json!({
+                    "usual": { "type": ["integer", "null"], "description": "A month, in millionths of the currency, if it goes on taking what it takes; null: not measured." },
+                    "most": { "type": ["integer", "null"], "description": "If it takes all it may, all month; null: it has no limit." }
+                })),
+                "room": { "oneOf": [schema("Fits"), { "type": "null" }] }
+            }),
+        ),
+    )
+    .schema(
+        "Simulated",
+        object(
+            &["moved", "placed", "left"],
+            json!({
+                "moved": { "type": "array", "description": "What ran on what is lost, the ones with no place first.", "items": object(&["name", "instances", "kept", "to", "refused"], json!({
+                    "name": { "type": "string" },
+                    "instances": { "type": "integer", "description": "How many were there." },
+                    "kept": { "type": "integer", "description": "How many go on running elsewhere." },
+                    "to": { "type": "object", "additionalProperties": { "type": "integer" } },
+                    "refused": { "type": "array", "items": { "type": "string" } }
+                })) },
+                "placed": { "oneOf": [schema("Fits"), { "type": "null" }] },
+                "left": { "type": "array", "description": "What is left then, by node.", "items": object(&["name", "takes", "memory_mib", "cpu_millis"], json!({
+                    "name": { "type": "string" },
+                    "takes": { "type": "boolean", "description": "Whether it takes anything new." },
+                    "memory_mib": { "type": "integer" },
+                    "cpu_millis": { "type": "integer" }
+                })) }
+            }),
+        ),
+    )
+    .schema(
         "AdviceOverview",
         object(
             &["days", "advised", "memory_mib", "cpu_millis"],
@@ -5164,6 +5286,118 @@ fn describe(method: &str, path: &str) -> Operation {
                 .operation_id("getIncident")
                 .path_param("id", "The incident", json!({ "type": "integer" }))
                 .response_json(200, "The incident", schema("IncidentDetail")),
+        )),
+        ("GET", "/v1/recommendations") => invalid(ok(
+            op.summary("What HOSTRIX recommends")
+                .description(
+                    "Found every hour from what was measured, spent and broken, about what the \
+                     caller may see the metrics of; the newest first. `open` (by default): those to \
+                     answer, and those being applied; `all`: those of before too, a year back, with \
+                     what they gave. Nothing is ever applied by itself.",
+                )
+                .tag("system")
+                .operation_id("listRecommendations")
+                .query("state", "`open` (by default) or `all`", json!({ "type": "string", "enum": ["open", "all"] }))
+                .query("limit", "How many (1 to 500, 50 by default)", json!({ "type": "integer" }))
+                .query("before", "Those before this one, to read further back", json!({ "type": "integer" })),
+            "The recommendations",
+            list_of("Recommendation"),
+        )),
+        ("GET", "/v1/recommendations/:id") => missing(ok(
+            op.summary("One recommendation")
+                .description("With what it gave, when it was applied.")
+                .tag("system")
+                .operation_id("getRecommendation")
+                .path_param("id", "The recommendation", json!({ "type": "integer" })),
+            "The recommendation",
+            schema("Recommendation"),
+        )),
+        ("POST", "/v1/recommendations/:id") => missing(invalid(
+            op.summary("Answers a recommendation")
+                .description(
+                    "`approve` takes the `conditions` read: they are worked out again first, and it \
+                     is refused (409) when they are no longer those, when it is too old, or when it \
+                     was answered already. A scale is then asked as if by hand, and followed: `done` \
+                     once in place, `failed` after an hour. `refuse` is kept to for 30 days, unless \
+                     what it holds for changes. Needs `deploy` for an application, `manage_apps` for \
+                     what is of an organisation, `manage_settings` for the server. Audited.",
+                )
+                .tag("system")
+                .operation_id("answerRecommendation")
+                .path_param("id", "The recommendation", json!({ "type": "integer" }))
+                .body(body(&["decision"], json!({
+                    "decision": { "type": "string", "enum": ["approve", "refuse"] },
+                    "conditions": { "type": "string", "description": "Those read; needed to approve." },
+                    "note": { "type": "string", "maxLength": 500, "description": "Why, for those who read it later." }
+                })))
+                .response_json(202, "The recommendation, as it is now", schema("Recommendation"))
+                .response_json(409, "It changed, it is too old, or it was answered", schema("Problem"))
+                .response_json(503, "This server recommends nothing", schema("Problem")),
+        )),
+        ("GET", "/v1/apps/:id/environments/:env/forecast") => missing(ok(
+            env_name(app_id(
+                op.summary("Where what an environment takes is going")
+                    .description(
+                        "The highest memory and CPU of one instance, day by day over the last 30, and \
+                         where they are going: what they will be in 30 days, and when they reach the \
+                         limit, if they go on. One odd day changes nothing.",
+                    )
+                    .tag("apps")
+                    .operation_id("environmentForecast")
+                    .response_json(503, "This server recommends nothing", schema("Problem")),
+            )),
+            "Its memory, then its CPU",
+            list_of("Outlook"),
+        )),
+        ("GET", "/v1/apps/:id/environments/:env/estimate") => missing(invalid(ok(
+            env_name(app_id(
+                op.summary("What a deployment would cost, before it")
+                    .description(
+                        "What the environment would cost a month (730 hours) with these instances and \
+                         limits, those not said as they are; at the prices of now, before any plan, \
+                         discount or tax, its processor and its memory only. And whether there is \
+                         room for it, beside what runs.",
+                    )
+                    .tag("apps")
+                    .operation_id("estimateEnvironment")
+                    .query("instances", "How many (1 to 1000)", json!({ "type": "integer" }))
+                    .query("memory_mib", "The memory of one (16 to 1048576)", json!({ "type": "integer" }))
+                    .query("cpu_millis", "The CPU of one, in thousandths (10 to 1024000)", json!({ "type": "integer" }))
+                    .response_json(503, "This server recommends nothing", schema("Problem")),
+            )),
+            "What it would cost",
+            schema("Estimate"),
+        ))),
+        ("POST", "/v1/capacity/simulate") => invalid(ok(
+            op.summary("What would happen if a node were lost, or added")
+                .description(
+                    "The real placement decides, on the nodes as they are now; nothing is asked of \
+                     them, and nothing is kept. Without a cluster, this server is the only node \
+                     (`this-server`).",
+                )
+                .tag("nodes")
+                .operation_id("simulateCapacity")
+                .body(body(&[], json!({
+                    "lose": { "type": "array", "items": { "type": "string" }, "description": "Nodes lost, by name, or a whole region: `region:eu`." },
+                    "add": { "type": "array", "description": "Nodes added.", "items": object(&["memory_mib", "cpu_millis"], json!({
+                        "count": { "type": "integer", "default": 1 },
+                        "memory_mib": { "type": "integer" },
+                        "cpu_millis": { "type": "integer" },
+                        "labels": { "type": "object", "additionalProperties": { "type": "string" } }
+                    })) },
+                    "place": object(&["instances", "memory_mib"], json!({
+                        "instances": { "type": "integer" },
+                        "memory_mib": { "type": "integer", "description": "Of one instance." },
+                        "cpu_millis": { "type": "integer", "description": "Of one instance." },
+                        "constraints": { "type": "object", "additionalProperties": { "type": "string" } },
+                        "regions": { "type": "array", "items": { "type": "string" } },
+                        "countries": { "type": "array", "items": { "type": "string" } },
+                        "spread": { "type": "string", "enum": ["node", "zone", "region"] }
+                    }))
+                })))
+                .response_json(503, "This server recommends nothing", schema("Problem")),
+            "What would happen",
+            schema("Simulated"),
         )),
         ("GET", "/v1/repairs") => ok(
             op.summary("What HOSTRIX repaired, or asks to repair")

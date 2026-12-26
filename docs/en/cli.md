@@ -86,6 +86,10 @@ server; `--server` wins over them.
 | `billing settings`, `billing prices\|set-prices\|drop-prices`, `billing plans\|set-plan\|drop-plan` | Who bills, [the prices](billing.md#what-it-costs) and the plans |
 | `billing show\|subscribe\|discount\|credit\|take-credit ORG …` | [Its plan, its discount, its credits](billing.md#plans-credits-and-discounts) |
 | `billing close MONTH`, `billing invoices`, `billing invoice NUMBER [--org ORG] [--format FORMAT]`, `billing check` | [The invoices](billing.md#invoices), and [whether it adds up](billing.md#whether-it-adds-up) |
+| `recommendations [NUMBER] [--all]`, `recommendations approve NUMBER --as CONDITIONS`, `recommendations refuse NUMBER [--note TEXT]` | [What could be better](advice.md), and the answer given |
+| `forecast APP [--env ENV]` | [Where its memory and its CPU are going](advice.md#where-the-needs-are-going) |
+| `estimate APP [--env ENV] [--instances N] [--memory-mib N] [--cpu-millis N]` | [What it would cost](advice.md#the-cost-before-deploying), and whether there is room; exits with 1 when there is none |
+| `simulate [--lose NODE\|region:REGION] [--add COUNTxMIB/MILLIS [--label NAME=VALUE]] [--place COUNTxMIB/MILLIS [--region REGION]]` | [What a node lost or added would change](advice.md#if-a-node-were-lost); exits with 1 when something would have no place |
 | `compliance [--look]` | What the [installation asks of itself](operations.md#what-the-installation-asks-of-itself), and who does not follow it; exits with 1 when a rule is not followed |
 | `vulnerabilities [APP \| look APP \| accept APP NAME --reason WHY [--days N] \| refuse APP NAME]` | The [vulnerabilities](operations.md#what-runs-libraries-vulnerabilities-provenance) known in what the applications run; `accept` lives with one for a time |
 | `sbom APP [--build BUILD]` | What the build in production, or another, is made of (CycloneDX) |

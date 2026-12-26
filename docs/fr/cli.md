@@ -87,6 +87,10 @@ le serveur ; `--server` l'emporte sur eux.
 | `billing settings`, `billing prices\|set-prices\|drop-prices`, `billing plans\|set-plan\|drop-plan` | Qui facture, [les prix](billing.md#ce-que-cela-coûte) et les formules |
 | `billing show\|subscribe\|discount\|credit\|take-credit ORG …` | [Sa formule, sa remise, ses crédits](billing.md#formules-crédits-et-remises) |
 | `billing close MOIS`, `billing invoices`, `billing invoice NUMÉRO [--org ORG] [--format FORMAT]`, `billing check` | [Les factures](billing.md#factures), et [si le compte est bon](billing.md#si-le-compte-est-bon) |
+| `recommendations [NUMÉRO] [--all]`, `recommendations approve NUMÉRO --as CONDITIONS`, `recommendations refuse NUMÉRO [--note TEXTE]` | [Ce qui pourrait aller mieux](advice.md), et la réponse donnée |
+| `forecast APP [--env ENV]` | [Où vont sa mémoire et son processeur](advice.md#où-vont-les-besoins) |
+| `estimate APP [--env ENV] [--instances N] [--memory-mib N] [--cpu-millis N]` | [Ce que cela coûterait](advice.md#le-coût-avant-de-déployer), et s'il y a la place ; sort avec 1 s'il n'y en a pas |
+| `simulate [--lose NŒUD\|region:RÉGION] [--add NOMBRExMIO/MILLIÈMES [--label NOM=VALEUR]] [--place NOMBRExMIO/MILLIÈMES [--region RÉGION]]` | [Ce que changerait un nœud perdu ou ajouté](advice.md#si-un-nœud-tombait) ; sort avec 1 quand quelque chose n'aurait pas de place |
 | `compliance [--look]` | Ce que [l'installation exige d'elle-même](operations.md#ce-que-linstallation-exige-delle-même), et qui ne le respecte pas ; sort avec 1 quand une règle n'est pas respectée |
 | `vulnerabilities [APP \| look APP \| accept APP NAME --reason WHY [--days N] \| refuse APP NAME]` | Les [vulnérabilités](operations.md#ce-qui-tourne--bibliothèques-vulnérabilités-provenance) connues de ce que font tourner les applications ; `accept` vit avec une pour un temps |
 | `sbom APP [--build BUILD]` | De quoi est fait le build en production, ou un autre (CycloneDX) |

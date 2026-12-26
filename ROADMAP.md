@@ -526,16 +526,16 @@ Objectif : mesurer et facturer, sans dépendre d'un fournisseur de paiement.
 ### Phase 46 · Advanced Intelligence
 Objectif : observer, diagnostiquer, proposer ; un humain valide ce qui est sensible. Prolonge `hostrix-healing`, sans le doubler.
 
-- [ ] 46.1 Prévisions des besoins en ressources
-- [ ] 46.2 Détection des surallocations
-- [ ] 46.3 Recommandations de placement
-- [ ] 46.4 Détection des coûts anormaux
-- [ ] 46.5 Analyse des incidents récurrents
-- [ ] 46.6 Propositions d'optimisation
-- [ ] 46.7 Estimation du coût avant déploiement
-- [ ] 46.8 Simulation de capacité
-- [ ] 46.9 Validation humaine : cause, confiance, risque, coût, retour arrière, délai de validité, conditions revérifiées avant d'agir
-- [ ] 46.10 Historique des recommandations et de leurs résultats
+- [x] 46.1 Prévisions des besoins en ressources
+- [x] 46.2 Détection des surallocations
+- [x] 46.3 Recommandations de placement
+- [x] 46.4 Détection des coûts anormaux
+- [x] 46.5 Analyse des incidents récurrents
+- [x] 46.6 Propositions d'optimisation
+- [x] 46.7 Estimation du coût avant déploiement
+- [x] 46.8 Simulation de capacité
+- [x] 46.9 Validation humaine : cause, confiance, risque, coût, retour arrière, délai de validité, conditions revérifiées avant d'agir
+- [x] 46.10 Historique des recommandations et de leurs résultats
 
 ### Phase 47 · Applications mobiles complètes
 Objectif : tout administrer depuis un téléphone ou une tablette.

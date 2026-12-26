@@ -253,6 +253,7 @@ fn the_configuration_changes_only_what_it_says() {
             "min_confidence",
         ),
         ("[healing]\nanswer_hours = 0\n", "answer_hours"),
+        ("[healing]\nadvice_days = 0\n", "advice_days"),
     ] {
         let error = HostrixConfig::from_toml_str(wrong).unwrap_err().to_string();
         assert!(error.contains(said), "{said}: {error}");
@@ -930,3 +931,5 @@ async fn a_crash_loop_ended_between_two_reports_is_kept() {
         .unwrap();
     assert!(stores.incidents().open().await.unwrap().is_empty());
 }
+
+mod advising;

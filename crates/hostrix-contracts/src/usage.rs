@@ -2,8 +2,9 @@
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use hostrix_core::id::{AppId, OrganizationId};
-use serde::Serialize;
+use hostrix_core::HostrixResult;
+use hostrix_core::id::{AppId, OrganizationId, ProjectId};
+use serde::{Deserialize, Serialize};
 
 /// How much was taken: whole numbers, so that adding them is exact.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
@@ -153,4 +154,54 @@ pub struct Kept {
 pub trait Keeps: std::fmt::Debug + Send + Sync {
     /// All that it keeps now.
     async fn kept(&self) -> Vec<Kept>;
+}
+
+/// An amount: a whole number of millionths of a currency.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Cost {
+    /// How much, in millionths.
+    pub amount: i64,
+    /// Of what (`EUR`).
+    pub currency: String,
+}
+
+/// What one thing cost on one day.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Spent {
+    /// Which one.
+    pub resource: String,
+    /// What it is (`application`).
+    pub kind: String,
+    /// Its name that day.
+    pub name: String,
+    /// Whose it was; none: the installation.
+    pub organization: Option<OrganizationId>,
+    /// In which project.
+    pub project: Option<ProjectId>,
+    /// When the day starts.
+    pub day: DateTime<Utc>,
+    /// How much, by measure (`cpu`, `memory`, `disk`, `traffic`,
+    /// `requests`), in millionths of the currency.
+    pub parts: Vec<(&'static str, i64)>,
+    /// The currency.
+    pub currency: String,
+}
+
+impl Spent {
+    /// All together.
+    pub fn amount(&self) -> i64 {
+        let parts = self.parts.iter();
+        parts.fold(0, |sum, (_, part)| sum.saturating_add(*part))
+    }
+}
+
+/// Who knows what things cost, asked by those who only decide.
+#[async_trait]
+pub trait Costing: Send + Sync {
+    /// What `much`, taken by a thing of this `kind`, costs at the prices of
+    /// now, before any plan, discount or tax; `None`: there is no price.
+    async fn price(&self, kind: &str, much: Quantities) -> HostrixResult<Option<Cost>>;
+    /// What each thing cost each day since `from`; nothing for the days
+    /// without prices.
+    async fn spent(&self, from: DateTime<Utc>) -> HostrixResult<Vec<Spent>>;
 }

@@ -22,6 +22,7 @@
 //! - What it writes on the error output is for a person; the output holds
 //!   only what was asked for.
 
+mod advice;
 mod billing;
 mod bills;
 mod buckets;
@@ -431,6 +432,46 @@ enum Command {
         #[arg(long)]
         cpu_millis: Option<u64>,
     },
+    /// What could be better, as measured; nothing is done before a person
+    /// approves it.
+    Recommendations {
+        /// This one, whole.
+        number: Option<i64>,
+        /// Also those that were answered, with what they gave.
+        #[arg(long)]
+        all: bool,
+        #[command(subcommand)]
+        action: Option<advice::Answer>,
+    },
+    /// Where the memory and the CPU an environment takes are going.
+    Forecast {
+        /// The application.
+        app: String,
+        /// The environment.
+        #[arg(long, default_value = "production")]
+        env: String,
+    },
+    /// What an environment would cost, and whether there is room for it;
+    /// exits with 1 when there is none.
+    Estimate {
+        /// The application.
+        app: String,
+        /// The environment.
+        #[arg(long, default_value = "production")]
+        env: String,
+        /// How many instances; as now when not said.
+        #[arg(long)]
+        instances: Option<u32>,
+        /// The memory of each, in MiB.
+        #[arg(long)]
+        memory_mib: Option<u64>,
+        /// The CPU of each, in thousandths of one.
+        #[arg(long)]
+        cpu_millis: Option<u64>,
+    },
+    /// What a node lost, or one more, would change; no node is touched.
+    /// Exits with 1 when something would have no place.
+    Simulate(advice::Tried),
     /// The variables of an application; `set`, `unset`, `import`, `apply`.
     ///
     /// They are written in HOSTRIX, not in the repository, and replace those
@@ -1401,6 +1442,27 @@ async fn served(session: &Session, command: Command) -> Done {
         Command::Restart { app } => out.show(&hostrix.restart(&app).await?, |restarting| {
             format!("{app} starts again (v{})\n", restarting.version)
         }),
+        Command::Recommendations {
+            number,
+            all,
+            action,
+        } => advice::recommendations(&hostrix, out, number, all, action).await,
+        Command::Forecast { app, env } => advice::forecast(&hostrix, out, &app, &env).await,
+        Command::Estimate {
+            app,
+            env,
+            instances,
+            memory_mib,
+            cpu_millis,
+        } => {
+            let with = Scale {
+                instances,
+                memory_mib,
+                cpu_millis,
+            };
+            advice::estimate(&hostrix, out, &app, &env, &with).await
+        }
+        Command::Simulate(tried) => advice::simulate(&hostrix, out, tried).await,
         Command::Scale {
             app,
             env,

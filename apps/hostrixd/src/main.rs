@@ -2121,6 +2121,35 @@ fn audit_copies_command(
     }
 }
 
+/// Follows what was approved every minute and, when `looking`, looks every
+/// hour for what to recommend.
+async fn advising(
+    advisor: Arc<hostrix_healing::Advisor>,
+    looking: bool,
+    mut stop: tokio::sync::watch::Receiver<bool>,
+) {
+    let mut tick = tokio::time::interval(std::time::Duration::from_secs(60));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    for minute in 0u64.. {
+        tokio::select! {
+            _ = tick.tick() => {}
+            _ = stop.wait_for(|s| *s) => break,
+        }
+        if let Err(error) = advisor.follow().await {
+            tracing::warn!(%error, "what was approved was not followed: the next time will");
+        }
+        // Not at once: what runs is being started again.
+        if looking && minute % 60 == 5 {
+            match advisor.look().await {
+                Ok(open) => tracing::debug!(open, "recommendations looked for"),
+                Err(error) => {
+                    tracing::warn!(%error, "nothing was looked for: the next time will");
+                }
+            }
+        }
+    }
+}
+
 /// Checks the volumes against their quota every ten minutes (an alert
 /// when an application nears or passes it), and deletes the volumes and the
 /// logs of the applications deleted.
@@ -3020,6 +3049,22 @@ async fn run(
     }
     api_state.healer = Some(Arc::clone(&healer));
     tokio::spawn(healer.follow(monitor.reports(), stopped.clone()));
+    // What could be better is recommended; a person decides.
+    let advisor = Arc::new(hostrix_healing::Advisor {
+        stores: stores.clone(),
+        metrics: metrics.clone(),
+        instances: Some(node.instances().clone()),
+        nodes: api_state.nodes.clone(),
+        costs: Arc::new(hostrix_billing::books::Books::new(
+            stores.clone(),
+            events.clone(),
+        )),
+        events: events.clone(),
+        valid: chrono::Duration::days(i64::from(config.healing.advice_days)),
+        deciding: tokio::sync::Mutex::default(),
+    });
+    api_state.advisor = Some(Arc::clone(&advisor));
+    tokio::spawn(advising(advisor, config.healing.advice, stopped.clone()));
     // And what went wrong is kept, with what was measured and said then.
     let recorder = hostrix_healing::Recorder {
         stores: stores.clone(),

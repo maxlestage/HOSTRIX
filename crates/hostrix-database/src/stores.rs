@@ -221,6 +221,11 @@ impl Stores {
         IncidentStore(self)
     }
 
+    /// What is, and was, recommended.
+    pub fn recommendations(&self) -> RecommendationStore<'_> {
+        RecommendationStore(self)
+    }
+
     /// The repairs, made or asked.
     pub fn repairs(&self) -> RepairStore<'_> {
         RepairStore(self)
@@ -618,6 +623,10 @@ impl AppStore<'_> {
                         .await?;
                     RepairRecord::delete_many()
                         .filter(RepairRecord::APP.eq(id))
+                        .execute(tx)
+                        .await?;
+                    RecommendationRecord::delete_many()
+                        .filter(RecommendationRecord::APP.eq(id))
                         .execute(tx)
                         .await?;
                     Execution::delete_many()
@@ -3233,6 +3242,7 @@ mod ledger;
 mod links;
 pub mod objects;
 mod organizations;
+mod recommendations;
 mod resources;
 pub mod security;
 pub mod services;
@@ -3241,6 +3251,7 @@ pub use backups::{AppBackupStore, Held, note_point};
 pub use ledger::LedgerStore;
 pub use links::AppLinkStore;
 pub use organizations::{NewInvitation, OrganizationStore, Usage};
+pub use recommendations::RecommendationStore;
 pub use resources::Resources;
 pub use usage::{AppUsageStore, InstancePeakStore};
 

@@ -4308,6 +4308,98 @@
         "required": [],
         "type": "object"
       },
+      "Estimate": {
+        "properties": {
+          "currency": {
+            "description": "Null: there is no price.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "given": {
+            "description": "Null: nothing runs.",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Allocation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "measured": {
+            "description": "Whether what it takes was measured for a day or more.",
+            "type": "boolean"
+          },
+          "now": {
+            "properties": {
+              "most": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "usual": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            },
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "room": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Fits"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "then": {
+            "properties": {
+              "most": {
+                "description": "If it takes all it may, all month; null: it has no limit.",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "usual": {
+                "description": "A month, in millionths of the currency, if it goes on taking what it takes; null: not measured.",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "usual",
+              "most"
+            ],
+            "type": "object"
+          },
+          "wanted": {
+            "$ref": "#/components/schemas/Allocation"
+          }
+        },
+        "required": [
+          "given",
+          "wanted",
+          "currency",
+          "measured",
+          "now",
+          "then",
+          "room"
+        ],
+        "type": "object"
+      },
       "Event": {
         "description": "A message of the WebSocket. The other fields depend on `type`.",
         "properties": {
@@ -4356,6 +4448,7 @@
               "pull_request_changed",
               "release_published",
               "budget_alert",
+              "recommendation_changed",
               "alert",
               "missed"
             ],
@@ -4615,6 +4708,38 @@
           "content_type",
           "payload",
           "answer"
+        ],
+        "type": "object"
+      },
+      "Fits": {
+        "properties": {
+          "fits": {
+            "type": "boolean"
+          },
+          "more": {
+            "description": "How many more like these would go in after, 1000 at most.",
+            "type": "integer"
+          },
+          "nodes": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "Where they would go; `this-server` without a cluster.",
+            "type": "object"
+          },
+          "refused": {
+            "description": "Why they could not.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "fits",
+          "nodes",
+          "refused",
+          "more"
         ],
         "type": "object"
       },
@@ -6803,6 +6928,104 @@
           }
         ]
       },
+      "Outlook": {
+        "properties": {
+          "days": {
+            "description": "The highest of each whole day, the oldest first, 30 at most.",
+            "items": {
+              "properties": {
+                "day": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "peak": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "day",
+                "peak"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "grows": {
+            "description": "Whether it really goes up, more than the days differ.",
+            "type": "boolean"
+          },
+          "in_30_days": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "limit": {
+            "description": "What an instance may take; null: no limit.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "reaches_limit_on": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "setting": {
+            "description": "Of one instance.",
+            "enum": [
+              "memory_mib",
+              "cpu_millis"
+            ],
+            "type": "string"
+          },
+          "trend": {
+            "description": "The median of what it gains between two days, all of them compared; null under 7 days.",
+            "properties": {
+              "days": {
+                "type": "integer"
+              },
+              "level": {
+                "description": "Where it is.",
+                "type": "integer"
+              },
+              "per_day_micros": {
+                "description": "What it takes more each day, in millionths.",
+                "type": "integer"
+              },
+              "rising": {
+                "description": "Of the days compared two by two, how many went up, in percent.",
+                "type": "integer"
+              },
+              "span": {
+                "description": "From the first to the last, in days.",
+                "type": "integer"
+              },
+              "spread": {
+                "description": "How far the days are from it.",
+                "type": "integer"
+              }
+            },
+            "type": [
+              "object",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "setting",
+          "limit",
+          "days",
+          "trend",
+          "grows",
+          "in_30_days",
+          "reaches_limit_on"
+        ],
+        "type": "object"
+      },
       "Pass": {
         "properties": {
           "url": {
@@ -7913,6 +8136,204 @@
           "delivery",
           "event",
           "published"
+        ],
+        "type": "object"
+      },
+      "Recommendation": {
+        "properties": {
+          "action": {
+            "description": "What approving does: `{do: \"scale\", instances, memory_mib, cpu_millis}` (null: unchanged), `{do: \"restart\"}` (placed again), or `{do: \"look\"}`: nothing, a person takes it up.",
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "answerable": {
+            "description": "Whether the caller may answer it now.",
+            "type": "boolean"
+          },
+          "app": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cause": {
+            "description": "Why it is recommended.",
+            "type": "string"
+          },
+          "conditions": {
+            "description": "What it holds for: sent back to approve it.",
+            "type": "string"
+          },
+          "confidence": {
+            "description": "How sure it is, in percent.",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "currency": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "decided_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "decided_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ended_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "environment": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "evidence": {
+            "description": "What was measured.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "type": "integer"
+          },
+          "judged_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "description": "`oversized` (given more than it takes), `tight` (it nearly reached its limit), `growth` (it will), `placement` (its instances are not where they should be), `cost` (a day that cost far more than usual), `recurring` (what goes wrong again and again), `unused` (kept, and used by nobody), `capacity` (this server will be full).",
+            "type": "string"
+          },
+          "monthly_cost": {
+            "description": "What it changes to what is paid a month, in millionths of the currency, at most; negative: less. For a day that cost too much, what it comes to over a month. Null: there is no price.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "needs": {
+            "description": "The permission it takes to answer.",
+            "type": "string"
+          },
+          "note": {
+            "description": "What who answered said.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "organization": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "outcome": {
+            "description": "How it ended.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "result": {
+            "description": "What it gave, looked at a day later or more: `held`, `not_held`, `unknown`; null: not yet, or it was not applied.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "result_note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "risk": {
+            "description": "`safe` or `interrupts`.",
+            "type": "string"
+          },
+          "rollback": {
+            "description": "How to go back.",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "open",
+              "applying",
+              "done",
+              "failed",
+              "refused",
+              "expired",
+              "obsolete"
+            ],
+            "type": "string"
+          },
+          "subject": {
+            "description": "What it is about: `shop, production`.",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "subject",
+          "app",
+          "environment",
+          "organization",
+          "cause",
+          "evidence",
+          "confidence",
+          "action",
+          "conditions",
+          "risk",
+          "monthly_cost",
+          "currency",
+          "rollback",
+          "needs",
+          "answerable",
+          "state",
+          "created_at",
+          "updated_at",
+          "expires_at",
+          "decided_by",
+          "decided_at",
+          "note",
+          "ended_at",
+          "outcome",
+          "result",
+          "result_note",
+          "judged_at"
         ],
         "type": "object"
       },
@@ -9613,6 +10034,93 @@
           "session",
           "user",
           "new_device"
+        ],
+        "type": "object"
+      },
+      "Simulated": {
+        "properties": {
+          "left": {
+            "description": "What is left then, by node.",
+            "items": {
+              "properties": {
+                "cpu_millis": {
+                  "type": "integer"
+                },
+                "memory_mib": {
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "takes": {
+                  "description": "Whether it takes anything new.",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "name",
+                "takes",
+                "memory_mib",
+                "cpu_millis"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "moved": {
+            "description": "What ran on what is lost, the ones with no place first.",
+            "items": {
+              "properties": {
+                "instances": {
+                  "description": "How many were there.",
+                  "type": "integer"
+                },
+                "kept": {
+                  "description": "How many go on running elsewhere.",
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "refused": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "to": {
+                  "additionalProperties": {
+                    "type": "integer"
+                  },
+                  "type": "object"
+                }
+              },
+              "required": [
+                "name",
+                "instances",
+                "kept",
+                "to",
+                "refused"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "placed": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Fits"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "moved",
+          "placed",
+          "left"
         ],
         "type": "object"
       },
@@ -17027,6 +17535,272 @@
         "x-hostrix-roles": [
           "developer",
           "operator",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/apps/{id}/environments/{env}/estimate": {
+      "get": {
+        "description": "What the environment would cost a month (730 hours) with these instances and limits, those not said as they are; at the prices of now, before any plan, discount or tax, its processor and its memory only. And whether there is room for it, beside what runs.",
+        "operationId": "estimateEnvironment",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The environment, like `staging`",
+            "in": "path",
+            "name": "env",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "How many (1 to 1000)",
+            "in": "query",
+            "name": "instances",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The memory of one (16 to 1048576)",
+            "in": "query",
+            "name": "memory_mib",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The CPU of one, in thousandths (10 to 1024000)",
+            "in": "query",
+            "name": "cpu_millis",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Estimate"
+                }
+              }
+            },
+            "description": "What it would cost"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server recommends nothing"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "What a deployment would cost, before it",
+        "tags": [
+          "apps"
+        ],
+        "x-hostrix-permission": "view_metrics",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "billing",
+          "developer",
+          "operator",
+          "security",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/apps/{id}/environments/{env}/forecast": {
+      "get": {
+        "description": "The highest memory and CPU of one instance, day by day over the last 30, and where they are going: what they will be in 30 days, and when they reach the limit, if they go on. One odd day changes nothing.",
+        "operationId": "environmentForecast",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The environment, like `staging`",
+            "in": "path",
+            "name": "env",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Outlook"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Its memory, then its CPU"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server recommends nothing"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Where what an environment takes is going",
+        "tags": [
+          "apps"
+        ],
+        "x-hostrix-permission": "view_metrics",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "billing",
+          "developer",
+          "operator",
+          "security",
           "admin",
           "owner"
         ]
@@ -25411,6 +26185,193 @@
         "x-hostrix-permission": "manage_organizations",
         "x-hostrix-reach": "installation",
         "x-hostrix-roles": [
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/capacity/simulate": {
+      "post": {
+        "description": "The real placement decides, on the nodes as they are now; nothing is asked of them, and nothing is kept. Without a cluster, this server is the only node (`this-server`).",
+        "operationId": "simulateCapacity",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "add": {
+                    "description": "Nodes added.",
+                    "items": {
+                      "properties": {
+                        "count": {
+                          "default": 1,
+                          "type": "integer"
+                        },
+                        "cpu_millis": {
+                          "type": "integer"
+                        },
+                        "labels": {
+                          "additionalProperties": {
+                            "type": "string"
+                          },
+                          "type": "object"
+                        },
+                        "memory_mib": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "memory_mib",
+                        "cpu_millis"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "lose": {
+                    "description": "Nodes lost, by name, or a whole region: `region:eu`.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "place": {
+                    "properties": {
+                      "constraints": {
+                        "additionalProperties": {
+                          "type": "string"
+                        },
+                        "type": "object"
+                      },
+                      "countries": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "cpu_millis": {
+                        "description": "Of one instance.",
+                        "type": "integer"
+                      },
+                      "instances": {
+                        "type": "integer"
+                      },
+                      "memory_mib": {
+                        "description": "Of one instance.",
+                        "type": "integer"
+                      },
+                      "regions": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "spread": {
+                        "enum": [
+                          "node",
+                          "zone",
+                          "region"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "instances",
+                      "memory_mib"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Simulated"
+                }
+              }
+            },
+            "description": "What would happen"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server recommends nothing"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "What would happen if a node were lost, or added",
+        "tags": [
+          "nodes"
+        ],
+        "x-hostrix-audit": "never",
+        "x-hostrix-audit-note": "it only says what would happen: nothing is changed",
+        "x-hostrix-permission": "manage_settings",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "operator",
           "admin",
           "owner"
         ]
@@ -45694,6 +46655,374 @@
         "x-hostrix-reach": "installation",
         "x-hostrix-roles": [
           "operator",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/recommendations": {
+      "get": {
+        "description": "Found every hour from what was measured, spent and broken, about what the caller may see the metrics of; the newest first. `open` (by default): those to answer, and those being applied; `all`: those of before too, a year back, with what they gave. Nothing is ever applied by itself.",
+        "operationId": "listRecommendations",
+        "parameters": [
+          {
+            "description": "`open` (by default) or `all`",
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "enum": [
+                "open",
+                "all"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "How many (1 to 500, 50 by default)",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Those before this one, to read further back",
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Recommendation"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The recommendations"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "What HOSTRIX recommends",
+        "tags": [
+          "system"
+        ],
+        "x-hostrix-permission": "view_metrics",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "billing",
+          "developer",
+          "operator",
+          "security",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/recommendations/{id}": {
+      "get": {
+        "description": "With what it gave, when it was applied.",
+        "operationId": "getRecommendation",
+        "parameters": [
+          {
+            "description": "The recommendation",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Recommendation"
+                }
+              }
+            },
+            "description": "The recommendation"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "One recommendation",
+        "tags": [
+          "system"
+        ],
+        "x-hostrix-permission": "view_metrics",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "billing",
+          "developer",
+          "operator",
+          "security",
+          "admin",
+          "owner"
+        ]
+      },
+      "post": {
+        "description": "`approve` takes the `conditions` read: they are worked out again first, and it is refused (409) when they are no longer those, when it is too old, or when it was answered already. A scale is then asked as if by hand, and followed: `done` once in place, `failed` after an hour. `refuse` is kept to for 30 days, unless what it holds for changes. Needs `deploy` for an application, `manage_apps` for what is of an organisation, `manage_settings` for the server. Audited.",
+        "operationId": "answerRecommendation",
+        "parameters": [
+          {
+            "description": "The recommendation",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "conditions": {
+                    "description": "Those read; needed to approve.",
+                    "type": "string"
+                  },
+                  "decision": {
+                    "enum": [
+                      "approve",
+                      "refuse"
+                    ],
+                    "type": "string"
+                  },
+                  "note": {
+                    "description": "Why, for those who read it later.",
+                    "maxLength": 500,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "decision"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Recommendation"
+                }
+              }
+            },
+            "description": "The recommendation, as it is now"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "It changed, it is too old, or it was answered"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server recommends nothing"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Answers a recommendation",
+        "tags": [
+          "system"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "view_metrics",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "billing",
+          "developer",
+          "operator",
+          "security",
           "admin",
           "owner"
         ]

@@ -314,6 +314,8 @@ existe ou non.
 | `GET /v1/advice` | view_metrics |
 | `GET /v1/apps/:id/environments/:env/advice` | view_metrics |
 | `POST /v1/apps/:id/environments/:env/advice/apply` | deploy |
+| `GET /v1/apps/:id/environments/:env/forecast` | view_metrics |
+| `GET /v1/apps/:id/environments/:env/estimate` | view_metrics |
 | `GET /v1/apps/:id/volumes` | view_apps |
 | `DELETE /v1/apps/:id/volumes/:name` | delete_apps |
 | `GET /v1/apps/:id/backups` | view_apps |
@@ -470,6 +472,7 @@ existe ou non.
 | `POST /v1/plugin-offers/:name` | manage_plugins |
 | `POST /v1/plugin-revocations` | manage_plugins |
 | `POST /v1/apps/:id/placement` | deploy |
+| `POST /v1/capacity/simulate` | manage_settings |
 | `GET /v1/apps/:id/needs` | view_apps |
 | `PUT /v1/apps/:id/needs/:key` | manage_apps |
 | `DELETE /v1/apps/:id/needs/:key` | manage_apps |
@@ -482,6 +485,9 @@ existe ou non.
 | `GET /v1/incidents/:id` | view_apps |
 | `GET /v1/repairs` | view_apps |
 | `POST /v1/repairs/:id` | deploy, manage_settings ou manage_owners, selon ce que coûte la réparation |
+| `GET /v1/recommendations` | view_metrics |
+| `GET /v1/recommendations/:id` | view_metrics |
+| `POST /v1/recommendations/:id` | deploy, manage_apps ou manage_settings, selon ce dont il s'agit |
 | `GET /v1/alerts` | manage_settings |
 | `POST /v1/alerts/test` | manage_settings |
 | `POST /v1/events/ticket` | view_apps |

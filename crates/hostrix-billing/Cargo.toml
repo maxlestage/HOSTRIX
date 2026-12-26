@@ -9,6 +9,7 @@ publish.workspace = true
 description = "HOSTRIX billing: what was used, resource by resource, and what it costs"
 
 [dependencies]
+async-trait = { workspace = true }
 hostrix-contracts = { workspace = true }
 hostrix-core = { workspace = true }
 hostrix-database = { workspace = true }
@@ -19,7 +20,6 @@ tokio = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
-async-trait = { workspace = true }
 tempfile = { workspace = true }
 
 [lints]

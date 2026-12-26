@@ -9,6 +9,7 @@ publish.workspace = true
 description = "HOSTRIX healing: from what is wrong to a diagnosis, and what a policy allows to repair by itself, asks a person, or leaves to one"
 
 [dependencies]
+hostrix-agent-protocol = { workspace = true }
 hostrix-config = { workspace = true }
 hostrix-contracts = { workspace = true }
 hostrix-core = { workspace = true }
@@ -17,6 +18,8 @@ hostrix-events = { workspace = true }
 hostrix-logs = { workspace = true }
 hostrix-metrics = { workspace = true }
 hostrix-monitor = { workspace = true }
+hostrix-nodes = { workspace = true }
+hostrix-release = { workspace = true }
 hostrix-runtime = { workspace = true }
 async-trait = { workspace = true }
 chrono = { workspace = true }

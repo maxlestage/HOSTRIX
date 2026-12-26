@@ -19,6 +19,7 @@ running as root, `hostrix-agent`, for the firewall and the updates.
 | [Storage](storage.md) | The databases of the applications; buckets, for the programs that speak S3 |
 | [Services](services.md) | Installed in one click: a password store, a monitor, a blog; those others publish |
 | [Billing](billing.md) | What each thing uses, day by day, for the server and each organisation |
+| [Recommendations](advice.md) | What could be better, what it would cost, and what a lost node would change |
 | [Several servers](servers.md) | Servers side by side, a cluster and what it does today |
 | [API](api.md) | Authentication, every route, live events |
 | [Command line](cli.md) | `hostrix`: signing in, several servers, every command, scripts |

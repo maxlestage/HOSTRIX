@@ -25,6 +25,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+pub mod advice;
 pub mod backups;
 pub mod bills;
 pub mod buckets;
@@ -280,6 +281,8 @@ pub enum Screen {
     Services,
     /// What the organisations use and pay.
     Bills,
+    /// What is recommended.
+    Advice,
     /// The buckets.
     Buckets,
 }
@@ -385,6 +388,8 @@ pub(crate) enum Key {
     DatabaseEngines,
     /// Those of an organisation.
     Databases(String),
+    Recommendations,
+    RecommendationAnswered,
     BillOrganizations,
     /// The months of an organisation.
     Months(String),
@@ -623,6 +628,8 @@ pub struct Dashboard {
     pub services: services::Services,
     /// What the organisations pay.
     pub bills: bills::Bills,
+    /// What is recommended.
+    pub advice: advice::Advice,
     /// The buckets.
     pub buckets: buckets::Buckets,
     /// What is copied elsewhere.
@@ -702,6 +709,7 @@ impl Dashboard {
             databases: databases::Databases::default(),
             services: services::Services::default(),
             bills: bills::Bills::default(),
+            advice: advice::Advice::default(),
             buckets: buckets::Buckets::default(),
             copies: copies::Copies::default(),
             incidents: Load::NotAsked,
@@ -988,6 +996,7 @@ impl Dashboard {
         self.databases = databases::Databases::default();
         self.services = services::Services::default();
         self.bills = bills::Bills::default();
+        self.advice = advice::Advice::default();
         self.buckets = buckets::Buckets::default();
         self.copies = copies::Copies::default();
         self.incidents = Load::NotAsked;
@@ -1046,6 +1055,11 @@ impl Dashboard {
             Screen::Bills => {
                 self.said = None;
                 self.ask_bills();
+            }
+            Screen::Advice => {
+                self.said = None;
+                self.advice.answering = None;
+                self.ask_advice();
             }
             Screen::Databases => {
                 self.said = None;
@@ -1354,6 +1368,7 @@ impl Dashboard {
             || self.databases.waiting()
             || self.services.waiting()
             || self.bills.waiting()
+            || self.advice.waiting()
             || self.buckets.waiting()
             || self.copies.sending
             || matches!(self.incidents, Load::Loading)

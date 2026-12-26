@@ -327,6 +327,20 @@ pub enum EventKind {
         /// What there is to say.
         message: String,
     },
+    /// Something is recommended, or what became of it changed: for who may
+    /// see what it is about.
+    RecommendationChanged {
+        /// The recommendation.
+        recommendation: i64,
+        /// What it is (`oversized`, `cost`).
+        what: String,
+        /// The organisation it is about, when it is not about an
+        /// application.
+        organization: Option<OrganizationId>,
+        /// How it is (`open`, `applying`, `done`, `failed`, `refused`,
+        /// `expired`, `obsolete`).
+        state: String,
+    },
     /// Something needs attention.
     Alert {
         /// How serious it is.
@@ -338,7 +352,7 @@ pub enum EventKind {
 
 impl EventKind {
     /// The name of every kind.
-    pub const NAMES: [&'static str; 30] = [
+    pub const NAMES: [&'static str; 31] = [
         "app_created",
         "app_deleted",
         "deployment_queued",
@@ -368,6 +382,7 @@ impl EventKind {
         "pull_request_changed",
         "release_published",
         "budget_alert",
+        "recommendation_changed",
         "alert",
     ];
 
@@ -403,6 +418,7 @@ impl EventKind {
             EventKind::PullRequestChanged { .. } => "pull_request_changed",
             EventKind::ReleasePublished { .. } => "release_published",
             EventKind::BudgetAlert { .. } => "budget_alert",
+            EventKind::RecommendationChanged { .. } => "recommendation_changed",
             EventKind::Alert { .. } => "alert",
         }
     }
@@ -586,6 +602,12 @@ mod tests {
             EventKind::BudgetAlert {
                 organization: OrganizationId::new(),
                 message: "80 %".into(),
+            },
+            EventKind::RecommendationChanged {
+                recommendation: 5,
+                what: "cost".into(),
+                organization: Some(OrganizationId::new()),
+                state: "open".into(),
             },
             EventKind::Alert {
                 severity: Severity::Info,

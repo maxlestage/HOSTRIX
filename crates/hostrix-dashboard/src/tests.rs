@@ -1477,6 +1477,7 @@ fn every_text_has_its_french_and_its_spanish() {
         include_str!("github.rs"),
         include_str!("machines.rs"),
         include_str!("copies.rs"),
+        include_str!("advice.rs"),
         include_str!("bills.rs"),
         include_str!("disks.rs"),
         include_str!("networks.rs"),
@@ -1737,6 +1738,7 @@ fn everything_is_searched_from_one_field() {
             "Application",
             "Application",
             "Node",
+            "Page",
             "Page",
             "Page",
             "Page",
@@ -3707,6 +3709,98 @@ fn whoever_came_from_an_application_goes_back_to_it() {
         "{:?}",
         d.said
     );
+}
+
+#[test]
+fn what_is_recommended_is_read_then_answered_in_two_taps() {
+    for word in [
+        "oversized",
+        "tight",
+        "growth",
+        "placement",
+        "cost",
+        "recurring",
+        "unused",
+        "capacity",
+        "open",
+        "applying",
+        "done",
+        "failed",
+        "refused",
+        "expired",
+        "obsolete",
+        "held",
+        "not_held",
+        "unknown",
+    ] {
+        let known = crate::i18n::WORDS
+            .iter()
+            .any(|(known, _, _)| *known == word);
+        assert!(known, "{word}");
+    }
+    let fake = server();
+    let (mut dashboard, ctx) = with_apps(&fake);
+    let found = |id: i64, state: &str| {
+        serde_json::json!({
+            "id": id, "kind": "oversized", "subject": "shop, production", "cause": "too much",
+            "evidence": ["at most 100 MiB in 7 days"], "confidence": 74,
+            "action": { "do": "scale", "instances": null, "memory_mib": 144, "cpu_millis": null },
+            "conditions": "a > b", "risk": "interrupts", "monthly_cost": -3_200_000,
+            "currency": "EUR", "rollback": "scale it back", "needs": "deploy", "answerable": true,
+            "state": state, "expires_at": "2027-01-02T00:00:00Z",
+            "decided_at": (state != "open").then_some("2026-12-27T00:00:00Z"), "note": "seen",
+            "outcome": null, "result": (state == "done").then_some("held"), "result_note": "fine",
+        })
+    };
+    let open = "/v1/recommendations?state=open";
+    fake.ok(open, serde_json::json!([found(3, "open")]));
+    dashboard.open(Screen::Advice);
+    for _ in 0..2 {
+        frame(&ctx, &mut dashboard);
+    }
+    let Load::Loaded(all) = dashboard.advice.found.clone() else {
+        panic!("{:?}", dashboard.advice.found)
+    };
+    assert_eq!(all[0].does(), "Runs it with 144 MiB of memory each");
+    // Nothing was tapped: nothing is sent.
+    dashboard.answer_advice(&all[0]);
+    assert!(!dashboard.advice.sending);
+    dashboard.advice.answering = Some((3, true));
+    dashboard.advice.note = " fine ".into();
+    frame_at(&ctx, &mut dashboard, 320.0);
+    let used = frame_at(&ctx, &mut dashboard, 320.0);
+    assert!(used.max.x <= 320.5, "{used:?}");
+    let path = "/v1/recommendations/3";
+    fake.ok(path, found(3, "applying"));
+    fake.ok(open, serde_json::json!([found(3, "applying")]));
+    dashboard.answer_advice(&all[0]);
+    let sent: serde_json::Value =
+        serde_json::from_str(last_call(&fake, path).body.as_deref().unwrap()).unwrap();
+    let wanted =
+        serde_json::json!({ "decision": "approve", "conditions": "a > b", "note": "fine" });
+    assert_eq!(sent, wanted);
+    for _ in 0..3 {
+        frame(&ctx, &mut dashboard);
+    }
+    assert!(
+        matches!(&dashboard.said, Some((true, _))),
+        "{:?}",
+        dashboard.said
+    );
+    assert!(matches!(&dashboard.advice.found, Load::Loaded(all) if all[0].state == "applying"));
+
+    // Those of before, with what they gave, on a phone.
+    let every = serde_json::json!([found(3, "done"), found(2, "refused")]);
+    fake.ok("/v1/recommendations?state=all", every);
+    dashboard.advice.all = true;
+    dashboard.ask_advice();
+    for lang in Lang::ALL {
+        dashboard.set_lang(lang);
+        frame_at(&ctx, &mut dashboard, 320.0);
+        let used = frame_at(&ctx, &mut dashboard, 320.0);
+        assert!(used.max.x <= 320.5, "{lang:?}: {used:?}");
+    }
+    assert!(matches!(&dashboard.advice.found, Load::Loaded(all) if all.len() == 2));
 }
 
 #[test]

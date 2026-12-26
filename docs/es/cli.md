@@ -86,6 +86,10 @@ servidor; `--server` gana sobre ellos.
 | `billing settings`, `billing prices\|set-prices\|drop-prices`, `billing plans\|set-plan\|drop-plan` | Quién factura, [los precios](billing.md#lo-que-cuesta) y los planes |
 | `billing show\|subscribe\|discount\|credit\|take-credit ORG …` | [Su plan, su descuento, sus créditos](billing.md#planes-créditos-y-descuentos) |
 | `billing close MES`, `billing invoices`, `billing invoice NÚMERO [--org ORG] [--format FORMATO]`, `billing check` | [Las facturas](billing.md#facturas), y [si las cuentas cuadran](billing.md#si-las-cuentas-cuadran) |
+| `recommendations [NÚMERO] [--all]`, `recommendations approve NÚMERO --as CONDICIONES`, `recommendations refuse NÚMERO [--note TEXTO]` | [Lo que podría ir mejor](advice.md), y la respuesta dada |
+| `forecast APP [--env ENV]` | [Hacia dónde van su memoria y su CPU](advice.md#hacia-dónde-van-las-necesidades) |
+| `estimate APP [--env ENV] [--instances N] [--memory-mib N] [--cpu-millis N]` | [Lo que costaría](advice.md#el-coste-antes-de-desplegar), y si hay sitio; termina con 1 si no lo hay |
+| `simulate [--lose NODO\|region:REGIÓN] [--add NÚMEROxMIB/MILÉSIMAS [--label NOMBRE=VALOR]] [--place NÚMEROxMIB/MILÉSIMAS [--region REGIÓN]]` | [Lo que cambiaría un nodo perdido o añadido](advice.md#si-se-perdiera-un-nodo); termina con 1 cuando algo no tendría lugar |
 | `compliance [--look]` | Lo que [la instalación se exige](operations.md#lo-que-la-instalación-se-exige), y quién no lo cumple; sale con 1 cuando una regla no se cumple |
 | `vulnerabilities [APP \| look APP \| accept APP NAME --reason WHY [--days N] \| refuse APP NAME]` | Las [vulnerabilidades](operations.md#lo-que-se-ejecuta-bibliotecas-vulnerabilidades-procedencia) conocidas de lo que ejecutan las aplicaciones; `accept` vive con una por un tiempo |
 | `sbom APP [--build BUILD]` | De qué está hecho el build en producción, u otro (CycloneDX) |

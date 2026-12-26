@@ -885,6 +885,78 @@ pub struct RepairRecord {
     pub outcome: Option<String>,
 }
 
+/// Something HOSTRIX recommends, what a person answered, and what it gave.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "recommendations")]
+pub struct RecommendationRecord {
+    /// The recommendation.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// What it is about, the same each time it is found (`size:<environment>`).
+    #[memoire(index)]
+    pub key: String,
+    /// `oversized`, `tight`, `growth`, `placement`, `cost`, `recurring`,
+    /// `unused` or `capacity`.
+    pub kind: String,
+    /// What it is about, for people (`shop, production`).
+    pub subject: String,
+    /// The application, if any.
+    #[memoire(index)]
+    pub app: Option<AppId>,
+    /// Its environment.
+    pub environment: Option<EnvironmentId>,
+    /// The organisation, if any.
+    #[memoire(index)]
+    pub organization: Option<OrganizationId>,
+    /// The project, if any.
+    pub project: Option<ProjectId>,
+    /// Why it is recommended.
+    pub cause: String,
+    /// What was measured, a JSON list.
+    pub evidence: String,
+    /// How sure it is, in percent.
+    pub confidence: i64,
+    /// What is done once it is approved, in JSON.
+    pub action: String,
+    /// What it holds for: it is not applied once this is something else.
+    pub conditions: String,
+    /// `safe`, `interrupts`.
+    pub risk: String,
+    /// What it changes to what is paid a month, in millionths, at most;
+    /// `None`: there is no price.
+    pub cost: Option<i64>,
+    /// The currency.
+    pub currency: Option<String>,
+    /// How to go back.
+    pub rollback: String,
+    /// `open`, `applying`, `done`, `failed`, `refused`, `expired` or
+    /// `obsolete`.
+    #[memoire(index)]
+    pub state: String,
+    /// When it was found.
+    pub created_at: DateTime<Utc>,
+    /// When it was last put right.
+    pub updated_at: DateTime<Utc>,
+    /// Until when it can be approved.
+    pub expires_at: DateTime<Utc>,
+    /// Who answered.
+    pub decided_by: Option<UserId>,
+    /// When.
+    pub decided_at: Option<DateTime<Utc>>,
+    /// What they said of it.
+    pub note: Option<String>,
+    /// When it was over: in place, refused…
+    pub ended_at: Option<DateTime<Utc>>,
+    /// How it ended, in words.
+    pub outcome: Option<String>,
+    /// What it gave, once looked at again: `held`, `not_held`, `unknown`.
+    pub result: Option<String>,
+    /// The same, in words.
+    pub result_note: Option<String>,
+    /// When that was looked at.
+    pub judged_at: Option<DateTime<Utc>>,
+}
+
 /// The node that keeps a volume of an application: its instances go there.
 #[derive(Model, Debug, Clone, PartialEq)]
 #[memoire(table = "volume_homes", unique(app, volume))]

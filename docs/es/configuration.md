@@ -352,6 +352,8 @@ se escriba lo que se escriba aquí.**
 | `enabled` | `true` | Reparar, o preguntar; si no, solo alertar |
 | `max_per_hour` | `10` | El máximo de reparaciones iniciadas sin nadie en una hora, para todo el servidor: más allá, pasa algo mayor |
 | `answer_hours` | `24` | Cuánto espera una pregunta; sin respuesta, es un no |
+| `advice` | `true` | Buscar cada hora [qué recomendar](advice.md) |
+| `advice_days` | `7` | Cuántos días puede aprobarse una recomendación |
 
 `[healing.policy.<tipo>]` cambia, para un tipo, solo lo que dice:
 

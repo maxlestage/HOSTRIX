@@ -74,7 +74,7 @@ resources and the quotas of phase 34 are in `hostrix-contracts` (the rules),
 
 | Crate | What it does | Depends on | Used by |
 | --- | --- | --- | --- |
-| `hostrix-agent-protocol` | versioned messages between the Control Plane and its nodes, sequenced, authenticated, never replayed, over mutual TLS | `contracts`, `core` | `agent`, `api`, `fuzz`, `node`, `nodes`, `quorum`, `hostrixd` |
+| `hostrix-agent-protocol` | versioned messages between the Control Plane and its nodes, sequenced, authenticated, never replayed, over mutual TLS | `contracts`, `core` | `agent`, `api`, `fuzz`, `healing`, `node`, `nodes`, `quorum`, `hostrixd` |
 | `hostrix-alerts` | rules, notifications by e-mail (SMTP) and webhook (JSON signed, Slack, Discord), cooldown, retries, history | `contracts`, `core`, `database`, `events` | `api`, `plugins`, `hostrixd` |
 | `hostrix-api` | Paquets server, uniform JSON errors, versioned routes | `agent-protocol`, `alerts`, `auth`, `backup`, `billing`, `compute`, `contracts`, `core`, `database`, `databases`, `dependency`, `domains`, `events`, `executions`, `github`, `healing`, `logs`, `manifest`, `marketplace`, `metrics`, `monitor`, `network`, `nodes`, `objects`, `oidc`, `permissions`, `plugins`, `quorum`, `release`, `rollback`, `secrets`, `security`, `storage`, `templates`, `traces`, `update`, `webhooks` | `fuzz`, `hostrixd` |
 | `hostrix-artifacts` | versioned per application, SHA-256 verified before deploying, kept as a retention says, shared between nodes | `contracts`, `core` | `buildpacks`, `deploy`, `monitor`, `node`, `nodes`, `quorum`, `hostrixd` |
@@ -103,7 +103,7 @@ resources and the quotas of phase 34 are in `hostrix-contracts` (the rules),
 | `hostrix-fuzz` | what comes from outside (webhooks, manifests, API requests), given anything | `agent-protocol`, `api`, `auth`, `core`, `database`, `detector`, `manifest`, `plugin-protocol`, `update`, `webhooks` | — |
 | `hostrix-git` | fetch a branch or a commit (gix, pure Rust) and write its tree | `contracts`, `core` | `deploy`, `repository` |
 | `hostrix-github` | the GitHub App (JWT, installation tokens) and the API client | `contracts`, `core`, `events` | `api`, `repository`, `hostrixd` |
-| `hostrix-healing` | from what is wrong to a diagnosis, and what a policy allows to repair by itself, asks a person, or leaves to one | `config`, `contracts`, `core`, `database`, `events`, `logs`, `metrics`, `monitor`, `runtime` | `api`, `hostrixd` |
+| `hostrix-healing` | from what is wrong to a diagnosis, and what a policy allows to repair by itself, asks a person, or leaves to one | `agent-protocol`, `config`, `contracts`, `core`, `database`, `events`, `logs`, `metrics`, `monitor`, `nodes`, `release`, `runtime` | `api`, `hostrixd` |
 | `hostrix-health` | HTTP, TCP and command checks, time limits and thresholds, watched all along | `contracts`, `core`, `manifest`, `runtime` | `deploy` |
 | `hostrix-logs` | the output of the instances collected per application, rotated and compressed, searched, followed live | `contracts`, `core`, `runtime` | `api`, `healing`, `hostrixd` |
 | `hostrix-manifest` | the hostrix.toml of an application, read from its repository and checked; the needs proposed, then decided | `contracts`, `core`, `detector`, `scheduler` | `api`, `buildpacks`, `container`, `deploy`, `fuzz`, `health`, `release`, `repository`, `templates` |
@@ -113,7 +113,7 @@ resources and the quotas of phase 34 are in `hostrix-contracts` (the rules),
 | `hostrix-monitor` | every kind of trouble in one report (processes, answers, load, disk, proxy, certificates, backups, corruption, nodes, the rules people add over a duration), alerts when it gets worse | `artifacts`, `backup`, `contracts`, `core`, `database`, `metrics`, `release`, `runtime`, `supervisor` | `api`, `healing`, `hostrixd` |
 | `hostrix-native` | the start command of an artifact, with its variables, its log and a graceful stop | `contracts`, `core`, `process` | `agent`, `deploy`, `network`, `hostrixd` |
 | `hostrix-network` | a stable service port per application, forwarded to its live instances, where each one is for the others, and which application may reach which | `contracts`, `core`, `native` | `api`, `databases`, `deploy`, `hostrixd` |
-| `hostrix-nodes` | registered, authenticated by mutual TLS, their capacity and heartbeats followed, the lost ones found, their program updated one after the other | `agent-protocol`, `artifacts`, `contracts`, `core`, `database`, `dependency`, `update` | `api`, `node`, `hostrixd` |
+| `hostrix-nodes` | registered, authenticated by mutual TLS, their capacity and heartbeats followed, the lost ones found, their program updated one after the other | `agent-protocol`, `artifacts`, `contracts`, `core`, `database`, `dependency`, `update` | `api`, `healing`, `node`, `hostrixd` |
 | `hostrix-objects` | files kept by name in buckets, encrypted, with their versions, for the programs that speak S3 | `contracts`, `core`, `database`, `secrets` | `api`, `hostrixd` |
 | `hostrix-oidc` | authorization code, PKCE, ID tokens | `contracts`, `core` | `api`, `hostrixd` |
 | `hostrix-permissions` | what each role may do, on the installation or on one thing | `contracts`, `core`, `database` | `api`, `auth` |
@@ -124,7 +124,7 @@ resources and the quotas of phase 34 are in `hostrix-contracts` (the rules),
 | `hostrix-proxy-ha` | hot reload of its configuration, process replaced on a shared port | `config`, `contracts`, `core`, `proxy`, `ssl` | `hostrixd` |
 | `hostrix-quorum` | several global Control Planes that elect one leader (Raft) and keep a copy of its state, each in its own database | `agent-protocol`, `artifacts`, `contracts`, `core`, `database` | `api`, `hostrixd` |
 | `hostrix-recovery` | after a restart, fails what was cut short, removes leftover containers and starts every current release again | `container`, `contracts`, `core`, `database`, `deploy` | `hostrixd` |
-| `hostrix-release` | numbered per environment, their configuration frozen, fingerprinted and compared | `contracts`, `core`, `database`, `manifest` | `api`, `deploy`, `executions`, `monitor`, `rollback` |
+| `hostrix-release` | numbered per environment, their configuration frozen, fingerprinted and compared | `contracts`, `core`, `database`, `manifest` | `api`, `deploy`, `executions`, `healing`, `monitor`, `rollback` |
 | `hostrix-repository` | the cache of fetched repositories, its cleanup and one lock per repository | `contracts`, `core`, `git`, `github`, `manifest` | `deploy`, `hostrixd` |
 | `hostrix-rollback` | back to an earlier release, started again from its frozen configuration | `contracts`, `core`, `database`, `release` | `api`, `deploy` |
 | `hostrix-runtime` | the common layer starting, stopping and following instances, native or container | `contracts`, `core` | `deploy`, `healing`, `health`, `logs`, `metrics`, `monitor`, `supervisor`, `hostrixd` |

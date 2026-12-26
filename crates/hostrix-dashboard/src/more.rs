@@ -60,7 +60,7 @@ pub(crate) struct Grouped {
 }
 
 /// The pages, with the title each has in the menu.
-pub(crate) const PAGES: [(Screen, &str); 15] = [
+pub(crate) const PAGES: [(Screen, &str); 16] = [
     (Screen::Overview, n("Overview")),
     (Screen::Apps, n("Applications")),
     // A name: the same in every language.
@@ -73,6 +73,7 @@ pub(crate) const PAGES: [(Screen, &str); 15] = [
     (Screen::Nodes, n("Nodes")),
     (Screen::Regions, n("Regions")),
     (Screen::Alerts, n("Alerts")),
+    (Screen::Advice, n("Recommendations")),
     (Screen::Server, n("Server")),
     (Screen::Runtimes, n("Runtimes")),
     // A name: the same in every language.
@@ -372,6 +373,9 @@ impl Dashboard {
             | Key::MachineSnapshots(..)
             | Key::MachineUsage(_)) => self.machines_data(&key, &answer),
             key @ (Key::Copies(_) | Key::CopyAsked) => self.copies_data(&key, &answer),
+            key @ (Key::Recommendations | Key::RecommendationAnswered) => {
+                self.advice_data(&key, &answer);
+            }
             key @ (Key::BillOrganizations
             | Key::Months(_)
             | Key::Terms(_)

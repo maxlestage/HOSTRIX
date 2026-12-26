@@ -7273,6 +7273,7 @@ mod audited {
                 "/v1/auth/oidc/start",
                 "/v1/me/totp/setup",
                 "/v1/invitations/look",
+                "/v1/capacity/simulate",
                 "/v1/apps/:id/executions",
                 "/v1/apps/:id/placement",
                 "/v1/events/ticket",
@@ -7660,6 +7661,281 @@ mod between_apps {
     }
 }
 
+/// Costs nothing.
+struct Free;
+
+#[async_trait::async_trait]
+impl hostrix_contracts::usage::Costing for Free {
+    async fn price(
+        &self,
+        _: &str,
+        _: hostrix_contracts::usage::Quantities,
+    ) -> HostrixResult<Option<hostrix_contracts::usage::Cost>> {
+        Ok(None)
+    }
+
+    async fn spent(
+        &self,
+        _: chrono::DateTime<chrono::Utc>,
+    ) -> HostrixResult<Vec<hostrix_contracts::usage::Spent>> {
+        Ok(Vec::new())
+    }
+}
+
+#[tokio::test]
+async fn what_is_recommended_is_seen_by_who_may_and_approved_by_who_may() {
+    use hostrix_database::models::InstancePeak;
+    use hostrix_database::stores::NewApp;
+
+    /// A server of 8 GiB, nothing of it used.
+    struct Measured;
+    impl hostrix_metrics::Probe for Measured {
+        fn host(&mut self, data: &std::path::Path) -> hostrix_metrics::HostSample {
+            hostrix_metrics::HostSample {
+                memory_total: 8 << 30,
+                ..Quiet.host(data)
+            }
+        }
+        fn processes(
+            &mut self,
+            pids: &[u32],
+        ) -> std::collections::HashMap<u32, hostrix_metrics::ProcessUse> {
+            Quiet.processes(pids)
+        }
+    }
+
+    const MIB: i64 = 1 << 20;
+    let (dir, mut state, roles) = state_with_every_role().await;
+    let stores = state.stores.clone();
+    let bus = Arc::clone(&state.events);
+    let shop = stores.apps().create(NewApp::new("shop")).await.unwrap().id;
+    let other = stores.apps().create(NewApp::new("other")).await.unwrap().id;
+    let production = stores.environments().production(shop).await.unwrap();
+    let (ana, hers) = signed_as(&state, "ana@example.com", Role::Guest).await;
+    let grants = stores.grants();
+    grants
+        .give(ana, Role::Developer, other, None, None)
+        .await
+        .unwrap();
+    let without = TestClient::new(app(ApiState::new(stores.clone())));
+    let instances = hostrix_runtime::Instances::new(
+        hostrix_runtime::MemoryRuntime::new(),
+        hostrix_events::EventBus::new(16, 16),
+        Arc::new(ManualClock::default()),
+    );
+    let measured = Box::new(Measured);
+    let metrics = hostrix_metrics::Metrics::new(measured, instances, None, None, dir.path());
+    let metrics = Arc::new(metrics.with_history(stores.clone(), 100_000));
+    metrics.sample().await;
+    let advisor = Arc::new(hostrix_healing::Advisor {
+        stores: stores.clone(),
+        metrics: Some(metrics),
+        instances: None,
+        nodes: None,
+        costs: Arc::new(Free),
+        events: bus.clone(),
+        valid: chrono::Duration::days(7),
+        deciding: tokio::sync::Mutex::default(),
+    });
+    state.advisor = Some(Arc::clone(&advisor));
+    let client = TestClient::new(app(state));
+    let doc: Value = client.get(openapi::PATH).await.json();
+    let (viewer, dev, admin) = (&roles[0].1, &roles[1].1, &roles[2].1);
+
+    let build = stores.builds().create(shop, &"a".repeat(40)).await.unwrap();
+    stores.builds().start(build.id).await.unwrap();
+    let artifact = Artifact {
+        build: build.id,
+        location: "shop:1".into(),
+        sha256: "0".repeat(64),
+        mode: ExecutionMode::Container,
+        start_command: None,
+    };
+    let builds = stores.builds();
+    builds.finish(build.id, Ok(&artifact)).await.unwrap();
+    let config = serde_json::json!({
+        "schema": 1, "artifact": artifact, "mode": "container", "mode_decided_by": "server",
+        "mode_reasons": [], "stack": "go", "framework": null, "port": null,
+        "instances": 1, "health": null,
+        "limits": {"cpu_millis": 150, "memory_mib": 1024, "timeout_secs": null},
+        "env": {}, "secrets": [], "volumes": [], "commit": "a".repeat(40), "branch": "main"
+    });
+    let releases = stores.releases();
+    let release = releases
+        .create(production.id, build.id, &config)
+        .await
+        .unwrap();
+    let environments = stores.environments();
+    environments
+        .set_current_release(production.id, release.id)
+        .await
+        .unwrap();
+    let this_hour = hostrix_metrics::usage::hour_of(stores.now());
+    let measured = async |days: i64, memory: i64| {
+        for hours_ago in 0..days * 24 {
+            let hour = this_hour - chrono::Duration::hours(hours_ago);
+            let peak = InstancePeak {
+                samples: 1,
+                instance_samples: 1,
+                instances_max: 1,
+                cpu_milli_sum: 40,
+                cpu_milli_peak: 100,
+                memory_sum: memory / 2 * MIB,
+                memory_peak: memory * MIB,
+                ..InstancePeak::nothing(shop, production.id, hour)
+            };
+            stores.peaks().add(&peak).await.unwrap();
+        }
+    };
+    measured(9, 100).await;
+    assert_eq!(advisor.look().await.unwrap(), 1);
+
+    let get = |path: &str, who: &str| client.get(path).header("authorization", who);
+    let res = get("/v1/recommendations", viewer).await;
+    assert_eq!(res.status(), 200, "{}", res.text());
+    let all: Value = res.json();
+    documented::conforms(&doc, "GET", "/v1/recommendations", 200, &all);
+    let one = &all[0];
+    assert_eq!(
+        (&one["kind"], &one["state"]),
+        (&"oversized".into(), &"open".into())
+    );
+    assert_eq!(
+        (&one["needs"], &one["answerable"]),
+        (&"deploy".into(), &false.into())
+    );
+    assert_eq!(
+        (&one["action"]["do"], &one["action"]["memory_mib"]),
+        (&"scale".into(), &144.into())
+    );
+    assert!(one["monthly_cost"].is_null(), "nothing has a price");
+    let path = format!("/v1/recommendations/{}", one["id"]);
+    // Another application's: it is not there.
+    let hidden: Value = get("/v1/recommendations?state=all", &hers).await.json();
+    assert_eq!(hidden, serde_json::json!([]));
+    assert_eq!(get(&path, &hers).await.status(), 404);
+    assert_eq!(
+        get("/v1/recommendations?state=x", viewer).await.status(),
+        400
+    );
+    assert_eq!(get("/v1/recommendations/x", viewer).await.status(), 400);
+
+    let answer =
+        |who: &str, body: Value| client.post(&path).header("authorization", who).json(&body);
+    let mut yes = serde_json::json!({ "decision": "approve", "conditions": one["conditions"] });
+    assert_eq!(answer(&hers, yes.clone()).await.status(), 404);
+    assert_eq!(answer(viewer, yes.clone()).await.status(), 403);
+    let nothing_read = serde_json::json!({ "decision": "approve" });
+    assert_eq!(answer(dev, nothing_read).await.status(), 400);
+    let long = serde_json::json!({ "decision": "refuse", "note": "x".repeat(501) });
+    assert_eq!(answer(dev, long).await.status(), 400);
+    // What it takes changed since it was read.
+    measured(1, 300).await;
+    assert_eq!(answer(dev, yes.clone()).await.status(), 409);
+    let now: Value = get(&path, dev).await.json();
+    documented::conforms(&doc, "GET", "/v1/recommendations/:id", 200, &now);
+    assert_eq!(now["answerable"], true);
+    yes["conditions"] = now["conditions"].clone();
+    yes["note"] = "  seen with Bo ".into();
+    let res = answer(dev, yes.clone()).await;
+    assert_eq!(res.status(), 202, "{}", res.text());
+    let applying: Value = res.json();
+    documented::conforms(&doc, "POST", "/v1/recommendations/:id", 202, &applying);
+    assert_eq!(
+        (&applying["state"], &applying["note"]),
+        (&"applying".into(), &"seen with Bo".into())
+    );
+    assert_eq!(answer(dev, yes).await.status(), 409, "once");
+    let (events, _) = bus.replay_and_subscribe(hostrix_events::Filter::default());
+    let scales = events
+        .iter()
+        .filter(|event| matches!(event.kind, EventKind::ScaleRequested { .. }));
+    assert_eq!(scales.count(), 1);
+    let kept = stores.audit().list(&Default::default()).await.unwrap();
+    let kept: Vec<_> = kept
+        .iter()
+        .filter(|e| e.action == "recommendation.answer")
+        .collect();
+    assert_eq!(kept.len(), 1, "what was refused changed nothing");
+    assert_eq!(kept[0].app, Some(shop));
+    // Who is told that something changed: who could read it.
+    let change = events
+        .iter()
+        .find(|e| matches!(e.kind, EventKind::RecommendationChanged { .. }));
+    assert!(change.is_some());
+
+    let route = "/v1/apps/:id/environments/:env/forecast";
+    let forecast = "/v1/apps/shop/environments/production/forecast";
+    let outlook: Value = get(forecast, viewer).await.json();
+    documented::conforms(&doc, "GET", route, 200, &outlook);
+    assert_eq!(
+        (&outlook[0]["setting"], &outlook[0]["limit"]),
+        (&"memory_mib".into(), &1024.into())
+    );
+    assert!(
+        outlook[0]["days"].as_array().unwrap().len() >= 7,
+        "{outlook}"
+    );
+    assert_eq!(get(forecast, &hers).await.status(), 403);
+
+    let route = "/v1/apps/:id/environments/:env/estimate";
+    let estimate = |query: &str, who: &str| {
+        get(
+            &format!("/v1/apps/shop/environments/production/estimate{query}"),
+            who,
+        )
+    };
+    let res = estimate("?instances=2&memory_mib=512", viewer).await;
+    assert_eq!(res.status(), 200, "{}", res.text());
+    let made: Value = res.json();
+    documented::conforms(&doc, "GET", route, 200, &made);
+    assert_eq!(
+        (&made["measured"], &made["currency"]),
+        (&true.into(), &Value::Null)
+    );
+    assert_eq!(made["wanted"]["cpu_millis"], 150, "as it is");
+    for wrong in ["?instances=0", "?memory_mib=1", "?cpu_millis=2", "?cpus=2"] {
+        assert_eq!(estimate(wrong, viewer).await.status(), 400, "{wrong}");
+    }
+
+    let route = "/v1/capacity/simulate";
+    let simulate =
+        |who: &str, body: Value| client.post(route).header("authorization", who).json(&body);
+    let more = serde_json::json!({
+        "add": [{"count": 2, "memory_mib": 4096, "cpu_millis": 4000, "labels": {"region": "eu"}}],
+        "place": {"instances": 3, "memory_mib": 2048, "spread": "node", "regions": ["eu"]},
+    });
+    assert_eq!(simulate(dev, more.clone()).await.status(), 403);
+    let res = simulate(admin, more).await;
+    assert_eq!(res.status(), 200, "{}", res.text());
+    let then: Value = res.json();
+    documented::conforms(&doc, "POST", route, 200, &then);
+    assert_eq!(
+        (&then["placed"]["fits"], &then["placed"]["more"]),
+        (&true.into(), &1.into())
+    );
+    for wrong in [
+        serde_json::json!({}),
+        serde_json::json!({ "lose": ["n9"] }),
+        serde_json::json!({ "place": { "instances": 0, "memory_mib": 1 } }),
+    ] {
+        assert_eq!(
+            simulate(admin, wrong.clone()).await.status(),
+            400,
+            "{wrong}"
+        );
+    }
+
+    // A server that recommends nothing says so.
+    let get = |path: &str| without.get(path).header("authorization", viewer);
+    assert_eq!(get(forecast).await.status(), 503);
+    assert_eq!(
+        get("/v1/recommendations").await.status(),
+        200,
+        "what was found stays"
+    );
+}
+
 #[tokio::test]
 async fn an_environment_given_too_much_is_advised_and_scaled_only_when_asked() {
     use hostrix_database::models::InstancePeak;
@@ -7762,7 +8038,7 @@ async fn an_environment_given_too_much_is_advised_and_scaled_only_when_asked() {
 
     run(config(3, 1024, 1000)).await;
     // Two days measured: no instance over 141 MiB and 260 thousandths.
-    let this_hour = hostrix_metrics::usage::hour_of(chrono::Utc::now());
+    let this_hour = hostrix_metrics::usage::hour_of(stores.now());
     let measured = |hours_ago: i64| InstancePeak {
         samples: 4,
         instance_samples: 12,

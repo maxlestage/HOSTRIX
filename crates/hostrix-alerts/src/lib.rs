@@ -65,6 +65,11 @@ impl Notification {
             EventKind::BudgetAlert { message, .. } => {
                 (Severity::Warning, "Budget".to_owned(), message.clone())
             }
+            EventKind::RecommendationChanged { what, state, .. } if state == "open" => (
+                Severity::Info,
+                "Recommendation".to_owned(),
+                format!("{what}: something is recommended; nothing changes until it is approved"),
+            ),
             EventKind::DeploymentFailed { error, .. } => (
                 Severity::Warning,
                 "Deployment failed".to_owned(),

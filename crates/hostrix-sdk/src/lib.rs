@@ -1306,6 +1306,82 @@ impl Client {
         }
     }
 
+    /// What HOSTRIX recommends, the newest first: those to answer, or
+    /// (`all`) those of before too.
+    pub async fn recommendations(
+        &self,
+        all: bool,
+        limit: Option<u32>,
+    ) -> Result<Vec<models::Recommendation>> {
+        let mut query = Vec::new();
+        if all {
+            query.push(("state", "all".to_owned()));
+        }
+        query.extend(limit.map(|limit| ("limit", limit.to_string())));
+        self.get(&["v1", "recommendations"], &query).await
+    }
+
+    /// One recommendation.
+    pub async fn recommendation(&self, id: i64) -> Result<models::Recommendation> {
+        self.get(&["v1", "recommendations", &id.to_string()], &[])
+            .await
+    }
+
+    /// Approves `read` as it was read: refused if it changed since.
+    pub async fn approve_recommendation(
+        &self,
+        read: &models::Recommendation,
+        note: Option<&str>,
+    ) -> Result<models::Recommendation> {
+        let body = serde_json::json!({
+            "decision": "approve", "conditions": read.conditions, "note": note,
+        });
+        let path = ["v1", "recommendations", &read.id.to_string()];
+        self.call(Method::POST, &path, &[], Some(&body)).await
+    }
+
+    /// Refuses the recommendation `id`.
+    pub async fn refuse_recommendation(
+        &self,
+        id: i64,
+        note: Option<&str>,
+    ) -> Result<models::Recommendation> {
+        let body = serde_json::json!({ "decision": "refuse", "note": note });
+        let path = ["v1", "recommendations", &id.to_string()];
+        self.call(Method::POST, &path, &[], Some(&body)).await
+    }
+
+    /// Where what an environment takes is going: its memory, then its CPU.
+    pub async fn forecast(&self, app: &str, environment: &str) -> Result<Vec<models::Outlook>> {
+        let path = ["v1", "apps", app, "environments", environment, "forecast"];
+        self.get(&path, &[]).await
+    }
+
+    /// What an environment would cost with these; those not said are left as
+    /// they are.
+    pub async fn estimate(
+        &self,
+        app: &str,
+        environment: &str,
+        with: &models::Scale,
+    ) -> Result<models::Estimate> {
+        let mut query = Vec::new();
+        query.extend(with.instances.map(|n| ("instances", n.to_string())));
+        query.extend(with.memory_mib.map(|n| ("memory_mib", n.to_string())));
+        query.extend(with.cpu_millis.map(|n| ("cpu_millis", n.to_string())));
+        let path = ["v1", "apps", app, "environments", environment, "estimate"];
+        self.get(&path, &query).await
+    }
+
+    /// What `scenario` would change; no node is touched.
+    pub async fn simulate_capacity(
+        &self,
+        scenario: &models::Scenario,
+    ) -> Result<models::Simulated> {
+        let path = ["v1", "capacity", "simulate"];
+        self.call(Method::POST, &path, &[], Some(scenario)).await
+    }
+
     /// Who bills, in what, and with which taxes.
     pub async fn billing_settings(&self) -> Result<models::BillingSettings> {
         self.get(&["v1", "billing", "settings"], &[]).await
