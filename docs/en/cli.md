@@ -82,6 +82,10 @@ server; `--server` wins over them.
 | `anomalies [--all] [--expected NUMBER]` | [What people and programs never do](operations.md#what-is-unusual), as the audit log says it; `--all` with what was expected, `--expected` to say that one was |
 | `security-incidents [NUMBER] [--all]` | The [security incidents](operations.md#a-security-incident): one with its number, `open TITLE [--account EMAIL]`, `approve`, `refuse` or `undo` a measure, `close NUMBER CAUSE`; `--all` with those that are over |
 | `consumption [--org ORG] [--month MONTH \| --from DAY [--to DAY]] [--days]` | [What was used](billing.md#what-was-used), thing by thing or, with `--days`, day by day |
+| `billing bill ORG [--month MONTH]`, `billing bills ORG [--months N]`, `billing budget ORG AMOUNT\|none` | [What an organisation pays](billing.md#what-it-costs), where the month is going, and its budget |
+| `billing settings`, `billing prices\|set-prices\|drop-prices`, `billing plans\|set-plan\|drop-plan` | Who bills, [the prices](billing.md#what-it-costs) and the plans |
+| `billing show\|subscribe\|discount\|credit\|take-credit ORG …` | [Its plan, its discount, its credits](billing.md#plans-credits-and-discounts) |
+| `billing close MONTH`, `billing invoices`, `billing invoice NUMBER [--org ORG] [--format FORMAT]`, `billing check` | [The invoices](billing.md#invoices), and [whether it adds up](billing.md#whether-it-adds-up) |
 | `compliance [--look]` | What the [installation asks of itself](operations.md#what-the-installation-asks-of-itself), and who does not follow it; exits with 1 when a rule is not followed |
 | `vulnerabilities [APP \| look APP \| accept APP NAME --reason WHY [--days N] \| refuse APP NAME]` | The [vulnerabilities](operations.md#what-runs-libraries-vulnerabilities-provenance) known in what the applications run; `accept` lives with one for a time |
 | `sbom APP [--build BUILD]` | What the build in production, or another, is made of (CycloneDX) |

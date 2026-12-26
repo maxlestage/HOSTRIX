@@ -864,6 +864,16 @@ impl Access {
                 .any(|scope| self.inside(scope, place) && self.allows(permission, &scope.place()))
     }
 
+    /// Whether `permission` is held at `place` and everything known to be in
+    /// it: nothing of it is kept from them.
+    pub fn whole(&self, permission: Permission, place: &Place) -> bool {
+        self.allows(permission, place)
+            && !self.barriers.iter().any(|barrier| {
+                barrier.permissions.contains(&permission)
+                    && matches!(barrier.on, Reaches::Within(scope) if self.inside(scope, place))
+            })
+    }
+
     /// Whether `place` is shown: it may be seen, or a part of it may.
     pub fn sees(&self, place: &Place) -> bool {
         self.within(Permission::ViewApps, place)

@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use hostrix_backup::target::{BackupTarget as _, S3Target, SigningRequest, authorization, encode};
 use hostrix_contracts::prelude::*;
+use hostrix_contracts::usage::Carries as _;
 use hostrix_core::clock::SystemClock;
 use hostrix_core::secret::Secret;
 use hostrix_database::stores::Stores;
@@ -198,6 +199,12 @@ async fn an_object_comes_back_as_it_was_sent() {
     assert_eq!(got.headers()["content-length"], "10");
     let written = got.headers()["last-modified"].to_str().unwrap().to_owned();
     assert_eq!(got.text().await.unwrap(), "0123456789");
+    // What went through is counted, and said once.
+    let [went] = &world.objects.take()[..] else {
+        panic!("one bucket");
+    };
+    assert_eq!((went.rx_bytes, went.tx_bytes, went.requests), (10, 10, 2));
+    assert!(world.objects.take().is_empty());
     let head = world.ask(&key, Method::HEAD, path, &[], &[], b"").await;
     assert_eq!(head.headers()["content-length"], "10");
     // A part of it.

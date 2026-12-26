@@ -1623,8 +1623,21 @@ async fn requests_are_counted_for_their_application() {
     }
     let open = counted(p, shop_app, |t| t.upgraded == 1 && t.under_way == 0).await;
     assert_eq!((open.requests, open.by_class[0]), (6, 1));
+    // What goes through it counts, in bytes, like any body.
+    stream.write_all(b"hi").await.unwrap();
+    let mut echo = [0u8; 7];
+    stream.read_exact(&mut echo).await.unwrap();
+    assert_eq!(&echo, b"echo:hi");
     drop(stream);
-    counted(p, shop_app, |t| t.upgraded == 0).await;
+    let closed = counted(p, shop_app, |t| t.upgraded == 0).await;
+    let went = closed.since(&open);
+    assert_eq!((went.received, went.sent), (2, 7));
+
+    let sent = Bytes::from(vec![b'x'; 3 << 20]);
+    let (_, _, answer) = send(running.addr, "shop.example.com", "/", sent, &[]).await;
+    let after = counted(p, shop_app, |t| t.requests == 7 && t.under_way == 0).await;
+    let went = after.since(&closed);
+    assert_eq!((went.received, went.sent), (3 << 20, answer.len() as u64));
 
     // An application that has no route any more is forgotten.
     p.remove_route("dead.example.com").await.unwrap();

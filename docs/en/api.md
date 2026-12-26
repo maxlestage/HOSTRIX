@@ -63,7 +63,7 @@ signed like the events (header or ticket) and checked again every minute:
 
 | What | Where | Each message |
 | --- | --- | --- |
-| Builds, deployments, instances, alerts, incidents, the nodes of a cluster | `GET /v1/events` (`kinds=build_step,build_log`, `deployment_step`, `alert`, `incident_changed`, `node_changed`, `region_changed`…) | An event |
+| Builds, deployments, instances, alerts, incidents, the nodes of a cluster | `GET /v1/events` (`kinds=build_step,build_log`, `deployment_step`, `alert`, `incident_changed`, `node_changed`, `region_changed`, `budget_alert`…) | An event |
 | The logs of an application | `GET /v1/apps/:id/logs/live` | A line: `{"seq", "at", "instance", "line"}` |
 | The measures of the server | `GET /v1/metrics/live` | `{"type": "host", "sample": {…}}` |
 | The measures of an application | `GET /v1/apps/:id/metrics/live` | `{"type": "app", "sample": {…}}`, and `"traffic"` for its requests |
@@ -189,6 +189,18 @@ exists or not.
 | `POST /v1/security-incidents/:id/close` | lock_users |
 | `POST /v1/security-incidents/:id/measures/:measure` | lock_users |
 | `GET /v1/consumption` | view_metrics |
+| `GET /v1/billing/settings` | view_metrics |
+| `PUT /v1/billing/settings` | manage_organizations |
+| `GET /v1/billing/tariffs` | view_metrics |
+| `POST /v1/billing/tariffs` | manage_organizations |
+| `DELETE /v1/billing/tariffs/:tariff` | manage_organizations |
+| `GET /v1/billing/plans` | view_metrics |
+| `PUT /v1/billing/plans/:plan` | manage_organizations |
+| `DELETE /v1/billing/plans/:plan` | manage_organizations |
+| `POST /v1/billing/close` | manage_organizations |
+| `GET /v1/billing/reconciliation` | manage_organizations |
+| `GET /v1/billing/invoices` | manage_organizations |
+| `GET /v1/billing/invoices/:number` | manage_organizations |
 | `GET /v1/compliance` | view_audit |
 | `POST /v1/compliance/look` | view_audit |
 | `GET /v1/audit/collection` | view_audit |
@@ -230,6 +242,15 @@ exists or not.
 | `GET /v1/organizations/:org/capacity` | view_apps |
 | `PUT /v1/organizations/:org/capacity` | manage_organizations |
 | `GET /v1/organizations/:org/consumption` | view_metrics |
+| `GET /v1/organizations/:org/billing` | view_metrics |
+| `GET /v1/organizations/:org/bill` | view_metrics |
+| `GET /v1/organizations/:org/bills` | view_metrics |
+| `GET /v1/organizations/:org/invoices/:number` | view_metrics |
+| `PUT /v1/organizations/:org/plan` | manage_organizations |
+| `PUT /v1/organizations/:org/discount` | manage_organizations |
+| `PUT /v1/organizations/:org/budget` | manage_apps |
+| `POST /v1/organizations/:org/credits` | manage_organizations |
+| `DELETE /v1/organizations/:org/credits/:credit` | manage_organizations |
 | `GET /v1/organizations/:org/members` | manage_access |
 | `PUT /v1/organizations/:org/members/:user` | manage_access |
 | `DELETE /v1/organizations/:org/members/:user` | manage_access |

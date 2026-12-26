@@ -1477,6 +1477,7 @@ fn every_text_has_its_french_and_its_spanish() {
         include_str!("github.rs"),
         include_str!("machines.rs"),
         include_str!("copies.rs"),
+        include_str!("bills.rs"),
         include_str!("disks.rs"),
         include_str!("networks.rs"),
         include_str!("buckets.rs"),
@@ -3706,4 +3707,128 @@ fn whoever_came_from_an_application_goes_back_to_it() {
         "{:?}",
         d.said
     );
+}
+
+#[test]
+fn an_organisation_sees_its_months_its_budget_and_its_invoices() {
+    use crate::bills::{money, typed};
+    assert_eq!(money(1_005_000, "EUR"), "1.01 EUR");
+    assert_eq!(money(-12_340_000, "EUR"), "-12.34 EUR");
+    assert_eq!(money(1_234_500, "KWD"), "1.235 KWD");
+    assert_eq!(
+        (typed(" 12,5 "), typed("0.02")),
+        (Some(12_500_000), Some(20_000))
+    );
+    for wrong in ["", "0", "-1", "a", "1.2.3", ".5", "99999999999999"] {
+        assert_eq!(typed(wrong), None, "{wrong}");
+    }
+
+    let fake = server();
+    let (mut dashboard, ctx) = with_apps(&fake);
+    let organization = serde_json::json!([{
+        "id": "org_1", "name": "acme", "title": "acme", "created_at": "2026-12-23T18:00:00Z",
+        "quotas": {}
+    }]);
+    let month = |month: &str, number: Option<&str>| {
+        serde_json::json!({
+            "month": month, "currency": "EUR", "usage": 40_000_000, "included": 25_000_000,
+            "subscription": 20_000_000, "discount": 0, "credit": 0, "net": 35_000_000,
+            "tax": 7_000_000, "total": 42_000_000, "number": number,
+        })
+    };
+    let bill = |of: &str, number: Option<&str>| {
+        let mut bill = month(of, number);
+        let more = serde_json::json!({
+            "organization": "acme", "priced": true, "discount_percent": 0, "tax_bps": 2000,
+            "plan": { "name": "small", "monthly": 20_000_000, "included": 25_000_000 },
+            "issued_at": number.map(|_| "2026-12-02T00:10:00Z"),
+            "lines": [{ "resource": "vm_1", "kind": "machine", "name": "db-1", "project": null,
+                "cpu": 40_000_000, "memory": 0, "disk": 0, "traffic": 0, "requests": 0,
+                "amount": 40_000_000 }],
+            "forecast": number.is_none().then(|| serde_json::json!({
+                "days": 12, "total": 90_000_000, "net": 75_000_000, "low": 80_000_000,
+                "high": 99_000_000,
+            })),
+        });
+        let bill_of = bill.as_object_mut().unwrap();
+        bill_of.extend(more.as_object().unwrap().clone());
+        bill
+    };
+    let quantities = serde_json::json!({
+        "cpu_hours": 40.0, "memory_gib_hours": 8.0, "disk_gib_hours": 100.0,
+        "tx_bytes": 2048, "requests": 7,
+    });
+    let used = serde_json::json!({ "total": quantities, "days": [quantities, quantities] });
+    let terms = |budget: Option<i64>| {
+        serde_json::json!({
+            "currency": "EUR", "subscriptions": [], "discounts": [], "credits": [],
+            "budget": budget, "reached": budget.map(|_| 80), "foretold": true,
+        })
+    };
+    // What a bill calls each thing is said by the server.
+    for kind in [
+        "application",
+        "machine",
+        "database",
+        "volume",
+        "bucket",
+        "backups",
+    ] {
+        let known = crate::i18n::WORDS.iter().any(|(word, _, _)| *word == kind);
+        assert!(known, "{kind}");
+    }
+    let of = |what: &str| format!("/v1/organizations/acme/{what}");
+    fake.ok("/v1/organizations", organization);
+    let both = serde_json::json!([month("2026-12", None), month("2026-11", Some("2026-00001")),]);
+    fake.ok(&of("bills"), both);
+    fake.ok(&of("billing"), terms(None));
+    fake.ok(&of("bill"), bill("2026-12", None));
+    fake.ok(&of("consumption"), used.clone());
+    dashboard.open(Screen::Bills);
+    for _ in 0..3 {
+        frame(&ctx, &mut dashboard);
+    }
+    assert!(!dashboard.bills.waiting());
+    assert!(matches!(&dashboard.bills.months, Load::Loaded(all) if all.len() == 2));
+    let Load::Loaded(shown) = &dashboard.bills.bill else {
+        panic!("{:?}", dashboard.bills.bill)
+    };
+    assert_eq!(shown.forecast.as_ref().unwrap().total, 90_000_000);
+
+    // A budget that is not one is not sent.
+    dashboard.bills.typed = Some("a lot".into());
+    dashboard.set_budget();
+    frame(&ctx, &mut dashboard);
+    assert!(!dashboard.bills.sending);
+    fake.ok(&of("budget"), terms(Some(50_000_000)));
+    dashboard.bills.typed = Some("50".into());
+    dashboard.set_budget();
+    frame(&ctx, &mut dashboard);
+    let sent = last_call(&fake, &of("budget"));
+    assert_eq!(sent.method, "PUT");
+    assert_eq!(sent.body.as_deref(), Some("{\"amount\":50000000}"));
+    frame(&ctx, &mut dashboard);
+    assert!(dashboard.bills.typed.is_none());
+    assert!(
+        matches!(&dashboard.bills.terms, Load::Loaded(t) if t.budget == Some(50_000_000) && t.reached == Some(80))
+    );
+
+    // A month that is over, and its invoice.
+    fake.ok(
+        &of("bill?month=2026-11"),
+        bill("2026-11", Some("2026-00001")),
+    );
+    fake.ok(&of("consumption?month=2026-11"), used);
+    dashboard.show_month("2026-11");
+    for _ in 0..2 {
+        frame(&ctx, &mut dashboard);
+    }
+    assert!(matches!(&dashboard.bills.bill, Load::Loaded(b) if b.month == "2026-11"));
+    let invoice = of("invoices/2026-00001?format=csv");
+    fake.answer(&invoice, Ok("what,name".into()));
+    dashboard.take_invoice("2026-00001", "csv", "csv");
+    frame(&ctx, &mut dashboard);
+    assert_eq!(last_call(&fake, &invoice).method, "GET");
+    frame(&ctx, &mut dashboard);
+    assert!(dashboard.said.is_none());
 }

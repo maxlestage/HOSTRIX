@@ -171,6 +171,11 @@ async fn a_bucket_lost_or_damaged_comes_back_from_another_server() {
     assert_eq!(other.held(&kept).await.unwrap().objects, sent + 3);
     assert_eq!(copies.one(photos.resource.id).unwrap().copies.len(), 2);
     assert_eq!(copies.one(papers.resource.id).unwrap().copies.len(), 1);
+    // They count for the bytes of the last one, on the one destination.
+    let kept = hostrix_contracts::usage::Keeps::kept(&copies).await;
+    let theirs = kept.iter().find(|k| k.name == "photos").unwrap();
+    let last = copies.one(photos.resource.id).unwrap().bytes;
+    assert!(last > 0 && theirs.bytes == Some(last), "{theirs:?}");
 
     // One is damaged on the disk: it is mended from there.
     let damaged = objects.get(&photos, "p3.jpg", None).await.unwrap();

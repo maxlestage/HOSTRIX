@@ -151,9 +151,10 @@ impl OrganizationStore<'_> {
 
     /// Deletes an organisation with its projects, the roles given in it and
     /// its invitations. Refused while it has applications: they are moved
-    /// or deleted first.
+    /// or deleted first. Its name stays, for the last month it has to pay;
+    /// its plan ends with that month.
     pub async fn delete(&self, id: OrganizationId) -> HostrixResult<()> {
-        self.get(id).await?;
+        let gone = self.get(id).await?;
         let apps = self.apps_of(id).await?.len();
         if apps > 0 {
             return Err(HostrixError::Conflict(format!(
@@ -172,10 +173,17 @@ impl OrganizationStore<'_> {
             ));
         }
         let projects = self.projects(id).await?;
+        let gone = GoneOrganization {
+            id,
+            name: gone.name,
+            created_at: gone.created_at,
+            gone_at: self.0.now(),
+        };
         self.0
             .database()
             .transaction(|tx| {
                 let projects = projects.clone();
+                let mut gone = gone.clone();
                 Box::pin(async move {
                     for project in projects {
                         GrantRecord::delete_many()
@@ -201,6 +209,8 @@ impl OrganizationStore<'_> {
                         .filter(ResourceRecord::ORGANIZATION.eq(id))
                         .execute(tx)
                         .await?;
+                    super::billing::end(tx, id, gone.gone_at).await?;
+                    gone.insert(tx).await?;
                     Organization::delete_by_key(tx, id).await?;
                     Ok(())
                 })

@@ -1306,6 +1306,198 @@ impl Client {
         }
     }
 
+    /// Who bills, in what, and with which taxes.
+    pub async fn billing_settings(&self) -> Result<models::BillingSettings> {
+        self.get(&["v1", "billing", "settings"], &[]).await
+    }
+
+    /// Changes it: all of it.
+    pub async fn set_billing_settings(
+        &self,
+        settings: &models::BillingSettings,
+    ) -> Result<models::BillingSettings> {
+        let path = ["v1", "billing", "settings"];
+        self.call(Method::PUT, &path, &[], Some(settings)).await
+    }
+
+    /// The prices there were, are and will be.
+    pub async fn tariffs(&self) -> Result<Vec<models::Tariff>> {
+        self.get(&["v1", "billing", "tariffs"], &[]).await
+    }
+
+    /// New prices, from `since` on (`2026-11-01`; today when not said).
+    pub async fn add_tariff(
+        &self,
+        since: Option<&str>,
+        rates: &models::Rates,
+        kinds: &std::collections::BTreeMap<String, models::Rates>,
+    ) -> Result<models::Tariff> {
+        let body = serde_json::json!({ "since": since, "rates": rates, "kinds": kinds });
+        let path = ["v1", "billing", "tariffs"];
+        self.call(Method::POST, &path, &[], Some(&body)).await
+    }
+
+    /// Takes back prices that do not apply yet.
+    pub async fn delete_tariff(&self, id: i64) -> Result<()> {
+        let path = ["v1", "billing", "tariffs", &id.to_string()];
+        let done = self.send(Method::DELETE, &path, &[], NOTHING);
+        done.await.map(drop)
+    }
+
+    /// What an organisation may subscribe to.
+    pub async fn plans(&self) -> Result<Vec<models::Plan>> {
+        self.get(&["v1", "billing", "plans"], &[]).await
+    }
+
+    /// Makes a plan, or changes it for who subscribes from now on.
+    pub async fn set_plan(&self, plan: &models::Plan) -> Result<models::Plan> {
+        let body = serde_json::json!({
+            "description": plan.description,
+            "monthly": plan.monthly,
+            "included": plan.included,
+        });
+        let path = ["v1", "billing", "plans", &plan.name];
+        self.call(Method::PUT, &path, &[], Some(&body)).await
+    }
+
+    /// Offers a plan no more: who has it keeps it.
+    pub async fn delete_plan(&self, name: &str) -> Result<()> {
+        let path = ["v1", "billing", "plans", name];
+        let done = self.send(Method::DELETE, &path, &[], NOTHING);
+        done.await.map(drop)
+    }
+
+    /// Closes a month (`2026-11`) for every organisation: the numbers of the
+    /// invoices made.
+    pub async fn close_month(&self, month: &str) -> Result<Vec<String>> {
+        #[derive(serde::Deserialize)]
+        struct Closed {
+            invoices: Vec<String>,
+        }
+        let body = serde_json::json!({ "month": month });
+        let path = ["v1", "billing", "close"];
+        let closed: Closed = self.call(Method::POST, &path, &[], Some(&body)).await?;
+        Ok(closed.invoices)
+    }
+
+    /// Compares what was counted in a month; the one under way when not
+    /// said.
+    pub async fn reconciliation(&self, month: Option<&str>) -> Result<models::Reconciliation> {
+        let query: Vec<_> = month.iter().map(|m| ("month", (*m).to_owned())).collect();
+        self.get(&["v1", "billing", "reconciliation"], &query).await
+    }
+
+    /// How `organization` is billed.
+    pub async fn billing(&self, organization: &str) -> Result<models::Billing> {
+        let path = ["v1", "organizations", organization, "billing"];
+        self.get(&path, &[]).await
+    }
+
+    /// What a month costs `organization`; the one under way when not said.
+    pub async fn bill(&self, organization: &str, month: Option<&str>) -> Result<models::Bill> {
+        let query: Vec<_> = month.iter().map(|m| ("month", (*m).to_owned())).collect();
+        let path = ["v1", "organizations", organization, "bill"];
+        self.get(&path, &query).await
+    }
+
+    /// The last months of `organization`, the newest first.
+    pub async fn bills(
+        &self,
+        organization: &str,
+        months: Option<u32>,
+    ) -> Result<Vec<models::BillMonth>> {
+        let query: Vec<_> = months.iter().map(|m| ("months", m.to_string())).collect();
+        let path = ["v1", "organizations", organization, "bills"];
+        self.get(&path, &query).await
+    }
+
+    /// The invoices of every organisation, the newest first; of a month
+    /// (`2026-11`) when it is said.
+    pub async fn invoices(&self, month: Option<&str>) -> Result<Vec<models::Invoice>> {
+        let query: Vec<_> = month.iter().map(|m| ("month", (*m).to_owned())).collect();
+        self.get(&["v1", "billing", "invoices"], &query).await
+    }
+
+    /// An invoice as a text to keep: `format` is `json`, `csv`, `markdown`
+    /// or `html`. Without its organisation, it takes to manage them all.
+    pub async fn invoice(
+        &self,
+        organization: Option<&str>,
+        number: &str,
+        format: &str,
+    ) -> Result<String> {
+        let query = [("format", format.to_owned())];
+        let path = match organization {
+            Some(of) => vec!["v1", "organizations", of, "invoices", number],
+            None => vec!["v1", "billing", "invoices", number],
+        };
+        self.send(Method::GET, &path, &query, NOTHING).await
+    }
+
+    /// Subscribes `organization` to a plan, or to none, from a month on
+    /// (`2026-11`): the one under way for a first plan, else the next one.
+    pub async fn subscribe(
+        &self,
+        organization: &str,
+        plan: Option<&str>,
+        since: Option<&str>,
+    ) -> Result<models::Billing> {
+        let body = serde_json::json!({ "plan": plan, "since": since });
+        let path = ["v1", "organizations", organization, "plan"];
+        self.call(Method::PUT, &path, &[], Some(&body)).await
+    }
+
+    /// Takes `percent` off what `organization` pays, from a month to
+    /// another, both included; 0: nothing any more.
+    pub async fn set_discount(
+        &self,
+        organization: &str,
+        percent: i64,
+        reason: &str,
+        since: Option<&str>,
+        until: Option<&str>,
+    ) -> Result<models::Billing> {
+        let body = serde_json::json!({
+            "percent": percent, "reason": reason, "since": since, "until": until,
+        });
+        let path = ["v1", "organizations", organization, "discount"];
+        self.call(Method::PUT, &path, &[], Some(&body)).await
+    }
+
+    /// What `organization` means to spend a month at most: it is told of,
+    /// nothing stops.
+    pub async fn set_budget(
+        &self,
+        organization: &str,
+        amount: Option<i64>,
+    ) -> Result<models::Billing> {
+        let body = serde_json::json!({ "amount": amount });
+        let path = ["v1", "organizations", organization, "budget"];
+        self.call(Method::PUT, &path, &[], Some(&body)).await
+    }
+
+    /// Gives a credit to `organization`, worth something until `expires`
+    /// (`2026-12-31`), or for good.
+    pub async fn give_credit(
+        &self,
+        organization: &str,
+        amount: i64,
+        reason: &str,
+        expires: Option<&str>,
+    ) -> Result<models::Credit> {
+        let body = serde_json::json!({ "amount": amount, "reason": reason, "expires": expires });
+        let path = ["v1", "organizations", organization, "credits"];
+        self.call(Method::POST, &path, &[], Some(&body)).await
+    }
+
+    /// Takes back what is left of a credit.
+    pub async fn take_credit_back(&self, organization: &str, id: i64) -> Result<()> {
+        let id = id.to_string();
+        let path = ["v1", "organizations", organization, "credits", &id];
+        let done = self.send(Method::DELETE, &path, &[], NOTHING);
+        done.await.map(drop)
+    }
+
     /// The report of the last `days`: what each application used, and the
     /// incidents.
     pub async fn report(&self, days: Option<u32>) -> Result<Value> {

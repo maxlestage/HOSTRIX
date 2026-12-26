@@ -1511,6 +1511,465 @@
         ],
         "type": "object"
       },
+      "Bill": {
+        "properties": {
+          "credit": {
+            "description": "What the credits pay.",
+            "type": "integer"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "discount": {
+            "description": "What the discount takes off.",
+            "type": "integer"
+          },
+          "discount_percent": {
+            "type": "integer"
+          },
+          "forecast": {
+            "description": "Null for a month that is over, and before one whole day.",
+            "oneOf": [
+              {
+                "properties": {
+                  "days": {
+                    "description": "The whole days it is worked out from.",
+                    "type": "integer"
+                  },
+                  "high": {
+                    "description": "If each cost what the dearest did.",
+                    "type": "integer"
+                  },
+                  "low": {
+                    "description": "If each cost what the cheapest did.",
+                    "type": "integer"
+                  },
+                  "net": {
+                    "description": "The same, before the taxes.",
+                    "type": "integer"
+                  },
+                  "total": {
+                    "description": "What there would be to pay, if the days left cost what these did on average.",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "days",
+                  "total",
+                  "net",
+                  "low",
+                  "high"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "included": {
+            "description": "Of it, what the plan comes with.",
+            "type": "integer"
+          },
+          "issued_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lines": {
+            "description": "Thing by thing, the dearest first.",
+            "items": {
+              "$ref": "#/components/schemas/BillLine"
+            },
+            "type": "array"
+          },
+          "month": {
+            "description": "`2026-11`, UTC.",
+            "type": "string"
+          },
+          "net": {
+            "description": "What is left, before the taxes.",
+            "type": "integer"
+          },
+          "number": {
+            "description": "That of its invoice; null: the month is not closed.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "organization": {
+            "type": "string"
+          },
+          "plan": {
+            "oneOf": [
+              {
+                "properties": {
+                  "included": {
+                    "type": "integer"
+                  },
+                  "monthly": {
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "monthly",
+                  "included"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "priced": {
+            "description": "Whether there were prices.",
+            "type": "boolean"
+          },
+          "seller": {
+            "properties": {
+              "address": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "tax_number": {
+                "type": "string"
+              },
+              "terms": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "address",
+              "tax_number",
+              "terms"
+            ],
+            "type": "object"
+          },
+          "subscription": {
+            "description": "What the plan costs.",
+            "type": "integer"
+          },
+          "tax": {
+            "description": "The taxes.",
+            "type": "integer"
+          },
+          "tax_bps": {
+            "type": "integer"
+          },
+          "total": {
+            "description": "What there is to pay.",
+            "type": "integer"
+          },
+          "usage": {
+            "description": "What was used, in millionths of the currency.",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "seller",
+          "month",
+          "organization",
+          "currency",
+          "priced",
+          "plan",
+          "discount_percent",
+          "tax_bps",
+          "usage",
+          "included",
+          "subscription",
+          "discount",
+          "credit",
+          "net",
+          "tax",
+          "total",
+          "lines",
+          "number",
+          "issued_at",
+          "forecast"
+        ],
+        "type": "object"
+      },
+      "BillLine": {
+        "properties": {
+          "amount": {
+            "description": "All together.",
+            "type": "integer"
+          },
+          "cpu": {
+            "type": "integer"
+          },
+          "disk": {
+            "type": "integer"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "memory": {
+            "type": "integer"
+          },
+          "name": {
+            "description": "Its last name.",
+            "type": "string"
+          },
+          "project": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "requests": {
+            "type": "integer"
+          },
+          "resource": {
+            "description": "Its identifier.",
+            "type": "string"
+          },
+          "traffic": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "resource",
+          "kind",
+          "name",
+          "project",
+          "cpu",
+          "memory",
+          "disk",
+          "traffic",
+          "requests",
+          "amount"
+        ],
+        "type": "object"
+      },
+      "BillMonth": {
+        "properties": {
+          "credit": {
+            "description": "What the credits pay.",
+            "type": "integer"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "discount": {
+            "description": "What the discount takes off.",
+            "type": "integer"
+          },
+          "included": {
+            "description": "Of it, what the plan comes with.",
+            "type": "integer"
+          },
+          "month": {
+            "type": "string"
+          },
+          "net": {
+            "description": "What is left, before the taxes.",
+            "type": "integer"
+          },
+          "number": {
+            "description": "That of its invoice; null: not closed.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "subscription": {
+            "description": "What the plan costs.",
+            "type": "integer"
+          },
+          "tax": {
+            "description": "The taxes.",
+            "type": "integer"
+          },
+          "total": {
+            "description": "What there is to pay.",
+            "type": "integer"
+          },
+          "usage": {
+            "description": "What was used, in millionths of the currency.",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "month",
+          "currency",
+          "usage",
+          "included",
+          "subscription",
+          "discount",
+          "credit",
+          "net",
+          "tax",
+          "total",
+          "number"
+        ],
+        "type": "object"
+      },
+      "Billing": {
+        "properties": {
+          "budget": {
+            "description": "What it means to spend a month at most.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "credits": {
+            "items": {
+              "$ref": "#/components/schemas/Credit"
+            },
+            "type": "array"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "discounts": {
+            "items": {
+              "properties": {
+                "percent": {
+                  "type": "integer"
+                },
+                "reason": {
+                  "type": "string"
+                },
+                "since": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "until": {
+                  "format": "date-time",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "percent",
+                "reason",
+                "since",
+                "until"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "foretold": {
+            "description": "Whether it was told that this month would pass it.",
+            "type": "boolean"
+          },
+          "reached": {
+            "description": "How much of it was told to be spent this month, of a hundred: 80 or 100; null: less.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "subscriptions": {
+            "items": {
+              "properties": {
+                "included": {
+                  "type": "integer"
+                },
+                "monthly": {
+                  "type": "integer"
+                },
+                "plan": {
+                  "type": "string"
+                },
+                "since": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "until": {
+                  "description": "The first month without it; null: it goes on.",
+                  "format": "date-time",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "plan",
+                "monthly",
+                "included",
+                "since",
+                "until"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "currency",
+          "subscriptions",
+          "discounts",
+          "credits",
+          "budget",
+          "reached",
+          "foretold"
+        ],
+        "type": "object"
+      },
+      "BillingSettings": {
+        "properties": {
+          "address": {
+            "description": "On several lines.",
+            "type": "string"
+          },
+          "automatic": {
+            "description": "Whether a month is closed by itself, a day after its end.",
+            "type": "boolean"
+          },
+          "currency": {
+            "description": "Three capital letters (`EUR`).",
+            "type": "string"
+          },
+          "seller": {
+            "description": "Who bills.",
+            "type": "string"
+          },
+          "tax_bps": {
+            "description": "The taxes, in hundredths of a percent (2000: 20 %).",
+            "type": "integer"
+          },
+          "tax_number": {
+            "type": "string"
+          },
+          "terms": {
+            "description": "What is written at the end of the invoices.",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "currency",
+          "seller",
+          "address",
+          "tax_number",
+          "tax_bps",
+          "terms",
+          "automatic",
+          "updated_at"
+        ],
+        "type": "object"
+      },
       "Bucket": {
         "properties": {
           "broken": {
@@ -2758,6 +3217,43 @@
           }
         ]
       },
+      "Credit": {
+        "properties": {
+          "amount": {
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "expires": {
+            "description": "When it is worth nothing any more; null: never.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "integer"
+          },
+          "left": {
+            "type": "integer"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "amount",
+          "left",
+          "reason",
+          "expires",
+          "created_at"
+        ],
+        "type": "object"
+      },
       "DatabaseBackups": {
         "properties": {
           "bases": {
@@ -3859,6 +4355,7 @@
               "git_pushed",
               "pull_request_changed",
               "release_published",
+              "budget_alert",
               "alert",
               "missed"
             ],
@@ -5064,6 +5561,45 @@
             "type": "object"
           }
         ]
+      },
+      "Invoice": {
+        "properties": {
+          "currency": {
+            "type": "string"
+          },
+          "issued_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "month": {
+            "type": "string"
+          },
+          "number": {
+            "type": "string"
+          },
+          "organization": {
+            "description": "By its name then.",
+            "type": "string"
+          },
+          "organization_id": {
+            "description": "An identifier starting with `org_`.",
+            "type": "string"
+          },
+          "total": {
+            "description": "What there is to pay, in millionths of the currency.",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "number",
+          "month",
+          "organization",
+          "organization_id",
+          "currency",
+          "total",
+          "issued_at"
+        ],
+        "type": "object"
       },
       "Joined": {
         "properties": {
@@ -6298,6 +6834,31 @@
         ],
         "type": "object"
       },
+      "Plan": {
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "included": {
+            "description": "The consumption it comes with, in millionths of the currency.",
+            "type": "integer"
+          },
+          "monthly": {
+            "description": "What it costs a month, in millionths of the currency.",
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "description",
+          "monthly",
+          "included"
+        ],
+        "type": "object"
+      },
       "Plugin": {
         "properties": {
           "approved_at": {
@@ -7289,6 +7850,43 @@
         ],
         "type": "object"
       },
+      "Rates": {
+        "properties": {
+          "cpu_hour": {
+            "description": "A core for an hour, in millionths of the currency.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "disk_gib_month": {
+            "description": "A GiB of disk for a month of 730 hours.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "memory_gib_hour": {
+            "description": "A GiB of memory for an hour.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "million_requests": {
+            "description": "A million requests.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "traffic_gib": {
+            "description": "A GiB sent.",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "cpu_hour",
+          "memory_gib_hour",
+          "disk_gib_month",
+          "traffic_gib",
+          "million_requests"
+        ],
+        "type": "object"
+      },
       "Received": {
         "properties": {
           "delivery": {
@@ -7315,6 +7913,60 @@
           "delivery",
           "event",
           "published"
+        ],
+        "type": "object"
+      },
+      "Reconciliation": {
+        "properties": {
+          "compared": {
+            "description": "How many comparisons were made.",
+            "type": "integer"
+          },
+          "gaps": {
+            "items": {
+              "properties": {
+                "expected": {
+                  "type": "integer"
+                },
+                "found": {
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "of": {
+                  "type": "string"
+                },
+                "what": {
+                  "description": "An invoice and what is counted now (an amount); an application and its measures (thousandths of a core, times seconds); a thing counted for longer than there was; one that was not seen for a while (both in seconds).",
+                  "enum": [
+                    "invoice",
+                    "measure",
+                    "twice",
+                    "unseen"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "what",
+                "of",
+                "name",
+                "expected",
+                "found"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "month": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "month",
+          "compared",
+          "gaps"
         ],
         "type": "object"
       },
@@ -9127,6 +9779,34 @@
         ],
         "type": "object"
       },
+      "Tariff": {
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "kinds": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Rates"
+            },
+            "description": "What has its own prices, all of them, by kind.",
+            "type": "object"
+          },
+          "rates": {
+            "$ref": "#/components/schemas/Rates"
+          },
+          "since": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "since",
+          "rates",
+          "kinds"
+        ],
+        "type": "object"
+      },
       "Template": {
         "properties": {
           "files": {
@@ -9963,12 +10643,14 @@
             "type": "integer"
           },
           "kind": {
+            "description": "`backups`: what is kept to put it back.",
             "enum": [
               "application",
               "machine",
               "database",
               "volume",
-              "bucket"
+              "bucket",
+              "backups"
             ],
             "type": "string"
           },
@@ -23505,6 +24187,1235 @@
         "x-hostrix-audit": "always"
       }
     },
+    "/v1/billing/close": {
+      "post": {
+        "description": "An invoice is made for each organisation that used or subscribed to something: it no longer changes. From two hours after the end of the month on (409 before). Done again, it makes those that are missing. Audited.",
+        "operationId": "closeMonth",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "month": {
+                    "description": "`2026-11`",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "month"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "invoices": {
+                      "description": "The numbers of the invoices made now.",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "invoices"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "What was made"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "It is not over"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Closes a month",
+        "tags": [
+          "billing"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_organizations",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/billing/invoices": {
+      "get": {
+        "description": "The newest first, those of the organisations that are gone too; without those a rule of access keeps from whoever asks.",
+        "operationId": "listInvoices",
+        "parameters": [
+          {
+            "description": "Those of a month (`2026-11`) only",
+            "in": "query",
+            "name": "month",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Invoice"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The invoices"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "The invoices of every organisation",
+        "tags": [
+          "billing"
+        ],
+        "x-hostrix-permission": "manage_organizations",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/billing/invoices/{number}": {
+      "get": {
+        "description": "`format=markdown`, `csv` or `html` (a page to print) answers it as a file to save.",
+        "operationId": "anyInvoice",
+        "parameters": [
+          {
+            "description": "Its number (`2026-00001`)",
+            "in": "path",
+            "name": "number",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`json` by default",
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "enum": [
+                "json",
+                "csv",
+                "markdown",
+                "html"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Bill"
+                }
+              }
+            },
+            "description": "The invoice"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "An invoice, whoever it is for",
+        "tags": [
+          "billing"
+        ],
+        "x-hostrix-permission": "manage_organizations",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/billing/plans": {
+      "get": {
+        "operationId": "listPlans",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Plan"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The plans, by name"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "What an organisation may subscribe to",
+        "tags": [
+          "billing"
+        ],
+        "x-hostrix-permission": "view_metrics",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "billing",
+          "developer",
+          "operator",
+          "security",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/billing/plans/{plan}": {
+      "delete": {
+        "description": "Who has it keeps it. Audited.",
+        "operationId": "deletePlan",
+        "parameters": [
+          {
+            "description": "Its name",
+            "in": "path",
+            "name": "plan",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Offered no more"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Offers a plan no more",
+        "tags": [
+          "billing"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_organizations",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "admin",
+          "owner"
+        ]
+      },
+      "put": {
+        "description": "Who has it keeps what they subscribed to. Audited.",
+        "operationId": "setPlan",
+        "parameters": [
+          {
+            "description": "Its name",
+            "in": "path",
+            "name": "plan",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "description": {
+                    "maxLength": 500,
+                    "type": "string"
+                  },
+                  "included": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "monthly": {
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "monthly"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Plan"
+                }
+              }
+            },
+            "description": "The plan"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Makes a plan, or changes it",
+        "tags": [
+          "billing"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_organizations",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/billing/reconciliation": {
+      "get": {
+        "description": "The invoices with what is counted now, the applications with their hours of use, each thing with the time there was. Nothing is changed.",
+        "operationId": "reconcile",
+        "parameters": [
+          {
+            "description": "A month (`2026-11`); the one under way by default",
+            "in": "query",
+            "name": "month",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Reconciliation"
+                }
+              }
+            },
+            "description": "What does not add up"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Compares what was counted in a month",
+        "tags": [
+          "billing"
+        ],
+        "x-hostrix-permission": "manage_organizations",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/billing/settings": {
+      "get": {
+        "description": "Euros and no taxes until it is said otherwise.",
+        "operationId": "billingSettings",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BillingSettings"
+                }
+              }
+            },
+            "description": "Who bills"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Who bills, in what, and with which taxes",
+        "tags": [
+          "billing"
+        ],
+        "x-hostrix-permission": "view_metrics",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "billing",
+          "developer",
+          "operator",
+          "security",
+          "admin",
+          "owner"
+        ]
+      },
+      "put": {
+        "description": "The currency stays (409) once there are invoices in it. Audited.",
+        "operationId": "setBillingSettings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "address": {
+                    "maxLength": 500,
+                    "type": "string"
+                  },
+                  "automatic": {
+                    "type": "boolean"
+                  },
+                  "currency": {
+                    "pattern": "^[A-Z]{3}$",
+                    "type": "string"
+                  },
+                  "seller": {
+                    "maxLength": 200,
+                    "type": "string"
+                  },
+                  "tax_bps": {
+                    "maximum": 10000,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "tax_number": {
+                    "maxLength": 100,
+                    "type": "string"
+                  },
+                  "terms": {
+                    "maxLength": 2000,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "currency"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BillingSettings"
+                }
+              }
+            },
+            "description": "Who bills"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "There are invoices in another currency"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Says who bills, in what, and with which taxes",
+        "tags": [
+          "billing"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_organizations",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/billing/tariffs": {
+      "get": {
+        "operationId": "listTariffs",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Tariff"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The tariffs, the first to apply first"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "The prices there were, are and will be",
+        "tags": [
+          "billing"
+        ],
+        "x-hostrix-permission": "view_metrics",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "billing",
+          "developer",
+          "operator",
+          "security",
+          "admin",
+          "owner"
+        ]
+      },
+      "post": {
+        "description": "In place of all those before. A price not said is 0. `since` is today at the earliest, but for the first tariff. Audited.",
+        "operationId": "addTariff",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "kinds": {
+                    "additionalProperties": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "cpu_hour": {
+                          "description": "A core for an hour, in millionths of the currency.",
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "disk_gib_month": {
+                          "description": "A GiB of disk for a month of 730 hours.",
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "memory_gib_hour": {
+                          "description": "A GiB of memory for an hour.",
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "million_requests": {
+                          "description": "A million requests.",
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "traffic_gib": {
+                          "description": "A GiB sent.",
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [],
+                      "type": "object"
+                    },
+                    "description": "The prices of the applications, machines, databases, volumes, buckets or backups, in place of the others.",
+                    "type": "object"
+                  },
+                  "rates": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "cpu_hour": {
+                        "description": "A core for an hour, in millionths of the currency.",
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "disk_gib_month": {
+                        "description": "A GiB of disk for a month of 730 hours.",
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "memory_gib_hour": {
+                        "description": "A GiB of memory for an hour.",
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "million_requests": {
+                        "description": "A million requests.",
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "traffic_gib": {
+                        "description": "A GiB sent.",
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [],
+                    "type": "object"
+                  },
+                  "since": {
+                    "description": "Today by default.",
+                    "format": "date",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Tariff"
+                }
+              }
+            },
+            "description": "The tariff"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Sets prices, from a day on",
+        "tags": [
+          "billing"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_organizations",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/billing/tariffs/{tariff}": {
+      "delete": {
+        "description": "Audited.",
+        "operationId": "deleteTariff",
+        "parameters": [
+          {
+            "description": "Which one",
+            "in": "path",
+            "name": "tariff",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Taken back"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "They apply already"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Takes back prices that do not apply yet",
+        "tags": [
+          "billing"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_organizations",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "admin",
+          "owner"
+        ]
+      }
+    },
     "/v1/catalog": {
       "get": {
         "description": "The services and the infrastructures that come with HOSTRIX, and the services of the publishers of the configuration, as they were last read (an hour ago at most).",
@@ -28766,6 +30677,331 @@
         ]
       }
     },
+    "/v1/organizations/{org}/bill": {
+      "get": {
+        "description": "As its invoice says once the month is closed; worked out now before, with where the month is going. The amounts are in millionths of the currency.",
+        "operationId": "organizationBill",
+        "parameters": [
+          {
+            "description": "The organisation: its id or its name",
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A month (`2026-11`); the one under way by default",
+            "in": "query",
+            "name": "month",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Bill"
+                }
+              }
+            },
+            "description": "The bill"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "What a month costs an organisation",
+        "tags": [
+          "billing"
+        ],
+        "x-hostrix-permission": "view_metrics",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "billing",
+          "developer",
+          "operator",
+          "security",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/organizations/{org}/billing": {
+      "get": {
+        "description": "Its plan, what is taken off, its credits, its budget.",
+        "operationId": "organizationBilling",
+        "parameters": [
+          {
+            "description": "The organisation: its id or its name",
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Billing"
+                }
+              }
+            },
+            "description": "How it is billed"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "How an organisation is billed",
+        "tags": [
+          "billing"
+        ],
+        "x-hostrix-permission": "view_metrics",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "billing",
+          "developer",
+          "operator",
+          "security",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/organizations/{org}/bills": {
+      "get": {
+        "description": "The newest first; those before anything was used are left out.",
+        "operationId": "organizationBills",
+        "parameters": [
+          {
+            "description": "The organisation: its id or its name",
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "How many: 1 to 36 (12 by default)",
+            "in": "query",
+            "name": "months",
+            "required": false,
+            "schema": {
+              "maximum": 36,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/BillMonth"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The months"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "What the last months cost an organisation",
+        "tags": [
+          "billing"
+        ],
+        "x-hostrix-permission": "view_metrics",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "billing",
+          "developer",
+          "operator",
+          "security",
+          "admin",
+          "owner"
+        ]
+      }
+    },
     "/v1/organizations/{org}/buckets": {
       "get": {
         "description": "Files kept by name, for the programs that speak S3 (`[objects]`).",
@@ -29860,6 +32096,131 @@
         ]
       }
     },
+    "/v1/organizations/{org}/budget": {
+      "put": {
+        "description": "It is told of (the event `budget_alert`, for who may see its bills, and the alerts of the server) at 80 %, at 100 %, and when the month is going past it. Nothing stops. Audited.",
+        "operationId": "setBudget",
+        "parameters": [
+          {
+            "description": "The organisation: its id or its name",
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "amount": {
+                    "description": "In millionths of the currency; null: no budget.",
+                    "minimum": 1,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "amount"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Billing"
+                }
+              }
+            },
+            "description": "How it is billed"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Says what an organisation means to spend a month at most",
+        "tags": [
+          "billing"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "admin",
+          "owner"
+        ]
+      }
+    },
     "/v1/organizations/{org}/capacity": {
       "get": {
         "operationId": "readCapacity",
@@ -30598,6 +32959,231 @@
         "x-hostrix-audit": "always",
         "x-hostrix-permission": "delete_apps",
         "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/organizations/{org}/credits": {
+      "post": {
+        "description": "It pays the months to come before the taxes, the first to end first. Audited.",
+        "operationId": "giveCredit",
+        "parameters": [
+          {
+            "description": "The organisation: its id or its name",
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "amount": {
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "expires": {
+                    "description": "The last day it is worth something.",
+                    "format": "date",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "reason": {
+                    "maxLength": 200,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "amount",
+                  "reason"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Credit"
+                }
+              }
+            },
+            "description": "The credit"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Gives a credit to an organisation",
+        "tags": [
+          "billing"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_organizations",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/organizations/{org}/credits/{credit}": {
+      "delete": {
+        "description": "Audited.",
+        "operationId": "takeCreditBack",
+        "parameters": [
+          {
+            "description": "The organisation: its id or its name",
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Which one",
+            "in": "path",
+            "name": "credit",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Taken back"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Takes back what is left of a credit",
+        "tags": [
+          "billing"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_organizations",
+        "x-hostrix-reach": "installation",
         "x-hostrix-roles": [
           "admin",
           "owner"
@@ -33227,6 +35813,146 @@
           "developer",
           "operator",
           "security",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/organizations/{org}/discount": {
+      "put": {
+        "description": "In place of what was taken off then; with `until`, that comes back after. Audited.",
+        "operationId": "setDiscount",
+        "parameters": [
+          {
+            "description": "The organisation: its id or its name",
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "percent": {
+                    "description": "0: nothing any more.",
+                    "maximum": 100,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "reason": {
+                    "maxLength": 200,
+                    "type": "string"
+                  },
+                  "since": {
+                    "description": "The first month; the one under way by default.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "until": {
+                    "description": "The last month; for good by default.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "percent"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Billing"
+                }
+              }
+            },
+            "description": "How it is billed"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Takes something off what an organisation pays",
+        "tags": [
+          "billing"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_organizations",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
           "admin",
           "owner"
         ]
@@ -36049,6 +38775,134 @@
         "x-hostrix-permission": "manage_access",
         "x-hostrix-reach": "scoped",
         "x-hostrix-roles": [
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/organizations/{org}/invoices/{number}": {
+      "get": {
+        "description": "`format=markdown`, `csv` or `html` (a page to print) answers it as a file to save.",
+        "operationId": "invoice",
+        "parameters": [
+          {
+            "description": "The organisation: its id or its name",
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Its number (`2026-00001`)",
+            "in": "path",
+            "name": "number",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`json` by default",
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "enum": [
+                "json",
+                "csv",
+                "markdown",
+                "html"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Bill"
+                }
+              }
+            },
+            "description": "The invoice"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "An invoice",
+        "tags": [
+          "billing"
+        ],
+        "x-hostrix-permission": "view_metrics",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "billing",
+          "developer",
+          "operator",
+          "security",
           "admin",
           "owner"
         ]
@@ -40416,6 +43270,136 @@
         "x-hostrix-roles": [
           "developer",
           "security",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/organizations/{org}/plan": {
+      "put": {
+        "description": "Whole months: from the one under way on for a first plan, from the next one otherwise. The plan stays as it is now. Audited.",
+        "operationId": "subscribe",
+        "parameters": [
+          {
+            "description": "The organisation: its id or its name",
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "plan": {
+                    "description": "Null: no plan any more.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "since": {
+                    "description": "The first month (`2026-11`).",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "plan"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Billing"
+                }
+              }
+            },
+            "description": "How it is billed"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Subscribes an organisation to a plan",
+        "tags": [
+          "billing"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_organizations",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
           "admin",
           "owner"
         ]

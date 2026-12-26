@@ -62,6 +62,9 @@ impl Notification {
             EventKind::Alert { severity, message } => {
                 (*severity, "Alert".to_owned(), message.clone())
             }
+            EventKind::BudgetAlert { message, .. } => {
+                (Severity::Warning, "Budget".to_owned(), message.clone())
+            }
             EventKind::DeploymentFailed { error, .. } => (
                 Severity::Warning,
                 "Deployment failed".to_owned(),

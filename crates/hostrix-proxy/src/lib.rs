@@ -82,6 +82,7 @@ use hyper::body::{Body as _, Frame, Incoming};
 use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Semaphore;
 
@@ -719,6 +720,16 @@ impl HttpProxy {
             kept: false,
             said,
         };
+        // What is sent counts as it is read.
+        let request = request.map(|body| match body.is_end_stream() {
+            true => body,
+            false => Flowing {
+                body,
+                flow: self.traffic.flow(app),
+                back: false,
+            }
+            .boxed(),
+        });
         let mut response = self.answered(entry, request, asked).await;
         let took = started.elapsed();
         let unanswered =
@@ -741,8 +752,14 @@ impl HttpProxy {
             response.headers_mut().insert(TRACERESPONSE, value);
         }
         response.map(|body| {
-            Guarded {
+            // Counted first: under way until it is.
+            let body = Flowing {
                 body,
+                flow: self.traffic.flow(app),
+                back: true,
+            };
+            Guarded {
+                body: body.boxed(),
                 _guard: under_way,
             }
             .boxed()
@@ -1171,6 +1188,7 @@ impl HttpProxy {
                                 response,
                                 client,
                                 protocol.clone(),
+                                self.traffic.flow(app),
                                 self.traffic.upgraded(app),
                             )
                         }
@@ -1621,6 +1639,93 @@ impl<G: Unpin> hyper::body::Body for Guarded<G> {
     }
 }
 
+/// A body whose bytes count: `back`, those of an answer.
+struct Flowing {
+    body: Body,
+    flow: traffic::Flow,
+    back: bool,
+}
+
+impl hyper::body::Body for Flowing {
+    type Data = Bytes;
+    type Error = BoxError;
+
+    fn poll_frame(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Result<Frame<Bytes>, BoxError>>> {
+        let this = self.get_mut();
+        let polled = std::pin::Pin::new(&mut this.body).poll_frame(cx);
+        if let std::task::Poll::Ready(Some(Ok(frame))) = &polled
+            && let Some(bytes) = frame.data_ref()
+        {
+            match this.back {
+                true => this.flow.sent(bytes.len()),
+                false => this.flow.received(bytes.len()),
+            }
+        }
+        polled
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.body.is_end_stream()
+    }
+
+    fn size_hint(&self) -> hyper::body::SizeHint {
+        self.body.size_hint()
+    }
+}
+
+/// The connection of a visitor whose bytes count.
+struct Visitor<S> {
+    stream: S,
+    flow: traffic::Flow,
+}
+
+impl<S: AsyncRead + Unpin> AsyncRead for Visitor<S> {
+    fn poll_read(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        into: &mut ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        let this = self.get_mut();
+        let before = into.filled().len();
+        let polled = std::pin::Pin::new(&mut this.stream).poll_read(cx, into);
+        this.flow
+            .received(into.filled().len().saturating_sub(before));
+        polled
+    }
+}
+
+impl<S: AsyncWrite + Unpin> AsyncWrite for Visitor<S> {
+    fn poll_write(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        bytes: &[u8],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        let this = self.get_mut();
+        let polled = std::pin::Pin::new(&mut this.stream).poll_write(cx, bytes);
+        if let std::task::Poll::Ready(Ok(sent)) = &polled {
+            this.flow.sent(*sent);
+        }
+        polled
+    }
+
+    fn poll_flush(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.get_mut().stream).poll_flush(cx)
+    }
+
+    fn poll_shutdown(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.get_mut().stream).poll_shutdown(cx)
+    }
+}
+
 fn with_request_id(mut response: Response<Body>, id: Option<HeaderValue>) -> Response<Body> {
     if let Some(id) = id {
         response.headers_mut().insert(X_REQUEST_ID, id);
@@ -1634,6 +1739,7 @@ fn tunnel(
     mut response: Response<Incoming>,
     client: hyper::upgrade::OnUpgrade,
     protocol: HeaderValue,
+    flow: traffic::Flow,
     open: traffic::Open,
 ) -> Response<Body> {
     let upstream = hyper::upgrade::on(&mut response);
@@ -1642,7 +1748,10 @@ fn tunnel(
         let _open = open;
         match tokio::try_join!(client, upstream) {
             Ok((client, upstream)) => {
-                let mut client = TokioIo::new(client);
+                let mut client = Visitor {
+                    stream: TokioIo::new(client),
+                    flow,
+                };
                 let mut upstream = TokioIo::new(upstream);
                 if let Err(error) = tokio::io::copy_bidirectional(&mut client, &mut upstream).await
                 {

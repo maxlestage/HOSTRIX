@@ -3815,6 +3815,7 @@ dependencies = [
 name = "hostrix-billing"
 version = "0.2.0"
 dependencies = [
+ "async-trait",
  "chrono",
  "hostrix-contracts",
  "hostrix-core",

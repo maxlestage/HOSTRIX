@@ -9617,6 +9617,282 @@ mod regions {
     }
 
     #[tokio::test]
+    async fn what_is_used_costs_what_the_prices_say() {
+        use hostrix_billing::price::{UNIT, month_of};
+        use hostrix_database::models::UsageDay;
+        use serde_json::json;
+
+        let w = world().await;
+        let doc: Value = w.client.get(openapi::PATH).await.json();
+        let admin = w.of(Role::Admin);
+        let nothing = Value::Null;
+        let organizations = w.stores.organizations();
+        let acme = organizations.create("acme", "", None).await.unwrap().id;
+        // One who runs the organisation, and only it.
+        let given = organizations.give(acme, w.ana.0, Role::Admin, None).await;
+        given.unwrap();
+        let ana = w.ana.1.as_str();
+
+        let now = w.stores.now();
+        let last = month_of(month_of(now) - chrono::Duration::days(1));
+        let named = last.format("%Y-%m").to_string();
+        let row = UsageDay {
+            organization: Some(acme),
+            cpu_milli_secs: 10 * 3_600_000,
+            counted_secs: 3600,
+            ..UsageDay::nothing("vm_1", "machine", "db-1", last, last)
+        };
+        w.stores.ledger().add(row).await.unwrap();
+
+        let asked = async |method: &str, path: &str, auth: &str, body: Value| {
+            let route = path.split('?').next().unwrap();
+            let route = route.replace("/acme/", "/:org/");
+            let route = route.replace("/plans/small", "/plans/:plan");
+            let route = match route.rsplit_once('/') {
+                Some((before, last)) if last.starts_with("20") => format!("{before}/:number"),
+                _ => route,
+            };
+            let (status, answer) = w.call(method, path, auth, body).await;
+            if status < 300 && status != 204 {
+                documented::conforms(&doc, method, &route, status, &answer);
+            }
+            (status, answer)
+        };
+
+        // Who bills, in what: only who manages the installation says so.
+        let settings = "/v1/billing/settings";
+        let (_, before) = asked("GET", settings, admin, nothing.clone()).await;
+        assert_eq!(before["currency"], "EUR");
+        let ours = json!({ "currency": "EUR", "seller": "Host & Co", "tax_bps": 2000 });
+        assert_eq!(asked("PUT", settings, ana, ours.clone()).await.0, 403);
+        assert_eq!(asked("PUT", settings, admin, ours).await.0, 200);
+        for wrong in [
+            json!({ "currency": "euro" }),
+            json!({ "currency": "EUR", "tax_bps": -1 }),
+            json!({ "currency": "EUR", "seller": "x".repeat(201) }),
+        ] {
+            assert_eq!(asked("PUT", settings, admin, wrong).await.0, 400);
+        }
+
+        // The first prices may start in the past, the next ones not.
+        let tariffs = "/v1/billing/tariffs";
+        let prices =
+            json!({ "since": last.format("%F").to_string(), "rates": { "cpu_hour": UNIT } });
+        let (status, first) = asked("POST", tariffs, admin, prices.clone()).await;
+        assert_eq!(status, 201, "{first}");
+        assert_eq!(asked("POST", tariffs, admin, prices).await.0, 400);
+        let wrong = json!({ "kinds": { "car": {} } });
+        assert_eq!(asked("POST", tariffs, admin, wrong).await.0, 400);
+        let soon = (now + chrono::Duration::days(3)).format("%F").to_string();
+        let soon = json!({ "since": soon, "rates": { "cpu_hour": 2 * UNIT } });
+        let (_, soon) = asked("POST", tariffs, admin, soon).await;
+        let one = |tariff: &Value| format!("{tariffs}/{}", tariff["id"]);
+        let (first, soon) = (one(&first), one(&soon));
+        let gone = w.status("DELETE", &first, admin, nothing.clone());
+        assert_eq!(gone.await, 409);
+        for status in [204, 404] {
+            let gone = w.status("DELETE", &soon, admin, nothing.clone());
+            assert_eq!(gone.await, status);
+        }
+        let (_, all) = asked("GET", tariffs, admin, nothing.clone()).await;
+        assert_eq!(all.as_array().unwrap().len(), 1);
+
+        // A plan, a discount and a credit, that nobody gives to themselves.
+        let plan = json!({ "monthly": 20 * UNIT, "included": 25 * UNIT });
+        let (status, plan) = asked("PUT", "/v1/billing/plans/small", admin, plan).await;
+        assert_eq!(status, 200, "{plan}");
+        let bad = asked(
+            "PUT",
+            "/v1/billing/plans/Big!",
+            admin,
+            json!({ "monthly": 1 }),
+        );
+        assert_eq!(bad.await.0, 400);
+        let (_, all) = asked("GET", "/v1/billing/plans", admin, nothing.clone()).await;
+        assert_eq!(all[0]["name"], "small");
+        let credits = "/v1/organizations/acme/credits";
+        let credit = json!({ "amount": 3 * UNIT, "reason": "an outage" });
+        let subscribe = "/v1/organizations/acme/plan";
+        let off = "/v1/organizations/acme/discount";
+        let half = json!({ "percent": 50, "reason": "friends" });
+        for (method, path, body) in [
+            ("POST", credits, credit.clone()),
+            ("PUT", subscribe, json!({ "plan": "small" })),
+            ("PUT", off, half.clone()),
+        ] {
+            assert_eq!(asked(method, path, ana, body).await.0, 403, "{path}");
+        }
+        let (status, credit) = asked("POST", credits, admin, credit).await;
+        assert_eq!(status, 201, "{credit}");
+        let late = json!({ "amount": 1, "reason": "x", "expires": "2020-01-01" });
+        assert_eq!(asked("POST", credits, admin, late).await.0, 400);
+        let unknown = asked("PUT", subscribe, admin, json!({ "plan": "huge" }));
+        assert_eq!(unknown.await.0, 404);
+        let past = json!({ "plan": "small", "since": named });
+        assert_eq!(asked("PUT", subscribe, admin, past).await.0, 400);
+        let (status, billing) = asked("PUT", subscribe, admin, json!({ "plan": "small" })).await;
+        assert_eq!(status, 200, "{billing}");
+        assert_eq!(asked("PUT", off, admin, half).await.0, 200);
+
+        // Its budget is its own.
+        let budget = "/v1/organizations/acme/budget";
+        let (status, billing) = asked("PUT", budget, ana, json!({ "amount": 5 * UNIT })).await;
+        assert_eq!((status, &billing["budget"]), (200, &json!(5 * UNIT)));
+        assert_eq!(billing["discounts"][0]["percent"], 50);
+        let zero = asked("PUT", budget, ana, json!({ "amount": 0 }));
+        assert_eq!(zero.await.0, 400);
+        // What is not said is not taken for null.
+        assert_eq!(asked("PUT", budget, ana, json!({})).await.0, 400);
+        let since = json!({ "since": now.format("%Y-%m").to_string() });
+        assert_eq!(asked("PUT", subscribe, admin, since).await.0, 400);
+
+        // The month under way: the plan, and half off.
+        let bill = "/v1/organizations/acme/bill";
+        let (status, under_way) = asked("GET", bill, ana, nothing.clone()).await;
+        assert_eq!(status, 200, "{under_way}");
+        assert_eq!(under_way["discount"], 10 * UNIT);
+        assert_eq!(under_way["credit"], 3 * UNIT);
+        assert_eq!(under_way["net"], 7 * UNIT);
+        assert_eq!(under_way["total"], 8_400_000);
+        let later = (now + chrono::Duration::days(40)).format("%Y-%m");
+        for wrong in ["month=2026-13".to_owned(), format!("month={later}")] {
+            let path = format!("{bill}?{wrong}");
+            assert_eq!(asked("GET", &path, ana, nothing.clone()).await.0, 400);
+        }
+
+        // Last month is closed: it had neither plan nor discount.
+        let close = "/v1/billing/close";
+        let this = json!({ "month": now.format("%Y-%m").to_string() });
+        assert_eq!(asked("POST", close, admin, this).await.0, 409);
+        let month = json!({ "month": named });
+        assert_eq!(asked("POST", close, ana, month.clone()).await.0, 403);
+        if now < month_of(now) + chrono::Duration::hours(2) {
+            return; // Just over: it cannot be closed yet.
+        }
+        let (status, made) = asked("POST", close, admin, month.clone()).await;
+        assert_eq!(status, 200, "{made}");
+        let number = made["invoices"][0].as_str().unwrap().to_owned();
+        let (_, again) = asked("POST", close, admin, month).await;
+        assert_eq!(again["invoices"], json!([]));
+        let invoice = format!("/v1/organizations/acme/invoices/{number}");
+        let (status, it) = asked("GET", &invoice, ana, nothing.clone()).await;
+        assert_eq!(status, 200, "{it}");
+        assert_eq!(
+            (&it["usage"], &it["net"]),
+            (&json!(10 * UNIT), &json!(7 * UNIT))
+        );
+        assert_eq!(it["lines"][0]["name"], "db-1");
+        let (_, months) = asked("GET", "/v1/organizations/acme/bills", ana, nothing.clone()).await;
+        assert_eq!(months.as_array().unwrap().len(), 2, "{months}");
+        assert_eq!(months[1]["number"], number.as_str());
+        // What the credit paid is gone.
+        let (_, billing) = asked(
+            "GET",
+            "/v1/organizations/acme/billing",
+            ana,
+            nothing.clone(),
+        )
+        .await;
+        assert_eq!(billing["credits"][0]["left"], 0);
+
+        for (format, kind, holds) in [
+            ("csv", "text/csv", "db-1"),
+            ("markdown", "text/markdown", "db-1"),
+            ("html", "text/html", "Host &amp; Co"),
+        ] {
+            let path = format!("{invoice}?format={format}");
+            let got = w.client.get(&path).header("authorization", ana).await;
+            assert_eq!(got.status(), 200);
+            let headers = got.headers();
+            let said = headers["content-type"].to_str().unwrap();
+            assert!(said.starts_with(kind), "{said}");
+            let named = headers["content-disposition"].to_str().unwrap();
+            assert!(named.contains(&number), "{named}");
+            assert!(got.text().contains(holds), "{format}");
+        }
+        let path = format!("{invoice}?format=pdf");
+        assert_eq!(asked("GET", &path, ana, nothing.clone()).await.0, 400);
+
+        // Every invoice, for who manages the installation.
+        let all = "/v1/billing/invoices";
+        assert_eq!(asked("GET", all, ana, nothing.clone()).await.0, 403);
+        let (_, invoices) = asked(
+            "GET",
+            &format!("{all}?month={named}"),
+            admin,
+            nothing.clone(),
+        )
+        .await;
+        assert_eq!(invoices[0]["organization"], "acme");
+        let one = format!("{all}/{number}");
+        assert_eq!(asked("GET", &one, admin, nothing.clone()).await.0, 200);
+        assert_eq!(asked("GET", &one, ana, nothing.clone()).await.0, 403);
+
+        // What was counted since does not change it, and is seen.
+        let check = format!("/v1/billing/reconciliation?month={named}");
+        let (status, fine) = asked("GET", &check, admin, nothing.clone()).await;
+        assert_eq!(status, 200, "{fine}");
+        assert_eq!(fine["gaps"], json!([]));
+
+        let back = format!("{credits}/{}", credit["id"]);
+        let taken = w.status("DELETE", &back, admin, nothing.clone());
+        assert_eq!(taken.await, 204);
+        let other = format!("{credits}/99");
+        let unknown = w.status("DELETE", &other, admin, nothing.clone());
+        assert_eq!(unknown.await, 404);
+        let gone = w.status("DELETE", "/v1/billing/plans/small", admin, nothing.clone());
+        assert_eq!(gone.await, 204);
+        let (_, none) = asked("PUT", budget, ana, json!({ "amount": null })).await;
+        assert_eq!(none["budget"], nothing);
+
+        // A rule that keeps a part of it from them keeps its bills too.
+        let web = organizations.create_project(acme, "web", None).await;
+        let web = web.unwrap();
+        let rule = json!({
+            "permissions": ["view_metrics"], "networks": ["203.0.113.0/24"],
+            "on": { "organization": "acme", "project": "web" },
+        });
+        let rule = w.call("PUT", "/v1/access-rules/web", w.of(Role::Owner), rule);
+        let (status, rule) = rule.await;
+        assert_eq!(status, 200, "{rule}");
+        for path in [bill, "/v1/organizations/acme/bills", &invoice] {
+            assert_eq!(asked("GET", path, ana, nothing.clone()).await.0, 403);
+        }
+        // Whichever way they are asked for, and whoever asks.
+        assert_eq!(asked("GET", &one, admin, nothing.clone()).await.0, 403);
+        let (_, none) = asked("GET", all, admin, nothing.clone()).await;
+        assert_eq!(none, json!([]));
+
+        // Once the project is gone, an old invoice that names it is kept too.
+        let gone = "/v1/organizations/acme/projects/web";
+        let gone = w.status("DELETE", gone, admin, nothing.clone()).await;
+        assert_eq!(gone, 204);
+        assert_eq!(asked("GET", &invoice, ana, nothing.clone()).await.0, 200);
+        let row = UsageDay {
+            organization: Some(acme),
+            project: Some(web.id),
+            cpu_milli_secs: 3_600_000,
+            counted_secs: 3600,
+            ..UsageDay::nothing("vm_2", "machine", "secret", month_of(now), month_of(now))
+        };
+        w.stores.ledger().add(row).await.unwrap();
+        assert_eq!(asked("GET", bill, ana, nothing.clone()).await.0, 403);
+        assert_eq!(asked("GET", &invoice, ana, nothing.clone()).await.0, 200);
+
+        // One who may not see how it is billed does not learn it by changing it.
+        let rule = json!({
+            "permissions": ["view_metrics"], "networks": ["203.0.113.0/24"],
+            "on": { "organization": "acme" },
+        });
+        let rule = w.call("PUT", "/v1/access-rules/acme", w.of(Role::Owner), rule);
+        assert_eq!(rule.await.0, 200);
+        let amount = json!({ "amount": UNIT });
+        assert_eq!(asked("PUT", budget, ana, amount).await.0, 403);
+        let kept = w.stores.billing().budget(acme).await.unwrap();
+        assert!(kept.is_none(), "nothing was changed");
+    }
+
+    #[tokio::test]
     async fn an_organisation_has_limits_on_the_cloud() {
         let w = world().await;
         let doc: Value = w.client.get(openapi::PATH).await.json();

@@ -248,8 +248,12 @@ pub(crate) async fn send(socket: &mut WebSocket, value: &impl Serialize) -> bool
 }
 
 /// Whether `event` is shown: it is about an application they see, or, when
-/// it is about the server itself, they see all of it.
+/// it is about the server itself, they see all of it. A budget is for who
+/// may see the bills it is about, and for nobody else.
 fn shown(access: &Access, event: &Event) -> bool {
+    if let EventKind::BudgetAlert { organization, .. } = &event.kind {
+        return crate::billing::seen_whole(access, *organization);
+    }
     crate::incidents::shown(access, event.app)
 }
 
@@ -317,4 +321,37 @@ pub fn routes(app: &mut App) {
         .doc(crate::openapi::operation("POST", "/v1/events/ticket"));
     app.get("/v1/events", events)
         .doc(crate::openapi::operation("GET", "/v1/events"));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hostrix_database::models::Role;
+    use hostrix_permissions::{Barrier, Grant, Reaches, Scope};
+
+    #[test]
+    fn a_budget_is_told_to_who_sees_the_bills_alone() {
+        let (acme, other) = (OrganizationId::new(), OrganizationId::new());
+        let kind = EventKind::BudgetAlert {
+            organization: acme,
+            message: "80 %".into(),
+        };
+        let clock = hostrix_core::clock::SystemClock;
+        let event = Event::new(&clock, None, kind);
+        let on = |of| {
+            let scope = Scope::Organization(of);
+            let role = Role::Admin;
+            Access::new(Role::Guest, vec![Grant { role, scope }])
+        };
+        assert!(shown(&on(acme), &event));
+        assert!(!shown(&on(other), &event));
+        let viewer = Access::new(Role::Admin, Vec::new());
+        assert!(shown(&viewer, &event));
+        let barred = viewer.less(vec![Barrier {
+            permissions: vec![Permission::ViewMetrics],
+            on: Reaches::Within(Scope::Organization(acme)),
+            why: String::new(),
+        }]);
+        assert!(!shown(&barred, &event));
+    }
 }

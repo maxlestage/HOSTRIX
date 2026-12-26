@@ -460,6 +460,7 @@ async fn served(objects: &Objects, req: Request) -> Answer {
             _ => "this key does not reach that",
         }));
     }
+    objects.carry(&bucket.id(), |now| now.requests += 1);
     match call.key.is_empty() {
         true => on_bucket(objects, &call, &bucket).await,
         false => on_object(objects, &call, &who, &bucket).await,
@@ -982,11 +983,10 @@ async fn read(objects: &Objects, call: &Call, bucket: &Bucket) -> Answer {
         return Ok(response);
     }
     let body = objects.read(bucket, &object, from, to).await?;
-    let key = object.key;
-    let body = body.inspect(move |bytes| {
-        if let Err(error) = bytes {
-            tracing::error!(%key, %error, "an object is not given whole");
-        }
+    let (key, of, objects) = (object.key, bucket.id(), objects.clone());
+    let body = body.inspect(move |bytes| match bytes {
+        Ok(bytes) => objects.carry(&of, |now| now.tx_bytes += bytes.len() as i64),
+        Err(error) => tracing::error!(%key, %error, "an object is not given whole"),
     });
     Ok(response.send(Body::from_stream(body)))
 }
@@ -994,6 +994,12 @@ async fn read(objects: &Objects, call: &Call, bucket: &Bucket) -> Answer {
 async fn write(objects: &Objects, call: &Call, bucket: &Bucket) -> Answer {
     let part = call.number("partNumber")?;
     let (body, size) = call.body()?;
+    let (of, counting) = (bucket.id(), objects.clone());
+    let body: Bytestream = Box::pin(body.inspect(move |bytes| {
+        if let Ok(bytes) = bytes {
+            counting.carry(&of, |now| now.rx_bytes += bytes.len() as i64);
+        }
+    }));
     if let (Some(number), Some(upload)) = (part, call.said("uploadId")) {
         let number = u32::try_from(number).unwrap_or(u32::MAX);
         let to = (call.key.as_str(), upload);

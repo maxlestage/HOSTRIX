@@ -62,6 +62,40 @@ fn quantities(mut more: Value) -> Value {
     more
 }
 
+/// What each measure costs.
+fn rates() -> Value {
+    let price = |text: &str| json!({ "type": "integer", "minimum": 0, "description": text });
+    json!({
+        "cpu_hour": price("A core for an hour, in millionths of the currency."),
+        "memory_gib_hour": price("A GiB of memory for an hour."),
+        "disk_gib_month": price("A GiB of disk for a month of 730 hours."),
+        "traffic_gib": price("A GiB sent."),
+        "million_requests": price("A million requests.")
+    })
+}
+
+/// `more`, and what there is to pay: whole numbers, millionths of the
+/// currency.
+fn amounts(mut more: Value) -> Value {
+    let all = [
+        ("usage", "What was used, in millionths of the currency."),
+        ("included", "Of it, what the plan comes with."),
+        ("subscription", "What the plan costs."),
+        ("discount", "What the discount takes off."),
+        ("credit", "What the credits pay."),
+        ("net", "What is left, before the taxes."),
+        ("tax", "The taxes."),
+        ("total", "What there is to pay."),
+    ];
+    if let Some(map) = more.as_object_mut() {
+        map.extend(all.map(|(name, text)| {
+            let value = json!({ "type": "integer", "description": text });
+            (name.to_owned(), value)
+        }));
+    }
+    more
+}
+
 fn date() -> Value {
     json!({ "type": "string", "format": DATE })
 }
@@ -3066,7 +3100,7 @@ fn schemas(spec: OpenApi) -> OpenApi {
             ],
             quantities(json!({
                 "resource": { "type": "string", "description": "Its identifier." },
-                "kind": { "type": "string", "enum": ["application", "machine", "database", "volume", "bucket"] },
+                "kind": { "type": "string", "enum": ["application", "machine", "database", "volume", "bucket", "backups"], "description": "`backups`: what is kept to put it back." },
                 "name": { "type": "string", "description": "Its last name." },
                 "organization": { "type": ["string", "null"], "description": "Null: the installation." },
                 "project": { "type": ["string", "null"] },
@@ -3094,6 +3128,196 @@ fn schemas(spec: OpenApi) -> OpenApi {
                 "total": schema("Quantities"),
                 "resources": { "type": "array", "items": schema("UsedResource") },
                 "days": { "type": "array", "items": schema("UsedDay"), "description": "Those without anything are left out." }
+            }),
+        ),
+    )
+    .schema(
+        "BillingSettings",
+        object(
+            &["currency", "seller", "address", "tax_number", "tax_bps", "terms", "automatic", "updated_at"],
+            json!({
+                "currency": { "type": "string", "description": "Three capital letters (`EUR`)." },
+                "seller": { "type": "string", "description": "Who bills." },
+                "address": { "type": "string", "description": "On several lines." },
+                "tax_number": { "type": "string" },
+                "tax_bps": { "type": "integer", "description": "The taxes, in hundredths of a percent (2000: 20 %)." },
+                "terms": { "type": "string", "description": "What is written at the end of the invoices." },
+                "automatic": { "type": "boolean", "description": "Whether a month is closed by itself, a day after its end." },
+                "updated_at": date()
+            }),
+        ),
+    )
+    .schema(
+        "Rates",
+        object(
+            &["cpu_hour", "memory_gib_hour", "disk_gib_month", "traffic_gib", "million_requests"],
+            rates(),
+        ),
+    )
+    .schema(
+        "Tariff",
+        object(
+            &["id", "since", "rates", "kinds"],
+            json!({
+                "id": { "type": "integer" },
+                "since": date(),
+                "rates": schema("Rates"),
+                "kinds": { "type": "object", "additionalProperties": schema("Rates"), "description": "What has its own prices, all of them, by kind." }
+            }),
+        ),
+    )
+    .schema(
+        "Plan",
+        object(
+            &["name", "description", "monthly", "included"],
+            json!({
+                "name": { "type": "string" },
+                "description": { "type": "string" },
+                "monthly": { "type": "integer", "description": "What it costs a month, in millionths of the currency." },
+                "included": { "type": "integer", "description": "The consumption it comes with, in millionths of the currency." }
+            }),
+        ),
+    )
+    .schema(
+        "BillLine",
+        object(
+            &["resource", "kind", "name", "project", "cpu", "memory", "disk", "traffic", "requests", "amount"],
+            json!({
+                "resource": { "type": "string", "description": "Its identifier." },
+                "kind": { "type": "string" },
+                "name": { "type": "string", "description": "Its last name." },
+                "project": { "type": ["string", "null"] },
+                "cpu": { "type": "integer" },
+                "memory": { "type": "integer" },
+                "disk": { "type": "integer" },
+                "traffic": { "type": "integer" },
+                "requests": { "type": "integer" },
+                "amount": { "type": "integer", "description": "All together." }
+            }),
+        ),
+    )
+    .schema(
+        "Bill",
+        object(
+            &[
+                "seller", "month", "organization", "currency", "priced", "plan", "discount_percent",
+                "tax_bps", "usage", "included", "subscription", "discount", "credit", "net",
+                "tax", "total", "lines", "number", "issued_at", "forecast",
+            ],
+            amounts(json!({
+                "seller": object(&["name", "address", "tax_number", "terms"], json!({
+                    "name": { "type": "string" },
+                    "address": { "type": "string" },
+                    "tax_number": { "type": "string" },
+                    "terms": { "type": "string" }
+                })),
+                "month": { "type": "string", "description": "`2026-11`, UTC." },
+                "organization": { "type": "string" },
+                "currency": { "type": "string" },
+                "priced": { "type": "boolean", "description": "Whether there were prices." },
+                "plan": { "oneOf": [object(&["name", "monthly", "included"], json!({
+                    "name": { "type": "string" },
+                    "monthly": { "type": "integer" },
+                    "included": { "type": "integer" }
+                })), { "type": "null" }] },
+                "discount_percent": { "type": "integer" },
+                "tax_bps": { "type": "integer" },
+                "lines": { "type": "array", "items": schema("BillLine"), "description": "Thing by thing, the dearest first." },
+                "number": { "type": ["string", "null"], "description": "That of its invoice; null: the month is not closed." },
+                "issued_at": { "type": ["string", "null"], "format": DATE },
+                "forecast": { "oneOf": [object(&["days", "total", "net", "low", "high"], json!({
+                    "days": { "type": "integer", "description": "The whole days it is worked out from." },
+                    "total": { "type": "integer", "description": "What there would be to pay, if the days left cost what these did on average." },
+                    "net": { "type": "integer", "description": "The same, before the taxes." },
+                    "low": { "type": "integer", "description": "If each cost what the cheapest did." },
+                    "high": { "type": "integer", "description": "If each cost what the dearest did." }
+                })), { "type": "null" }], "description": "Null for a month that is over, and before one whole day." }
+            })),
+        ),
+    )
+    .schema(
+        "BillMonth",
+        object(
+            &[
+                "month", "currency", "usage", "included", "subscription", "discount", "credit",
+                "net", "tax", "total", "number",
+            ],
+            amounts(json!({
+                "month": { "type": "string" },
+                "currency": { "type": "string" },
+                "number": { "type": ["string", "null"], "description": "That of its invoice; null: not closed." }
+            })),
+        ),
+    )
+    .schema(
+        "Invoice",
+        object(
+            &["number", "month", "organization", "organization_id", "currency", "total", "issued_at"],
+            json!({
+                "number": { "type": "string" },
+                "month": { "type": "string" },
+                "organization": { "type": "string", "description": "By its name then." },
+                "organization_id": id("org"),
+                "currency": { "type": "string" },
+                "total": { "type": "integer", "description": "What there is to pay, in millionths of the currency." },
+                "issued_at": date()
+            }),
+        ),
+    )
+    .schema(
+        "Credit",
+        object(
+            &["id", "amount", "left", "reason", "expires", "created_at"],
+            json!({
+                "id": { "type": "integer" },
+                "amount": { "type": "integer" },
+                "left": { "type": "integer" },
+                "reason": { "type": "string" },
+                "expires": { "type": ["string", "null"], "format": DATE, "description": "When it is worth nothing any more; null: never." },
+                "created_at": date()
+            }),
+        ),
+    )
+    .schema(
+        "Billing",
+        object(
+            &["currency", "subscriptions", "discounts", "credits", "budget", "reached", "foretold"],
+            json!({
+                "currency": { "type": "string" },
+                "subscriptions": { "type": "array", "items": object(&["plan", "monthly", "included", "since", "until"], json!({
+                    "plan": { "type": "string" },
+                    "monthly": { "type": "integer" },
+                    "included": { "type": "integer" },
+                    "since": date(),
+                    "until": { "type": ["string", "null"], "format": DATE, "description": "The first month without it; null: it goes on." }
+                })) },
+                "discounts": { "type": "array", "items": object(&["percent", "reason", "since", "until"], json!({
+                    "percent": { "type": "integer" },
+                    "reason": { "type": "string" },
+                    "since": date(),
+                    "until": { "type": ["string", "null"], "format": DATE }
+                })) },
+                "credits": { "type": "array", "items": schema("Credit") },
+                "budget": { "type": ["integer", "null"], "description": "What it means to spend a month at most." },
+                "reached": { "type": ["integer", "null"], "description": "How much of it was told to be spent this month, of a hundred: 80 or 100; null: less." },
+                "foretold": { "type": "boolean", "description": "Whether it was told that this month would pass it." }
+            }),
+        ),
+    )
+    .schema(
+        "Reconciliation",
+        object(
+            &["month", "compared", "gaps"],
+            json!({
+                "month": { "type": "string" },
+                "compared": { "type": "integer", "description": "How many comparisons were made." },
+                "gaps": { "type": "array", "items": object(&["what", "of", "name", "expected", "found"], json!({
+                    "what": { "type": "string", "enum": ["invoice", "measure", "twice", "unseen"], "description": "An invoice and what is counted now (an amount); an application and its measures (thousandths of a core, times seconds); a thing counted for longer than there was; one that was not seen for a while (both in seconds)." },
+                    "of": { "type": "string" },
+                    "name": { "type": "string" },
+                    "expected": { "type": "integer" },
+                    "found": { "type": "integer" }
+                })) }
             }),
         ),
     )
@@ -5080,6 +5304,250 @@ fn describe(method: &str, path: &str) -> Operation {
             "What was used",
             schema("Consumption"),
         ))),
+        ("GET", "/v1/billing/settings") => ok(
+            op.summary("Who bills, in what, and with which taxes")
+                .description("Euros and no taxes until it is said otherwise.")
+                .tag("billing")
+                .operation_id("billingSettings"),
+            "Who bills",
+            schema("BillingSettings"),
+        ),
+        ("PUT", "/v1/billing/settings") => invalid(ok(
+            op.summary("Says who bills, in what, and with which taxes")
+                .description("The currency stays (409) once there are invoices in it. Audited.")
+                .tag("billing")
+                .operation_id("setBillingSettings")
+                .body(body(&["currency"], json!({
+                    "currency": { "type": "string", "pattern": "^[A-Z]{3}$" },
+                    "seller": { "type": "string", "maxLength": 200 },
+                    "address": { "type": "string", "maxLength": 500 },
+                    "tax_number": { "type": "string", "maxLength": 100 },
+                    "tax_bps": { "type": "integer", "minimum": 0, "maximum": 10000 },
+                    "terms": { "type": "string", "maxLength": 2000 },
+                    "automatic": { "type": "boolean" }
+                })))
+                .response_json(409, "There are invoices in another currency", schema("Problem")),
+            "Who bills",
+            schema("BillingSettings"),
+        )),
+        ("GET", "/v1/billing/tariffs") => ok(
+            op.summary("The prices there were, are and will be")
+                .tag("billing")
+                .operation_id("listTariffs"),
+            "The tariffs, the first to apply first",
+            list_of("Tariff"),
+        ),
+        ("POST", "/v1/billing/tariffs") => invalid(created(
+            op.summary("Sets prices, from a day on")
+                .description(
+                    "In place of all those before. A price not said is 0. `since` is today at the \
+                     earliest, but for the first tariff. Audited.",
+                )
+                .tag("billing")
+                .operation_id("addTariff")
+                .body(body(&[], json!({
+                    "since": { "type": ["string", "null"], "format": "date", "description": "Today by default." },
+                    "rates": body(&[], rates()),
+                    "kinds": { "type": "object", "additionalProperties": body(&[], rates()), "description": "The prices of the applications, machines, databases, volumes, buckets or backups, in place of the others." }
+                }))),
+            "The tariff",
+            "Tariff",
+        )),
+        ("DELETE", "/v1/billing/tariffs/:tariff") => missing(
+            op.summary("Takes back prices that do not apply yet")
+                .description("Audited.")
+                .tag("billing")
+                .operation_id("deleteTariff")
+                .path_param("tariff", "Which one", json!({ "type": "integer" }))
+                .response(204, "Taken back")
+                .response_json(409, "They apply already", schema("Problem")),
+        ),
+        ("GET", "/v1/billing/plans") => ok(
+            op.summary("What an organisation may subscribe to")
+                .tag("billing")
+                .operation_id("listPlans"),
+            "The plans, by name",
+            list_of("Plan"),
+        ),
+        ("PUT", "/v1/billing/plans/:plan") => invalid(ok(
+            op.summary("Makes a plan, or changes it")
+                .description("Who has it keeps what they subscribed to. Audited.")
+                .tag("billing")
+                .operation_id("setPlan")
+                .path_param("plan", "Its name", json!({ "type": "string" }))
+                .body(body(&["monthly"], json!({
+                    "description": { "type": "string", "maxLength": 500 },
+                    "monthly": { "type": "integer", "minimum": 0 },
+                    "included": { "type": "integer", "minimum": 0 }
+                }))),
+            "The plan",
+            schema("Plan"),
+        )),
+        ("DELETE", "/v1/billing/plans/:plan") => missing(
+            op.summary("Offers a plan no more")
+                .description("Who has it keeps it. Audited.")
+                .tag("billing")
+                .operation_id("deletePlan")
+                .path_param("plan", "Its name", json!({ "type": "string" }))
+                .response(204, "Offered no more"),
+        ),
+        ("POST", "/v1/billing/close") => invalid(ok(
+            op.summary("Closes a month")
+                .description(
+                    "An invoice is made for each organisation that used or subscribed to \
+                     something: it no longer changes. From two hours after the end of the month \
+                     on (409 before). Done again, it makes those that are missing. Audited.",
+                )
+                .tag("billing")
+                .operation_id("closeMonth")
+                .body(body(&["month"], json!({ "month": { "type": "string", "description": "`2026-11`" } })))
+                .response_json(409, "It is not over", schema("Problem")),
+            "What was made",
+            object(&["invoices"], json!({
+                "invoices": { "type": "array", "items": { "type": "string" }, "description": "The numbers of the invoices made now." }
+            })),
+        )),
+        ("GET", "/v1/billing/reconciliation") => invalid(ok(
+            op.summary("Compares what was counted in a month")
+                .description(
+                    "The invoices with what is counted now, the applications with their hours of \
+                     use, each thing with the time there was. Nothing is changed.",
+                )
+                .tag("billing")
+                .operation_id("reconcile")
+                .query("month", "A month (`2026-11`); the one under way by default", json!({ "type": "string" })),
+            "What does not add up",
+            schema("Reconciliation"),
+        )),
+        ("GET", "/v1/billing/invoices") => invalid(ok(
+            op.summary("The invoices of every organisation")
+                .description("The newest first, those of the organisations that are gone too; without those a rule of access keeps from whoever asks.")
+                .tag("billing")
+                .operation_id("listInvoices")
+                .query("month", "Those of a month (`2026-11`) only", json!({ "type": "string" })),
+            "The invoices",
+            list_of("Invoice"),
+        )),
+        ("GET", "/v1/billing/invoices/:number") => missing(invalid(ok(
+            op.summary("An invoice, whoever it is for")
+                .description(
+                    "`format=markdown`, `csv` or `html` (a page to print) answers it as a file \
+                     to save.",
+                )
+                .tag("billing")
+                .operation_id("anyInvoice")
+                .path_param("number", "Its number (`2026-00001`)", json!({ "type": "string" }))
+                .query("format", "`json` by default", json!({ "type": "string", "enum": ["json", "csv", "markdown", "html"] })),
+            "The invoice",
+            schema("Bill"),
+        ))),
+        ("GET", "/v1/organizations/:org/billing") => missing(ok(
+            org(op.summary("How an organisation is billed")
+                .description("Its plan, what is taken off, its credits, its budget.")
+                .tag("billing")
+                .operation_id("organizationBilling")),
+            "How it is billed",
+            schema("Billing"),
+        )),
+        ("GET", "/v1/organizations/:org/bill") => missing(invalid(ok(
+            org(op.summary("What a month costs an organisation")
+                .description(
+                    "As its invoice says once the month is closed; worked out now before, with \
+                     where the month is going. The amounts are in millionths of the currency.",
+                )
+                .tag("billing")
+                .operation_id("organizationBill")
+                .query("month", "A month (`2026-11`); the one under way by default", json!({ "type": "string" }))),
+            "The bill",
+            schema("Bill"),
+        ))),
+        ("GET", "/v1/organizations/:org/bills") => missing(invalid(ok(
+            org(op.summary("What the last months cost an organisation")
+                .description("The newest first; those before anything was used are left out.")
+                .tag("billing")
+                .operation_id("organizationBills")
+                .query("months", "How many: 1 to 36 (12 by default)", json!({ "type": "integer", "minimum": 1, "maximum": 36 }))),
+            "The months",
+            list_of("BillMonth"),
+        ))),
+        ("GET", "/v1/organizations/:org/invoices/:number") => missing(invalid(ok(
+            org(op.summary("An invoice")
+                .description(
+                    "`format=markdown`, `csv` or `html` (a page to print) answers it as a file \
+                     to save.",
+                )
+                .tag("billing")
+                .operation_id("invoice")
+                .path_param("number", "Its number (`2026-00001`)", json!({ "type": "string" }))
+                .query("format", "`json` by default", json!({ "type": "string", "enum": ["json", "csv", "markdown", "html"] }))),
+            "The invoice",
+            schema("Bill"),
+        ))),
+        ("PUT", "/v1/organizations/:org/plan") => missing(invalid(ok(
+            org(op.summary("Subscribes an organisation to a plan")
+                .description(
+                    "Whole months: from the one under way on for a first plan, from the next one \
+                     otherwise. The plan stays as it is now. Audited.",
+                )
+                .tag("billing")
+                .operation_id("subscribe")
+                .body(body(&["plan"], json!({
+                    "plan": { "type": ["string", "null"], "description": "Null: no plan any more." },
+                    "since": { "type": ["string", "null"], "description": "The first month (`2026-11`)." }
+                })))),
+            "How it is billed",
+            schema("Billing"),
+        ))),
+        ("PUT", "/v1/organizations/:org/discount") => missing(invalid(ok(
+            org(op.summary("Takes something off what an organisation pays")
+                .description("In place of what was taken off then; with `until`, that comes back after. Audited.")
+                .tag("billing")
+                .operation_id("setDiscount")
+                .body(body(&["percent"], json!({
+                    "percent": { "type": "integer", "minimum": 0, "maximum": 100, "description": "0: nothing any more." },
+                    "reason": { "type": "string", "maxLength": 200 },
+                    "since": { "type": ["string", "null"], "description": "The first month; the one under way by default." },
+                    "until": { "type": ["string", "null"], "description": "The last month; for good by default." }
+                })))),
+            "How it is billed",
+            schema("Billing"),
+        ))),
+        ("PUT", "/v1/organizations/:org/budget") => missing(invalid(ok(
+            org(op.summary("Says what an organisation means to spend a month at most")
+                .description(
+                    "It is told of (the event `budget_alert`, for who may see its bills, and the \
+                     alerts of the server) at 80 %, at 100 %, and when the month is going past \
+                     it. Nothing stops. Audited.",
+                )
+                .tag("billing")
+                .operation_id("setBudget")
+                .body(body(&["amount"], json!({
+                    "amount": { "type": ["integer", "null"], "minimum": 1, "description": "In millionths of the currency; null: no budget." }
+                })))),
+            "How it is billed",
+            schema("Billing"),
+        ))),
+        ("POST", "/v1/organizations/:org/credits") => missing(invalid(created(
+            org(op.summary("Gives a credit to an organisation")
+                .description("It pays the months to come before the taxes, the first to end first. Audited.")
+                .tag("billing")
+                .operation_id("giveCredit")
+                .body(body(&["amount", "reason"], json!({
+                    "amount": { "type": "integer", "minimum": 1 },
+                    "reason": { "type": "string", "maxLength": 200 },
+                    "expires": { "type": ["string", "null"], "format": "date", "description": "The last day it is worth something." }
+                })))),
+            "The credit",
+            "Credit",
+        ))),
+        ("DELETE", "/v1/organizations/:org/credits/:credit") => missing(
+            org(op.summary("Takes back what is left of a credit")
+                .description("Audited.")
+                .tag("billing")
+                .operation_id("takeCreditBack")
+                .path_param("credit", "Which one", json!({ "type": "integer" })))
+            .response(204, "Taken back"),
+        ),
         ("GET", "/v1/recovery") => invalid(ok(
             op.summary("What would be lost, and how long it would take to be back")
                 .description(

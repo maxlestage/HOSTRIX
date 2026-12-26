@@ -83,6 +83,10 @@ le serveur ; `--server` l'emporte sur eux.
 | `anomalies [--all] [--expected NUMBER]` | [Ce que les personnes et les programmes ne font jamais](operations.md#ce-qui-est-inhabituel), d'après le journal d'audit ; `--all` avec ce qui était prévu, `--expected` pour dire que l'une l'était |
 | `security-incidents [NUMBER] [--all]` | Les [incidents de sécurité](operations.md#un-incident-de-sécurité) : l'un avec son numéro, `open TITRE [--account E-MAIL]`, `approve`, `refuse` ou `undo` une mesure, `close NUMÉRO CAUSE` ; `--all` avec ceux qui sont terminés |
 | `consumption [--org ORG] [--month MOIS \| --from JOUR [--to JOUR]] [--days]` | [Ce qui a été consommé](billing.md#ce-qui-a-été-consommé), chose par chose ou, avec `--days`, jour par jour |
+| `billing bill ORG [--month MOIS]`, `billing bills ORG [--months N]`, `billing budget ORG MONTANT\|none` | [Ce que paie une organisation](billing.md#ce-que-cela-coûte), où va le mois, et son budget |
+| `billing settings`, `billing prices\|set-prices\|drop-prices`, `billing plans\|set-plan\|drop-plan` | Qui facture, [les prix](billing.md#ce-que-cela-coûte) et les formules |
+| `billing show\|subscribe\|discount\|credit\|take-credit ORG …` | [Sa formule, sa remise, ses crédits](billing.md#formules-crédits-et-remises) |
+| `billing close MOIS`, `billing invoices`, `billing invoice NUMÉRO [--org ORG] [--format FORMAT]`, `billing check` | [Les factures](billing.md#factures), et [si le compte est bon](billing.md#si-le-compte-est-bon) |
 | `compliance [--look]` | Ce que [l'installation exige d'elle-même](operations.md#ce-que-linstallation-exige-delle-même), et qui ne le respecte pas ; sort avec 1 quand une règle n'est pas respectée |
 | `vulnerabilities [APP \| look APP \| accept APP NAME --reason WHY [--days N] \| refuse APP NAME]` | Les [vulnérabilités](operations.md#ce-qui-tourne--bibliothèques-vulnérabilités-provenance) connues de ce que font tourner les applications ; `accept` vit avec une pour un temps |
 | `sbom APP [--build BUILD]` | De quoi est fait le build en production, ou un autre (CycloneDX) |

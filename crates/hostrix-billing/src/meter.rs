@@ -8,8 +8,8 @@
 //! - **Never twice**: each row says until when it counted, and what was
 //!   measured of an application is given once.
 
-use std::collections::HashMap;
-use std::sync::{Arc, OnceLock};
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, OnceLock, PoisonError, RwLock};
 
 use chrono::{DateTime, Utc};
 use hostrix_contracts::cloud::{
@@ -17,7 +17,9 @@ use hostrix_contracts::cloud::{
     ResourceStore, VolumeSpec,
 };
 use hostrix_contracts::prelude::*;
-pub use hostrix_contracts::usage::{Measured, Measures, Quantities, day_of};
+pub use hostrix_contracts::usage::{
+    Carried, Carries, Keeps, Kept, Measured, Measures, Quantities, day_of,
+};
 use hostrix_database::models::{App, UsageDay};
 use hostrix_database::stores::Stores;
 use serde::Serialize;
@@ -27,8 +29,9 @@ use tokio::sync::Mutex;
 /// The longest time counted at once: past it, nobody was looking.
 const GAP: chrono::Duration = chrono::Duration::minutes(15);
 
-/// The objects of a bucket are added up once an hour, not more.
-const BUCKET_EVERY: chrono::Duration = chrono::Duration::hours(1);
+/// The objects of a bucket, and the backups, are added up once an hour, not
+/// more.
+const HOURLY: chrono::Duration = chrono::Duration::hours(1);
 
 /// A row counted later than this after now was written by a clock that was
 /// wrong.
@@ -37,7 +40,7 @@ const AHEAD: chrono::Duration = chrono::Duration::hours(1);
 const MIB: i128 = 1024 * 1024;
 
 /// The resources of the cloud that are counted.
-const COUNTED: [ResourceKind; 4] = [
+pub(crate) const COUNTED: [ResourceKind; 4] = [
     ResourceKind::Instance,
     ResourceKind::Volume,
     ResourceKind::Database,
@@ -49,11 +52,17 @@ const COUNTED: [ResourceKind; 4] = [
 pub struct Meter {
     stores: Stores,
     apps: Arc<OnceLock<Arc<dyn Measures>>>,
+    carriers: Arc<RwLock<Vec<Arc<dyn Carries>>>>,
+    keepers: Arc<RwLock<Vec<Arc<dyn Keeps>>>>,
     /// One look at a time, and what the last ones saw.
     looks: Arc<Mutex<Looks>>,
     /// An application does not go elsewhere while it is counted.
     turn: Arc<Mutex<()>>,
 }
+
+/// When the backups were last looked at, and those there were, each with
+/// when it was last counted.
+type Shelf = (DateTime<Utc>, HashMap<String, DateTime<Utc>>);
 
 #[derive(Debug, Default)]
 struct Looks {
@@ -61,10 +70,12 @@ struct Looks {
     since: Option<(DateTime<Utc>, DateTime<Utc>)>,
     /// What did not work, and when it was last seen so.
     absent: HashMap<String, DateTime<Utc>>,
+    /// The backups there were.
+    kept: Option<Shelf>,
 }
 
 /// What a row counted.
-fn taken(row: &UsageDay) -> Quantities {
+pub(crate) fn taken(row: &UsageDay) -> Quantities {
     Quantities {
         cpu_milli_secs: row.cpu_milli_secs,
         memory_mib_secs: row.memory_mib_secs,
@@ -146,6 +157,8 @@ impl Meter {
         Self {
             stores,
             apps: Arc::default(),
+            carriers: Arc::default(),
+            keepers: Arc::default(),
             looks: Arc::default(),
             turn: Arc::default(),
         }
@@ -154,6 +167,21 @@ impl Meter {
     /// Counts the applications too, which `apps` measures: said once.
     pub fn measuring(&self, apps: Arc<dyn Measures>) {
         let _ = self.apps.set(apps);
+    }
+
+    /// Counts what goes through `carrier` too.
+    pub fn carrying(&self, carrier: Arc<dyn Carries>) {
+        let mut all = self
+            .carriers
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        all.push(carrier);
+    }
+
+    /// Counts the backups of `keeper` too.
+    pub fn keeping(&self, keeper: Arc<dyn Keeps>) {
+        let mut all = self.keepers.write().unwrap_or_else(PoisonError::into_inner);
+        all.push(keeper);
     }
 
     /// Counts what was used since the last time; `last`: this server stops,
@@ -177,6 +205,12 @@ impl Meter {
         let known: std::collections::HashSet<String> =
             there.iter().map(|r| r.id.to_string()).collect();
         looks.absent.retain(|id, _| known.contains(id));
+        if let Err(error) = self.carried(&there, now).await {
+            failed = Some(error);
+        }
+        if let Err(error) = self.backups(&mut looks, now, last).await {
+            failed = Some(error);
+        }
         for resource in there {
             let id = resource.id.to_string();
             // Not there, or broken: nobody pays for it.
@@ -197,6 +231,125 @@ impl Meter {
             }
             tokio::task::yield_now().await;
         }
+        failed.map_or(Ok(()), Err)
+    }
+
+    /// Counts what went through `there`. What is gone is not written.
+    async fn carried(&self, there: &[Resource], now: DateTime<Utc>) -> HostrixResult<()> {
+        let carriers = self
+            .carriers
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let mut failed = None;
+        for carrier in carriers {
+            for carried in carrier.take() {
+                let resource = there.iter().find(|r| r.id.to_string() == carried.of);
+                let Some(resource) = resource else { continue };
+                let kind = name_of(resource.kind());
+                // It says nothing of when it was last counted.
+                let never = DateTime::UNIX_EPOCH;
+                let row = UsageDay {
+                    rx_bytes: carried.rx_bytes,
+                    tx_bytes: carried.tx_bytes,
+                    requests: carried.requests,
+                    organization: resource.organization,
+                    ..UsageDay::nothing(&carried.of, kind, &resource.name, day_of(now), never)
+                };
+                if let Err(error) = self.stores.ledger().add(row).await {
+                    carrier.put_back(carried);
+                    failed = Some(error);
+                }
+            }
+        }
+        failed.map_or(Ok(()), Err)
+    }
+
+    /// Counts the backups there are, once an hour, each since the last time
+    /// it was seen.
+    async fn backups(
+        &self,
+        looks: &mut Looks,
+        now: DateTime<Utc>,
+        last: bool,
+    ) -> HostrixResult<()> {
+        let (before, mut seen) = looks.kept.take().unwrap_or_default();
+        if !last && now >= before && now - before < HOURLY {
+            looks.kept = Some((before, seen));
+            return Ok(());
+        }
+        let mut all: BTreeMap<String, (Kept, Option<ProjectId>)> = BTreeMap::new();
+        for (app, bytes) in self.stores.backups().bytes().await? {
+            let home = self.stores.organizations().home_of(app).await?;
+            let app = match self.stores.apps().get(app).await {
+                Ok(app) => app,
+                Err(HostrixError::NotFound { .. }) => continue,
+                Err(error) => return Err(error),
+            };
+            let kept = Kept {
+                of: app.id.to_string(),
+                name: app.name,
+                organization: home.as_ref().map(|home| home.organization),
+                bytes: Some(bytes),
+            };
+            all.insert(kept.of.clone(), (kept, home.map(|home| home.project)));
+        }
+        let keepers = self
+            .keepers
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        for keeper in keepers {
+            for kept in keeper.kept().await {
+                match all.entry(kept.of.clone()) {
+                    std::collections::btree_map::Entry::Vacant(none) => {
+                        none.insert((kept, None));
+                    }
+                    // Kept by two: known once both say so.
+                    std::collections::btree_map::Entry::Occupied(mut one) => {
+                        let one = &mut one.get_mut().0;
+                        one.bytes = one.bytes.zip(kept.bytes).map(|(a, b)| a.saturating_add(b));
+                    }
+                }
+            }
+        }
+        seen.retain(|of, _| all.contains_key(of));
+        let mut failed = None;
+        for (of, (kept, project)) in all {
+            let Some(bytes) = kept.bytes else { continue };
+            let id = format!("backups:{of}");
+            let from = match seen.get(&of) {
+                Some(from) => Some(*from),
+                // Before this server started; new otherwise.
+                None => {
+                    let counted = self.stores.ledger().last(&id, now + AHEAD).await?;
+                    counted.map(|row| row.until).filter(|at| now - *at <= GAP)
+                }
+            };
+            let from = from.unwrap_or(now).max(now - HOURLY - GAP);
+            let mut counted = Ok(());
+            for (day, seconds, until) in days(from, now) {
+                let row = UsageDay {
+                    disk_mib_secs: whole(i128::from(bytes) * i128::from(seconds) / MIB),
+                    counted_secs: seconds,
+                    organization: kept.organization,
+                    project,
+                    ..UsageDay::nothing(&id, "backups", &kept.name, day, until)
+                };
+                counted = self.stores.ledger().add(row).await;
+                if counted.is_err() {
+                    break;
+                }
+                seen.insert(of.clone(), until);
+            }
+            match counted {
+                Ok(()) => {
+                    seen.insert(of, now);
+                }
+                Err(error) => failed = Some(error),
+            }
+        }
+        looks.kept = Some((now, seen));
         failed.map_or(Ok(()), Err)
     }
 
@@ -268,7 +421,7 @@ impl Meter {
         let kind = resource.kind();
         let counted = ledger.last(&id, now + AHEAD).await?.map(|row| row.until);
         let bucket = kind == ResourceKind::Bucket;
-        if bucket && !last && counted.is_some_and(|counted| now - counted < BUCKET_EVERY) {
+        if bucket && !last && counted.is_some_and(|counted| now - counted < HOURLY) {
             return Ok(());
         }
         let from = from
@@ -300,7 +453,7 @@ impl Meter {
 }
 
 /// What people call it.
-fn name_of(kind: ResourceKind) -> &'static str {
+pub(crate) fn name_of(kind: ResourceKind) -> &'static str {
     match kind {
         ResourceKind::Instance => "machine",
         kind => kind.text(),
@@ -312,7 +465,8 @@ fn name_of(kind: ResourceKind) -> &'static str {
 pub struct Used {
     /// Which one, by its identifier.
     pub resource: String,
-    /// What it is: `application`, `machine`, `database`, `volume`, `bucket`.
+    /// What it is: `application`, `machine`, `database`, `volume`, `bucket`,
+    /// `backups`.
     pub kind: String,
     /// Its last name.
     pub name: String,

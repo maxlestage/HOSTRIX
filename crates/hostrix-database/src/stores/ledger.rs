@@ -27,6 +27,16 @@ impl LedgerStore<'_> {
         Ok(rows.max_by_key(|row| row.until))
     }
 
+    /// The first day anything was counted, for anyone.
+    pub async fn first(&self) -> HostrixResult<Option<DateTime<Utc>>> {
+        let first = UsageDay::query()
+            .order_by(UsageDay::DAY.asc())
+            .first(self.0.db())
+            .await
+            .map_err(db_error)?;
+        Ok(first.map(|row| row.day))
+    }
+
     /// Adds what was counted to the row of its day and of its owner.
     pub async fn add(&self, more: UsageDay) -> HostrixResult<()> {
         self.0

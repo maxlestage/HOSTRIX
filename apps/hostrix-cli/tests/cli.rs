@@ -552,6 +552,105 @@ async fn a_person_works_on_a_server_from_a_terminal() {
         used,
         "From 2026-11-01 to 2026-11-30 (UTC)\nNothing was used.\n"
     );
+    let who = ok!("billing", "settings", "--seller", "Host", "--tax", "5.5").out;
+    assert!(
+        who.contains("Seller: Host\n") && who.contains("5.50 %"),
+        "{who}"
+    );
+    assert!(ok!("billing", "prices").out.starts_with("No price"));
+    ok!("billing", "set-prices", "--cpu", "0.02", "--disk", "0.1");
+    // What is not said stays; what has its own starts from the others.
+    let both = ok!(
+        "billing",
+        "set-prices",
+        "--kind",
+        "database",
+        "--cpu",
+        "0.03"
+    )
+    .out;
+    let line = |kind: &str| both.lines().find(|l| l.contains(kind)).unwrap().to_owned();
+    assert!(
+        line(" all ").contains("0.02") && line(" all ").contains("0.10"),
+        "{both}"
+    );
+    let own = line(" database ");
+    assert!(own.contains("0.03") && own.contains("0.10"), "{both}");
+    ok!(
+        "billing",
+        "set-plan",
+        "small",
+        "--monthly",
+        "20",
+        "--included",
+        "25.50"
+    );
+    let plans = ok!("billing", "plans").out;
+    assert!(
+        plans.contains("small") && plans.contains("25.50"),
+        "{plans}"
+    );
+    // A day is a day, however it is written; what is not one is refused.
+    ok!(
+        "billing",
+        "set-prices",
+        "--since",
+        "2099-10-01",
+        "--memory",
+        "7"
+    );
+    let near = ok!(
+        "billing",
+        "set-prices",
+        "--since",
+        "2099-2-1",
+        "--cpu",
+        "0.03"
+    )
+    .out;
+    assert!(near.contains("0.10") && !near.contains("7.00"), "{near}");
+    let odd = run(&["billing", "set-prices", "--since", "spring"]).await;
+    assert!(
+        odd.code != 0 && odd.err.contains("not a day"),
+        "{}",
+        odd.err
+    );
+    let team = "billed";
+    let new = r#"{"name":"billed"}"#;
+    ok!("api", "POST", "/v1/organizations", "--data", new);
+    let on = ok!("billing", "subscribe", team, "small").out;
+    assert!(on.contains("20.00 EUR a month, 25.50 included"), "{on}");
+    ok!("billing", "credit", team, "4.50", "--reason", "an outage");
+    let of = ok!("billing", "discount", team, "10", "--reason", "friends").out;
+    assert!(
+        of.contains("Discount of 10 %") && of.contains("4.50 left"),
+        "{of}"
+    );
+    let of = ok!("billing", "budget", team, "50").out;
+    assert!(of.contains("Budget: 50.00 EUR a month"), "{of}");
+    assert!(
+        ok!("billing", "budget", team, "none")
+            .out
+            .contains("No budget")
+    );
+    // 20, less 2, less 4.50: 13.50, and the taxes.
+    let bill = ok!("billing", "bill", team).out;
+    assert!(bill.contains("To pay: 14.24 EUR"), "{bill}");
+    let bills = ok!("billing", "bills", team, "--months", "2").out;
+    assert!(bills.contains("not closed"), "{bills}");
+    ok!("billing", "take-credit", team, "1");
+    assert!(ok!("billing", "show", team).out.contains("0.00 left"));
+    assert!(ok!("billing", "check").out.contains("all add up"));
+    let early = run(&["billing", "close", "2999-01"]).await;
+    assert_ne!(early.code, 0, "{}", early.out);
+    assert!(
+        ok!("billing", "close", "2026-01")
+            .out
+            .contains("nothing to close")
+    );
+    assert_eq!(ok!("billing", "invoices").out.lines().count(), 1);
+    assert_ne!(run(&["billing", "invoice", "2026-00001"]).await.code, 0);
+    ok!("billing", "drop-plan", "small");
     let known = ok!("vulnerabilities", "shop").out;
     assert!(known.starts_with("Nobody is asked"), "{known}");
     let all = ok!("vulnerabilities").out;

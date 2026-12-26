@@ -9,7 +9,7 @@ use crate::ui::{accent, amber, level_color, loading, muted, red, said};
 use crate::{Dashboard, Load};
 
 /// A curve of `values` (the oldest first), `max` at the top.
-fn curve(ui: &mut egui::Ui, values: &[f64], max: f64, color: Color32) {
+pub(crate) fn curve(ui: &mut egui::Ui, values: &[f64], max: f64, color: Color32) {
     let height = 60.0;
     let (rect, _) = ui.allocate_exact_size(
         egui::vec2(ui.available_width(), height),

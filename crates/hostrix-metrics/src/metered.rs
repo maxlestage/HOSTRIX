@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::sync::PoisonError;
 
 use chrono::{DateTime, Utc};
+use hostrix_contracts::model::AppTraffic;
 use hostrix_contracts::usage::{Measured, Measures, Quantities, day_of};
 use hostrix_core::id::AppId;
 
@@ -46,8 +47,6 @@ impl Metered {
         tally.cpu_milli_secs += sample.cpu_percent.max(0.0) * 10.0 * seconds;
         tally.memory_mib_secs += sample.memory_bytes as f64 / MIB * seconds;
         tally.disk_mib_secs += sample.disk_bytes as f64 / MIB * seconds;
-        tally.rx_bytes += sample.net_rx_per_sec.unwrap_or(0) as f64 * seconds;
-        tally.tx_bytes += sample.net_tx_per_sec.unwrap_or(0) as f64 * seconds;
     }
 
     /// It does not run, and its volumes took `bytes` for `seconds`.
@@ -55,10 +54,13 @@ impl Metered {
         self.of(app, at).disk_mib_secs += bytes as f64 / MIB * seconds.min(LONGEST);
     }
 
-    /// The proxy counted `requests` for it.
-    pub(crate) fn asked(&mut self, app: AppId, at: DateTime<Utc>, requests: u64) {
-        if requests > 0 {
-            self.of(app, at).requests += requests as f64;
+    /// The proxy `counted` this for it.
+    pub(crate) fn asked(&mut self, app: AppId, at: DateTime<Utc>, counted: &AppTraffic) {
+        if counted.requests > 0 || counted.received > 0 || counted.sent > 0 {
+            let tally = self.of(app, at);
+            tally.requests += counted.requests as f64;
+            tally.rx_bytes += counted.received as f64;
+            tally.tx_bytes += counted.sent as f64;
         }
     }
 
