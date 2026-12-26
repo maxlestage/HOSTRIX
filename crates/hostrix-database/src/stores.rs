@@ -150,6 +150,11 @@ impl Stores {
         AppLinkStore(self)
     }
 
+    /// What each thing used, day by day, kept once it is gone.
+    pub fn ledger(&self) -> LedgerStore<'_> {
+        LedgerStore(self)
+    }
+
     /// What each application used, hour by hour.
     pub fn usage(&self) -> AppUsageStore<'_> {
         AppUsageStore(self)
@@ -3218,6 +3223,7 @@ pub mod clusters;
 pub mod collected;
 pub mod executions;
 pub mod installations;
+mod ledger;
 mod links;
 pub mod objects;
 mod organizations;
@@ -3226,6 +3232,7 @@ pub mod security;
 pub mod services;
 mod usage;
 pub use backups::{AppBackupStore, Held, note_point};
+pub use ledger::LedgerStore;
 pub use links::AppLinkStore;
 pub use organizations::{NewInvitation, OrganizationStore, Usage};
 pub use resources::Resources;

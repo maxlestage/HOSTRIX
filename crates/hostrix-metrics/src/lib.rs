@@ -43,6 +43,7 @@ use hostrix_storage::Storage;
 use serde::{Deserialize, Serialize};
 
 pub mod advice;
+mod metered;
 pub mod usage;
 pub use advice::{Advice, Allocation, Observed, Policy, advise, observe};
 pub use usage::{Step, UsageHistory, UsagePoint};
@@ -522,6 +523,10 @@ pub struct Metrics {
     /// Where the hours of use are written, and for how long they are kept.
     history: Option<(Stores, chrono::Duration)>,
     gathering: Mutex<usage::Gathering>,
+    /// What is to be counted of each application.
+    metered: Mutex<metered::Metered>,
+    /// When the volumes of those that do not run were last measured.
+    last_asleep: Mutex<Option<Instant>>,
     /// One writing at a time: two would read the same hour and each write
     /// it with only its own part added.
     keeping: tokio::sync::Mutex<()>,
@@ -569,6 +574,8 @@ impl Metrics {
             last_traffic: Mutex::default(),
             history: None,
             gathering: Mutex::default(),
+            metered: Mutex::default(),
+            last_asleep: Mutex::default(),
             keeping: tokio::sync::Mutex::default(),
             environments: Mutex::default(),
             last_sample: Mutex::default(),
@@ -757,6 +764,10 @@ impl Metrics {
             if self.history.is_some() {
                 gathering.asked(app, &sample);
             }
+            self.metered
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .asked(app, at, sample.counted.requests);
             traffic
                 .entry(app)
                 .or_insert_with(|| Ring::new(self.capacity))
@@ -811,6 +822,7 @@ impl Metrics {
                 .map_or(Self::STEP, |before| at - before)
                 .as_secs_f64()
         };
+        self.sample_asleep(now, |app| by_app.contains_key(&app));
         for (app, instances) in by_app {
             let mut sample = AppSample {
                 at: now,
@@ -880,12 +892,42 @@ impl Metrics {
                     gathering.instances_measured(app, environment, now, &instances);
                 }
             }
+            self.metered
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .measured(app, &sample, seconds);
             self.apps
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .entry(app)
                 .or_insert_with(|| Ring::new(self.capacity))
                 .push(sample);
+        }
+    }
+
+    /// Measures the volumes of the applications that do not run, from time to
+    /// time: their files are gone through.
+    fn sample_asleep(&self, now: DateTime<Utc>, runs: impl Fn(AppId) -> bool) {
+        let Some(storage) = &self.storage else { return };
+        let seconds = {
+            let mut last = self
+                .last_asleep
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let at = Instant::now();
+            let since = last.map(|before| at - before);
+            if since.is_some_and(|since| since < Self::STEP * Self::KEEP_EVERY) {
+                return;
+            }
+            *last = Some(at);
+            since.unwrap_or_default().as_secs_f64()
+        };
+        let Ok(all) = storage.check() else { return };
+        let mut metered = self.metered.lock().unwrap_or_else(PoisonError::into_inner);
+        for (app, state) in all {
+            if state.used > 0 && !runs(app) {
+                metered.kept(app, now, state.used, seconds);
+            }
         }
     }
 
@@ -965,6 +1007,10 @@ impl Metrics {
             .unwrap_or_else(PoisonError::into_inner)
             .remove(&app);
         self.gathering
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .forget(app);
+        self.metered
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .forget(app);

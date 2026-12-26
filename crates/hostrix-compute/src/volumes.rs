@@ -409,6 +409,8 @@ impl Compute {
         let (id, key) = (volume.id, instance(volume));
         let size = volume.capacity.disk_mib;
         let new = volume.state == ResourceState::Pending;
+        let given = status.as_ref().map(|status| status.size_mib);
+        let given = given.filter(|given| *given < size);
         let has = status.as_ref().and_then(|status| status.machine);
         if volume.state == ResourceState::Deleting {
             // Its machine lets it go first.
@@ -457,6 +459,7 @@ impl Compute {
                 };
                 let seen = |seen: &mut VolumeSeen| {
                     seen.machine = machine;
+                    seen.given_mib = given.filter(|_| note.is_some());
                     seen.note = note.map(str::to_owned);
                 };
                 self.say_volume(id, seen, Some(state)).await;
@@ -474,7 +477,10 @@ impl Compute {
                 };
                 tracing::warn!(volume = %volume.name, %error, "a disk is not as asked");
                 let why = error.to_string();
-                let note = |seen: &mut VolumeSeen| seen.note = Some(why.clone());
+                let note = |seen: &mut VolumeSeen| {
+                    seen.note = Some(why.clone());
+                    seen.given_mib = given;
+                };
                 self.say_volume(id, note, state).await;
             }
         }

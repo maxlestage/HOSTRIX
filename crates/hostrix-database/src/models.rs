@@ -2181,3 +2181,86 @@ pub struct ContainmentRecord {
     /// What it did.
     pub outcome: Option<String>,
 }
+
+/// What one thing took in one day (UTC). It stays once the thing is gone:
+/// this is what is billed.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "usage_days")]
+pub struct UsageDay {
+    /// The record.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// Which one, by its identifier.
+    #[memoire(index)]
+    pub resource: String,
+    /// What it is: `application`, `machine`, `database`, `volume`, `bucket`.
+    pub kind: String,
+    /// Its name that day.
+    pub name: String,
+    /// Whose it was; `None`: the installation.
+    #[memoire(index)]
+    pub organization: Option<OrganizationId>,
+    /// In which project.
+    pub project: Option<ProjectId>,
+    /// When the day starts.
+    #[memoire(index)]
+    pub day: DateTime<Utc>,
+    /// Until when it was counted.
+    pub until: DateTime<Utc>,
+    /// The seconds it was seen for.
+    pub counted_secs: i64,
+    /// Thousandths of a core, times seconds.
+    pub cpu_milli_secs: i64,
+    /// MiB of memory, times seconds.
+    pub memory_mib_secs: i64,
+    /// MiB of disk, times seconds.
+    pub disk_mib_secs: i64,
+    /// The bytes received.
+    pub rx_bytes: i64,
+    /// The bytes sent.
+    pub tx_bytes: i64,
+    /// The requests answered.
+    pub requests: i64,
+}
+
+impl UsageDay {
+    /// Nothing yet of `resource` on `day`, counted until `until`.
+    pub fn nothing(
+        resource: &str,
+        kind: &str,
+        name: &str,
+        day: DateTime<Utc>,
+        until: DateTime<Utc>,
+    ) -> Self {
+        Self {
+            id: 0,
+            resource: resource.to_owned(),
+            kind: kind.to_owned(),
+            name: name.to_owned(),
+            organization: None,
+            project: None,
+            day,
+            until,
+            counted_secs: 0,
+            cpu_milli_secs: 0,
+            memory_mib_secs: 0,
+            disk_mib_secs: 0,
+            rx_bytes: 0,
+            tx_bytes: 0,
+            requests: 0,
+        }
+    }
+
+    /// Adds what was counted since, and takes its name.
+    pub fn add(&mut self, more: &UsageDay) {
+        self.name.clone_from(&more.name);
+        self.until = more.until;
+        self.counted_secs = self.counted_secs.saturating_add(more.counted_secs);
+        self.cpu_milli_secs = self.cpu_milli_secs.saturating_add(more.cpu_milli_secs);
+        self.memory_mib_secs = self.memory_mib_secs.saturating_add(more.memory_mib_secs);
+        self.disk_mib_secs = self.disk_mib_secs.saturating_add(more.disk_mib_secs);
+        self.rx_bytes = self.rx_bytes.saturating_add(more.rx_bytes);
+        self.tx_bytes = self.tx_bytes.saturating_add(more.tx_bytes);
+        self.requests = self.requests.saturating_add(more.requests);
+    }
+}

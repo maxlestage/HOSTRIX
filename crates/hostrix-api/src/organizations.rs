@@ -903,6 +903,7 @@ async fn put_app(req: Request) -> Result<Json<Placed>, ApiError> {
     .await?;
     let organizations = state(&req).stores.organizations();
     let before = organizations.home_of(app.id).await?;
+    crate::billing::leaves(&req, app.id).await;
     organizations.put(app.id, Some(project.id)).await?;
     if before.is_some_and(|home| home.organization != organization.id) {
         crate::databases::left(&req, caller.who.user.id, app.id).await;
@@ -933,6 +934,7 @@ async fn take_app(req: Request) -> Result<Response, ApiError> {
     if organizations.home_of(app.id).await?.is_none() {
         return Err(HostrixError::not_found("project of", app.name.clone()).into());
     }
+    crate::billing::leaves(&req, app.id).await;
     organizations.put(app.id, None).await?;
     crate::databases::left(&req, caller.who.user.id, app.id).await;
     crate::apps::audit(

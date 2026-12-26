@@ -3689,6 +3689,7 @@ dependencies = [
  "hostrix-alerts",
  "hostrix-auth",
  "hostrix-backup",
+ "hostrix-billing",
  "hostrix-compute",
  "hostrix-config",
  "hostrix-contracts",
@@ -3807,6 +3808,21 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-util",
+ "tracing",
+]
+
+[[package]]
+name = "hostrix-billing"
+version = "0.2.0"
+dependencies = [
+ "chrono",
+ "hostrix-contracts",
+ "hostrix-core",
+ "hostrix-database",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
  "tracing",
 ]
 
@@ -5025,6 +5041,7 @@ dependencies = [
  "hostrix-artifacts",
  "hostrix-auth",
  "hostrix-backup",
+ "hostrix-billing",
  "hostrix-build",
  "hostrix-build-isolation",
  "hostrix-buildpacks",

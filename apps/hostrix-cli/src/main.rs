@@ -22,6 +22,7 @@
 //! - What it writes on the error output is for a person; the output holds
 //!   only what was asked for.
 
+mod billing;
 mod buckets;
 mod clusters;
 mod config;
@@ -326,6 +327,8 @@ enum Command {
         #[command(subcommand)]
         action: Option<security::Incidents>,
     },
+    /// What was used, thing by thing.
+    Consumption(billing::Used),
     /// What the installation asks of itself (`[compliance]`), and who does not
     /// follow it; exits with 1 when a rule is not followed.
     Compliance {
@@ -1203,6 +1206,7 @@ async fn served(session: &Session, command: Command) -> Done {
             all,
             action,
         } => security::incidents(&hostrix, out, number, all, action).await,
+        Command::Consumption(asked) => billing::run(&hostrix, out, asked).await,
         Command::Compliance { look } => security::compliance(&hostrix, out, look).await,
         Command::Vulnerabilities { app, action } => {
             security::vulnerabilities(&hostrix, out, app, action).await

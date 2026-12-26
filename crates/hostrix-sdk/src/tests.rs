@@ -1322,6 +1322,13 @@ fn every_model_reads_what_the_reference_promises() {
         ("post", "/v1/service-accounts/{name}/trusts", "201", "Trust"),
         ("post", "/v1/auth/workload", "201", "Exchanged"),
         ("post", "/v1/keys/rotate", "200", "RotatedKey"),
+        ("get", "/v1/consumption", "200", "Consumption"),
+        (
+            "get",
+            "/v1/organizations/{org}/consumption",
+            "200",
+            "Consumption",
+        ),
         ("put", "/v1/access-rules/{name}", "200", "AccessRule"),
         ("post", "/v1/regions/{region}/drain", "200", "Region"),
         ("post", "/v1/regions/{region}/reintegrate", "200", "Region"),

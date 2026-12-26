@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use hostrix_container::{ContainerRuntime, ContainerStats, MemoryEngine};
 use hostrix_contracts::model::{Artifact, InstanceSpec, ResourceLimits};
 use hostrix_contracts::ports::NullLogs;
+use hostrix_contracts::usage::Measures as _;
 use hostrix_core::clock::SystemClock;
 use hostrix_core::id::{BuildId, ReleaseId};
 
@@ -180,12 +181,57 @@ async fn the_server_and_each_application_are_measured() {
             .latest
             .is_none()
     );
+    // What was measured is to be counted, for as long as it was measured.
+    let counted = metrics.take(Some(api));
+    let [counted] = &counted[..] else {
+        panic!("{counted:?}");
+    };
+    // A first sample stands for 15 s.
+    assert_eq!(counted.secs, 15);
+    let cpu = counted.quantities.cpu_milli_secs;
+    assert!((3750..=3900).contains(&cpu), "{cpu}");
+    assert!(metrics.take(Some(api)).is_empty(), "given once");
+    metrics.put_back(*counted);
+    assert_eq!(metrics.take(None).len(), 2);
+    metrics.sample().await;
     metrics.forget(shop);
+    assert!(metrics.take(Some(shop)).is_empty());
     assert!(metrics.app(shop, Duration::from_secs(60)).latest.is_none());
     instances
         .stop_app(api, Duration::from_secs(1))
         .await
         .unwrap();
+}
+
+#[test]
+fn volumes_count_while_nothing_runs() {
+    let app = AppId::new();
+    let mut metered = crate::metered::Metered::default();
+    metered.kept(app, Utc::now(), 3 << 20, 300.0);
+    // Nobody was looking for an hour.
+    metered.kept(app, Utc::now(), 3 << 20, 3600.0);
+    let dir = tempfile::tempdir().unwrap();
+    let metrics = Metrics::new(
+        Box::new(Fake {
+            cpu: Arc::default(),
+            processes: Arc::default(),
+        }),
+        Instances::new(
+            hostrix_runtime::MemoryRuntime::new(),
+            hostrix_events::EventBus::new(16, 16),
+            Arc::new(SystemClock),
+        ),
+        None,
+        None,
+        dir.path(),
+    );
+    *metrics.metered.lock().unwrap() = metered;
+    let kept: i64 = metrics
+        .take(None)
+        .iter()
+        .map(|m| m.quantities.disk_mib_secs)
+        .sum();
+    assert_eq!(kept, 3 * (300 + 900));
 }
 
 #[tokio::test]

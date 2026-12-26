@@ -489,6 +489,7 @@ async fn delete_app(req: Request) -> Result<Response, ApiError> {
         ))));
     }
     let state = state(&req);
+    crate::billing::leaves(&req, app.id).await;
     state.stores.apps().delete(app.id).await?;
     crate::databases::left(&req, who.user.id, app.id).await;
     state.events.publish(Event::new(

@@ -2800,6 +2800,9 @@ async fn run(
             None
         }
     };
+    if let Some(metrics) = &metrics {
+        api_state.meter.measuring(metrics.clone());
+    }
     api_state.metrics = metrics.clone();
     api_state.traces = Some(traces.clone());
     // The spans go to the OpenTelemetry collector, when one is said.
@@ -3144,6 +3147,27 @@ async fn run(
                 let stopped = deployer.expire_standby().await;
                 if stopped > 0 {
                     tracing::info!(stopped, "the release kept ready is no longer needed");
+                }
+            }
+        });
+    }
+    {
+        // What is used is counted.
+        let meter = api_state.meter.clone();
+        let mut stop = stopped.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(std::time::Duration::from_secs(300));
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                let stopping = tokio::select! {
+                    _ = tick.tick() => false,
+                    _ = stop.wait_for(|s| *s) => true,
+                };
+                if let Err(error) = meter.measure(stopping).await {
+                    tracing::warn!(%error, "what is used was not counted: the next time will");
+                }
+                if stopping {
+                    break;
                 }
             }
         });

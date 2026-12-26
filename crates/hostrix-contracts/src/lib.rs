@@ -7,7 +7,7 @@
 //! operations on them ([`cloud`]), which applications are used or sleep
 //! ([`activity`]), what is done before the instances and by the edges
 //! ([`edge`]), what is installed from the catalogue ([`installation`]),
-//! and the boundary between the Control
+//! what was used ([`usage`]), and the boundary between the Control
 //! Plane and the Data Plane ([`node`]). A crate imports both with
 //! `use hostrix_contracts::prelude::*;`.
 
@@ -26,3 +26,4 @@ pub mod node;
 pub mod ports;
 pub mod prelude;
 pub mod trace;
+pub mod usage;

@@ -38,6 +38,30 @@ fn nullable(kind: &str) -> Value {
 
 const DATE: &str = "date-time";
 
+/// How much was used, beside `more`.
+fn quantities(mut more: Value) -> Value {
+    let whole = |text: &str| json!({ "type": "integer", "description": text });
+    let hours = |text: &str| json!({ "type": "number", "description": text });
+    let all = [
+        (
+            "cpu_milli_secs",
+            whole("Thousandths of a core, times seconds."),
+        ),
+        ("memory_mib_secs", whole("MiB of memory, times seconds.")),
+        ("disk_mib_secs", whole("MiB of disk, times seconds.")),
+        ("cpu_hours", hours("Hours of a core.")),
+        ("memory_gib_hours", hours("Hours of a GiB of memory.")),
+        ("disk_gib_hours", hours("Hours of a GiB of disk.")),
+        ("rx_bytes", whole("The bytes received.")),
+        ("tx_bytes", whole("The bytes sent.")),
+        ("requests", whole("The requests answered.")),
+    ];
+    if let Some(map) = more.as_object_mut() {
+        map.extend(all.map(|(name, value)| (name.to_owned(), value)));
+    }
+    more
+}
+
 fn date() -> Value {
     json!({ "type": "string", "format": DATE })
 }
@@ -3023,6 +3047,57 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ),
     )
     .schema(
+        "Quantities",
+        object(
+            &[
+                "cpu_milli_secs", "memory_mib_secs", "disk_mib_secs", "cpu_hours",
+                "memory_gib_hours", "disk_gib_hours", "rx_bytes", "tx_bytes", "requests",
+            ],
+            quantities(json!({})),
+        ),
+    )
+    .schema(
+        "UsedResource",
+        object(
+            &[
+                "resource", "kind", "name", "organization", "project", "counted_secs",
+                "cpu_milli_secs", "memory_mib_secs", "disk_mib_secs", "cpu_hours",
+                "memory_gib_hours", "disk_gib_hours", "rx_bytes", "tx_bytes", "requests",
+            ],
+            quantities(json!({
+                "resource": { "type": "string", "description": "Its identifier." },
+                "kind": { "type": "string", "enum": ["application", "machine", "database", "volume", "bucket"] },
+                "name": { "type": "string", "description": "Its last name." },
+                "organization": { "type": ["string", "null"], "description": "Null: the installation." },
+                "project": { "type": ["string", "null"] },
+                "counted_secs": { "type": "integer", "description": "The seconds it was seen for." }
+            })),
+        ),
+    )
+    .schema(
+        "UsedDay",
+        object(
+            &[
+                "day", "cpu_milli_secs", "memory_mib_secs", "disk_mib_secs", "cpu_hours",
+                "memory_gib_hours", "disk_gib_hours", "rx_bytes", "tx_bytes", "requests",
+            ],
+            quantities(json!({ "day": date() })),
+        ),
+    )
+    .schema(
+        "Consumption",
+        object(
+            &["from", "to", "total", "resources", "days"],
+            json!({
+                "from": date(),
+                "to": date(),
+                "total": schema("Quantities"),
+                "resources": { "type": "array", "items": schema("UsedResource") },
+                "days": { "type": "array", "items": schema("UsedDay"), "description": "Those without anything are left out." }
+            }),
+        ),
+    )
+    .schema(
         "Github",
         object(
             &["connected", "from", "app", "install_url", "obstacle"],
@@ -3111,6 +3186,7 @@ pub fn spec() -> OpenApi {
             .tag("users", "Users and the audit log")
             .tag("keys", "The keys of the server, and their replacement")
             .tag("security", "What the builds are made of, and the vulnerabilities known in it")
+            .tag("billing", "What was used, and what it costs")
             .tag("identities", "Service accounts, the programs they trust, and the rules of access")
             .tag("access", "Roles given on one application or environment")
             .tag("network", "What applications reach of each other on the internal network")
@@ -4977,6 +5053,33 @@ fn describe(method: &str, path: &str) -> Operation {
             "The report",
             schema("Report"),
         )),
+        ("GET", "/v1/consumption") => invalid(ok(
+            op.summary("What the whole installation used, thing by thing and day by day")
+                .description(
+                    "A machine, a database and a disk count for what they were given, a machine \
+                     that is stopped for its disk alone; an application and a bucket for what was \
+                     measured. What was not seen (this server was down) or did not work is not \
+                     counted. It stays once the thing is gone.",
+                )
+                .tag("billing")
+                .operation_id("consumption")
+                .query("month", "A month (`2026-11`); the one under way by default", json!({ "type": "string" }))
+                .query("from", "In place of a month: the first day (`2026-11-01`)", json!({ "type": "string", "format": "date" }))
+                .query("to", "With `from`: the last day, included; today by default", json!({ "type": "string", "format": "date" })),
+            "What was used",
+            schema("Consumption"),
+        )),
+        ("GET", "/v1/organizations/:org/consumption") => missing(invalid(ok(
+            org(op.summary("What an organisation used, thing by thing and day by day")
+                .description("As `GET /v1/consumption`, for one organisation.")
+                .tag("billing")
+                .operation_id("organizationConsumption")
+                .query("month", "A month (`2026-11`); the one under way by default", json!({ "type": "string" }))
+                .query("from", "In place of a month: the first day (`2026-11-01`)", json!({ "type": "string", "format": "date" }))
+                .query("to", "With `from`: the last day, included; today by default", json!({ "type": "string", "format": "date" }))),
+            "What was used",
+            schema("Consumption"),
+        ))),
         ("GET", "/v1/recovery") => invalid(ok(
             op.summary("What would be lost, and how long it would take to be back")
                 .description(

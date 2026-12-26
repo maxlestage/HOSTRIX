@@ -547,6 +547,11 @@ async fn a_person_works_on_a_server_from_a_terminal() {
     );
     assert_eq!(ok!("anomalies").out, "Nothing unusual.\n");
     assert!(ok!("compliance").out.starts_with("Nothing is asked"));
+    let used = ok!("consumption", "--month", "2026-11").out;
+    assert_eq!(
+        used,
+        "From 2026-11-01 to 2026-11-30 (UTC)\nNothing was used.\n"
+    );
     let known = ok!("vulnerabilities", "shop").out;
     assert!(known.starts_with("Nobody is asked"), "{known}");
     let all = ok!("vulnerabilities").out;
