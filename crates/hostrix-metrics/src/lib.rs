@@ -45,7 +45,7 @@ use serde::{Deserialize, Serialize};
 pub mod advice;
 mod metered;
 pub mod usage;
-pub use advice::{Advice, Allocation, Observed, Policy, advise, observe};
+pub use advice::{Advice, Allocation, Finding, Observed, Policy, advise, observe, sized};
 pub use usage::{Step, UsageHistory, UsagePoint};
 
 /// The most points a history answers.

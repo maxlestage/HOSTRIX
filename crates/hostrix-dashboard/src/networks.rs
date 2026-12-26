@@ -558,7 +558,7 @@ fn given(d: &mut Dashboard, ui: &mut egui::Ui) {
 }
 
 /// What a phone reads with its camera.
-fn code(ui: &mut egui::Ui, text: &str) {
+pub(crate) fn code(ui: &mut egui::Ui, text: &str) {
     let code = qrcode::QrCode::with_error_correction_level(text, qrcode::EcLevel::L);
     let Ok(code) = code else { return };
     let across = code.width();

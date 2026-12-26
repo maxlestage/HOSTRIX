@@ -117,7 +117,7 @@ pub fn lead(plan: &DatabasePlan) -> Option<Order> {
         Engine::Mariadb | Engine::Mysql => {
             let may = match plan.engine {
                 Engine::Mariadb => "BINLOG MONITOR",
-                _ => "REPLICATION CLIENT, SHOW_ROUTINE",
+                _ => "REPLICATION CLIENT, SHOW_ROUTINE, BACKUP_ADMIN",
             };
             Some(Order {
                 command: sql(plan.engine),
@@ -201,6 +201,49 @@ fn replica(engine: Engine) -> (&'static str, &'static str, &'static str) {
     }
 }
 
+/// A script that writes all of a MariaDB or a MySQL, and where its log then
+/// is (`mark`: 1 as an order, 2 as a remark), read as `conf` says.
+///
+/// Without more, a table made meanwhile is in the copy and in the log after
+/// it: read again, that log fails. So nothing is made, changed or removed
+/// until the copy ends; rows still are, and what waits a minute in vain for
+/// that lets the copy fail, made again later.
+fn whole(engine: Engine, name: &str, conf: &str, mark: u8) -> String {
+    let account = account(name);
+    let (program, still, dump) = match engine {
+        Engine::Mariadb => (
+            "mariadb",
+            "BACKUP STAGE START; BACKUP STAGE BLOCK_DDL;",
+            format!("mariadb-dump --defaults-extra-file={CONF}/{conf} --master-data={mark}"),
+        ),
+        // The program that copies takes the first of these too: not held
+        // before, it would wait for who waits for the second.
+        _ => (
+            "mysql",
+            "FLUSH TABLES WITH READ LOCK; LOCK INSTANCE FOR BACKUP;",
+            format!(
+                "mysqldump --defaults-extra-file={CONF}/{conf} --source-data={mark} \
+                 --set-gtid-purged=OFF"
+            ),
+        ),
+    };
+    format!(
+        "set -e -o pipefail\n\
+         coproc HELD {{ exec {program} --defaults-extra-file={CONF}/{conf} --batch \
+         --skip-column-names --unbuffered; }}\n\
+         held=$HELD_PID; exec {{to}}>&${{HELD[1]}} {{from}}<&${{HELD[0]}}\n\
+         echo \"SET SESSION lock_wait_timeout = 60, wait_timeout = 604800; {still} SELECT 'held';\" >&$to\n\
+         read -r said <&$from; [ \"$said\" = held ]\n\
+         {dump} --single-transaction --quick --no-tablespaces --routines --events \
+         --triggers --hex-blob --databases {account} | {{\n\
+         while IFS= read -r line; do printf '%s\\n' \"$line\"\n\
+         case $line in *_LOG_POS=*) break;; esac; done\n\
+         echo 'UNLOCK TABLES;' >&$to; exec cat; }}\n\
+         echo \"SELECT 'still';\" >&$to; read -r said <&$from; [ \"$said\" = still ]\n\
+         kill $held\n"
+    )
+}
+
 /// What has MariaDB or MySQL, which runs, take all of the one it follows,
 /// then follow it, in order; `whole`: it has it already, and is told its
 /// password alone.
@@ -211,17 +254,9 @@ pub fn follow(plan: &DatabasePlan, to: SocketAddr, whole: bool) -> Vec<Order> {
     }
     let (replica, source, _) = replica(engine);
     let (host, port, password) = (to.ip(), to.port(), passes(plan));
-    let (change, key, dump) = match engine {
-        Engine::Mariadb => (
-            "MASTER",
-            "",
-            "mariadb-dump --defaults-extra-file=F --master-data=1",
-        ),
-        _ => (
-            "REPLICATION SOURCE",
-            ", GET_SOURCE_PUBLIC_KEY=1",
-            "mysqldump --defaults-extra-file=F --source-data=1 --set-gtid-purged=OFF",
-        ),
+    let (change, key) = match engine {
+        Engine::Mariadb => ("MASTER", ""),
+        _ => ("REPLICATION SOURCE", ", GET_SOURCE_PUBLIC_KEY=1"),
     };
     let say = |input: String| Order {
         command: sql(engine),
@@ -233,8 +268,7 @@ pub fn follow(plan: &DatabasePlan, to: SocketAddr, whole: bool) -> Vec<Order> {
         return vec![say(told), start];
     }
     let sql = sql(engine).join(" ");
-    let dump = dump.replace("=F", &format!("={CONF}/follow.cnf"));
-    let account = account(&plan.name);
+    let whole = self::whole(engine, &plan.name, "follow.cnf", 1);
     vec![
         say(format!(
             "STOP {replica};\nRESET {replica} ALL;\nCHANGE {change} TO {source}_HOST='{host}', \
@@ -246,9 +280,8 @@ pub fn follow(plan: &DatabasePlan, to: SocketAddr, whole: bool) -> Vec<Order> {
                 "bash",
                 "-c",
                 &format!(
-                    "set -o pipefail; (echo 'SET SESSION sql_log_bin = 0;'; {dump} \
-                     --single-transaction --quick --no-tablespaces --routines --events \
-                     --triggers --hex-blob --databases {account}) | {sql} --binary-mode"
+                    "set -o pipefail; (echo 'SET SESSION sql_log_bin = 0;'\n{whole}) \
+                     | {sql} --binary-mode"
                 ),
             ],
             "",
@@ -621,7 +654,6 @@ pub fn restoring(engine: Engine, launch: &mut Launch, from: u32, to: Option<Date
 /// What makes a whole copy of a database in the folder `into`, there and
 /// empty.
 pub fn base(engine: Engine, name: &str, port: u16, into: &str) -> Order {
-    let account = account(name);
     match engine {
         // The log it writes now, before the copy begins: the first to keep.
         Engine::Postgresql => order(
@@ -636,23 +668,9 @@ pub fn base(engine: Engine, name: &str, port: u16, into: &str) -> Order {
             "",
         ),
         Engine::Mariadb | Engine::Mysql => {
-            let dump = match engine {
-                Engine::Mariadb => ("mariadb-dump", "--master-data=2"),
-                _ => ("mysqldump", "--source-data=2 --set-gtid-purged=OFF"),
-            };
-            order(
-                &[
-                    "bash",
-                    "-c",
-                    &format!(
-                        "set -o pipefail; {} --defaults-extra-file={CONF}/root.cnf {} \
-                         --single-transaction --quick --no-tablespaces --routines --events \
-                         --triggers --hex-blob --databases {account} | gzip > {into}/dump.gz",
-                        dump.0, dump.1
-                    ),
-                ],
-                "",
-            )
+            let whole = whole(engine, name, "root.cnf", 2);
+            let copy = format!("set -o pipefail; ({whole}) | gzip > {into}/dump.gz");
+            order(&["bash", "-c", &copy], "")
         }
         Engine::Valkey | Engine::Redis => {
             order(&["sh", "-c", &speak(engine, port, "BGREWRITEAOF")], "")

@@ -86,6 +86,10 @@ server; `--server` wins over them.
 | `billing settings`, `billing prices\|set-prices\|drop-prices`, `billing plans\|set-plan\|drop-plan` | Who bills, [the prices](billing.md#what-it-costs) and the plans |
 | `billing show\|subscribe\|discount\|credit\|take-credit ORG …` | [Its plan, its discount, its credits](billing.md#plans-credits-and-discounts) |
 | `billing close MONTH`, `billing invoices`, `billing invoice NUMBER [--org ORG] [--format FORMAT]`, `billing check` | [The invoices](billing.md#invoices), and [whether it adds up](billing.md#whether-it-adds-up) |
+| `recommendations [NUMBER] [--all]`, `recommendations approve NUMBER --as CONDITIONS`, `recommendations refuse NUMBER [--note TEXT]` | [What could be better](advice.md), and the answer given |
+| `forecast APP [--env ENV]` | [Where its memory and its CPU are going](advice.md#where-the-needs-are-going) |
+| `estimate APP [--env ENV] [--instances N] [--memory-mib N] [--cpu-millis N]` | [What it would cost](advice.md#the-cost-before-deploying), and whether there is room; exits with 1 when there is none |
+| `simulate [--lose NODE\|region:REGION] [--add COUNTxMIB/MILLIS [--label NAME=VALUE]] [--place COUNTxMIB/MILLIS [--region REGION]]` | [What a node lost or added would change](advice.md#if-a-node-were-lost); exits with 1 when something would have no place |
 | `compliance [--look]` | What the [installation asks of itself](operations.md#what-the-installation-asks-of-itself), and who does not follow it; exits with 1 when a rule is not followed |
 | `vulnerabilities [APP \| look APP \| accept APP NAME --reason WHY [--days N] \| refuse APP NAME]` | The [vulnerabilities](operations.md#what-runs-libraries-vulnerabilities-provenance) known in what the applications run; `accept` lives with one for a time |
 | `sbom APP [--build BUILD]` | What the build in production, or another, is made of (CycloneDX) |
@@ -93,6 +97,7 @@ server; `--server` wins over them.
 | `edge <app>`, `purge <app> [--path] [--prefix] [--tag]` | [What answers before an application](apps.md#before-the-application); asks it again for what its cache kept, everywhere |
 | `edges` | The nodes that answer the visitors near them |
 | `status`, `incidents [--app] [--open]`, `nodes`, `regions [--drain R] [--reintegrate R]` | How the server is, what went wrong, the cluster, its regions and their machines |
+| `incident NUMBER [take\|release\|note TEXT]`, `approvals` | One incident, whole: who sees to it, what was said of it and done about it; what waits for your answer |
 | `clusters [NAME] [--register REGION --save FILE] [--deploy APP] [--restart APP] [--scale APP --instances N] [--cancel ORDER] [--remove]`, `clusters --uplink` | The servers of the other regions, what they run and what is asked of them; the link of this server with a global one |
 | `machines [--org ORG] [images \| hosts \| create NAME --image IMAGE --key FILE [--host HOST] \| start \| stop \| restart \| retry \| resize \| usage \| console \| snapshot \| snapshots \| restore \| forget \| remove NAME]` | Virtual machines: how they are and how to open them; makes one, starts it, stops it, gives it another size, shows its console, keeps its disk as it is and puts it back, removes it |
 | `disks [--org ORG] [create NAME --size MIB [--machine M] \| attach NAME MACHINE \| detach \| grow \| retry \| snapshot \| snapshots \| restore \| forget \| remove NAME]` | The disks apart from the virtual machines: makes one, gives it to a machine, takes it back, makes it larger, keeps it as it is and puts it back, removes it |

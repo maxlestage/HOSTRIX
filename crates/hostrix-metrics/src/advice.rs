@@ -212,7 +212,7 @@ fn rounded_up(value: u64, step: u32) -> u32 {
 
 /// The limit to give for a highest of `peak`: the margin over it, rounded
 /// up to `step`, `floor` at least.
-fn sized(peak: u32, policy: &Policy, step: u32, floor: u32) -> u32 {
+pub fn sized(peak: u32, policy: &Policy, step: u32, floor: u32) -> u32 {
     let with_margin = u64::from(peak) * u64::from(100 + policy.headroom_percent);
     rounded_up(with_margin.div_ceil(100), step).max(floor)
 }

@@ -1141,3 +1141,30 @@ async fn the_rules_are_read_at_each_request_and_can_be_suspended() {
     assert!(rules.remove("later").await.unwrap());
     assert!(!rules.remove("later").await.unwrap());
 }
+
+#[tokio::test]
+async fn the_link_of_the_first_account_works_for_a_day_and_is_kept_hashed() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let (dir, clock, auth) = auth().await;
+    let kept = dir.path().join("secrets/first-account.json");
+    let link = setup::FirstAccount::new(kept.clone());
+    let token = link.make(auth.now()).unwrap();
+    let written = std::fs::read_to_string(&kept).unwrap();
+    assert!(!written.contains(&token) && written.contains(&token_hash(&token)));
+    let mode = std::fs::metadata(&kept).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+
+    assert!(auth.first_account(&link, "hxf_x").await.is_err());
+    auth.first_account(&link, &token).await.unwrap();
+    clock.advance(hours(24));
+    let late = auth.first_account(&link, &token).await.unwrap_err();
+    assert_eq!(late.kind(), ErrorKind::NotFound);
+
+    // Two people come at once with the same: one account.
+    let token = link.make(auth.now()).unwrap();
+    let make = |email: &'static str| auth.make_first_account(&link, &token, email, "Max", PASSWORD);
+    let (a, b) = tokio::join!(make("a@example.com"), make("b@example.com"));
+    assert!(a.is_ok() != b.is_ok(), "{a:?} {b:?}");
+    assert_eq!(auth.stores().users().list().await.unwrap().len(), 1);
+}

@@ -254,6 +254,9 @@ fn shown(access: &Access, event: &Event) -> bool {
     if let EventKind::BudgetAlert { organization, .. } = &event.kind {
         return crate::billing::seen_whole(access, *organization);
     }
+    if let EventKind::RecommendationChanged { organization, .. } = &event.kind {
+        return crate::recommendations::told(access, event.app, *organization);
+    }
     crate::incidents::shown(access, event.app)
 }
 

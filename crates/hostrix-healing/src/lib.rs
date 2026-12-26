@@ -20,12 +20,19 @@
 //!
 //! The [`Recorder`] keeps the history: each incident with what was measured
 //! and said at the time, how it ended, and how long it took.
+//!
+//! The [`Advisor`] looks further than what is broken: what is given too
+//! much, what will lack, what costs or fails more than it should. It only
+//! recommends; a person decides, and what it gave is looked at after.
 
+pub mod advisor;
 mod diagnosis;
+pub mod foresight;
 mod healer;
 mod incidents;
 mod policy;
 
+pub use advisor::Advisor;
 pub use diagnosis::{Action, Diagnosis, Risk, diagnose};
 pub use healer::{Hands, Healer};
 pub use incidents::{Change, Recorder, how};

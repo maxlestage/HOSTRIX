@@ -348,6 +348,8 @@ written here.**
 | `enabled` | `true` | Repair, or ask; otherwise, only alert |
 | `max_per_hour` | `10` | The most repairs started without a person in an hour, for the whole server: past it, something larger is wrong |
 | `answer_hours` | `24` | How long a question waits; no answer is a no |
+| `advice` | `true` | Look every hour for [what to recommend](advice.md) |
+| `advice_days` | `7` | How many days a recommendation can be approved |
 
 `[healing.policy.<fault>]` changes, for one kind, only what it says:
 

@@ -86,6 +86,10 @@ servidor; `--server` gana sobre ellos.
 | `billing settings`, `billing prices\|set-prices\|drop-prices`, `billing plans\|set-plan\|drop-plan` | Quién factura, [los precios](billing.md#lo-que-cuesta) y los planes |
 | `billing show\|subscribe\|discount\|credit\|take-credit ORG …` | [Su plan, su descuento, sus créditos](billing.md#planes-créditos-y-descuentos) |
 | `billing close MES`, `billing invoices`, `billing invoice NÚMERO [--org ORG] [--format FORMATO]`, `billing check` | [Las facturas](billing.md#facturas), y [si las cuentas cuadran](billing.md#si-las-cuentas-cuadran) |
+| `recommendations [NÚMERO] [--all]`, `recommendations approve NÚMERO --as CONDICIONES`, `recommendations refuse NÚMERO [--note TEXTO]` | [Lo que podría ir mejor](advice.md), y la respuesta dada |
+| `forecast APP [--env ENV]` | [Hacia dónde van su memoria y su CPU](advice.md#hacia-dónde-van-las-necesidades) |
+| `estimate APP [--env ENV] [--instances N] [--memory-mib N] [--cpu-millis N]` | [Lo que costaría](advice.md#el-coste-antes-de-desplegar), y si hay sitio; termina con 1 si no lo hay |
+| `simulate [--lose NODO\|region:REGIÓN] [--add NÚMEROxMIB/MILÉSIMAS [--label NOMBRE=VALOR]] [--place NÚMEROxMIB/MILÉSIMAS [--region REGIÓN]]` | [Lo que cambiaría un nodo perdido o añadido](advice.md#si-se-perdiera-un-nodo); termina con 1 cuando algo no tendría lugar |
 | `compliance [--look]` | Lo que [la instalación se exige](operations.md#lo-que-la-instalación-se-exige), y quién no lo cumple; sale con 1 cuando una regla no se cumple |
 | `vulnerabilities [APP \| look APP \| accept APP NAME --reason WHY [--days N] \| refuse APP NAME]` | Las [vulnerabilidades](operations.md#lo-que-se-ejecuta-bibliotecas-vulnerabilidades-procedencia) conocidas de lo que ejecutan las aplicaciones; `accept` vive con una por un tiempo |
 | `sbom APP [--build BUILD]` | De qué está hecho el build en producción, u otro (CycloneDX) |
@@ -93,6 +97,7 @@ servidor; `--server` gana sobre ellos.
 | `edge <app>`, `purge <app> [--path] [--prefix] [--tag]` | [Lo que responde delante de una aplicación](apps.md#delante-de-la-aplicación); vacía su caché, en todas partes |
 | `edges` | Los nodos que responden a los visitantes cercanos |
 | `status`, `incidents [--app] [--open]`, `nodes`, `regions [--drain R] [--reintegrate R]` | El estado del servidor, lo que fue mal, el clúster, sus regiones y sus máquinas |
+| `incident NÚMERO [take\|release\|note TEXTO]`, `approvals` | Un incidente entero: quién se ocupa, lo que se dijo y se hizo; lo que espera su respuesta |
 | `clusters [NOMBRE] [--register REGIÓN --save ARCHIVO] [--deploy APP] [--restart APP] [--scale APP --instances N] [--cancel ORDEN] [--remove]`, `clusters --uplink` | Los servidores de las otras regiones, lo que ejecutan y lo que se les pide; el enlace de este servidor con uno global |
 | `machines [--org ORG] [images \| hosts \| create NOMBRE --image IMAGEN --key ARCHIVO [--host HOST] \| start \| stop \| restart \| retry \| resize \| usage \| console \| snapshot \| snapshots \| restore \| forget \| remove NOMBRE]` | Las máquinas virtuales: su estado y cómo abrirlas; crea una, la arranca, la detiene, cambia su tamaño, muestra su consola, guarda su disco tal cual y lo devuelve, la elimina |
 | `disks [--org ORG] [create NOMBRE --size MIB [--machine M] \| attach NOMBRE MÁQUINA \| detach \| grow \| retry \| snapshot \| snapshots \| restore \| forget \| remove NOMBRE]` | Los discos aparte de las máquinas virtuales: crea uno, lo da a una máquina, lo recupera, lo amplía, lo guarda tal cual y lo devuelve, lo elimina |

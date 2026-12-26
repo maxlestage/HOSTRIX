@@ -54,6 +54,26 @@ repository variable `PUBLISH_RELEASES` is `true`
   thing; plans, credits and discounts; invoices that no longer change, as CSV, Markdown or a
   page to print; where the month is going, budgets that are told of; and a check that what
   was counted adds up.
+- What could be better is recommended (`hostrix recommendations`, and the page
+  Recommendations): what is given too much, what will soon lack, instances all in one place,
+  a day that cost far more, what keeps breaking, what nobody uses. Each says why, how sure it
+  is, what it risks and costs, how to go back. Nothing is done before a person approves it,
+  as they read it; then it is said whether it held.
+- The whole cloud from a phone: the first account is made in the browser, with the link
+  the installation ends with (`hostrixd --setup-link`); one page for all that waits for an
+  answer (`hostrix approvals`); an application deployed, brought back, scaled and set; an
+  incident taken by someone, with what they say of it (`hostrix incident`); the
+  organisations, the journal, the plugins, the updates, one's own account; every region in
+  one view, down to the server of each. Without the network, for who asks for it, what was
+  read stays readable a week on their device, and nothing is done.
+- Fixed: a table made in MariaDB or MySQL while HOSTRIX copied the database was in the copy and
+  in the log after it, and going back to a moment then failed. Tables now wait for the copy to
+  end; rows do not.
+- Fixed: for five minutes after an update, a browser could open the dashboard with files of
+  two versions; and a page said the network failed until it was opened again, once the
+  network was back.
+- Before deploying: where the needs are going (`hostrix forecast`), what it would cost
+  (`hostrix estimate`), what a node lost or added would change (`hostrix simulate`).
 - MicroVMs: their disk could wait for ever for an answer lost between KVM and QEMU.
 - Before the application (`[edge]`): the proxy keeps the answers that may be shared, as
   their headers or its rules say, and gives them again, even while the application does not

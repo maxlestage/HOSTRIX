@@ -51,6 +51,11 @@ fn locked<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 impl Healer {
+    /// How long a question waits for an answer.
+    pub fn answer_within(&self) -> chrono::Duration {
+        chrono::Duration::from_std(self.policies.answer_within).unwrap_or(chrono::Duration::MAX)
+    }
+
     /// Repairs through `hands`, as `policies` allow.
     pub fn new(
         stores: Stores,

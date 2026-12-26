@@ -2,6 +2,8 @@ use std::collections::HashMap;
 
 use super::*;
 
+mod manage;
+
 /// A server that answers by path, keeps what it was asked, and lets the
 /// test speak on the live stream.
 #[derive(Default)]
@@ -21,6 +23,10 @@ struct Fake {
     arrival: Mutex<Option<Arrival>>,
     door: Mutex<Option<crate::Door>>,
     gone: Mutex<Option<String>>,
+    link: Mutex<Option<crate::welcome::Link>>,
+    clock: Mutex<i64>,
+    /// Whether nothing reaches the server.
+    cut: Mutex<bool>,
 }
 
 impl Fake {
@@ -68,6 +74,22 @@ impl Fake {
             ("/v1/runtimes", "RuntimeInfo"),
             ("/v1/database", "DatabaseInfo"),
             ("/v1/alerts/test", "Delivery"),
+            ("/v1/approvals", "Approval"),
+            ("/v1/me/sessions", "Session"),
+            ("/v1/tokens", "Token"),
+            ("/v1/organizations/acme/members", "Member"),
+            ("/v1/organizations/acme/invitations", "Invitation"),
+            ("/v1/audit?limit=50", "AuditEntry"),
+            ("/v1/audit/integrity", "AuditIntegrity"),
+            ("/v1/plugins", "Plugins"),
+            ("/v1/plugin-offers", "PluginOffer"),
+            ("/v1/updates", "Updates"),
+            ("/v1/clusters/paris", "ClusterDetail"),
+            ("/v1/apps/shop/autoscaling", "AutoscalePolicy"),
+            ("/v1/apps/shop/canary", "Canary"),
+            ("/v1/apps/shop/needs", "Needs"),
+            ("/v1/apps/shop/previews", "Preview"),
+            ("/v1/apps/shop/volumes", "Volumes"),
         ] {
             if path == route {
                 match json.as_array() {
@@ -106,7 +128,11 @@ impl Platform for Fake {
             }
         };
         self.asked.lock().unwrap().push(call);
-        done(answer);
+        done(if *self.cut.lock().unwrap() {
+            Err(Failure::network("the network failed"))
+        } else {
+            answer
+        });
     }
 
     fn live(&self, path: &str, on: OnLive) {
@@ -132,6 +158,18 @@ impl Platform for Fake {
 
     fn now(&self) -> f64 {
         *self.now.lock().unwrap()
+    }
+
+    fn clock(&self) -> i64 {
+        *self.clock.lock().unwrap()
+    }
+
+    fn address(&self) -> Option<String> {
+        Some("https://paas.example.com".into())
+    }
+
+    fn link(&self) -> Option<crate::welcome::Link> {
+        self.link.lock().unwrap().take()
     }
 
     fn keep(&self, key: &str, value: Option<&str>) {
@@ -1477,6 +1515,7 @@ fn every_text_has_its_french_and_its_spanish() {
         include_str!("github.rs"),
         include_str!("machines.rs"),
         include_str!("copies.rs"),
+        include_str!("advice.rs"),
         include_str!("bills.rs"),
         include_str!("disks.rs"),
         include_str!("networks.rs"),
@@ -1484,6 +1523,18 @@ fn every_text_has_its_french_and_its_spanish() {
         include_str!("databases.rs"),
         include_str!("regions.rs"),
         include_str!("services.rs"),
+        include_str!("approvals.rs"),
+        include_str!("cluster.rs"),
+        include_str!("deploy.rs"),
+        include_str!("extensions.rs"),
+        include_str!("incident.rs"),
+        include_str!("journal.rs"),
+        include_str!("manage.rs"),
+        include_str!("me.rs"),
+        include_str!("offline.rs"),
+        include_str!("organizations.rs"),
+        include_str!("settings.rs"),
+        include_str!("welcome.rs"),
         include_str!("web.rs"),
     ];
     let used: std::collections::BTreeSet<String> =
@@ -1737,6 +1788,11 @@ fn everything_is_searched_from_one_field() {
             "Application",
             "Application",
             "Node",
+            "Page",
+            "Page",
+            "Page",
+            "Page",
+            "Page",
             "Page",
             "Page",
             "Page",
@@ -3101,12 +3157,14 @@ fn the_nodes_the_alerts_the_runtimes_and_the_database_have_their_pages() {
             {"id": 2, "subject": "app shop", "app": "app_1", "node": "local", "fault": "crash",
              "symptom": "crash_loop", "level": "critical", "message": "3 restarts in a minute",
              "confidence": 90, "times": 1, "started_at": "2026-12-20T17:58:00Z",
-             "ended_at": null, "lasted_secs": null, "how": null, "outcome": null},
+             "ended_at": null, "lasted_secs": null, "how": null, "outcome": null,
+             "taken_by": null, "taken_by_name": null, "taken_at": null},
             {"id": 1, "subject": "disk", "app": null, "node": "local", "fault": "disk",
              "symptom": "disk_full", "level": "warning", "message": "91 % used",
              "confidence": 100, "times": 2, "started_at": "2026-12-19T10:00:00Z",
              "ended_at": "2026-12-19T10:30:00Z", "lasted_secs": 1800, "how": "repair",
-             "outcome": "12 GiB freed"}
+             "outcome": "12 GiB freed",
+             "taken_by": null, "taken_by_name": null, "taken_at": null}
         ]),
     );
     fake.answer(
@@ -3707,6 +3765,98 @@ fn whoever_came_from_an_application_goes_back_to_it() {
         "{:?}",
         d.said
     );
+}
+
+#[test]
+fn what_is_recommended_is_read_then_answered_in_two_taps() {
+    for word in [
+        "oversized",
+        "tight",
+        "growth",
+        "placement",
+        "cost",
+        "recurring",
+        "unused",
+        "capacity",
+        "open",
+        "applying",
+        "done",
+        "failed",
+        "refused",
+        "expired",
+        "obsolete",
+        "held",
+        "not_held",
+        "unknown",
+    ] {
+        let known = crate::i18n::WORDS
+            .iter()
+            .any(|(known, _, _)| *known == word);
+        assert!(known, "{word}");
+    }
+    let fake = server();
+    let (mut dashboard, ctx) = with_apps(&fake);
+    let found = |id: i64, state: &str| {
+        serde_json::json!({
+            "id": id, "kind": "oversized", "subject": "shop, production", "cause": "too much",
+            "evidence": ["at most 100 MiB in 7 days"], "confidence": 74,
+            "action": { "do": "scale", "instances": null, "memory_mib": 144, "cpu_millis": null },
+            "conditions": "a > b", "risk": "interrupts", "monthly_cost": -3_200_000,
+            "currency": "EUR", "rollback": "scale it back", "needs": "deploy", "answerable": true,
+            "state": state, "expires_at": "2027-01-02T00:00:00Z",
+            "decided_at": (state != "open").then_some("2026-12-27T00:00:00Z"), "note": "seen",
+            "outcome": null, "result": (state == "done").then_some("held"), "result_note": "fine",
+        })
+    };
+    let open = "/v1/recommendations?state=open";
+    fake.ok(open, serde_json::json!([found(3, "open")]));
+    dashboard.open(Screen::Advice);
+    for _ in 0..2 {
+        frame(&ctx, &mut dashboard);
+    }
+    let Load::Loaded(all) = dashboard.advice.found.clone() else {
+        panic!("{:?}", dashboard.advice.found)
+    };
+    assert_eq!(all[0].does(), "Runs it with 144 MiB of memory each");
+    // Nothing was tapped: nothing is sent.
+    dashboard.answer_advice(&all[0]);
+    assert!(!dashboard.advice.sending);
+    dashboard.advice.answering = Some((3, true));
+    dashboard.advice.note = " fine ".into();
+    frame_at(&ctx, &mut dashboard, 320.0);
+    let used = frame_at(&ctx, &mut dashboard, 320.0);
+    assert!(used.max.x <= 320.5, "{used:?}");
+    let path = "/v1/recommendations/3";
+    fake.ok(path, found(3, "applying"));
+    fake.ok(open, serde_json::json!([found(3, "applying")]));
+    dashboard.answer_advice(&all[0]);
+    let sent: serde_json::Value =
+        serde_json::from_str(last_call(&fake, path).body.as_deref().unwrap()).unwrap();
+    let wanted =
+        serde_json::json!({ "decision": "approve", "conditions": "a > b", "note": "fine" });
+    assert_eq!(sent, wanted);
+    for _ in 0..3 {
+        frame(&ctx, &mut dashboard);
+    }
+    assert!(
+        matches!(&dashboard.said, Some((true, _))),
+        "{:?}",
+        dashboard.said
+    );
+    assert!(matches!(&dashboard.advice.found, Load::Loaded(all) if all[0].state == "applying"));
+
+    // Those of before, with what they gave, on a phone.
+    let every = serde_json::json!([found(3, "done"), found(2, "refused")]);
+    fake.ok("/v1/recommendations?state=all", every);
+    dashboard.advice.all = true;
+    dashboard.ask_advice();
+    for lang in Lang::ALL {
+        dashboard.set_lang(lang);
+        frame_at(&ctx, &mut dashboard, 320.0);
+        let used = frame_at(&ctx, &mut dashboard, 320.0);
+        assert!(used.max.x <= 320.5, "{lang:?}: {used:?}");
+    }
+    assert!(matches!(&dashboard.advice.found, Load::Loaded(all) if all.len() == 2));
 }
 
 #[test]

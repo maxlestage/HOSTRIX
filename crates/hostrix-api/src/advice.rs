@@ -17,10 +17,10 @@
 //! when it is no longer the one named (the environment was scaled since,
 //! or took more).
 
-use chrono::{DateTime, Utc};
 use hostrix_contracts::prelude::*;
 use hostrix_database::models::{App as AppModel, Environment};
-use hostrix_metrics::{Advice, Allocation, Observed, Policy, advise, observe, usage};
+use hostrix_healing::advisor::{Sizing, sizing};
+use hostrix_metrics::Advice;
 use hostrix_permissions::{Permission, Place};
 use paquets::vitesse::{App, IntoResponse, Json, Request, Response};
 use serde::{Deserialize, Serialize};
@@ -41,14 +41,8 @@ struct AdviceView {
     environment: String,
     /// The days looked at.
     days: i64,
-    /// From when.
-    since: DateTime<Utc>,
-    /// Until when.
-    until: DateTime<Utc>,
-    /// Whether it scales by itself: its instances are then left to that.
-    autoscaled: bool,
     #[serde(flatten)]
-    advice: Advice,
+    sizing: Sizing,
 }
 
 /// `days`: 7 by default.
@@ -63,28 +57,6 @@ fn days(req: &Request) -> Result<i64, ApiError> {
     }
 }
 
-/// What `environment` is given now: what its release running says; or
-/// why it cannot be said.
-async fn given(
-    req: &Request,
-    environment: &Environment,
-) -> Result<Result<Allocation, &'static str>, ApiError> {
-    let Some(release) = environment.current_release else {
-        return Ok(Err("nothing runs in this environment"));
-    };
-    let release = state(req).stores.releases().get(release).await?;
-    let Ok(config) = hostrix_release::ReleaseConfig::parse(&release.config) else {
-        return Ok(Err(
-            "its release does not say what it is given: deploy it again first",
-        ));
-    };
-    Ok(Ok(Allocation {
-        instances: u32::from(config.instances),
-        memory_mib: config.limits.memory_mib,
-        cpu_millis: config.limits.cpu_millis,
-    }))
-}
-
 /// What is advised for `environment` of `app` over the last `days`.
 async fn advice_for(
     req: &Request,
@@ -96,54 +68,12 @@ async fn advice_for(
         .metrics
         .clone()
         .ok_or_else(|| HostrixError::Unavailable("this server keeps no metrics".into()))?;
-    let stores = &state(req).stores;
-    let now = Utc::now();
-    let since = usage::hour_of(now) - chrono::Duration::hours(days * 24 - 1);
-    let until = usage::hour_of(now) + chrono::Duration::hours(1);
-    let hours = metrics
-        .peaks(environment.id, since, until)
-        .await?
-        .ok_or_else(|| {
-            HostrixError::Unavailable("this server does not keep the hours of use".into())
-        })?;
-    let bounds = stores.environments().bounds(environment.id).await?;
-    let autoscaled = stores
-        .environments()
-        .autoscaling(environment.id)
-        .await?
-        .enabled;
-    let advice = match given(req, environment).await? {
-        Ok(current) => {
-            let policy = Policy {
-                // Scaling by itself, its instances are its own business.
-                min_instances: if autoscaled {
-                    current.instances
-                } else {
-                    u32::try_from(bounds.min_instances).unwrap_or(1)
-                },
-                ..Policy::default()
-            };
-            advise(current, observe(&hours), &policy)
-        }
-        Err(why) => {
-            let nothing = Allocation {
-                instances: 0,
-                memory_mib: None,
-                cpu_millis: None,
-            };
-            let mut advice = advise(nothing, Observed::default(), &Policy::default());
-            advice.note = Some(why.to_owned());
-            advice
-        }
-    };
+    let sizing = sizing(&state(req).stores, &metrics, environment, days).await?;
     Ok(AdviceView {
         app: app.name.clone(),
         environment: environment.name.clone(),
         days,
-        since,
-        until,
-        autoscaled,
-        advice,
+        sizing,
     })
 }
 
@@ -183,7 +113,7 @@ async fn apply_advice(req: Request) -> Result<Response, ApiError> {
     let input: ApplyBody = body(&req).await?;
     let days = days(&req)?;
     let view = advice_for(&req, &app, &environment, days).await?;
-    let advice = &view.advice;
+    let advice = &view.sizing.advice;
     if advice.changes.is_empty() {
         return Err(HostrixError::Conflict(format!(
             "nothing to apply: {}",
@@ -270,15 +200,15 @@ async fn overview(req: Request) -> Result<Json<Overview>, ApiError> {
                 continue;
             }
             let view = advice_for(&req, &app, &environment, days).await?;
-            if !view.advice.changes.is_empty() {
+            if !view.sizing.advice.changes.is_empty() {
                 advised.push(view);
             }
         }
     }
     advised.sort_by_key(|view| {
         (
-            !view.advice.over_allocated,
-            -view.advice.saving.memory_mib,
+            !view.sizing.advice.over_allocated,
+            -view.sizing.advice.saving.memory_mib,
             view.app.clone(),
             view.environment.clone(),
         )
@@ -286,8 +216,8 @@ async fn overview(req: Request) -> Result<Json<Overview>, ApiError> {
     let freed = |of: fn(&Advice) -> i64| {
         advised
             .iter()
-            .filter(|view| view.advice.over_allocated)
-            .map(|view| of(&view.advice).max(0))
+            .filter(|view| view.sizing.advice.over_allocated)
+            .map(|view| of(&view.sizing.advice).max(0))
             .sum()
     };
     Ok(Json(Overview {

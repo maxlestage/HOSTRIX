@@ -307,6 +307,11 @@ impl Instances {
             .unwrap_or(false)
     }
 
+    /// The machine the instance `id` runs on, when it is another one.
+    pub fn machine(&self, id: InstanceId) -> Option<String> {
+        self.runtime(self.get(id).ok()?.mode).ok()?.machine(id)
+    }
+
     /// Waits until the instance `id`, on another machine, is healthy there.
     pub async fn wait_healthy_there(
         &self,

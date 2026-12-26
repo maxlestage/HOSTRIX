@@ -1665,6 +1665,10 @@ pub struct HealingSettings {
     pub max_per_hour: u32,
     /// How long a question waits for an answer, in hours.
     pub answer_hours: u32,
+    /// Whether it is looked, every hour, for what to recommend.
+    pub advice: bool,
+    /// How long a recommendation can be approved, in days.
+    pub advice_days: u32,
     /// What changes for a kind of fault ([`HEALING_FAULTS`]).
     pub policy: BTreeMap<String, HealingPolicy>,
 }
@@ -1675,6 +1679,8 @@ impl Default for HealingSettings {
             enabled: true,
             max_per_hour: 10,
             answer_hours: 24,
+            advice: true,
+            advice_days: 7,
             policy: BTreeMap::new(),
         }
     }
@@ -2570,6 +2576,9 @@ impl HostrixConfig {
         }
         if self.healing.answer_hours == 0 {
             out.push("healing.answer_hours must be at least 1".into());
+        }
+        if !(1..=90).contains(&self.healing.advice_days) {
+            out.push("healing.advice_days: from 1 to 90".into());
         }
         for (fault, policy) in &self.healing.policy {
             if !HEALING_FAULTS.contains(&fault.as_str()) {

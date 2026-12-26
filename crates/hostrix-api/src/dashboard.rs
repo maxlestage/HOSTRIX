@@ -57,23 +57,15 @@ impl Middleware for DashboardFiles {
         if of_the_api(req.path()) {
             return next.run(req);
         }
-        // The page and what keeps it installed are asked again each time.
-        let page = req.path() == "/" || req.path().ends_with(".html") || req.path() == "/sw.js";
         Box::pin(async move {
             let mut res = self.files.handle(req, next).await;
             let status = res.status_code();
             if status.is_success() || status.as_u16() == 304 {
                 let headers = res.headers_mut();
                 headers.insert("content-security-policy", self.policy.clone());
-                // The files the page names change with it.
-                headers.insert(
-                    "cache-control",
-                    HeaderValue::from_static(if page {
-                        "no-cache"
-                    } else {
-                        "public, max-age=300"
-                    }),
-                );
+                // Asked again each time, and sent only when they changed: a
+                // script and a WebAssembly of two versions do not go together.
+                headers.insert("cache-control", HeaderValue::from_static("no-cache"));
             }
             res
         })

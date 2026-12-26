@@ -60,9 +60,10 @@ pub(crate) struct Grouped {
 }
 
 /// The pages, with the title each has in the menu.
-pub(crate) const PAGES: [(Screen, &str); 15] = [
+pub(crate) const PAGES: [(Screen, &str); 21] = [
     (Screen::Overview, n("Overview")),
     (Screen::Apps, n("Applications")),
+    (Screen::Approvals, n("To approve")),
     // A name: the same in every language.
     (Screen::Github, "GitHub"),
     (Screen::Services, n("Services")),
@@ -73,11 +74,16 @@ pub(crate) const PAGES: [(Screen, &str); 15] = [
     (Screen::Nodes, n("Nodes")),
     (Screen::Regions, n("Regions")),
     (Screen::Alerts, n("Alerts")),
+    (Screen::Advice, n("Recommendations")),
     (Screen::Server, n("Server")),
     (Screen::Runtimes, n("Runtimes")),
     // A name: the same in every language.
     (Screen::Database, "NUAGE"),
+    (Screen::Organizations, n("Organisations")),
     (Screen::Users, n("Users")),
+    (Screen::Journal, n("Journal")),
+    (Screen::Extensions, n("Extensions")),
+    (Screen::Me, n("My account")),
 ];
 
 impl Dashboard {
@@ -371,7 +377,32 @@ impl Dashboard {
             | Key::MachineTyped
             | Key::MachineSnapshots(..)
             | Key::MachineUsage(_)) => self.machines_data(&key, &answer),
+            key @ (Key::Approvals | Key::ApprovalAnswered) => self.approvals_data(&key, &answer),
+            key @ (Key::Incident(_) | Key::IncidentActed(_)) => self.incident_data(&key, &answer),
+            key @ (Key::Releases(_) | Key::Estimate(_) | Key::Acted(_)) => {
+                self.acting_data(&key, &answer);
+            }
+            key @ (Key::Sessions
+            | Key::SessionEnded
+            | Key::FactorBegun
+            | Key::FactorEnabled
+            | Key::PasswordChanged
+            | Key::Tokens) => self.me_data(&key, &answer),
+            Key::Managed(screen) => self.managed(screen, &answer),
+            key @ (Key::OrganizationList | Key::Organization(..)) => {
+                self.organizations_data(&key, &answer);
+            }
+            key @ (Key::Journal(_) | Key::JournalChecked) => self.journal_data(&key, &answer),
+            key @ (Key::Plugins | Key::Offers | Key::Updates) => {
+                self.extensions_data(&key, &answer);
+            }
+            Key::Cluster(name) => self.cluster_data(&name, &answer),
+            Key::Settings(name, part) => self.settings_data(&name, part, &answer),
+            Key::AppDeleted => self.app_deleted(&answer),
             key @ (Key::Copies(_) | Key::CopyAsked) => self.copies_data(&key, &answer),
+            key @ (Key::Recommendations | Key::RecommendationAnswered) => {
+                self.advice_data(&key, &answer);
+            }
             key @ (Key::BillOrganizations
             | Key::Months(_)
             | Key::Terms(_)

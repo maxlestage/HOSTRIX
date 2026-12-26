@@ -104,7 +104,9 @@ pub(crate) fn draw(d: &mut Dashboard, ui: &mut egui::Ui) {
                         .show(ui, |ui| {
                             header(d, ui);
                             ui.separator();
-                            if d.signed_in() {
+                            if d.welcome.as_ref().is_some_and(|w| w.shown(d.signed_in())) {
+                                crate::welcome::page(d, ui);
+                            } else if d.signed_in() || d.offline.reading() {
                                 if crate::ui_more::search(d, ui) {
                                     crate::ui_more::found(d, ui);
                                     return;
@@ -123,9 +125,17 @@ pub(crate) fn draw(d: &mut Dashboard, ui: &mut egui::Ui) {
                                     Screen::Databases => crate::databases::page(d, ui),
                                     Screen::Services => crate::services::page(d, ui),
                                     Screen::Bills => crate::bills::page(d, ui),
+                                    Screen::Advice => crate::advice::page(d, ui),
                                     Screen::Buckets => crate::buckets::page(d, ui),
                                     Screen::Regions => crate::regions::page(d, ui),
                                     Screen::Github => crate::github::page(d, ui),
+                                    Screen::Approvals => crate::approvals::page(d, ui),
+                                    Screen::Incident(id) => crate::incident::page(d, ui, id),
+                                    Screen::Me => crate::me::page(d, ui),
+                                    Screen::Organizations => crate::organizations::page(d, ui),
+                                    Screen::Journal => crate::journal::page(d, ui),
+                                    Screen::Extensions => crate::extensions::page(d, ui),
+                                    Screen::Cluster(name) => crate::cluster::page(d, ui, &name),
                                 }
                             } else {
                                 sign_in(d, ui);
@@ -152,26 +162,84 @@ fn header(d: &mut Dashboard, ui: &mut egui::Ui) {
         }
     });
     crate::ui_more::preferences(d, ui);
-    if !d.signed_in() {
+    if !d.signed_in() && !d.offline.reading() {
         return;
     }
-    ui.horizontal_wrapped(|ui| {
-        for (screen, title) in crate::more::PAGES {
-            let on = d.screen == screen
-                || (screen == Screen::Apps && matches!(d.screen, Screen::App(_)));
-            if ui.selectable_label(on, t(title)).clicked() {
-                d.open(screen);
-            }
-        }
-    });
+    crate::offline::banner(d, ui);
+    menu(d, ui);
     ui.horizontal_wrapped(|ui| {
         if let Load::Loaded(me) = &d.me {
             ui.label(RichText::new(format!("{} · {}", me.name, tw(&me.role))).color(muted()));
         }
-        if ui.button(t("Sign out")).clicked() {
+        if d.offline.reading() {
+            if ui.button(t("Sign in")).clicked() {
+                d.leave_copies();
+            }
+        } else if ui.button(t("Sign out")).clicked() {
             d.sign_out();
         }
     });
+}
+
+/// How wide the page must be for its menu to stay open.
+const WIDE: f32 = 600.0;
+
+/// Whether `screen` is a page of the menu, or one under it.
+fn within(page: &Screen, screen: &Screen) -> bool {
+    page == screen
+        || matches!(
+            (page, screen),
+            (Screen::Apps, Screen::App(_))
+                | (Screen::Regions, Screen::Cluster(_))
+                | (Screen::Alerts, Screen::Incident(_))
+        )
+}
+
+/// The pages: all of them on a wide screen; on a phone, the one shown and
+/// what waits, the others at a touch.
+fn menu(d: &mut Dashboard, ui: &mut egui::Ui) {
+    let folded = ui.available_width() < WIDE;
+    let waiting = d.approvals.count();
+    let mut chosen = None;
+    if folded {
+        ui.horizontal_wrapped(|ui| {
+            let button = egui::Button::new(t("Menu")).selected(d.menu_open);
+            if ui.add(button).clicked() {
+                d.menu_open = !d.menu_open;
+            }
+            let shown = crate::more::PAGES
+                .iter()
+                .find(|(page, _)| within(page, &d.screen));
+            if let Some((page, title)) = shown {
+                ui.label(RichText::new(t(title)).color(accent()).strong());
+                if waiting > 0 && *page != Screen::Approvals {
+                    let text = format!("{} ({waiting})", t("To approve"));
+                    if ui.button(RichText::new(text).color(amber())).clicked() {
+                        chosen = Some(Screen::Approvals);
+                    }
+                }
+            }
+        });
+    }
+    if !folded || d.menu_open {
+        ui.horizontal_wrapped(|ui| {
+            for (page, title) in crate::more::PAGES {
+                let on = within(&page, &d.screen);
+                let mut title = RichText::new(t(title));
+                if page == Screen::Approvals && waiting > 0 {
+                    title = RichText::new(format!("{} ({waiting})", title.text()))
+                        .color(amber())
+                        .strong();
+                }
+                if ui.selectable_label(on, title).clicked() {
+                    chosen = Some(page);
+                }
+            }
+        });
+    }
+    if let Some(page) = chosen {
+        d.open(page);
+    }
 }
 
 fn sign_in(d: &mut Dashboard, ui: &mut egui::Ui) {
@@ -189,6 +257,7 @@ fn sign_in(d: &mut Dashboard, ui: &mut egui::Ui) {
             if ui.button(t("Try again")).clicked() {
                 d.ask_info();
             }
+            crate::offline::door(d, ui);
         }
         Load::Loaded(info) => {
             ui.label(
@@ -363,6 +432,7 @@ fn app(d: &mut Dashboard, ui: &mut egui::Ui, name: &str) {
             (AppTab::Backups, n("Backups")),
             (AppTab::Executions, n("Executions")),
             (AppTab::Security, crate::security::TAB),
+            (AppTab::Settings, n("Settings")),
         ] {
             if ui.selectable_label(d.app_tab == tab, t(label)).clicked() && d.app_tab != tab {
                 d.open_tab(tab);
@@ -381,6 +451,7 @@ fn app(d: &mut Dashboard, ui: &mut egui::Ui, name: &str) {
         AppTab::Backups => return crate::backups::page(d, ui),
         AppTab::Executions => return crate::executions::page(d, ui),
         AppTab::Security => return crate::security::page(d, ui),
+        AppTab::Settings => return crate::settings::page(d, ui),
     }
     if loading(ui, &d.app) {
         return;
@@ -389,7 +460,11 @@ fn app(d: &mut Dashboard, ui: &mut egui::Ui, name: &str) {
     if let Some(repository) = &detail.app.repository {
         ui.label(RichText::new(format!("{repository} · {}", detail.app.branch)).color(muted()));
     }
+    let environments: Vec<String> = detail.environments.iter().map(|e| e.name.clone()).collect();
     ui.add_space(8.0);
+    crate::deploy::section(d, ui, &environments);
+    ui.add_space(8.0);
+    let Load::Loaded(detail) = &d.app else { return };
     domains(ui, detail);
     ui.add_space(8.0);
 

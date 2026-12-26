@@ -46,22 +46,22 @@ pub mod models;
 
 use models::{
     AccessAsked, AccessRule, Anomaly, App, AppBackups, AppChange, AppDetail, AppEdge,
-    AppVulnerabilities, AuditCollection, AuditEntry, BackupPolicy, BroughtPlugin, Bucket,
+    AppVulnerabilities, Approval, AuditCollection, AuditEntry, BackupPolicy, BroughtPlugin, Bucket,
     BucketListing, BucketSettings, Catalog, CatalogEdition, Cluster, ClusterDetail,
     ClusterEnrollment, ClusterOrder, ClusterWork, CollectedEntry, ComplianceRule, CopiesOf,
     CreatedToken, DatabaseAddress, DatabaseBackups, DatabaseEngine, DatabaseSize, DatabaseUsage,
     Deploying, Deployment, Disk, Domain, DomainChecked, Edge, Enrollment, EnvironmentDetail,
-    Exchanged, Execution, ExecutionQuery, Health, Incident, IncidentQuery, Info, Installation,
-    Installed, JoinNetwork, LogLine, LogQuery, MachineConsole, MachineHost, MachineImage,
-    MachineSize, MachineSnapshot, MachineUsage, ManagedDatabase, Me, NetworkChange, NetworkChecked,
-    NetworkWelcome, NewApp, NewDatabase, NewDisk, NewInstallation, NewMachine, NewNetworkPeer,
-    NewObjectKey, Node, ObjectKey, ObjectLink, ObjectQuery, Organization, Plugin, PluginOffer,
-    PluginRevocation, Plugins, PrivateNetwork, ProvenanceKey, Purge, Purged, QuorumState,
-    QuorumTicket, Recovery, RecoveryOverview, Region, Release, Restarting, Restorable, RollingBack,
-    RotatedKey, Scale, SecurityIncident, ServerKey, ServiceAccount, SignedIn, StartExecution,
-    Status, Token, TokenLimits, Triggers, Trust, Updates, Uplink, Variables, VariablesChange,
-    VariablesChanged, VirtualMachine, VulnerabilityCount, VulnerabilityWaiver, WholeExecution,
-    WholeInstallation,
+    Exchanged, Execution, ExecutionQuery, Health, Incident, IncidentDetail, IncidentQuery, Info,
+    Installation, Installed, JoinNetwork, LogLine, LogQuery, MachineConsole, MachineHost,
+    MachineImage, MachineSize, MachineSnapshot, MachineUsage, ManagedDatabase, Me, NetworkChange,
+    NetworkChecked, NetworkWelcome, NewApp, NewDatabase, NewDisk, NewInstallation, NewMachine,
+    NewNetworkPeer, NewObjectKey, Node, ObjectKey, ObjectLink, ObjectQuery, Organization, Plugin,
+    PluginOffer, PluginRevocation, Plugins, PrivateNetwork, ProvenanceKey, Purge, Purged,
+    QuorumState, QuorumTicket, Recovery, RecoveryOverview, Region, Release, Restarting, Restorable,
+    RollingBack, RotatedKey, Scale, SecurityIncident, ServerKey, ServiceAccount, SignedIn,
+    StartExecution, Status, Token, TokenLimits, Triggers, Trust, Updates, Uplink, Variables,
+    VariablesChange, VariablesChanged, VirtualMachine, VulnerabilityCount, VulnerabilityWaiver,
+    WholeExecution, WholeInstallation,
 };
 
 /// How long an answer is waited for, unless said otherwise.
@@ -1263,6 +1263,31 @@ impl Client {
         self.get(&["v1", "incidents"], &query).await
     }
 
+    /// One incident, with what was seen, said and done of it.
+    pub async fn incident(&self, id: i64) -> Result<IncidentDetail> {
+        self.get(&["v1", "incidents", &id.to_string()], &[]).await
+    }
+
+    /// Sees to an incident (`take`), no longer does (`release`), or says
+    /// something of it (`note`).
+    pub async fn act_on_incident(
+        &self,
+        id: i64,
+        action: &str,
+        text: &str,
+    ) -> Result<IncidentDetail> {
+        let id = id.to_string();
+        let body = serde_json::json!({ "action": action, "text": text });
+        self.call(Method::POST, &["v1", "incidents", &id], &[], Some(&body))
+            .await
+    }
+
+    /// What waits for the answer of who asks, what expires first coming
+    /// first.
+    pub async fn approvals(&self) -> Result<Vec<Approval>> {
+        self.get(&["v1", "approvals"], &[]).await
+    }
+
     /// The processor, memory, disk and network of the server over a window
     /// (`15m`, `1h` or `24h`), as the reference describes them.
     pub async fn metrics(&self, over: Option<&str>) -> Result<Value> {
@@ -1304,6 +1329,82 @@ impl Client {
             }
             None => self.get(&["v1", "consumption"], &query).await,
         }
+    }
+
+    /// What HOSTRIX recommends, the newest first: those to answer, or
+    /// (`all`) those of before too.
+    pub async fn recommendations(
+        &self,
+        all: bool,
+        limit: Option<u32>,
+    ) -> Result<Vec<models::Recommendation>> {
+        let mut query = Vec::new();
+        if all {
+            query.push(("state", "all".to_owned()));
+        }
+        query.extend(limit.map(|limit| ("limit", limit.to_string())));
+        self.get(&["v1", "recommendations"], &query).await
+    }
+
+    /// One recommendation.
+    pub async fn recommendation(&self, id: i64) -> Result<models::Recommendation> {
+        self.get(&["v1", "recommendations", &id.to_string()], &[])
+            .await
+    }
+
+    /// Approves `read` as it was read: refused if it changed since.
+    pub async fn approve_recommendation(
+        &self,
+        read: &models::Recommendation,
+        note: Option<&str>,
+    ) -> Result<models::Recommendation> {
+        let body = serde_json::json!({
+            "decision": "approve", "conditions": read.conditions, "note": note,
+        });
+        let path = ["v1", "recommendations", &read.id.to_string()];
+        self.call(Method::POST, &path, &[], Some(&body)).await
+    }
+
+    /// Refuses the recommendation `id`.
+    pub async fn refuse_recommendation(
+        &self,
+        id: i64,
+        note: Option<&str>,
+    ) -> Result<models::Recommendation> {
+        let body = serde_json::json!({ "decision": "refuse", "note": note });
+        let path = ["v1", "recommendations", &id.to_string()];
+        self.call(Method::POST, &path, &[], Some(&body)).await
+    }
+
+    /// Where what an environment takes is going: its memory, then its CPU.
+    pub async fn forecast(&self, app: &str, environment: &str) -> Result<Vec<models::Outlook>> {
+        let path = ["v1", "apps", app, "environments", environment, "forecast"];
+        self.get(&path, &[]).await
+    }
+
+    /// What an environment would cost with these; those not said are left as
+    /// they are.
+    pub async fn estimate(
+        &self,
+        app: &str,
+        environment: &str,
+        with: &models::Scale,
+    ) -> Result<models::Estimate> {
+        let mut query = Vec::new();
+        query.extend(with.instances.map(|n| ("instances", n.to_string())));
+        query.extend(with.memory_mib.map(|n| ("memory_mib", n.to_string())));
+        query.extend(with.cpu_millis.map(|n| ("cpu_millis", n.to_string())));
+        let path = ["v1", "apps", app, "environments", environment, "estimate"];
+        self.get(&path, &query).await
+    }
+
+    /// What `scenario` would change; no node is touched.
+    pub async fn simulate_capacity(
+        &self,
+        scenario: &models::Scenario,
+    ) -> Result<models::Simulated> {
+        let path = ["v1", "capacity", "simulate"];
+        self.call(Method::POST, &path, &[], Some(scenario)).await
     }
 
     /// Who bills, in what, and with which taxes.

@@ -858,6 +858,82 @@ pub struct Incident {
     pub how: Option<String>,
     /// What the repair said.
     pub outcome: Option<String>,
+    /// The account of who sees to it.
+    #[serde(default)]
+    pub taken_by: Option<String>,
+    /// Their name.
+    #[serde(default)]
+    pub taken_by_name: Option<String>,
+    /// Since when.
+    #[serde(default)]
+    pub taken_at: Option<DateTime<Utc>>,
+}
+
+/// What a person did, or said, of an incident.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IncidentNote {
+    /// When.
+    pub at: DateTime<Utc>,
+    /// Their account.
+    pub by: String,
+    /// Their name; none: the account is gone.
+    pub by_name: Option<String>,
+    /// `take`, `release` or `note`.
+    pub kind: String,
+    /// What they said.
+    pub text: String,
+}
+
+/// An incident with what was seen, said and done of it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct IncidentDetail {
+    /// The incident.
+    #[serde(flatten)]
+    pub incident: Incident,
+    /// How it changed.
+    pub timeline: serde_json::Value,
+    /// The last lines of the application when it began.
+    pub logs: serde_json::Value,
+    /// What was done and said of it, the oldest first.
+    #[serde(default)]
+    pub notes: Vec<IncidentNote>,
+}
+
+/// Something that waits for the answer of who asks.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Approval {
+    /// `repair`, `recommendation` or `measure`.
+    pub kind: String,
+    /// Its number, among those of its kind.
+    pub id: i64,
+    /// What approving does.
+    pub action: String,
+    /// What it is about.
+    pub subject: String,
+    /// The application, if any.
+    pub app: Option<String>,
+    /// Why it is asked.
+    pub why: String,
+    /// What was measured.
+    pub evidence: Vec<String>,
+    /// How sure it is, in percent.
+    pub confidence: Option<i64>,
+    /// `safe`, `interrupts`, `discards` or `destroys`.
+    pub risk: String,
+    /// What it changes to what is paid a month, in millionths, at most.
+    pub monthly_cost: Option<i64>,
+    /// The currency.
+    pub currency: Option<String>,
+    /// How to go back.
+    pub rollback: Option<String>,
+    /// When it was asked.
+    pub asked_at: DateTime<Utc>,
+    /// Until when it can be answered.
+    pub expires_at: DateTime<Utc>,
+    /// Where to answer.
+    pub answer: String,
+    /// What it holds for: sent back to approve it.
+    pub conditions: Option<String>,
 }
 
 /// Which incidents to read.
@@ -3783,4 +3859,241 @@ pub struct Reconciliation {
     pub compared: u64,
     /// Those that do not add up.
     pub gaps: Vec<Gap>,
+}
+
+/// Something HOSTRIX recommends.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Recommendation {
+    /// Its number.
+    pub id: i64,
+    /// `oversized`, `tight`, `growth`, `placement`, `cost`, `recurring`,
+    /// `unused` or `capacity`.
+    pub kind: String,
+    /// What it is about.
+    pub subject: String,
+    /// The application.
+    pub app: Option<String>,
+    /// The environment.
+    pub environment: Option<String>,
+    /// The organisation.
+    pub organization: Option<String>,
+    /// Why.
+    pub cause: String,
+    /// What was measured.
+    pub evidence: Vec<String>,
+    /// How sure it is, in percent.
+    pub confidence: i64,
+    /// What approving does.
+    pub action: Option<Order>,
+    /// What it holds for: sent back to approve it.
+    pub conditions: String,
+    /// `safe` or `interrupts`.
+    pub risk: String,
+    /// What it changes to what is paid a month, in millionths, at most.
+    pub monthly_cost: Option<i64>,
+    /// The currency.
+    pub currency: Option<String>,
+    /// How to go back.
+    pub rollback: String,
+    /// The permission it takes to answer.
+    pub needs: String,
+    /// Whether the caller may answer it now.
+    pub answerable: bool,
+    /// `open`, `applying`, `done`, `failed`, `refused`, `expired` or
+    /// `obsolete`.
+    pub state: String,
+    /// When it was found.
+    pub created_at: DateTime<Utc>,
+    /// When it was looked at last.
+    pub updated_at: DateTime<Utc>,
+    /// Until when it can be approved.
+    pub expires_at: DateTime<Utc>,
+    /// Who answered.
+    pub decided_by: Option<String>,
+    /// When.
+    pub decided_at: Option<DateTime<Utc>>,
+    /// What they said.
+    pub note: Option<String>,
+    /// When it ended.
+    pub ended_at: Option<DateTime<Utc>>,
+    /// How.
+    pub outcome: Option<String>,
+    /// What it gave: `held`, `not_held`, `unknown`; none: not known yet.
+    pub result: Option<String>,
+    /// How that is known.
+    pub result_note: Option<String>,
+    /// When that was looked at.
+    pub judged_at: Option<DateTime<Utc>>,
+}
+
+/// What approving a recommendation does.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "do", rename_all = "snake_case")]
+pub enum Order {
+    /// Runs it with these; those not said are left as they are.
+    Scale {
+        /// How many instances.
+        instances: Option<u32>,
+        /// The memory of one.
+        memory_mib: Option<u64>,
+        /// The CPU of one, in thousandths.
+        cpu_millis: Option<u64>,
+    },
+    /// Places its instances again.
+    Restart,
+    /// Nothing: a person takes it up.
+    #[serde(other)]
+    Look,
+}
+
+/// Where what an environment takes is going: its memory, or its CPU.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Outlook {
+    /// `memory_mib` or `cpu_millis`, of one instance.
+    pub setting: String,
+    /// What it may take.
+    pub limit: Option<u32>,
+    /// The highest of each day, the oldest first.
+    pub days: Vec<DayPeak>,
+    /// Whether it really goes up.
+    pub grows: bool,
+    /// What it will be in 30 days, if it goes on.
+    pub in_30_days: Option<i64>,
+    /// When it reaches the limit, if it goes on.
+    pub reaches_limit_on: Option<DateTime<Utc>>,
+}
+
+/// The highest of a day.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DayPeak {
+    /// The day.
+    pub day: DateTime<Utc>,
+    /// The highest measured.
+    pub peak: i64,
+}
+
+/// What an environment would cost.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Estimate {
+    /// What it is given; none: nothing runs.
+    pub given: Option<Scale>,
+    /// What it would be given.
+    pub wanted: Scale,
+    /// The currency; none: there is no price.
+    pub currency: Option<String>,
+    /// Whether what it takes was measured for a day or more.
+    pub measured: bool,
+    /// What it costs a month, as it is.
+    pub now: Option<Monthly>,
+    /// What it would cost.
+    pub then: Monthly,
+    /// Whether there is room for it.
+    pub room: Option<Fits>,
+}
+
+/// What something costs a month, in millionths.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Monthly {
+    /// If it goes on taking what it takes; none: not measured.
+    pub usual: Option<i64>,
+    /// If it takes all it may, all month; none: no limit.
+    pub most: Option<i64>,
+}
+
+/// Whether something has room, and where.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Fits {
+    /// Whether it has.
+    pub fits: bool,
+    /// How many instances each node takes.
+    pub nodes: BTreeMap<String, u16>,
+    /// Why not.
+    pub refused: Vec<String>,
+    /// How many more like these would go in after.
+    pub more: u32,
+}
+
+/// What is tried on the nodes, without touching them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Scenario {
+    /// Nodes lost, by name, or a whole region: `region:eu`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lose: Vec<String>,
+    /// Nodes added.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub add: Vec<AddedNodes>,
+    /// What is placed besides.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub place: Option<Besides>,
+}
+
+/// Nodes added.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AddedNodes {
+    /// How many.
+    pub count: u16,
+    /// The memory of one.
+    pub memory_mib: u64,
+    /// The CPU of one, in thousandths.
+    pub cpu_millis: u64,
+    /// Its labels: `region`, `zone`…
+    #[serde(default)]
+    pub labels: BTreeMap<String, String>,
+}
+
+/// What is placed besides what runs.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Besides {
+    /// How many instances.
+    pub instances: u16,
+    /// The memory of one.
+    pub memory_mib: u64,
+    /// The CPU of one, in thousandths.
+    #[serde(default)]
+    pub cpu_millis: u64,
+    /// The labels a node must carry.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub constraints: BTreeMap<String, String>,
+    /// The regions it may run in.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub regions: Vec<String>,
+}
+
+/// What would happen.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Simulated {
+    /// What ran on what is lost, the ones with no place first.
+    pub moved: Vec<MovedApp>,
+    /// Where what is placed besides would go.
+    pub placed: Option<Fits>,
+    /// What is left then, by node.
+    pub left: Vec<LeftOn>,
+}
+
+/// What becomes of something that ran on what is lost.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MovedApp {
+    /// What it is.
+    pub name: String,
+    /// How many instances were there.
+    pub instances: u16,
+    /// How many go on running elsewhere.
+    pub kept: u16,
+    /// Where the others would go.
+    pub to: BTreeMap<String, u16>,
+    /// Why they could not.
+    pub refused: Vec<String>,
+}
+
+/// What is left on a node.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LeftOn {
+    /// The node.
+    pub name: String,
+    /// Whether it takes anything new.
+    pub takes: bool,
+    /// The memory left.
+    pub memory_mib: u64,
+    /// The CPU left, in thousandths.
+    pub cpu_millis: u64,
 }

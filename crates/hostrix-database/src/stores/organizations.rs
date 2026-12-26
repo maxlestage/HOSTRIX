@@ -197,6 +197,10 @@ impl OrganizationStore<'_> {
                         .filter(GrantRecord::TARGET.eq(id.to_string()))
                         .execute(tx)
                         .await?;
+                    RecommendationRecord::delete_many()
+                        .filter(RecommendationRecord::ORGANIZATION.eq(id))
+                        .execute(tx)
+                        .await?;
                     Project::delete_many()
                         .filter(Project::ORGANIZATION.eq(id))
                         .execute(tx)

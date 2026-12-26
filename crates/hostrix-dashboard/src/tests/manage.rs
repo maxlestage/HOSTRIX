@@ -1,0 +1,872 @@
+//! The whole cloud from a phone: the first account, one's own account, what
+//! waits for an answer, deployments, incidents, organisations, the log, the
+//! servers of the regions, and reading without the network.
+
+use super::*;
+use crate::deploy::Act;
+use crate::i18n::Lang;
+use crate::welcome::{For, Link};
+
+/// The body of the last request to `path`.
+fn sent(fake: &Fake, method: &str, path: &str) -> serde_json::Value {
+    let asked = fake.asked.lock().unwrap();
+    let call = asked
+        .iter()
+        .rev()
+        .find(|call| call.path == path && call.method == method)
+        .unwrap_or_else(|| panic!("{method} {path} was not asked"));
+    call.body
+        .as_deref()
+        .map_or(serde_json::Value::Null, |body| {
+            serde_json::from_str(body).unwrap()
+        })
+}
+
+fn count(fake: &Fake, method: &str, path: &str) -> usize {
+    let asked = fake.asked.lock().unwrap();
+    let same = |call: &&Call| call.path == path && call.method == method;
+    asked.iter().filter(same).count()
+}
+
+/// The page shown holds on a small phone, in every language.
+fn narrow(d: &mut Dashboard, ctx: &egui::Context) {
+    for lang in Lang::ALL {
+        d.set_lang(lang);
+        frame_at(ctx, d, 320.0);
+        let used = frame_at(ctx, d, 320.0);
+        assert!(used.max.x <= 320.5, "{lang:?}, {:?}: {used:?}", d.screen);
+    }
+    d.set_lang(Lang::En);
+}
+
+fn signed_in(fake: &Arc<Fake>) -> (Dashboard, egui::Context) {
+    signed(fake);
+    let mut d = Dashboard::new(fake.clone());
+    let ctx = egui::Context::default();
+    d.sign_in();
+    frame(&ctx, &mut d);
+    frame(&ctx, &mut d);
+    (d, ctx)
+}
+
+#[test]
+fn the_first_account_is_made_with_the_link_of_the_installation() {
+    assert_eq!(
+        Link::read("#setup=hxf_abc"),
+        Some(Link {
+            what: For::FirstAccount,
+            token: "hxf_abc".into()
+        })
+    );
+    for wrong in ["", "#", "#setup=", "#other=a", "#setup=a b", "#setup=<a>"] {
+        assert_eq!(Link::read(wrong), None, "{wrong}");
+    }
+    let fake = server();
+    *fake.link.lock().unwrap() = Link::read("#setup=hxf_abc");
+    fake.ok(
+        "/v1/setup/look",
+        serde_json::json!({ "expires_at": "2026-12-27T10:00:00Z" }),
+    );
+    let mut d = Dashboard::new(fake.clone());
+    let ctx = egui::Context::default();
+    frame(&ctx, &mut d);
+    assert_eq!(sent(&fake, "POST", "/v1/setup/look")["token"], "hxf_abc");
+    narrow(&mut d, &ctx);
+    // Nothing is sent before everything is said.
+    d.make_account();
+    assert_eq!(count(&fake, "POST", "/v1/setup"), 0);
+    let welcome = d.welcome.as_mut().unwrap();
+    welcome.email = "max@example.com ".into();
+    welcome.name = "Max".into();
+    welcome.password = "correct horse battery".into();
+    welcome.again = "correct horse".into();
+    d.make_account();
+    assert_eq!(count(&fake, "POST", "/v1/setup"), 0, "the two differ");
+    d.welcome.as_mut().unwrap().again = "correct horse battery".into();
+    // The server refuses: said, and nothing typed is lost.
+    d.make_account();
+    d.make_account();
+    assert_eq!(count(&fake, "POST", "/v1/setup"), 1, "once");
+    frame(&ctx, &mut d);
+    assert_eq!(
+        d.welcome.as_ref().unwrap().error.as_deref(),
+        Some("not found")
+    );
+    fake.ok(
+        "/v1/setup",
+        serde_json::json!({
+            "token": "hxs_first",
+            "user": {"id": "usr_1", "email": "max@example.com", "name": "Max", "role": "owner"}
+        }),
+    );
+    d.make_account();
+    assert_eq!(sent(&fake, "POST", "/v1/setup")["email"], "max@example.com");
+    frame(&ctx, &mut d);
+    assert!(d.signed_in() && d.welcome.is_none());
+    assert_eq!(d.screen, Screen::Me, "a second factor is what it lacks");
+}
+
+#[test]
+fn an_invitation_is_taken_with_a_new_account_or_the_one_had() {
+    let look = |has_account: bool| {
+        serde_json::json!({
+            "organization": "acme", "title": "Acme", "email": "lou@example.com",
+            "role": "developer", "expires_at": "2027-01-02T10:00:00Z", "has_account": has_account
+        })
+    };
+    let fake = server();
+    *fake.link.lock().unwrap() = Link::read("#invitation=hxi_abc");
+    fake.ok("/v1/invitations/look", look(false));
+    fake.ok("/v1/invitations/accept", serde_json::json!({}));
+    let mut d = Dashboard::new(fake.clone());
+    let ctx = egui::Context::default();
+    frame(&ctx, &mut d);
+    narrow(&mut d, &ctx);
+    let welcome = d.welcome.as_mut().unwrap();
+    welcome.name = "Lou".into();
+    welcome.password = "correct horse battery".into();
+    welcome.again = welcome.password.clone();
+    d.make_account();
+    let body = sent(&fake, "POST", "/v1/invitations/accept");
+    assert_eq!(body["name"], "Lou");
+    assert!(body.get("email").is_none(), "that of the invitation");
+    frame(&ctx, &mut d);
+    assert_eq!(
+        sent(&fake, "POST", "/v1/auth/sign-in")["email"],
+        "lou@example.com"
+    );
+    // An account already: signed in first, then joined without typing.
+    let fake = server();
+    *fake.link.lock().unwrap() = Link::read("#invitation=hxi_abc");
+    fake.ok("/v1/invitations/look", look(true));
+    fake.ok("/v1/invitations/accept", serde_json::json!({}));
+    let (mut d, ctx) = signed_in(&fake);
+    narrow(&mut d, &ctx);
+    d.make_account();
+    let body = sent(&fake, "POST", "/v1/invitations/accept");
+    assert_eq!(body, serde_json::json!({ "token": "hxi_abc" }));
+    frame(&ctx, &mut d);
+    assert!(d.welcome.is_none());
+}
+
+#[test]
+fn ones_own_account_is_kept_safe_from_the_phone() {
+    let fake = server();
+    let (mut d, ctx) = signed_in(&fake);
+    let session = |id: &str, current: bool| {
+        serde_json::json!({
+            "id": id, "current": current, "device": null, "name": "Safari on iPhone",
+            "ip": "203.0.113.7", "created_at": "2026-12-20T10:00:00Z",
+            "last_seen_at": "2026-12-26T10:00:00Z", "expires_at": "2027-01-20T10:00:00Z"
+        })
+    };
+    let sessions = serde_json::json!([session("ses_1", true), session("ses_2", false)]);
+    for _ in 0..4 {
+        fake.ok("/v1/me/sessions", sessions.clone());
+    }
+    let token = serde_json::json!({
+        "id": "tok_1", "name": "ci", "prefix": "hxt_abcd", "role": "developer", "on": null,
+        "created_at": "2026-12-20T10:00:00Z", "last_used_at": null, "expires_at": null
+    });
+    for _ in 0..3 {
+        fake.ok("/v1/tokens", serde_json::json!([token.clone()]));
+    }
+    d.open(Screen::Me);
+    frame(&ctx, &mut d);
+    assert!(matches!(&d.mine.sessions, Load::Loaded(all) if all.len() == 2));
+    narrow(&mut d, &ctx);
+    // The second factor.
+    fake.ok(
+        "/v1/me/totp/setup",
+        serde_json::json!({
+            "secret": "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP",
+            "uri": "otpauth://totp/HOSTRIX:max@example.com?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP&issuer=HOSTRIX"
+        }),
+    );
+    d.begin_factor();
+    frame(&ctx, &mut d);
+    narrow(&mut d, &ctx);
+    d.mine.form.code = "123456".into();
+    d.mine.form.password = "correct horse".into();
+    fake.ok(
+        "/v1/me/totp/enable",
+        serde_json::json!({ "recovery_codes": ["aaaa-bbbb", "cccc-dddd"] }),
+    );
+    d.enable_factor();
+    let body = sent(&fake, "POST", "/v1/me/totp/enable");
+    assert_eq!(body["secret"], "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP");
+    frame(&ctx, &mut d);
+    assert_eq!(d.mine.codes.len(), 2, "shown once");
+    assert!(d.mine.form.password.is_empty() && d.mine.factor.is_none());
+    assert!(matches!(&d.me, Load::Loaded(me) if me.two_factor));
+    narrow(&mut d, &ctx);
+    // Signed out elsewhere, once.
+    fake.answer("/v1/me/sessions/ses_2", Ok(String::new()));
+    d.end_session(Some("ses_2"));
+    d.end_session(Some("ses_2"));
+    assert_eq!(count(&fake, "DELETE", "/v1/me/sessions/ses_2"), 1);
+    frame(&ctx, &mut d);
+    // A token: shown once, on this page only.
+    d.mine.token = ("backup script".into(), "viewer".into(), 30);
+    let mut made = token.clone();
+    made["token"] = "hxt_whole".into();
+    fake.answer("/v1/tokens", Ok(made.to_string()));
+    // The list was answered three times: read once at the opening.
+    fake.answers
+        .lock()
+        .unwrap()
+        .get_mut("/v1/tokens")
+        .unwrap()
+        .reverse();
+    d.make_token();
+    let body = sent(&fake, "POST", "/v1/tokens");
+    assert_eq!(
+        body,
+        serde_json::json!({ "name": "backup script", "role": "viewer", "valid_for_days": 30 })
+    );
+    frame(&ctx, &mut d);
+    assert!(matches!(&d.managing.given, Some((Screen::Me, token)) if token == "hxt_whole"));
+    narrow(&mut d, &ctx);
+    d.open(Screen::Overview);
+    assert!(d.managing.given.is_none(), "gone with the page");
+}
+
+#[test]
+fn what_waits_is_answered_in_two_taps_wherever_it_comes_from() {
+    let fake = server();
+    let one = |kind: &str, id: i64, action: &str, risk: &str| {
+        serde_json::json!({
+            "kind": kind, "id": id, "action": action, "order": null, "subject": "shop, production",
+            "app": "shop", "why": "it crashed 5 times in an hour",
+            "evidence": ["exit code 137", "memory at 100 %"], "confidence": 90, "risk": risk,
+            "monthly_cost": null, "currency": null, "rollback": null,
+            "asked_at": "2026-12-26T10:00:00Z", "expires_at": "2026-12-27T10:00:00Z",
+            "answer": format!("/v1/{kind}s/{id}"),
+            "conditions": if kind == "recommendation" { serde_json::json!("a > b") } else { serde_json::Value::Null },
+        })
+    };
+    let mut advice = one("recommendation", 2, "scale", "interrupts");
+    advice["order"] = serde_json::json!({ "do": "scale", "memory_mib": 256 });
+    let repair = one("repair", 1, "roll_back", "discards");
+    fake.ok(
+        "/v1/approvals",
+        serde_json::json!([
+            repair,
+            advice,
+            one("measure", 3, "lock_account", "interrupts")
+        ]),
+    );
+    fake.ok("/v1/approvals", serde_json::json!([repair, advice]));
+    fake.ok("/v1/approvals", serde_json::json!([]));
+    let (mut d, ctx) = signed_in(&fake);
+    assert_eq!(count(&fake, "GET", "/v1/approvals"), 1, "at the sign-in");
+    d.open(Screen::Approvals);
+    frame(&ctx, &mut d);
+    narrow(&mut d, &ctx);
+    let Load::Loaded(all) = d.approvals.waiting.clone() else {
+        panic!("{:?}", d.approvals.waiting);
+    };
+    assert_eq!(all.len(), 2);
+    // Nothing is sent before it is chosen, nor for another one.
+    d.answer_approval(&all[0]);
+    d.approvals.answering = Some((all[1].answer.clone(), true));
+    d.answer_approval(&all[0]);
+    assert_eq!(count(&fake, "POST", "/v1/repairs/1"), 0);
+    narrow(&mut d, &ctx);
+    fake.ok("/v1/recommendations/2", serde_json::json!({}));
+    d.answer_approval(&all[1]);
+    d.answer_approval(&all[1]);
+    assert_eq!(count(&fake, "POST", "/v1/recommendations/2"), 1, "once");
+    assert_eq!(
+        sent(&fake, "POST", "/v1/recommendations/2"),
+        serde_json::json!({ "decision": "approve", "conditions": "a > b" })
+    );
+    frame(&ctx, &mut d);
+    frame(&ctx, &mut d);
+    assert_eq!(d.approvals.count(), 0, "asked again");
+    // Something new waits: known at once.
+    fake.say(Live::Message(
+        serde_json::json!({ "seq": 4, "type": "repair_changed", "app": null, "deployment": null,
+            "at": "2026-12-26T10:00:00Z" })
+        .to_string(),
+    ));
+    let before = count(&fake, "GET", "/v1/approvals");
+    frame(&ctx, &mut d);
+    assert_eq!(count(&fake, "GET", "/v1/approvals"), before + 1);
+}
+
+#[test]
+fn an_application_is_deployed_brought_back_and_scaled_from_the_phone() {
+    let fake = server();
+    let (mut d, ctx) = on_shop(&fake);
+    let list = "/v1/apps/shop/deployments?limit=10";
+    d.about_to(Act::Deploy);
+    assert_eq!(
+        count(
+            &fake,
+            "POST",
+            "/v1/apps/shop/environments/production/deploy"
+        ),
+        0
+    );
+    narrow(&mut d, &ctx);
+    fake.ok(
+        "/v1/apps/shop/environments/staging/deploy",
+        serde_json::json!({}),
+    );
+    d.acting.environment = "staging".into();
+    d.act();
+    d.act();
+    let path = "/v1/apps/shop/environments/staging/deploy";
+    assert_eq!(count(&fake, "POST", path), 1, "once");
+    let before = count(&fake, "GET", list);
+    frame(&ctx, &mut d);
+    assert_eq!(d.acting.act, None);
+    assert_eq!(count(&fake, "GET", list), before + 1, "followed below");
+    // Back to an earlier version: one that can be, and that was chosen.
+    d.acting.environment = "production".into();
+    fake.ok(
+        "/v1/apps/shop/releases?limit=10",
+        serde_json::json!([
+            {"version": 9, "created_at": "2026-12-26T10:00:00Z", "current": true, "blocked": null},
+            {"version": 8, "created_at": "2026-12-25T10:00:00Z", "current": false, "blocked": null},
+            {"version": 7, "created_at": "2026-12-24T10:00:00Z", "current": false,
+             "blocked": "its image was cleaned up"}
+        ]),
+    );
+    d.about_to(Act::Back);
+    frame(&ctx, &mut d);
+    narrow(&mut d, &ctx);
+    d.act();
+    assert_eq!(count(&fake, "POST", "/v1/apps/shop/rollback"), 0);
+    d.acting.version = Some(8);
+    d.act();
+    assert_eq!(sent(&fake, "POST", "/v1/apps/shop/rollback")["version"], 8);
+    frame(&ctx, &mut d);
+    assert_eq!(d.said, Some((false, "not found".into())), "refused: said");
+    // More of it: what it costs is known before.
+    d.about_to(Act::Scale);
+    d.acting.scale = ["3".into(), "512".into(), String::new()];
+    let path = "/v1/apps/shop/environments/production/estimate?instances=3&memory_mib=512";
+    fake.ok(
+        path,
+        serde_json::json!({
+            "given": {"instances": 1, "memory_mib": 512, "cpu_millis": 500},
+            "wanted": {"instances": 3, "memory_mib": 512, "cpu_millis": 500},
+            "currency": "EUR", "measured": null,
+            "now": {"usual": 3_000_000, "most": 4_000_000},
+            "then": {"usual": 9_000_000, "most": 12_000_000},
+            "room": {"fits": false, "refused": ["paris-1: no memory left"]}
+        }),
+    );
+    d.estimate();
+    frame(&ctx, &mut d);
+    assert!(matches!(&d.acting.estimate, Load::Loaded(made) if made.wanted.instances == 3));
+    narrow(&mut d, &ctx);
+    d.act();
+    assert_eq!(
+        sent(&fake, "POST", "/v1/apps/shop/environments/production/scale"),
+        serde_json::json!({ "instances": 3, "memory_mib": 512 })
+    );
+}
+
+#[test]
+fn the_menu_leaves_the_phone_to_the_page() {
+    let fake = server();
+    let (mut d, ctx) = signed_in(&fake);
+    narrow(&mut d, &ctx);
+    assert!(!d.menu_open);
+    d.menu_open = true;
+    narrow(&mut d, &ctx);
+    assert!(d.menu_open, "until a page is chosen");
+    d.open(Screen::Overview);
+    assert!(!d.menu_open);
+}
+
+#[test]
+fn an_incident_is_taken_told_and_read_whole() {
+    let fake = server();
+    let (mut d, ctx) = signed_in(&fake);
+    let whole = |taken: Option<&str>, notes: serde_json::Value| {
+        serde_json::json!({
+            "id": 7, "subject": "app shop", "app": "app_1", "node": "local", "fault": "crash",
+            "symptom": "crash_loop", "level": "critical", "message": "3 restarts in a minute",
+            "confidence": 90, "times": 1, "started_at": "2026-12-26T09:58:00Z", "ended_at": null,
+            "lasted_secs": null, "how": null, "outcome": null, "taken_by": taken,
+            "taken_by_name": taken.map(|_| "Max"), "taken_at": null, "notes": notes,
+            "timeline": [{"at": "2026-12-26T09:58:00Z", "level": "critical", "message": "down"}],
+            "logs": ["Error: out of memory while serving the page of the shop, again and again"],
+            "repairs": [{"id": 1, "action": "restart", "state": "failed",
+                         "created_at": "2026-12-26T09:59:00Z", "outcome": "it crashed again"}]
+        })
+    };
+    fake.ok("/v1/incidents/7", whole(None, serde_json::json!([])));
+    let note = serde_json::json!({
+        "id": 1, "by": "usr_1", "by_name": "Max", "kind": "take", "text": "more memory",
+        "at": "2026-12-26T10:00:00Z"
+    });
+    d.open(Screen::Incident(7));
+    frame(&ctx, &mut d);
+    assert!(matches!(&d.incident.whole, Load::Loaded(one) if one.incident.taken_by.is_none()));
+    narrow(&mut d, &ctx);
+    d.incident.text = " more memory ".into();
+    fake.ok(
+        "/v1/incidents/7",
+        whole(Some("usr_1"), serde_json::json!([note])),
+    );
+    d.act_on_incident("take");
+    d.act_on_incident("take");
+    assert_eq!(count(&fake, "POST", "/v1/incidents/7"), 1);
+    assert_eq!(
+        sent(&fake, "POST", "/v1/incidents/7"),
+        serde_json::json!({ "action": "take", "text": "more memory" })
+    );
+    frame(&ctx, &mut d);
+    assert!(d.incident.text.is_empty());
+    assert!(matches!(&d.incident.whole, Load::Loaded(one) if one.notes.len() == 1));
+    narrow(&mut d, &ctx);
+}
+
+#[test]
+fn an_organisation_its_people_and_its_limits_are_managed() {
+    let fake = server();
+    let (mut d, ctx) = signed_in(&fake);
+    let quotas = serde_json::json!({
+        "max_apps": 5, "max_instances": null, "max_members": null, "max_projects": null
+    });
+    let acme = serde_json::json!({
+        "id": "org_1", "name": "acme", "title": "Acme and its friends of the whole world",
+        "created_at": "2026-12-01T00:00:00Z", "quotas": quotas
+    });
+    let mut whole = acme.clone();
+    whole["usage"] = serde_json::json!({ "apps": 2, "members": 2, "projects": 1 });
+    whole["projects"] = serde_json::json!([{ "id": "prj_1", "name": "main",
+        "organization": "org_1", "created_at": "2026-12-01T00:00:00Z" }]);
+    let member = serde_json::json!({
+        "user": "usr_2", "name": "Lou", "email": "lou@example.com", "role": "developer",
+        "given_at": "2026-12-01T00:00:00Z", "given_by": null
+    });
+    let invitation = serde_json::json!({
+        "id": 4, "email": "sam@example.com", "role": "viewer", "created_by": null,
+        "created_at": "2026-12-01T00:00:00Z", "expires_at": "2026-12-08T00:00:00Z"
+    });
+    for _ in 0..8 {
+        fake.ok("/v1/organizations", serde_json::json!([acme.clone()]));
+        fake.ok("/v1/organizations/acme", whole.clone());
+        fake.ok(
+            "/v1/organizations/acme/members",
+            serde_json::json!([member.clone()]),
+        );
+    }
+    let invitations = "/v1/organizations/acme/invitations";
+    fake.ok(invitations, serde_json::json!([invitation.clone()]));
+    d.open(Screen::Organizations);
+    frame(&ctx, &mut d);
+    narrow(&mut d, &ctx);
+    d.show_organization("acme");
+    frame(&ctx, &mut d);
+    d.organizations.changing = Some(("usr_2".into(), "admin".into()));
+    d.organizations.limits = Some(["5".into(), String::new(), "x".into(), String::new()]);
+    narrow(&mut d, &ctx);
+    // Invited: the link to send is shown, once.
+    let mut made = invitation.clone();
+    made["token"] = "hxi_new".into();
+    fake.answer(invitations, Ok(made.to_string()));
+    fake.ok(invitations, serde_json::json!([invitation]));
+    d.organizations.invite = (" sam@example.com ".into(), "viewer".into());
+    d.invite();
+    assert_eq!(
+        sent(&fake, "POST", invitations),
+        serde_json::json!({ "email": "sam@example.com", "role": "viewer" })
+    );
+    frame(&ctx, &mut d);
+    let given = d.managing.given.clone();
+    assert_eq!(given, Some((Screen::Organizations, "hxi_new".into())));
+    narrow(&mut d, &ctx);
+    // Answered once one is elsewhere: nothing of it is shown there.
+    fake.answer("/v1/organizations/acme/members/usr_2", Ok(String::new()));
+    let path = "/v1/organizations/acme/members/usr_2".to_owned();
+    d.manage("DELETE", path, None);
+    d.open(Screen::Overview);
+    d.said = None;
+    frame(&ctx, &mut d);
+    assert_eq!((d.said.clone(), d.managing.sending), (None, false));
+}
+
+#[test]
+fn the_log_the_plugins_and_the_updates_are_read() {
+    let fake = server();
+    let (mut d, ctx) = signed_in(&fake);
+    let entry = |seq: usize| {
+        serde_json::json!({
+            "seq": seq, "at": "2026-12-26T10:00:00Z", "actor": {"user": "usr_1"},
+            "action": "app.deploy", "target": "shop", "app": "app_1", "details": {},
+            "ip": "2001:db8:85a3:8d3:1319:8a2e:370:7348", "hash": "00"
+        })
+    };
+    let read = |from: usize, many: usize| {
+        serde_json::Value::from((0..many).map(|i| entry(from - i)).collect::<Vec<_>>())
+    };
+    fake.ok("/v1/audit?limit=50", read(100, 50));
+    fake.ok("/v1/audit?limit=50&before=51", read(50, 10));
+    fake.ok(
+        "/v1/audit/integrity",
+        serde_json::json!({ "intact": false, "entries": 100, "problems": ["entry 12 was changed"],
+            "head": {"seq": 100, "hash": "00"}, "copy": null }),
+    );
+    d.open(Screen::Journal);
+    frame(&ctx, &mut d);
+    assert!(d.journal.more);
+    d.ask_journal(true);
+    d.ask(
+        Key::JournalChecked,
+        "GET",
+        "/v1/audit/integrity".into(),
+        None,
+    );
+    frame(&ctx, &mut d);
+    assert!(matches!(&d.journal.entries, Load::Loaded(all) if all.len() == 60));
+    assert!(!d.journal.more);
+    narrow(&mut d, &ctx);
+    fake.ok("/v1/audit?limit=50&action=user.lock", serde_json::json!([]));
+    d.journal.action = "user.lock".into();
+    d.ask_journal(false);
+    frame(&ctx, &mut d);
+    assert!(matches!(&d.journal.entries, Load::Loaded(all) if all.is_empty()));
+    // The plugins, and what one asks for before it is let in.
+    fake.ok(
+        "/v1/plugins",
+        serde_json::json!({
+            "enabled": true, "ready": true, "why_not": null, "adapters": [], "revocations": [],
+            "plugins": [{
+                "name": "matrix", "version": "1.2.0", "publisher": "example.org", "kind": "channel",
+                "summary": "Tells a room of Matrix what goes wrong", "status": "changed",
+                "permissions": ["net:matrix.example.org:443"], "problem": "its file was changed",
+                "digest": "aa", "key": "k", "approved_at": "2026-12-01T00:00:00Z",
+                "approved_by": "usr_1", "last_error": null, "last_run_at": null
+            }],
+            "packages": [{
+                "file": "gotify.hxp", "digest": "bb", "installed": false, "name": "gotify",
+                "version": "0.3.0", "publisher": "example.org", "key": "k", "summary": null,
+                "permissions": ["net:gotify.example.org:443", "secret:gotify_token"],
+                "new_permissions": [], "problem": null
+            }]
+        }),
+    );
+    fake.ok(
+        "/v1/updates",
+        serde_json::json!({ "version": "0.2.0", "signed": true, "preparation": {
+            "version": "0.3.0", "phase": "failed", "signed": true, "backup": "bkp_1",
+            "nodes": [{"node": "paris-1", "from": "0.2.0", "state": "failed", "note": "no space left"}],
+            "error": "paris-1 did not come back", "started_at": "2026-12-26T10:00:00Z", "ended_at": null
+        }}),
+    );
+    d.open(Screen::Extensions);
+    frame(&ctx, &mut d);
+    assert!(matches!(&d.extensions.plugins, Load::Loaded(all) if all.packages.len() == 1));
+    assert!(matches!(&d.extensions.updates, Load::Loaded(Some(all)) if all.version == "0.2.0"));
+    d.managing.armed = Some("bb".into());
+    narrow(&mut d, &ctx);
+}
+
+#[test]
+fn an_account_is_locked_and_let_in_again() {
+    let fake = server();
+    let (mut d, ctx) = signed_in(&fake);
+    let users = serde_json::json!([
+        {"id": "usr_1", "name": "Max", "email": "max@example.com", "role": "owner", "disabled": false,
+         "two_factor": true, "service": false, "created_at": "2026-12-01T00:00:00Z"},
+        {"id": "usr_2", "name": "Lou", "email": "lou.with.a.long.name@example.com", "role": "developer",
+         "disabled": true, "two_factor": true, "service": false, "created_at": "2026-12-01T00:00:00Z"}
+    ]);
+    fake.ok("/v1/users", users.clone());
+    d.open(Screen::Users);
+    frame(&ctx, &mut d);
+    d.user_changed = Some(("usr_2".into(), "admin".into()));
+    narrow(&mut d, &ctx);
+    fake.ok("/v1/users/usr_2", users[1].clone());
+    let body = serde_json::json!({ "disabled": false });
+    d.manage("PATCH", "/v1/users/usr_2".into(), Some(body.clone()));
+    d.manage("PATCH", "/v1/users/usr_2".into(), Some(body));
+    assert_eq!(count(&fake, "PATCH", "/v1/users/usr_2"), 1, "once");
+    let before = count(&fake, "GET", "/v1/users");
+    frame(&ctx, &mut d);
+    assert_eq!(count(&fake, "GET", "/v1/users"), before + 1);
+}
+
+#[test]
+fn an_application_is_set_and_deleted_once_its_name_is_typed() {
+    let fake = server();
+    let (mut d, ctx) = on_shop(&fake);
+    fake.ok(
+        "/v1/apps/shop/autoscaling",
+        serde_json::json!({
+            "enabled": true, "cpu_high_percent": 75, "cpu_low_percent": 25, "out_after_secs": 60,
+            "in_after_secs": 600, "cooldown_secs": 120, "last_change_at": null, "note": "",
+            "bounds": {"min_instances": 1, "max_instances": 4}
+        }),
+    );
+    fake.ok(
+        "/v1/apps/shop/canary",
+        serde_json::json!({ "canary": {"version": 9, "percent": 10, "requests": 1200, "errors": 3,
+            "p95_ms": 80} }),
+    );
+    let need = |key: &str, value: &str, required: bool, decision: serde_json::Value| {
+        serde_json::json!({ "key": key, "area": "env", "reason": "read by src/main.rs",
+            "value": value, "required": required, "decision": decision })
+    };
+    let decided = serde_json::json!({ "choice": "accepted", "value": null, "decided_by": null,
+        "decided_at": "2026-12-26T10:00:00Z" });
+    fake.ok(
+        "/v1/apps/shop/needs",
+        serde_json::json!({ "commit": "abc", "proposed_at": null, "unused": [], "items": [
+            need("env.PAYMENT_WEBHOOK_SECRET_OF_THE_SHOP", "", true, serde_json::Value::Null),
+            need("env.LOG_LEVEL", "info", false, serde_json::Value::Null),
+            need("env.PORT", "8080", true, decided)
+        ]}),
+    );
+    fake.ok(
+        "/v1/apps/shop/previews",
+        serde_json::json!([{
+            "number": 12, "head_branch": "a-new-page-for-the-shop", "head_commit": "abc",
+            "environment": "pr-12", "health": "live", "url": "https://pr-12.shop.example.com",
+            "error": null, "updated_at": "2026-12-26T10:00:00Z", "expires_at": "2027-01-02T10:00:00Z"
+        }]),
+    );
+    fake.ok(
+        "/v1/apps/shop/volumes",
+        serde_json::json!({ "quota": {"level": "near", "quota": 1_073_741_824, "used": 966_367_641},
+            "volumes": [{"name": "uploads", "bytes": 966_367_641, "files": 12, "path": "/data"}] }),
+    );
+    d.open_tab(AppTab::Settings);
+    frame(&ctx, &mut d);
+    assert!(matches!(&d.settings.canary, Load::Loaded(Some(canary)) if canary.version == 9));
+    assert!(matches!(&d.settings.volumes, Load::Loaded(kept) if kept.volumes.len() == 1));
+    let Load::Loaded(now) = d.settings.autoscale.clone() else {
+        panic!("{:?}", d.settings.autoscale);
+    };
+    d.settings.changed = Some(crate::settings::Autoscale {
+        cpu_high_percent: 60,
+        ..now
+    });
+    narrow(&mut d, &ctx);
+    d.delete_app();
+    d.settings.name = "sho".into();
+    d.delete_app();
+    assert_eq!(count(&fake, "DELETE", "/v1/apps/shop?confirm=shop"), 0);
+    d.settings.name = "shop".into();
+    fake.answer("/v1/apps/shop?confirm=shop", Ok(String::new()));
+    d.delete_app();
+    assert_eq!(count(&fake, "DELETE", "/v1/apps/shop?confirm=shop"), 1);
+    frame(&ctx, &mut d);
+    assert_eq!(d.screen, Screen::Apps);
+}
+
+#[test]
+fn the_server_of_a_region_is_read_and_given_orders() {
+    let fake = server();
+    let (mut d, ctx) = signed_in(&fake);
+    let cluster = serde_json::json!({
+        "name": "paris", "region": "france", "state": "lost", "connected": false, "orders": true,
+        "software": "0.2.0", "protocol": 1, "apps": 1,
+        "nodes": [{"name": "p-1", "state": "online"}, {"name": "p-2", "state": "lost"}],
+        "capacity": {"cpu_millis": 3000, "memory_mib": 4096, "disk_mib": 10240, "ports": 10},
+        "registered_at": "2026-12-01T00:00:00Z", "last_seen_at": "2026-12-26T10:00:00Z",
+        "reported_at": "2026-12-26T10:00:00Z"
+    });
+    // Everywhere, at a glance.
+    fake.ok("/v1/regions", serde_json::json!([]));
+    fake.ok("/v1/clusters", serde_json::json!([cluster.clone()]));
+    d.open(Screen::Regions);
+    frame(&ctx, &mut d);
+    narrow(&mut d, &ctx);
+    let whole = serde_json::json!({
+        "cluster": cluster,
+        "apps": [{"id": "app_1", "name": "shop", "environment": "production", "version": 3,
+                  "commit": "0123456789abcdef0123456789abcdef01234567"}],
+        "orders": [{"id": "ord_1", "work": {"do": "restart", "app": "shop"}, "state": "failed",
+                    "said": "no healthy instance", "asked_at": "2026-12-26T10:00:00Z",
+                    "asked_by": "usr_1", "sent_at": null, "ended_at": null, "expect": null,
+                    "until": "2026-12-27T10:00:00Z"}],
+        "events": [{"seq": 2, "at": "2026-12-26T10:00:00Z", "kind": "crash_loop", "app": "shop",
+                    "event": {}},
+                   {"seq": 1, "at": "2026-12-26T10:00:00Z", "kind": "build_step", "app": "shop",
+                    "event": {}}]
+    });
+    fake.ok("/v1/clusters/paris", whole.clone());
+    d.open(Screen::Cluster("paris".into()));
+    frame(&ctx, &mut d);
+    let Load::Loaded(read) = d.cluster.whole.clone() else {
+        panic!("{:?}", d.cluster.whole);
+    };
+    d.cluster.scaling = Some(("shop".into(), "production".into(), 3));
+    narrow(&mut d, &ctx);
+    let orders = "/v1/clusters/paris/orders";
+    fake.ok(orders, serde_json::json!({}));
+    d.order(&read.apps[0], "deploy", None);
+    assert_eq!(
+        sent(&fake, "POST", orders),
+        serde_json::json!({
+            "do": "deploy", "app": "shop", "environment": "production",
+            "expect": "0123456789abcdef0123456789abcdef01234567"
+        }),
+        "not over what was deployed there since"
+    );
+    frame(&ctx, &mut d);
+    d.order(&read.apps[0], "scale", Some(3));
+    assert_eq!(sent(&fake, "POST", orders)["instances"], 3);
+}
+
+#[test]
+fn what_the_network_lost_is_asked_again_when_it_is_back() {
+    let fake = server();
+    let (mut d, ctx) = signed_in(&fake);
+    *fake.cut.lock().unwrap() = true;
+    d.open(Screen::Overview);
+    frame(&ctx, &mut d);
+    assert!(matches!(d.status, Load::Failed(_)));
+    assert_eq!(fake.kept(COPIES), None, "nothing is kept unless asked");
+    *fake.cut.lock().unwrap() = false;
+    let status = serde_json::json!({ "at": "2026-12-26T10:00:00Z", "level": "ok", "checks": [] });
+    fake.ok("/v1/status", status);
+    fake.ok("/v1/events/ticket", serde_json::json!({"ticket": "hxk_2"}));
+    fake.say(Live::Closed);
+    frame(&ctx, &mut d);
+    *fake.now.lock().unwrap() += 60.0;
+    for _ in 0..3 {
+        frame(&ctx, &mut d);
+    }
+    assert!(matches!(&d.status, Load::Loaded(status) if status.level == "ok"));
+}
+
+const COPIES: &str = "hostrix.copies";
+
+#[test]
+fn without_the_network_one_reads_what_was_kept_and_does_nothing() {
+    let fake = server();
+    *fake.clock.lock().unwrap() = 1_000_000;
+    let (mut d, ctx) = signed_in(&fake);
+    d.open(Screen::Overview);
+    frame(&ctx, &mut d);
+    assert_eq!(fake.kept(COPIES), None, "nothing is kept unless asked");
+    // Asked: something to read at once, without any value.
+    fake.ok(
+        "/v1/me",
+        serde_json::json!({ "user": {"id": "usr_1", "email": "max@example.com", "name": "Max",
+            "role": "owner"} }),
+    );
+    let status = serde_json::json!({ "at": "2026-12-26T10:00:00Z", "level": "ok", "checks": [] });
+    fake.ok("/v1/status", status.clone());
+    fake.ok("/v1/apps", serde_json::json!([]));
+    d.set_offline(true);
+    frame(&ctx, &mut d);
+    let shop = serde_json::json!({
+        "id": "app_1", "name": "shop", "repository": null, "branch": "main", "mode": null,
+        "environments": [{ "name": "production", "settings": {"env": {"STRIPE": "sk_live"}} }],
+        "domains": []
+    });
+    fake.ok("/v1/apps/shop", shop);
+    fake.ok(
+        "/v1/apps/shop/secrets",
+        serde_json::json!([{ "name": "HIDDEN" }]),
+    );
+    d.open(Screen::App("shop".into()));
+    d.open_tab(AppTab::Secrets);
+    frame(&ctx, &mut d);
+    let kept = fake.kept(COPIES).unwrap();
+    assert!(kept.contains("app_1"));
+    for never in ["sk_live", "HIDDEN", "hxs_secret"] {
+        assert!(!kept.contains(never), "{never}");
+    }
+    // Cut: what was read is shown, with its age.
+    *fake.cut.lock().unwrap() = true;
+    *fake.clock.lock().unwrap() += 7_200;
+    d.open(Screen::App("shop".into()));
+    frame(&ctx, &mut d);
+    assert!(matches!(&d.app, Load::Loaded(app) if app.app.name == "shop"));
+    assert!(d.offline.away());
+    narrow(&mut d, &ctx);
+    // Nothing is sent, nor kept for later.
+    let asked = fake.asked.lock().unwrap().len();
+    d.act_on_selected("deploy");
+    d.about_to(Act::Restart);
+    d.act();
+    assert_eq!(fake.asked.lock().unwrap().len(), asked);
+    frame(&ctx, &mut d);
+    assert!(matches!(&d.said, Some((false, why)) if why.contains("only read")));
+    // What was never read is not made up.
+    d.open(Screen::Bills);
+    frame(&ctx, &mut d);
+    d.open(Screen::Overview);
+    frame(&ctx, &mut d);
+    // Back: what is shown is asked again.
+    *fake.cut.lock().unwrap() = false;
+    let before = count(&fake, "GET", "/v1/status");
+    fake.ok("/v1/events/ticket", serde_json::json!({"ticket": "hxk_2"}));
+    fake.say(Live::Closed);
+    frame(&ctx, &mut d);
+    *fake.now.lock().unwrap() += 60.0;
+    frame(&ctx, &mut d);
+    frame(&ctx, &mut d);
+    assert!(!d.offline.away());
+    assert_eq!(count(&fake, "GET", "/v1/status"), before + 1);
+    // Signed out: erased, but the choice.
+    d.sign_out();
+    let kept = fake.kept(COPIES).unwrap();
+    assert!(!kept.contains("app_1") && !kept.contains("usr_1"));
+    assert!(d.offline.on() && !d.can_read_copies());
+}
+
+#[test]
+fn the_copies_open_without_a_session_until_the_server_answers() {
+    let fake = server();
+    let copy = |path: &str, body: serde_json::Value| serde_json::json!({ path: { "at": 1_000_000, "body": body.to_string() } });
+    let mut copies = copy(
+        "/v1/status",
+        serde_json::json!({ "at": "2026-12-26T10:00:00Z", "level": "ok", "checks": [] }),
+    );
+    let me = copy(
+        "/v1/me",
+        serde_json::json!({ "user": {"id": "usr_1", "email": "max@example.com", "name": "Max",
+            "role": "owner"} }),
+    );
+    copies["/v1/me"] = me["/v1/me"].clone();
+    let kept = serde_json::json!({ "on": true, "who": "usr_1", "copies": copies }).to_string();
+    fake.keep(COPIES, Some(&kept));
+    *fake.cut.lock().unwrap() = true;
+    // Too old: a week is the most.
+    *fake.clock.lock().unwrap() = 1_000_000 + 8 * 86_400;
+    let mut d = Dashboard::new(fake.clone());
+    d.read_copies();
+    assert!(!d.offline.reading());
+    *fake.clock.lock().unwrap() = 1_000_000 + 3_600;
+    let ctx = egui::Context::default();
+    frame(&ctx, &mut d);
+    narrow(&mut d, &ctx);
+    d.read_copies();
+    frame(&ctx, &mut d);
+    assert!(d.offline.reading() && !d.signed_in());
+    assert!(matches!(&d.me, Load::Loaded(me) if me.name == "Max"));
+    assert!(matches!(&d.status, Load::Loaded(status) if status.level == "ok"));
+    narrow(&mut d, &ctx);
+    // The server answers: one signs in, and the copies wait for that.
+    *fake.cut.lock().unwrap() = false;
+    fake.ok(
+        "/v1/info",
+        serde_json::json!({"name": "HOSTRIX", "version": "0.9.0", "uptime_secs": 60}),
+    );
+    *fake.now.lock().unwrap() += 60.0;
+    frame(&ctx, &mut d);
+    frame(&ctx, &mut d);
+    assert!(!d.offline.reading() && d.notice.is_some());
+    assert!(d.can_read_copies());
+    // Someone else signs in: they are not theirs.
+    fake.ok(
+        "/v1/auth/sign-in",
+        serde_json::json!({"token": "hxs_2",
+            "user": {"id": "usr_2", "email": "lou@example.com", "name": "Lou", "role": "viewer"}}),
+    );
+    d.sign_in();
+    frame(&ctx, &mut d);
+    assert!(!fake.kept(COPIES).unwrap().contains("Max"));
+}

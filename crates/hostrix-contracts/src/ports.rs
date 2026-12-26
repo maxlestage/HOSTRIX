@@ -59,6 +59,12 @@ pub trait Runtime: Send + Sync {
         false
     }
 
+    /// The machine an instance runs on, when it is another one.
+    fn machine(&self, instance: InstanceId) -> Option<String> {
+        let _ = instance;
+        None
+    }
+
     /// Waits until an instance on another machine is healthy.
     async fn wait_healthy(&self, instance: InstanceId, watch: &HealthWatch) -> HostrixResult<()> {
         let _ = watch;

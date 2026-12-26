@@ -1030,6 +1030,7 @@ pub mod outpost;
 pub mod placement;
 mod regions;
 pub mod rollout;
+pub mod simulate;
 pub mod software;
 pub mod streams;
 pub mod uplink;

@@ -99,7 +99,7 @@ impl Prices {
         Ok(())
     }
 
-    fn of(&self, kind: &str) -> &Rates {
+    pub(crate) fn of(&self, kind: &str) -> &Rates {
         self.kinds.get(kind).unwrap_or(&self.rates)
     }
 }
@@ -117,7 +117,7 @@ pub struct Tariff {
 }
 
 /// The tariff of a day: the last one to have started by then.
-fn on(tariffs: &[Tariff], day: DateTime<Utc>) -> Option<&Tariff> {
+pub(crate) fn on(tariffs: &[Tariff], day: DateTime<Utc>) -> Option<&Tariff> {
     let started = tariffs.iter().filter(|tariff| tariff.since <= day);
     started.max_by_key(|tariff| (tariff.since, tariff.id))
 }
@@ -157,7 +157,8 @@ pub struct Costs {
 }
 
 impl Costs {
-    fn of(taken: Quantities, rates: &Rates) -> Self {
+    /// What `taken` comes to, at `rates`.
+    pub fn of(taken: Quantities, rates: &Rates) -> Self {
         let cost = |much: i64, price: i64, per: i128| {
             small((i128::from(much) * i128::from(price) + per / 2).div_euclid(per))
         };

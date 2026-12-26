@@ -71,7 +71,18 @@ systemctl reload hostrix-agent       # vuelve a aplicar el cortafuegos
 
 ## La cuenta propietaria
 
-Si no se dio `HOSTRIX_EMAIL`:
+Si no se dio `HOSTRIX_EMAIL`, la instalación termina con un enlace: ábralo en un
+navegador, también desde un teléfono, para crear la primera cuenta. Sirve una
+vez, durante un día, y solo mientras el servidor no tenga ninguna cuenta; quien
+lo tenga es dueño del servidor, así que guárdelo para usted. Para tener otro (el
+anterior deja de servir):
+
+```sh
+runuser -u hostrix -- hostrixd --config /etc/hostrix/hostrix.toml --setup-link
+```
+
+El panel se abre después en su cuenta: active allí un segundo factor y guarde sus
+códigos de recuperación. O bien, desde la línea de órdenes:
 
 ```sh
 systemctl stop hostrixd
@@ -118,6 +129,18 @@ Lo que muestra y lo que hace:
   reintegrar), las alertas (incidentes, lo enviado a cada canal, una prueba),
   el servidor, los runtimes instalados, NUAGE (la base de datos embebida, su
   cifrado, su copia de seguridad), los usuarios.
+- **Toda la nube desde un teléfono**: lo que espera su respuesta (**Por aprobar**:
+  reparaciones, recomendaciones, medidas de seguridad, cada una con su razón, su
+  riesgo y su coste), desplegar, reiniciar, volver atrás y escalar una aplicación,
+  sus ajustes (lo que pide, su canary, sus vistas previas, sus volúmenes), un
+  incidente del que alguien se ocupa y lo que se dijo de él, las organizaciones
+  (miembros, invitaciones, proyectos, límites), el registro, las extensiones y las
+  actualizaciones.
+- **Varias regiones de un vistazo** (**Regiones**): lo que va bien, lo que está en
+  línea, lo que queda, lo que va mal; cada servidor de una región se abre, con lo
+  que ejecuta, lo que pasó allí y lo que se le pide.
+- **Su cuenta**: el segundo factor (un código para escanear), la contraseña, dónde
+  tiene la sesión abierta, los tokens de la API.
 - **Un solo campo de búsqueda** para las aplicaciones, los nodos y las páginas.
 - **Los favoritos** (la estrella) van primero en la lista; **marque varias
   aplicaciones** para reiniciarlas o desplegarlas (su entorno `production`) a
@@ -128,8 +151,13 @@ Lo que muestra y lo que hace:
   los favoritos los guarda el navegador, no el servidor.
 - **Instalado como una aplicación**, desde el menú del navegador («Añadir a la
   pantalla de inicio»): hace falta HTTPS, o `localhost`. Entonces se abre
-  incluso sin red, para decir que no se alcanza el servidor; nada de lo que
-  responde la API se guarda en el dispositivo.
+  incluso sin red, para decir que no se alcanza el servidor.
+- **Leer sin la red**, si lo pide (**Mi cuenta**): el estado del servidor, de las
+  aplicaciones y de los incidentes se guarda en este dispositivo, una semana como
+  máximo, y se muestra con su antigüedad. No se guarda ningún secreto ni ningún
+  valor de variable. Mientras tanto no se hace nada, ni se deja para más tarde; se
+  vuelve a preguntar al servidor en cuanto responde. Cerrar la sesión lo borra.
+  Quien tenga el dispositivo puede leerlo: no lo active en uno compartido.
 
 ## Conectar GitHub
 

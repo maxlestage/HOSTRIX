@@ -259,6 +259,8 @@ exists or not.
 | `DELETE /v1/organizations/:org/invitations/:invitation` | manage_access |
 | `POST /v1/invitations/look` | public |
 | `POST /v1/invitations/accept` | public |
+| `POST /v1/setup/look` | public |
+| `POST /v1/setup` | public |
 | `GET /v1/organizations/:org/projects` | view_apps |
 | `POST /v1/organizations/:org/projects` | manage_apps |
 | `GET /v1/organizations/:org/projects/:project` | view_apps |
@@ -306,6 +308,8 @@ exists or not.
 | `GET /v1/advice` | view_metrics |
 | `GET /v1/apps/:id/environments/:env/advice` | view_metrics |
 | `POST /v1/apps/:id/environments/:env/advice/apply` | deploy |
+| `GET /v1/apps/:id/environments/:env/forecast` | view_metrics |
+| `GET /v1/apps/:id/environments/:env/estimate` | view_metrics |
 | `GET /v1/apps/:id/volumes` | view_apps |
 | `DELETE /v1/apps/:id/volumes/:name` | delete_apps |
 | `GET /v1/apps/:id/backups` | view_apps |
@@ -462,6 +466,7 @@ exists or not.
 | `POST /v1/plugin-offers/:name` | manage_plugins |
 | `POST /v1/plugin-revocations` | manage_plugins |
 | `POST /v1/apps/:id/placement` | deploy |
+| `POST /v1/capacity/simulate` | manage_settings |
 | `GET /v1/apps/:id/needs` | view_apps |
 | `PUT /v1/apps/:id/needs/:key` | manage_apps |
 | `DELETE /v1/apps/:id/needs/:key` | manage_apps |
@@ -472,8 +477,13 @@ exists or not.
 | `GET /v1/status` | view_apps |
 | `GET /v1/incidents` | view_apps |
 | `GET /v1/incidents/:id` | view_apps |
+| `POST /v1/incidents/:id` | deploy |
+| `GET /v1/approvals` | signed in |
 | `GET /v1/repairs` | view_apps |
 | `POST /v1/repairs/:id` | deploy, manage_settings or manage_owners, as the repair costs |
+| `GET /v1/recommendations` | view_metrics |
+| `GET /v1/recommendations/:id` | view_metrics |
+| `POST /v1/recommendations/:id` | deploy, manage_apps or manage_settings, as what it is about |
 | `GET /v1/alerts` | manage_settings |
 | `POST /v1/alerts/test` | manage_settings |
 | `POST /v1/events/ticket` | view_apps |

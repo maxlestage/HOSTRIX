@@ -454,21 +454,34 @@ async fn follows(engine: Engine, docker: &Arc<DockerEngine>) {
     say(&add("apple")).await;
     // What is before its first copy is not kept: on a slow machine, that
     // copy comes after it answers.
-    for _ in 0..100 {
-        world.databases.back_up().await;
-        let (one, _) = world.get(id).await;
-        if !world
-            .databases
-            .backups(&one)
-            .await
-            .unwrap()
-            .spans
-            .is_empty()
-        {
-            break;
+    let sql = matches!(engine, Engine::Mariadb | Engine::Mysql);
+    let making = async {
+        // What is made while it is copied is not there twice, once back.
+        for nth in 0..if sql { 30 } else { 0 } {
+            say(&format!(
+                "CREATE TABLE made{nth} (a int); CREATE VIEW seen{nth} AS SELECT 1 AS a;\n"
+            ))
+            .await;
         }
-        tokio::time::sleep(Duration::from_millis(300)).await;
-    }
+    };
+    let copying = async {
+        for _ in 0..100 {
+            world.databases.back_up().await;
+            let (one, _) = world.get(id).await;
+            if !world
+                .databases
+                .backups(&one)
+                .await
+                .unwrap()
+                .spans
+                .is_empty()
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
+    };
+    tokio::join!(making, copying);
     let mut before = Vec::new();
     for version in &versions[1..] {
         tokio::time::sleep(Duration::from_millis(1100)).await;
@@ -531,6 +544,11 @@ async fn follows(engine: Engine, docker: &Arc<DockerEngine>) {
     let has = say(read).await;
     let last = versions.last().unwrap();
     assert!(has.contains("apple") && !has.contains(last), "{has}");
+    if sql {
+        let has = say("SHOW TABLES;\n").await;
+        let made = |what: &str| (0..30).all(|nth| has.contains(&format!("{what}{nth}\n")));
+        assert!(made("made") && made("seen"), "{has}");
+    }
     println!("{engine}: goes to a later version");
     world.ask(id, Ask::Remove).await.unwrap();
     world.databases.settle().await.unwrap();

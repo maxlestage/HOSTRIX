@@ -1113,6 +1113,22 @@ impl Phone {
     /// Whether it opens a connection to `port` of a machine, which says
     /// `what` to it.
     async fn reads(&mut self, guest: &mut Guest, port: u16, by: u16, what: &[u8]) -> bool {
+        self.reads_within(SOON, guest, port, by, what).await
+    }
+
+    /// The same, given as long as what must not come.
+    async fn reads_never(&mut self, guest: &mut Guest, port: u16, by: u16, what: &[u8]) -> bool {
+        !self.reads_within(NEVER, guest, port, by, what).await
+    }
+
+    async fn reads_within(
+        &mut self,
+        turns: u64,
+        guest: &mut Guest,
+        port: u16,
+        by: u16,
+        what: &[u8],
+    ) -> bool {
         let buffer = || tcp::SocketBuffer::new(vec![0; 65_536]);
         let here = self.sockets.add(tcp::Socket::new(buffer(), buffer()));
         let to = guest.address.unwrap();
@@ -1122,7 +1138,7 @@ impl Phone {
             .unwrap();
         let there = guest.listen(port);
         let (mut told, mut heard) = (0, Vec::new());
-        for _ in 0..NEVER {
+        for _ in 0..turns {
             self.poll();
             guest.poll();
             let socket = guest.tcp(there);
@@ -1235,7 +1251,7 @@ async fn a_phone_is_in_the_network() {
     world
         .plan(&network, |plan| plan.groups[0].inbound.clear())
         .await;
-    assert!(!phone.reads(&mut guests[0], 5433, 50_002, b"no").await);
+    assert!(phone.reads_never(&mut guests[0], 5433, 50_002, b"no").await);
     world
         .plan(&network, |plan| {
             plan.groups[0].inbound = vec![rule(Protocol::Any, "", "any")];
@@ -1260,9 +1276,9 @@ async fn a_phone_is_in_the_network() {
     let spec: NetworkSpec = out.unwrap().resource.spec().unwrap();
     assert!(spec.peers.is_empty() && spec.members.len() == 1);
     world.networks.settle().await.unwrap();
-    assert!(!phone.reads(&mut guests[0], 5436, 50_005, b"no").await);
+    assert!(phone.reads_never(&mut guests[0], 5436, 50_005, b"no").await);
     let mut phone = Phone::new(&file);
-    assert!(!phone.reads(&mut guests[0], 5437, 50_006, b"no").await);
+    assert!(phone.reads_never(&mut guests[0], 5437, 50_006, b"no").await);
     let none = world.networks.dismiss(key(), None, &network, "phone").await;
     assert!(matches!(none, Err(HostrixError::NotFound { .. })));
 }

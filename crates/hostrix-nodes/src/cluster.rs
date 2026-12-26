@@ -710,6 +710,10 @@ impl Runtime for ClusterRuntime {
         self.lock().contains_key(&instance)
     }
 
+    fn machine(&self, instance: InstanceId) -> Option<String> {
+        self.node_of(instance)
+    }
+
     async fn wait_healthy(&self, instance: InstanceId, watch: &HealthWatch) -> HostrixResult<()> {
         let (node, port) = self
             .lock()

@@ -248,7 +248,7 @@ fn cents(amount: i64) -> String {
 }
 
 /// Rounded to what can be paid in `currency`: a cent, but for a few.
-fn paid(amount: i64, currency: &str) -> String {
+pub(crate) fn paid(amount: i64, currency: &str) -> String {
     let three = ["BHD", "IQD", "JOD", "KWD", "LYD", "OMR", "TND"];
     let least = UNIT / if three.contains(&currency) { 1000 } else { 100 };
     shown((amount.abs() + least / 2) / least * least * amount.signum())

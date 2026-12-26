@@ -8,6 +8,7 @@ use chrono::{DateTime, Utc};
 use hostrix_contracts::cloud::{Filter, Resource, ResourceStore as _};
 use hostrix_contracts::events::{Event, EventKind, EventSink};
 use hostrix_contracts::prelude::*;
+use hostrix_contracts::usage::{Cost, Costing, Quantities, Spent};
 use hostrix_database::audit::{Actor, NewEntry};
 use hostrix_database::models::{
     BillingSettings, BudgetRecord, CreditRecord, DiscountRecord, InvoiceRecord, SubscriptionRecord,
@@ -17,10 +18,10 @@ use hostrix_database::stores::Stores;
 use serde::Serialize;
 use tokio::sync::Mutex;
 
-use crate::meter::{COUNTED, day_of, name_of};
+use crate::meter::{COUNTED, day_of, name_of, taken};
 use crate::price::{
-    Amounts, Bill, Forecast, PlanOf, Seller, Tariff, Terms, forecast, lines, month_of,
-    months_after, said, total,
+    Amounts, Bill, Costs, Forecast, PlanOf, Seller, Tariff, Terms, forecast, lines, month_of,
+    months_after, on, said, total,
 };
 
 /// How long after its end a month may be closed: what was used last is
@@ -786,6 +787,52 @@ impl Books {
             compared,
             gaps,
         })
+    }
+}
+
+#[async_trait::async_trait]
+impl Costing for Books {
+    async fn price(&self, kind: &str, much: Quantities) -> HostrixResult<Option<Cost>> {
+        let tariffs = self.tariffs().await?;
+        let Some(tariff) = on(&tariffs, self.stores.now()) else {
+            return Ok(None);
+        };
+        Ok(Some(Cost {
+            amount: Costs::of(much, tariff.prices.of(kind)).sum(),
+            currency: self.settings().await?.currency,
+        }))
+    }
+
+    async fn spent(&self, from: DateTime<Utc>) -> HostrixResult<Vec<Spent>> {
+        let known = self.known().await?;
+        let (mut days, now) = (vec![day_of(from)], self.stores.now());
+        while let Some(last) = days.last().copied().filter(|last| *last < day_of(now)) {
+            days.push(last + chrono::Duration::days(1));
+        }
+        let rows = self.stores.ledger().of(days, None).await?;
+        let rows = rows.into_iter().filter_map(|row| {
+            let costs = Costs::of(
+                taken(&row),
+                on(&known.tariffs, row.day)?.prices.of(&row.kind),
+            );
+            Some(Spent {
+                resource: row.resource,
+                kind: row.kind,
+                name: row.name,
+                organization: row.organization,
+                project: row.project,
+                day: row.day,
+                parts: vec![
+                    ("cpu", costs.cpu),
+                    ("memory", costs.memory),
+                    ("disk", costs.disk),
+                    ("traffic", costs.traffic),
+                    ("requests", costs.requests),
+                ],
+                currency: known.settings.currency.clone(),
+            })
+        });
+        Ok(rows.collect())
     }
 }
 

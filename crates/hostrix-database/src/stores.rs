@@ -221,6 +221,11 @@ impl Stores {
         IncidentStore(self)
     }
 
+    /// What is, and was, recommended.
+    pub fn recommendations(&self) -> RecommendationStore<'_> {
+        RecommendationStore(self)
+    }
+
     /// The repairs, made or asked.
     pub fn repairs(&self) -> RepairStore<'_> {
         RepairStore(self)
@@ -588,10 +593,19 @@ impl AppStore<'_> {
             .into_iter()
             .map(|e| e.id)
             .collect();
+        let incidents: Vec<i64> = IncidentRecord::query()
+            .filter(IncidentRecord::APP.eq(id))
+            .all(self.0.db())
+            .await
+            .map_err(db_error)?
+            .into_iter()
+            .map(|incident| incident.id)
+            .collect();
         self.0
             .database()
             .transaction(|tx| {
                 let environments = environments.clone();
+                let incidents = incidents.clone();
                 Box::pin(async move {
                     for environment in environments {
                         EnvironmentSettings::delete_many()
@@ -612,12 +626,20 @@ impl AppStore<'_> {
                         .execute(tx)
                         .await?;
                     // They hold what it said: they go with it.
+                    IncidentNote::delete_many()
+                        .filter(IncidentNote::INCIDENT.is_in(incidents))
+                        .execute(tx)
+                        .await?;
                     IncidentRecord::delete_many()
                         .filter(IncidentRecord::APP.eq(id))
                         .execute(tx)
                         .await?;
                     RepairRecord::delete_many()
                         .filter(RepairRecord::APP.eq(id))
+                        .execute(tx)
+                        .await?;
+                    RecommendationRecord::delete_many()
+                        .filter(RecommendationRecord::APP.eq(id))
                         .execute(tx)
                         .await?;
                     Execution::delete_many()
@@ -833,8 +855,44 @@ impl IncidentStore<'_> {
             .collect())
     }
 
-    /// Forgets those over before `before`, and the repairs of that time.
+    /// What was done and said of these `incidents`, the oldest first.
+    pub async fn notes(&self, incidents: &[i64]) -> HostrixResult<Vec<IncidentNote>> {
+        if incidents.is_empty() {
+            return Ok(Vec::new());
+        }
+        IncidentNote::query()
+            .filter(IncidentNote::INCIDENT.is_in(incidents.to_vec()))
+            .order_by(IncidentNote::ID.asc())
+            .all(self.0.db())
+            .await
+            .map_err(db_error)
+    }
+
+    /// Keeps what a person did, or said, of an incident.
+    pub async fn note(&self, mut note: IncidentNote) -> HostrixResult<IncidentNote> {
+        note.id = 0;
+        note.insert(self.0.db()).await.map_err(db_error)?;
+        Ok(note)
+    }
+
+    /// Forgets those over before `before`, what was said of them, and the
+    /// repairs of that time.
     pub async fn purge(&self, before: DateTime<Utc>) -> HostrixResult<u64> {
+        let over: Vec<i64> = IncidentRecord::query()
+            .filter(IncidentRecord::ENDED_AT.lt(before))
+            .all(self.0.db())
+            .await
+            .map_err(db_error)?
+            .into_iter()
+            .map(|incident| incident.id)
+            .collect();
+        if !over.is_empty() {
+            IncidentNote::delete_many()
+                .filter(IncidentNote::INCIDENT.is_in(over))
+                .execute(self.0.db())
+                .await
+                .map_err(db_error)?;
+        }
         RepairRecord::delete_many()
             .filter(RepairRecord::ENDED_AT.lt(before))
             .execute(self.0.db())
@@ -3233,6 +3291,7 @@ mod ledger;
 mod links;
 pub mod objects;
 mod organizations;
+mod recommendations;
 mod resources;
 pub mod security;
 pub mod services;
@@ -3241,6 +3300,7 @@ pub use backups::{AppBackupStore, Held, note_point};
 pub use ledger::LedgerStore;
 pub use links::AppLinkStore;
 pub use organizations::{NewInvitation, OrganizationStore, Usage};
+pub use recommendations::RecommendationStore;
 pub use resources::Resources;
 pub use usage::{AppUsageStore, InstancePeakStore};
 
