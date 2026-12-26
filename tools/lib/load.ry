@@ -1,4 +1,5 @@
-# What the load test measured (tools/load.py), put against what is accepted.
+# What a load test measured (tools/load.py, tools/load_regions.py), put against
+# what is accepted.
 
 # The limits: what is measured, how to read it, the least or the most accepted.
 # Wide on purpose: they hold on the small machines of the CI, and a change that
@@ -19,8 +20,23 @@ fn _limits(apps) = [
   ["all of them back (s)" ["restart" "all_answer_seconds"] :most 60 + apps // 5]
 ]
 
+# Those of several regions under a global Control Plane. A region has 15 s to be
+# heard from before it is lost, and 20 s are said of a cut at most.
+fn _limits_of_regions(apps) = [
+  ["the regions join (s)" ["join" "seconds"] :most 30]
+  ["every application known (s)" ["create" "known_seconds"] :most 30]
+  ["deployments per minute" ["deploy" "per_minute"] :least 60]
+  ["orders taken, 1 in 100 (ms)" ["deploy" "orders" "p99_ms"] :most 2000]
+  ["global API meanwhile, 1 in 100 (ms)" ["deploy" "api" "p99_ms"] :most 2000]
+  ["requests lost without the global server" ["alone" "traffic" "wrong"] :most 0]
+  ["all known again once it is back (s)" ["back" "seconds"] :most 60]
+  ["a region lost is said (s)" ["lost" "seconds"] :most 45]
+  ["requests lost by the others" ["lost" "traffic" "wrong"] :most 0]
+  ["memory of the global server (MiB)" ["memory" "peak_mib"] :most 512 + apps // 4]
+]
+
 ## Each limit with what was measured: `{name value sign limit good}`.
-fn verdicts(measures) = _limits(measures.apps).map(fn([name path kind limit])
+fn verdicts(measures) = _limits_for(measures).map(fn([name path kind limit])
   value = dig(measures path)
   good = match value
     Some(n) -> if kind == :least then n >= limit else n <= limit
@@ -29,17 +45,21 @@ fn verdicts(measures) = _limits(measures.apps).map(fn([name path kind limit])
   {name: name value: value sign: if kind == :least then "≥" else "≤" limit: limit good: good}
 end)
 
+fn _limits_for(measures) = if contains(measures "regions") then _limits_of_regions(measures.apps) else _limits(measures.apps)
+
 ## The table of the verdicts, in Markdown.
 fn report(measures)
   rows = verdicts(measures).map(fn(v) = "| {v.name} | {_shown(v.value)} | {v.sign} {format_number(v.limit)} | {if v.good then "yes" else "**no**"} |")
   join([
-    "### {format_number(measures.apps)} applications on {measures.cpus} processors"
+    "### {format_number(measures.apps)} applications{_where(measures)} on {measures.cpus} processors"
     ""
     "| Measure | Measured | Accepted | Good |"
     "| --- | ---: | ---: | --- |"
     ..rows
   ] "\n")
 end
+
+fn _where(measures) = if contains(measures "regions") then " in {measures.regions} regions" else ""
 
 fn _shown(value) = match value
   Some(n) -> format_number(n)

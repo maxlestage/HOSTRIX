@@ -2479,6 +2479,11 @@ async fn the_same_files_with_the_same_settings_are_built_once() {
         .await
         .unwrap();
     assert_eq!(step(&reverted, 7).status, StepStatus::Skipped);
+    // Said to serve, whatever commit its artifact was built from.
+    let release = world.stores.releases().get(reverted.release).await.unwrap();
+    assert_eq!(release.build, first_build);
+    let commit = world.stores.releases().commit(&release).await.unwrap();
+    assert_eq!(commit, back);
 
     // Other files: built.
     let changed = world.origin.commit("VERSION", "3");

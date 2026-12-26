@@ -454,8 +454,8 @@ async fn apply(req: &Request, app: &AppModel, environment: &Environment) -> Host
     let commit = match environment.current_release {
         None => None,
         Some(release) => {
-            let build = stores.releases().get(release).await?.build;
-            Some(stores.builds().get(build).await?.commit)
+            let release = stores.releases().get(release).await?;
+            Some(stores.releases().commit(&release).await?)
         }
     };
     state(req).events.publish(Event::new(

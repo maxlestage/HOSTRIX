@@ -66,6 +66,32 @@ fn every_route_of_the_api_is_documented() {
     }
 }
 
+/// A passage added to one language and forgotten in the others: each page has
+/// the same headings, examples, tables and lists in the three.
+#[test]
+fn every_language_says_as_much() {
+    let shape = |language: &str, page: &str| {
+        let text = read(language, page);
+        let lines = |start: &str| {
+            text.lines()
+                .filter(|l| l.trim_start().starts_with(start))
+                .count()
+        };
+        let headings = text.lines().filter(|l| l.starts_with('#')).count();
+        [headings, lines("```"), lines("|"), lines("- ")]
+    };
+    for page in pages("en") {
+        for language in LANGUAGES {
+            assert_eq!(
+                shape(language, &page),
+                shape("en", &page),
+                "docs/{language}/{page} has not the headings, examples, tables and lists of \
+                 docs/en/{page}"
+            );
+        }
+    }
+}
+
 /// The anchor GitHub gives a heading.
 fn anchor(heading: &str) -> String {
     heading

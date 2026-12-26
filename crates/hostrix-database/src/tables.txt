@@ -1,0 +1,723 @@
+1 users.id Uuid, key
+1 users.email Text, unique
+1 users.name Text
+1 users.role Text
+1 users.password_hash Text
+1 users.totp_secret Text, or nothing
+1 users.disabled Bool
+1 users.created_at TimestampTz
+1 users.updated_at TimestampTz
+1 apps.id Uuid, key
+1 apps.name Text, unique
+1 apps.repository Text, or nothing
+1 apps.branch Text
+1 apps.stack Text, or nothing
+1 apps.mode Text, or nothing
+1 apps.auto_deploy Bool
+1 apps.created_by Uuid, or nothing
+1 apps.created_at TimestampTz
+1 apps.updated_at TimestampTz
+1 environments.id Uuid, key
+1 environments.app Uuid, indexed
+1 environments.name Text
+1 environments.current_release Uuid, or nothing
+1 environments.created_at TimestampTz
+1 environments: unique index of app, name
+1 builds.id Uuid, key
+1 builds.app Uuid, indexed
+1 builds.commit Text
+1 builds.status Text
+1 builds.artifact Text, or nothing
+1 builds.artifact_sha256 Text, or nothing
+1 builds.error Text, or nothing
+1 builds.created_at TimestampTz
+1 builds.started_at TimestampTz, or nothing
+1 builds.finished_at TimestampTz, or nothing
+1 releases.id Uuid, key
+1 releases.app Uuid, indexed
+1 releases.environment Uuid
+1 releases.version BigInt
+1 releases.build Uuid
+1 releases.config Text
+1 releases.created_at TimestampTz
+1 releases: unique index of environment, version
+1 deployments.id Uuid, key
+1 deployments.app Uuid, indexed
+1 deployments.environment Uuid
+1 deployments.commit Text
+1 deployments.trigger Text
+1 deployments.status Text
+1 deployments.step Int
+1 deployments.build Uuid, or nothing
+1 deployments.release Uuid, or nothing
+1 deployments.error Text, or nothing
+1 deployments.started_by Uuid, or nothing
+1 deployments.created_at TimestampTz
+1 deployments.finished_at TimestampTz, or nothing
+1 domains.id Uuid, key
+1 domains.app Uuid, indexed
+1 domains.environment Uuid
+1 domains.hostname Text, unique
+1 domains.verified Bool
+1 domains.tls Text
+1 domains.tls_expires_at TimestampTz, or nothing
+1 domains.created_at TimestampTz
+2 audit_log.seq BigInt, key
+2 audit_log.at TimestampTz
+2 audit_log.actor_kind Text
+2 audit_log.actor_user Uuid, or nothing, indexed
+2 audit_log.actor_name Text
+2 audit_log.action Text
+2 audit_log.target Text, or nothing
+2 audit_log.app Uuid, or nothing, indexed
+2 audit_log.details Text
+2 audit_log.ip Text, or nothing
+2 audit_log.prev_hash Text
+2 audit_log.hash Text
+3 sessions.id Uuid, key
+3 sessions.user Uuid, indexed
+3 sessions.token_hash Text, unique
+3 sessions.created_at TimestampTz
+3 sessions.last_seen_at TimestampTz
+3 sessions.expires_at TimestampTz
+3 sessions.ip Text, or nothing
+3 sessions.user_agent Text, or nothing
+3 sessions.revoked_at TimestampTz, or nothing
+3 api_tokens.id Uuid, key
+3 api_tokens.user Uuid, indexed
+3 api_tokens.name Text
+3 api_tokens.token_hash Text, unique
+3 api_tokens.prefix Text
+3 api_tokens.created_at TimestampTz
+3 api_tokens.last_used_at TimestampTz, or nothing
+3 api_tokens.expires_at TimestampTz, or nothing
+3 api_tokens.revoked_at TimestampTz, or nothing
+4 recovery_codes.id BigInt, key, counted
+4 recovery_codes.user Uuid, indexed
+4 recovery_codes.code_hash Text, unique
+4 recovery_codes.created_at TimestampTz
+4 recovery_codes.used_at TimestampTz, or nothing
+5 webhook_deliveries.id Text, key
+5 webhook_deliveries.source Text
+5 webhook_deliveries.event Text
+5 webhook_deliveries.received_at TimestampTz, indexed
+6 secrets.id Uuid, key
+6 secrets.app Uuid, indexed
+6 secrets.name Text
+6 secrets.version BigInt
+6 secrets.key_id Text
+6 secrets.wrapped_key Text
+6 secrets.ciphertext Text
+6 secrets.created_at TimestampTz
+6 secrets.created_by Uuid, or nothing
+6 secrets: unique index of app, name, version
+7 proposals.id BigInt, key, counted
+7 proposals.app Uuid, unique
+7 proposals.commit Text
+7 proposals.body Text
+7 proposals.created_at TimestampTz
+7 need_decisions.id BigInt, key, counted
+7 need_decisions.app Uuid, indexed
+7 need_decisions.key Text
+7 need_decisions.choice Text
+7 need_decisions.value Text, or nothing
+7 need_decisions.decided_by Uuid, or nothing
+7 need_decisions.decided_at TimestampTz
+7 need_decisions: unique index of app, key
+8 build_fingerprints.id BigInt, key, counted
+8 build_fingerprints.build Uuid, unique
+8 build_fingerprints.app Uuid, indexed
+8 build_fingerprints.fingerprint Text, indexed
+8 build_fingerprints.created_at TimestampTz
+9 environment_settings.id BigInt, key, counted
+9 environment_settings.environment Uuid, unique
+9 environment_settings.branch Text, or nothing
+9 environment_settings.auto_deploy Bool
+9 environment_settings.instances BigInt, or nothing
+9 environment_settings.memory_mib BigInt, or nothing
+9 environment_settings.cpu_millis BigInt, or nothing
+9 environment_settings.env Text
+9 environment_settings.updated_at TimestampTz
+10 previews.id BigInt, key, counted
+10 previews.environment Uuid, unique
+10 previews.app Uuid, indexed
+10 previews.number BigInt
+10 previews.head_branch Text
+10 previews.head_commit Text
+10 previews.url Text, or nothing
+10 previews.expires_at TimestampTz, indexed
+10 previews.updated_at TimestampTz
+11 nodes.id BigInt, key, counted
+11 nodes.name Text, unique
+11 nodes.state Text
+11 nodes.capacity Text
+11 nodes.instances BigInt
+11 nodes.software Text, or nothing
+11 nodes.protocol BigInt, or nothing
+11 nodes.registered_at TimestampTz
+11 nodes.last_seen_at TimestampTz, or nothing
+11 nodes.registered_by Uuid, or nothing
+12 node_settings.id BigInt, key, counted
+12 node_settings.node Text, unique
+12 node_settings.labels Text
+12 node_settings.held Bool
+12 node_settings.reason Text, or nothing
+12 node_settings.updated_at TimestampTz
+12 volume_homes.id BigInt, key, counted
+12 volume_homes.app Uuid, indexed
+12 volume_homes.volume Text
+12 volume_homes.node Text
+12 volume_homes.created_at TimestampTz
+12 volume_homes: unique index of app, volume
+13 scale_bounds.id BigInt, key, counted
+13 scale_bounds.environment Uuid, unique
+13 scale_bounds.min_instances BigInt
+13 scale_bounds.max_instances BigInt
+13 scale_bounds.updated_at TimestampTz
+14 autoscale_policies.id BigInt, key, counted
+14 autoscale_policies.environment Uuid, unique
+14 autoscale_policies.enabled Bool
+14 autoscale_policies.cpu_high_percent BigInt
+14 autoscale_policies.cpu_low_percent BigInt
+14 autoscale_policies.out_after_secs BigInt
+14 autoscale_policies.in_after_secs BigInt
+14 autoscale_policies.cooldown_secs BigInt
+14 autoscale_policies.last_change_at TimestampTz, or nothing
+14 autoscale_policies.updated_at TimestampTz
+15 strategy_choices.id BigInt, key, counted
+15 strategy_choices.app Uuid, unique
+15 strategy_choices.strategy Text
+15 strategy_choices.updated_at TimestampTz
+16 repairs.id BigInt, key, counted
+16 repairs.subject Text, indexed
+16 repairs.app Uuid, or nothing
+16 repairs.fault Text
+16 repairs.symptom Text
+16 repairs.since TimestampTz
+16 repairs.confidence BigInt
+16 repairs.evidence Text
+16 repairs.action Text
+16 repairs.state Text, indexed
+16 repairs.created_at TimestampTz
+16 repairs.decided_by Uuid, or nothing
+16 repairs.started_at TimestampTz, or nothing
+16 repairs.ended_at TimestampTz, or nothing
+16 repairs.outcome Text, or nothing
+17 quarantines.id BigInt, key, counted
+17 quarantines.app Uuid, unique
+17 quarantines.reason Text
+17 quarantines.since TimestampTz
+18 incidents.id BigInt, key, counted
+18 incidents.subject Text, indexed
+18 incidents.app Uuid, or nothing, indexed
+18 incidents.node Text
+18 incidents.fault Text
+18 incidents.symptom Text
+18 incidents.level Text
+18 incidents.message Text
+18 incidents.confidence BigInt
+18 incidents.suggested Text
+18 incidents.timeline Text
+18 incidents.metrics Text
+18 incidents.logs Text
+18 incidents.times BigInt
+18 incidents.started_at TimestampTz
+18 incidents.ended_at TimestampTz, or nothing
+18 incidents.how Text, or nothing
+18 incidents.outcome Text, or nothing
+19 devices.id Uuid, key
+19 devices.user Uuid, indexed
+19 devices.token_hash Text, unique
+19 devices.name Text
+19 devices.created_at TimestampTz
+19 devices.last_seen_at TimestampTz
+19 devices.last_ip Text, or nothing
+19 devices.revoked_at TimestampTz, or nothing
+19 session_devices.id BigInt, key, counted
+19 session_devices.session Uuid, unique
+19 session_devices.device Uuid, indexed
+20 grants.id BigInt, key, counted
+20 grants.user Uuid, indexed
+20 grants.role Text
+20 grants.scope Text
+20 grants.target Text, indexed
+20 grants.app Uuid, or nothing, indexed
+20 grants.created_at TimestampTz
+20 grants.created_by Uuid, or nothing
+21 organizations.id Uuid, key
+21 organizations.name Text, unique
+21 organizations.title Text
+21 organizations.max_apps BigInt, or nothing
+21 organizations.max_projects BigInt, or nothing
+21 organizations.max_members BigInt, or nothing
+21 organizations.max_instances BigInt, or nothing
+21 organizations.created_at TimestampTz
+21 organizations.created_by Uuid, or nothing
+21 projects.id Uuid, key
+21 projects.organization Uuid, indexed
+21 projects.name Text
+21 projects.created_at TimestampTz
+21 projects.created_by Uuid, or nothing
+21 projects: unique index of organization, name
+21 app_projects.id BigInt, key, counted
+21 app_projects.app Uuid, unique
+21 app_projects.project Uuid, indexed
+21 app_projects.organization Uuid, indexed
+21 app_projects.since TimestampTz
+21 invitations.id BigInt, key, counted
+21 invitations.organization Uuid, indexed
+21 invitations.email Text
+21 invitations.role Text
+21 invitations.token_hash Text, unique
+21 invitations.created_at TimestampTz
+21 invitations.created_by Uuid, or nothing
+21 invitations.expires_at TimestampTz
+21 invitations.accepted_at TimestampTz, or nothing
+21 invitations.accepted_by Uuid, or nothing
+22 secret_events.id BigInt, key, counted
+22 secret_events.app Uuid, indexed
+22 secret_events.name Text
+22 secret_events.action Text
+22 secret_events.version BigInt, or nothing
+22 secret_events.note Text
+22 secret_events.at TimestampTz
+22 secret_events.by Uuid, or nothing
+22 secret_uses.id BigInt, key, counted
+22 secret_uses.app Uuid, indexed
+22 secret_uses.name Text
+22 secret_uses.build Bool
+22 secret_uses.run Bool
+22 secret_uses.updated_at TimestampTz
+22 secret_uses.updated_by Uuid, or nothing
+22 secret_uses: unique index of app, name
+22 secrets_given.id BigInt, key, counted
+22 secrets_given.app Uuid, indexed
+22 secrets_given.environment Text
+22 secrets_given.name Text
+22 secrets_given.version BigInt
+22 secrets_given.at TimestampTz
+22 secrets_given: unique index of app, environment, name
+23 app_links.id BigInt, key, counted
+23 app_links.from_app Uuid, indexed
+23 app_links.to_app Uuid, indexed
+23 app_links.created_at TimestampTz
+23 app_links.created_by Uuid, or nothing
+23 app_links: unique index of from_app, to_app
+24 app_usage.id BigInt, key, counted
+24 app_usage.app Uuid, indexed
+24 app_usage.hour TimestampTz, indexed
+24 app_usage.samples BigInt
+24 app_usage.instances_sum BigInt
+24 app_usage.instances_max BigInt
+24 app_usage.cpu_milli_sum BigInt
+24 app_usage.cpu_milli_max BigInt
+24 app_usage.memory_sum BigInt
+24 app_usage.memory_max BigInt
+24 app_usage.disk_bytes BigInt
+24 app_usage.net_rx_bytes BigInt
+24 app_usage.net_tx_bytes BigInt
+24 app_usage.requests BigInt
+24 app_usage.errors BigInt
+24 app_usage.unanswered BigInt
+24 app_usage.latency Text
+24 app_usage: unique index of app, hour
+25 instance_peaks.id BigInt, key, counted
+25 instance_peaks.app Uuid, indexed
+25 instance_peaks.environment Uuid, indexed
+25 instance_peaks.hour TimestampTz, indexed
+25 instance_peaks.samples BigInt
+25 instance_peaks.instance_samples BigInt
+25 instance_peaks.instances_max BigInt
+25 instance_peaks.cpu_milli_sum BigInt
+25 instance_peaks.cpu_milli_peak BigInt
+25 instance_peaks.memory_sum BigInt
+25 instance_peaks.memory_peak BigInt
+25 instance_peaks: unique index of environment, hour
+26 backup_policies.id BigInt, key, counted
+26 backup_policies.app Uuid, unique
+26 backup_policies.enabled Bool
+26 backup_policies.every_hours BigInt
+26 backup_policies.keep_last BigInt
+26 backup_policies.keep_daily BigInt
+26 backup_policies.keep_weekly BigInt
+26 backup_policies.keep_monthly BigInt
+26 backup_policies.destinations Text
+26 backup_policies.updated_at TimestampTz
+26 app_backups.id BigInt, key, counted
+26 app_backups.app Uuid, indexed
+26 app_backups.name Text, indexed
+26 app_backups.taken_at TimestampTz
+26 app_backups.took_secs BigInt
+26 app_backups.bytes BigInt
+26 app_backups.kept_on Text
+26 app_backups.error Text, or nothing
+27 volume_restores.id BigInt, key, counted
+27 volume_restores.app Uuid, indexed
+27 volume_restores.backup Text
+27 volume_restores.volumes Text
+27 volume_restores.before Text, or nothing
+27 volume_restores.started_at TimestampTz
+27 volume_restores.took_secs BigInt
+27 volume_restores.error Text, or nothing
+28 backup_checks.id BigInt, key, counted
+28 backup_checks.app Uuid, or nothing, indexed
+28 backup_checks.backup Text
+28 backup_checks.destination Text, indexed
+28 backup_checks.checked_at TimestampTz
+28 backup_checks.took_secs BigInt
+28 backup_checks.volumes BigInt
+28 backup_checks.files BigInt
+28 backup_checks.outcome Text
+28 backup_checks.error Text, or nothing
+28 backup_checks.held Bool
+29 recovery_points.id BigInt, key, counted
+29 recovery_points.app Uuid, or nothing, indexed
+29 recovery_points.backup Text, unique
+29 recovery_points.taken_at TimestampTz, indexed
+29 recovery_points.took_secs BigInt
+29 recovery_objectives.id BigInt, key, counted
+29 recovery_objectives.app Uuid, unique
+29 recovery_objectives.rpo_hours BigInt, or nothing
+29 recovery_objectives.rto_minutes BigInt, or nothing
+29 recovery_objectives.updated_at TimestampTz
+30 user_identities.id BigInt, key, counted
+30 user_identities.user Uuid, unique
+30 user_identities.issuer Text
+30 user_identities.subject Text, indexed
+30 user_identities.created_at TimestampTz
+31 resources.id Text, key
+31 resources.kind Text, indexed
+31 resources.name Text
+31 resources.organization Uuid, or nothing, indexed
+31 resources.parent Text, or nothing, indexed
+31 resources.place Text, unique
+31 resources.state Text
+31 resources.version BigInt
+31 resources.capacity Text
+31 resources.spec Text
+31 resources.created_at TimestampTz
+31 resources.created_by Uuid, or nothing
+31 resources.updated_at TimestampTz
+31 resources.updated_by Uuid, or nothing
+31 resource_operations.key Text, key
+31 resource_operations.fingerprint Text
+31 resource_operations.answer Text
+31 resource_operations.at TimestampTz, indexed
+32 node_machines.id BigInt, key, counted
+32 node_machines.node Text, unique
+32 node_machines.machine Text
+32 node_machines.said_at TimestampTz
+33 clusters.id BigInt, key, counted
+33 clusters.name Text, unique
+33 clusters.region Text
+33 clusters.resource Text
+33 clusters.state Text
+33 clusters.software Text, or nothing
+33 clusters.protocol BigInt, or nothing
+33 clusters.orders Bool
+33 clusters.capacity Text
+33 clusters.report Text
+33 clusters.reported_at TimestampTz, or nothing
+33 clusters.events_upto BigInt
+33 clusters.registered_at TimestampTz
+33 clusters.registered_by Uuid, or nothing
+33 clusters.last_seen_at TimestampTz, or nothing
+33 cluster_events.id BigInt, key, counted
+33 cluster_events.cluster Text, indexed
+33 cluster_events.seq BigInt
+33 cluster_events.at TimestampTz
+33 cluster_events.kind Text
+33 cluster_events.event Text
+33 cluster_orders.id Text, key
+33 cluster_orders.cluster Text, indexed
+33 cluster_orders.key Text, unique
+33 cluster_orders.work Text
+33 cluster_orders.expect Text, or nothing
+33 cluster_orders.state Text
+33 cluster_orders.said Text, or nothing
+33 cluster_orders.asked_by Uuid, or nothing
+33 cluster_orders.asked_at TimestampTz
+33 cluster_orders.until TimestampTz
+33 cluster_orders.sent_at TimestampTz, or nothing
+33 cluster_orders.ended_at TimestampTz, or nothing
+34 data_keys.name Text, key
+34 data_keys.key_id Text
+34 data_keys.wrapped_key Text
+34 data_keys.created_at TimestampTz
+34 stored_objects.id BigInt, key, counted
+34 stored_objects.bucket Text, indexed
+34 stored_objects.key Text
+34 stored_objects.version Text
+34 stored_objects.latest Bool
+34 stored_objects.deleted Bool
+34 stored_objects.size BigInt
+34 stored_objects.etag Text
+34 stored_objects.content_type Text, or nothing
+34 stored_objects.headers Text
+34 stored_objects.parts Text
+34 stored_objects.written_at TimestampTz, indexed
+34 stored_objects.replaced_at TimestampTz, or nothing, indexed
+34 stored_objects.checked_at TimestampTz, or nothing, indexed
+34 stored_objects.broken Text, or nothing
+34 stored_objects: unique index of bucket, key, version
+34 object_keys.id Text, key
+34 object_keys.organization Uuid, indexed
+34 object_keys.name Text
+34 object_keys.bucket Text, or nothing
+34 object_keys.write Bool
+34 object_keys.created_by Uuid, or nothing
+34 object_keys.created_at TimestampTz
+35 executions.id Uuid, key
+35 executions.app Uuid, indexed
+35 executions.source Text
+35 executions.name Text
+35 executions.parent Uuid, or nothing, indexed
+35 executions.step Text, or nothing
+35 executions.path Text
+35 executions.content_type Text
+35 executions.payload Text
+35 executions.definition Text, or nothing
+35 executions.state Text, indexed
+35 executions.attempts Int
+35 executions.max_attempts Int
+35 executions.timeout_secs Int
+35 executions.backoff_secs Int
+35 executions.lane Text, indexed
+35 executions.lane_width Int
+35 executions.dedup Text, or nothing
+35 executions.due_at TimestampTz, indexed
+35 executions.status Int, or nothing
+35 executions.answer Text, or nothing
+35 executions.error Text, or nothing
+35 executions.created_at TimestampTz, indexed
+35 executions.started_at TimestampTz, or nothing
+35 executions.finished_at TimestampTz, or nothing, indexed
+35 executions: unique index of app, dedup
+36 installations.id Uuid, key
+36 installations.organization Uuid, indexed
+36 installations.app Uuid, unique
+36 installations.name Text
+36 installations.service Text, or nothing, indexed
+36 installations.title Text
+36 installations.infrastructure Text, or nothing
+36 installations.publisher Text, or nothing
+36 installations.digest Text
+36 installations.version Text
+36 installations.next Text, or nothing
+36 installations.databases Text
+36 installations.before Text, or nothing
+36 installations.state Text, indexed
+36 installations.since TimestampTz
+36 installations.keeps_data Bool
+36 installations.error Text, or nothing
+36 installations.created_by Uuid, or nothing
+36 installations.created_at TimestampTz
+36 app_editions.id BigInt, key, counted
+36 app_editions.app Uuid, indexed
+36 app_editions.digest Text
+36 app_editions.commit Text, indexed
+36 app_editions.content Text
+36 app_editions.created_at TimestampTz
+36 app_editions: unique index of app, digest
+37 token_limits.token Uuid, key
+37 token_limits.role Text, or nothing
+37 token_limits.scope Text, or nothing
+37 token_limits.target Text, or nothing
+37 token_limits.app Uuid, or nothing
+37 service_accounts.user Uuid, key
+37 service_accounts.name Text, unique
+37 service_accounts.description Text
+37 service_accounts.created_at TimestampTz
+37 service_accounts.created_by Uuid, or nothing
+37 service_trusts.id BigInt, key, counted
+37 service_trusts.user Uuid, indexed
+37 service_trusts.issuer Text
+37 service_trusts.subject Text
+37 service_trusts.audience Text
+37 service_trusts.created_at TimestampTz
+37 service_trusts.created_by Uuid, or nothing
+37 access_rules.id BigInt, key, counted
+37 access_rules.name Text, unique
+37 access_rules.enabled Bool
+37 access_rules.content Text
+37 access_rules.created_at TimestampTz
+37 access_rules.created_by Uuid, or nothing
+37 access_rules.updated_at TimestampTz
+38 part_lists.digest Text, key
+38 part_lists.content Text
+38 part_lists.looked_at TimestampTz, or nothing
+38 part_lists.found Text, or nothing
+38 build_parts.build Uuid, key
+38 build_parts.app Uuid, indexed
+38 build_parts.parts Text, indexed
+38 vulnerabilities_told.app Uuid, key
+38 vulnerabilities_told.told Text
+38 vulnerability_waivers.id BigInt, key, counted
+38 vulnerability_waivers.app Uuid, indexed
+38 vulnerability_waivers.advisory Text
+38 vulnerability_waivers.reason Text
+38 vulnerability_waivers.until TimestampTz
+38 vulnerability_waivers.created_at TimestampTz
+38 vulnerability_waivers.created_by Uuid, or nothing
+38 vulnerability_waivers: unique index of app, advisory
+39 collected_audits.cluster Text, key
+39 collected_audits.series BigInt
+39 collected_audits.seq BigInt
+39 collected_audits.hash Text
+39 collected_audits.at TimestampTz
+39 collected_entries.id BigInt, key, counted
+39 collected_entries.cluster Text, indexed
+39 collected_entries.series BigInt
+39 collected_entries.seq BigInt
+39 collected_entries.action Text
+39 collected_entries.entry Text
+39 collected_entries: unique index of cluster, series, seq
+39 audit_cursors.name Text, key
+39 audit_cursors.seq BigInt
+39 audit_cursors.hash Text
+39 audit_cursors.at TimestampTz, or nothing
+40 compliance_states.rule Text, key
+40 compliance_states.state Text
+40 compliance_states.since TimestampTz
+41 anomalies.id BigInt, key, counted
+41 anomalies.kind Text
+41 anomalies.about Text, indexed
+41 anomalies.level Text
+41 anomalies.message Text
+41 anomalies.user Uuid, or nothing, indexed
+41 anomalies.ip Text, or nothing
+41 anomalies.entries Text
+41 anomalies.at TimestampTz
+41 anomalies.state Text, indexed
+41 anomalies.incident BigInt, or nothing, indexed
+41 anomalies.decided_by Uuid, or nothing
+41 anomalies.decided_at TimestampTz, or nothing
+42 security_incidents.id BigInt, key, counted
+42 security_incidents.title Text
+42 security_incidents.user Uuid, or nothing, indexed
+42 security_incidents.state Text, indexed
+42 security_incidents.confidence BigInt, or nothing
+42 security_incidents.timeline Text
+42 security_incidents.opened_at TimestampTz
+42 security_incidents.opened_by Uuid, or nothing
+42 security_incidents.closed_at TimestampTz, or nothing
+42 security_incidents.closed_by Uuid, or nothing
+42 security_incidents.cause Text, or nothing
+42 security_containments.id BigInt, key, counted
+42 security_containments.incident BigInt, indexed
+42 security_containments.measure Text
+42 security_containments.user Uuid
+42 security_containments.why Text
+42 security_containments.state Text
+42 security_containments.asked_at TimestampTz
+42 security_containments.expires_at TimestampTz
+42 security_containments.decided_by Uuid, or nothing
+42 security_containments.decided_at TimestampTz, or nothing
+42 security_containments.outcome Text, or nothing
+43 usage_days.id BigInt, key, counted
+43 usage_days.resource Text, indexed
+43 usage_days.kind Text
+43 usage_days.name Text
+43 usage_days.organization Uuid, or nothing, indexed
+43 usage_days.project Uuid, or nothing
+43 usage_days.day TimestampTz, indexed
+43 usage_days.until TimestampTz
+43 usage_days.counted_secs BigInt
+43 usage_days.cpu_milli_secs BigInt
+43 usage_days.memory_mib_secs BigInt
+43 usage_days.disk_mib_secs BigInt
+43 usage_days.rx_bytes BigInt
+43 usage_days.tx_bytes BigInt
+43 usage_days.requests BigInt
+44 billing_settings.id BigInt, key
+44 billing_settings.currency Text
+44 billing_settings.seller Text
+44 billing_settings.address Text
+44 billing_settings.tax_number Text
+44 billing_settings.tax_bps BigInt
+44 billing_settings.terms Text
+44 billing_settings.automatic Bool
+44 billing_settings.updated_at TimestampTz
+44 tariffs.id BigInt, key, counted
+44 tariffs.since TimestampTz, indexed
+44 tariffs.prices Text
+44 tariffs.set_by Uuid, or nothing
+44 tariffs.created_at TimestampTz
+44 billing_plans.id BigInt, key, counted
+44 billing_plans.name Text, unique
+44 billing_plans.description Text
+44 billing_plans.monthly BigInt
+44 billing_plans.included BigInt
+44 billing_subscriptions.id BigInt, key, counted
+44 billing_subscriptions.organization Uuid, indexed
+44 billing_subscriptions.plan Text
+44 billing_subscriptions.monthly BigInt
+44 billing_subscriptions.included BigInt
+44 billing_subscriptions.since TimestampTz
+44 billing_subscriptions.until TimestampTz, or nothing
+44 billing_credits.id BigInt, key, counted
+44 billing_credits.organization Uuid, indexed
+44 billing_credits.amount BigInt
+44 billing_credits.left BigInt
+44 billing_credits.reason Text
+44 billing_credits.expires TimestampTz, or nothing
+44 billing_credits.given_by Uuid, or nothing
+44 billing_credits.created_at TimestampTz
+44 billing_discounts.id BigInt, key, counted
+44 billing_discounts.organization Uuid, indexed
+44 billing_discounts.percent BigInt
+44 billing_discounts.reason Text
+44 billing_discounts.since TimestampTz
+44 billing_discounts.until TimestampTz, or nothing
+44 invoices.id BigInt, key, counted
+44 invoices.number Text, unique
+44 invoices.year BigInt, indexed
+44 invoices.rank BigInt
+44 invoices.organization Uuid, indexed
+44 invoices.month TimestampTz, indexed
+44 invoices.bill Text
+44 invoices.issued_at TimestampTz
+44 budgets.organization Uuid, key
+44 budgets.amount BigInt
+44 budgets.month TimestampTz, or nothing
+44 budgets.told BigInt
+44 budgets.foretold Bool
+44 gone_organizations.id Uuid, key
+44 gone_organizations.name Text
+44 gone_organizations.created_at TimestampTz
+44 gone_organizations.gone_at TimestampTz
+45 recommendations.id BigInt, key, counted
+45 recommendations.key Text, indexed
+45 recommendations.kind Text
+45 recommendations.subject Text
+45 recommendations.app Uuid, or nothing, indexed
+45 recommendations.environment Uuid, or nothing
+45 recommendations.organization Uuid, or nothing, indexed
+45 recommendations.project Uuid, or nothing
+45 recommendations.cause Text
+45 recommendations.evidence Text
+45 recommendations.confidence BigInt
+45 recommendations.action Text
+45 recommendations.conditions Text
+45 recommendations.risk Text
+45 recommendations.cost BigInt, or nothing
+45 recommendations.currency Text, or nothing
+45 recommendations.rollback Text
+45 recommendations.state Text, indexed
+45 recommendations.created_at TimestampTz
+45 recommendations.updated_at TimestampTz
+45 recommendations.expires_at TimestampTz
+45 recommendations.decided_by Uuid, or nothing
+45 recommendations.decided_at TimestampTz, or nothing
+45 recommendations.note Text, or nothing
+45 recommendations.ended_at TimestampTz, or nothing
+45 recommendations.outcome Text, or nothing
+45 recommendations.result Text, or nothing
+45 recommendations.result_note Text, or nothing
+45 recommendations.judged_at TimestampTz, or nothing
+46 incident_notes.id BigInt, key, counted
+46 incident_notes.incident BigInt, indexed
+46 incident_notes.by Uuid
+46 incident_notes.kind Text
+46 incident_notes.text Text
+46 incident_notes.at TimestampTz

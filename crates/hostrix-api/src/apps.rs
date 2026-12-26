@@ -836,7 +836,7 @@ async fn rollback(req: Request) -> Result<Response, ApiError> {
         && state.canaries.decide(environment.id, false)
     {
         let release = state.stores.releases().get(current).await?;
-        let commit = state.stores.builds().get(release.build).await?.commit;
+        let commit = state.stores.releases().commit(&release).await?;
         audit(
             &req,
             who.user.id,

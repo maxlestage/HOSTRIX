@@ -29,6 +29,17 @@ const SHARED: &[&str] = &[
     "quorum/ca",
 ];
 
+/// What a backup has of it: a server that comes back is the one its nodes and
+/// its regions know. Its keys are sealed apart; a quorum begins again with it.
+pub const SAVED: &[&str] = &[
+    "cluster",
+    "region",
+    "ssl",
+    "network",
+    "plugins/installed",
+    "plugins/state.json",
+];
+
 /// The database backups kept, one folder for each time this server led.
 const LEADS_KEPT: usize = 2;
 

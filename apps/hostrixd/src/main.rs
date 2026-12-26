@@ -1576,7 +1576,8 @@ fn backups(
         weekly: count(config.backups.keep_weekly),
         monthly: count(config.backups.keep_monthly),
     })
-    .with_drill(drill);
+    .with_drill(drill)
+    .with_state(data.clone(), quorum::SAVED);
     // The configuration, kept in each backup.
     let mut backups = match config_file.filter(|file| file.is_file()) {
         Some(file) => backups.with_file("hostrix.toml", file),
@@ -1859,6 +1860,7 @@ fn backup_command(
     };
     let clock: SharedClock = Arc::new(hostrix_core::clock::SystemClock);
     let done = runtime.block_on(async {
+        let mut new_here = false;
         // A new server: the keys come from beside the backup, opened with the
         // passphrase, before anything makes new ones.
         if let (Some(name), Some(passphrase)) = (restore, &config.backups.passphrase)
@@ -1880,6 +1882,7 @@ fn backup_command(
                     write_private(&secrets.join(file), content)?;
                 }
             }
+            new_here = true;
             tracing::info!(keys = keys.len(), dir = %secrets.display(), "the keys of the backup restored");
         }
         // Without the key of the database, a restore cannot go on: refused
@@ -1981,6 +1984,16 @@ fn backup_command(
                         "the configuration of the server the backup comes from: compare it with yours"
                     );
                 }
+                // The copy of the database of a first start is of another one:
+                // nothing would be written there any more.
+                if new_here
+                    && let Some(old) = config.database_backup_dir().filter(|dir| dir.exists())
+                {
+                    set_aside(&old)?;
+                }
+                if let Some(state) = &restored.state {
+                    put_back(state, &config.paths.data_dir, new_here)?;
+                }
                 for (name, kept) in &restored.settings {
                     let into = config.paths.data_dir.join(format!("restored-{name}"));
                     match std::fs::remove_file(&into) {
@@ -2006,6 +2019,61 @@ fn backup_command(
             ExitCode::FAILURE
         }
     }
+}
+
+/// Renames `what`, of a first start of this server, beside itself.
+fn set_aside(what: &std::path::Path) -> HostrixResult<()> {
+    let mut aside = what.as_os_str().to_owned();
+    aside.push(
+        chrono::Utc::now()
+            .format(".before-%Y%m%dT%H%M%SZ")
+            .to_string(),
+    );
+    std::fs::rename(what, &aside)?;
+    tracing::info!(
+        what = %what.display(),
+        aside = %std::path::Path::new(&aside).display(),
+        "what this server had is set aside"
+    );
+    Ok(())
+}
+
+/// Puts what a backup had beside the database in `data`. What is there
+/// already is more recent on the server the backup comes from, and stays; on
+/// another one (`new_here`) it is of a first start, and is set aside.
+fn put_back(state: &std::path::Path, data: &std::path::Path, new_here: bool) -> HostrixResult<()> {
+    fn copy(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+        if !from.is_dir() {
+            return std::fs::copy(from, to).map(drop);
+        }
+        std::fs::create_dir_all(to)?;
+        #[cfg(unix)]
+        std::fs::set_permissions(to, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
+        for entry in std::fs::read_dir(from)? {
+            let entry = entry?;
+            copy(&entry.path(), &to.join(entry.file_name()))?;
+        }
+        Ok(())
+    }
+    for part in quorum::SAVED {
+        let (from, to) = (state.join(part), data.join(part));
+        if !from.exists() {
+            continue;
+        }
+        if to.exists() {
+            if !new_here {
+                tracing::warn!(part, "it is there already: that of the backup is left");
+                continue;
+            }
+            set_aside(&to)?;
+        }
+        if let Some(folder) = to.parent() {
+            std::fs::create_dir_all(folder)?;
+        }
+        copy(&from, &to)?;
+        tracing::info!(part, "back, with the database");
+    }
+    Ok(())
 }
 
 /// `--restore-backup <name> --into <app>`: the volumes of one application,

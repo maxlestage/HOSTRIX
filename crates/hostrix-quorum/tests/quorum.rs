@@ -159,6 +159,49 @@ async fn a_server_lost_changes_nothing_that_was_kept() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn one_that_led_before_comes_back_without_disturbing_the_one_that_leads() {
+    // Whatever the numbers of the two.
+    for lost in 1..=3 {
+        let mut cloud = Cloud::new(3, 5).await;
+        let founder = cloud.leader(&[1, 2, 3]).await;
+        if founder.member().id() != lost {
+            founder.member().give_place(lost).await.unwrap();
+        }
+        drop(founder);
+        let first = cloud.leader(&[lost]).await;
+        first.put("by", b"the first").await.unwrap();
+        cloud.stop(lost).await;
+        let left: Vec<u64> = cloud.up.keys().copied().collect();
+        let second = cloud.leader(&left).await;
+        assert!(second.term() > first.term());
+        drop(first);
+        cloud.start(lost).await;
+        for n in 0..100u8 {
+            sleep(Duration::from_millis(100)).await;
+            assert!(second.holds(), "{lost} is back, and took the lead");
+            second.put("by", &[n]).await.unwrap();
+        }
+        assert_eq!(cloud.agreed().await["by"], [99]);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_server_alone_leads_as_soon_as_it_is_back() {
+    let mut cloud = Cloud::new(1, 6).await;
+    let first = cloud.leader(&[1]).await;
+    first.put("by", b"itself").await.unwrap();
+    let term = first.term();
+    drop(first);
+    cloud.stop(1).await;
+    cloud.start(1).await;
+    let before = tokio::time::Instant::now();
+    let second = cloud.leader(&[1]).await;
+    assert!(second.term() > term);
+    let took = before.elapsed();
+    assert!(took < Duration::from_secs(1), "{took:?}");
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_leader_cut_from_the_others_stops_before_another_leads() {
     let cloud = Cloud::new(3, 2).await;
     let first = cloud.leader(&[1, 2, 3]).await;
@@ -247,6 +290,8 @@ async fn chaos(seed: u64) {
     let kept: Arc<Mutex<(Vec<String>, Vec<u8>)>> = Arc::default();
     let leads: Arc<Mutex<Vec<Lead>>> = Arc::default();
     let count = Arc::new(AtomicU64::new(0));
+    // Who was elected each time.
+    let elected: Arc<Mutex<BTreeMap<u64, u64>>> = Arc::default();
     for _ in 0..10 {
         // Something breaks.
         let one = 1 + chance.under(3);
@@ -279,10 +324,13 @@ async fn chaos(seed: u64) {
         for member in cloud.up.values() {
             let member = member.clone();
             let (kept, leads) = (Arc::clone(&kept), Arc::clone(&leads));
-            let count = Arc::clone(&count);
+            let (count, elected) = (Arc::clone(&count), Arc::clone(&elected));
             writers.push(tokio::spawn(async move {
                 while let Ok(lead) = member.lead().await {
                     leads.lock().unwrap().push(lead.clone());
+                    let me = member.id();
+                    let one = *elected.lock().unwrap().entry(lead.term()).or_insert(me);
+                    assert_eq!(one, me, "seed {seed}: two leaders of the same election");
                     while lead.holds() {
                         let n = count.fetch_add(1, Ordering::Relaxed);
                         let (name, value) = (format!("{}-{n}", lead.term()), mark(lead.term(), n));

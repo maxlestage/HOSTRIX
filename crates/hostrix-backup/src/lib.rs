@@ -123,6 +123,9 @@ pub struct FullRestore {
     pub volumes: usize,
     /// The configuration of the server it was made on, when it holds one.
     pub configuration: Option<PathBuf>,
+    /// What the server had beside its database ([`Backups::with_state`]), in
+    /// the snapshot: a folder like the one it comes from.
+    pub state: Option<PathBuf>,
     /// What went with it ([`SETTINGS_ENV`], [`SETTINGS_GITHUB_KEY`]), by name.
     pub settings: Vec<(String, PathBuf)>,
 }
@@ -206,6 +209,9 @@ pub struct Backups {
     clock: Arc<dyn Clock>,
     /// Files of the server kept in each backup, under `server/`.
     extras: Vec<(String, PathBuf)>,
+    /// The folder of the server and what of it goes in each backup, under
+    /// `server/state/`.
+    state_of: Option<(PathBuf, Vec<String>)>,
     /// The passphrase sealing the keys beside each backup, and where the
     /// keys are.
     sealed_keys: Option<(hostrix_contracts::prelude::Secret<String>, PathBuf)>,
@@ -218,6 +224,38 @@ impl std::fmt::Debug for Backups {
             .field("keep", &self.keep)
             .finish_non_exhaustive()
     }
+}
+
+/// The files of `parts` under `from`, copied in `to` as they are now: they
+/// change while the server runs, what is packed must not. One that goes
+/// meanwhile is not there.
+fn gather(from: &Path, parts: &[String], to: &Path) -> HostrixResult<Vec<(String, PathBuf)>> {
+    let mut found = Vec::new();
+    let mut pending: Vec<PathBuf> = parts.iter().map(PathBuf::from).collect();
+    while let Some(relative) = pending.pop() {
+        let at = from.join(&relative);
+        let kind = match std::fs::symlink_metadata(&at) {
+            Ok(about) => about.file_type(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e.into()),
+        };
+        if kind.is_dir() {
+            for entry in std::fs::read_dir(&at)? {
+                pending.push(relative.join(entry?.file_name()));
+            }
+        } else if kind.is_file() {
+            let copy = to.join(&relative);
+            if let Some(folder) = copy.parent() {
+                std::fs::create_dir_all(folder)?;
+            }
+            match std::fs::copy(&at, &copy) {
+                Ok(_) => found.push((format!("state/{}", relative.display()), copy)),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+    }
+    Ok(found)
 }
 
 /// Packs `folder`, the `extras` under `server/`, and the manifest of all.
@@ -243,6 +281,13 @@ fn pack(folder: &Path, extras: &[(String, PathBuf)], to: &Path) -> HostrixResult
     Ok(())
 }
 
+/// For the user of the server alone.
+fn private(folder: &Path) -> HostrixResult<()> {
+    #[cfg(unix)]
+    std::fs::set_permissions(folder, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
+    Ok(())
+}
+
 impl Backups {
     /// Backups of `snapshots`, encrypted with `key`, sent to `targets`,
     /// prepared in `work`; the newest `keep` kept on each destination.
@@ -265,6 +310,7 @@ impl Backups {
             drill_options: None,
             state: Arc::default(),
             extras: Vec::new(),
+            state_of: None,
             sealed_keys: None,
             every: Duration::from_secs(24 * 3600),
             events,
@@ -282,6 +328,15 @@ impl Backups {
     /// `server/<name>` (the configuration).
     pub fn with_file(mut self, name: &str, file: impl Into<PathBuf>) -> Self {
         self.extras.push((name.to_owned(), file.into()));
+        self
+    }
+
+    /// The same, the `parts` of the folder `of` kept in each backup, under
+    /// `server/state/`: what the server is beside its database (the authority
+    /// of its nodes, its certificates).
+    pub fn with_state(mut self, of: impl Into<PathBuf>, parts: &[&str]) -> Self {
+        let parts = parts.iter().map(|part| (*part).to_owned()).collect();
+        self.state_of = Some((of.into(), parts));
         self
     }
 
@@ -435,7 +490,28 @@ impl Backups {
         let manifest = self.snapshots.take(database).await?;
         let name = name_of("hostrix", at, manifest.id);
         let folder = self.snapshots.path(manifest.id);
-        let (sealed, bytes) = self.seal(&name, folder, self.extras.clone()).await?;
+        let mut extras = self.extras.clone();
+        let aside = self.work.join(format!("{name}.state"));
+        let gathered = match self.state_of.clone() {
+            Some((of, parts)) => {
+                tokio::fs::create_dir_all(&aside).await?;
+                private(&aside)?;
+                let to = aside.clone();
+                tokio::task::spawn_blocking(move || gather(&of, &parts, &to))
+                    .await
+                    .map_err(|e| HostrixError::other(format!("the backup stopped: {e}")))?
+            }
+            None => Ok(Vec::new()),
+        };
+        let packed = match gathered {
+            Ok(found) => {
+                extras.extend(found);
+                self.seal(&name, folder, extras).await
+            }
+            Err(error) => Err(error),
+        };
+        let _ = tokio::fs::remove_dir_all(&aside).await;
+        let (sealed, bytes) = packed?;
 
         // The keys, sealed under the passphrase, beside it.
         let keys = match &self.sealed_keys {
@@ -796,6 +872,7 @@ impl Backups {
             snapshot: id,
             volumes,
             configuration: configuration.is_file().then_some(configuration),
+            state: Some(kept.join("state")).filter(|state| state.is_dir()),
             settings,
         })
     }

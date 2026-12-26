@@ -42,7 +42,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 EMAIL, PASSWORD = "owner@example.com", "correct horse battery staple"
 WEBHOOKS = "the secret of the webhook"
 # Away from the ports of the tests, and from those Linux gives by itself.
-PROXY, TLS = 16080, 16443
+PORTS = {"proxy": 16080, "tls": 16443, "apps": (10000, 12999), "services": (13000, 15999)}
 
 CONFIG = """[paths]
 data_dir = "{data}"
@@ -54,11 +54,11 @@ rate_limit_burst = 100000
 http_port = {proxy}
 https_port = {tls}
 certificates = "acme"
-app_port_start = 10000
-app_port_end = 12999
+app_port_start = {apps[0]}
+app_port_end = {apps[1]}
 [network]
-service_port_start = 13000
-service_port_end = 15999
+service_port_start = {services[0]}
+service_port_end = {services[1]}
 [builds]
 max_parallel = {parallel}
 [domains]
@@ -170,8 +170,9 @@ def summary(times):
 
 
 class Load:
-    def __init__(self, folder, options):
+    def __init__(self, folder, options, ports=PORTS, more=""):
         self.folder, self.options, self.hostrixd = folder, options, None
+        self.ports, self.more = ports, more
         self.log = open(folder / "hostrixd.log", "ab")
         self.app = folder / "work" / "app"
         self.peak = 0
@@ -194,8 +195,8 @@ class Load:
         threading.Thread(target=github.serve_forever, daemon=True).start()
         self.config = self.folder / "hostrix.toml"
         self.config.write_text(CONFIG.format(
-            data=self.folder / "data", proxy=PROXY, tls=TLS, parallel=self.options.parallel,
-            mirror=mirror, github=f"http://127.0.0.1:{github.server_port}", key=key, secret=WEBHOOKS))
+            data=self.folder / "data", parallel=self.options.parallel, **self.ports,
+            mirror=mirror, github=f"http://127.0.0.1:{github.server_port}", key=key, secret=WEBHOOKS) + self.more)
         self.program("--create-owner", EMAIL, "--name", "Owner", env={"HOSTRIX_OWNER_PASSWORD": PASSWORD})
 
     def git(self, *words):
@@ -315,11 +316,11 @@ class Load:
 
     def ask(self, seconds):
         clients = str(self.options.clients)
-        return subprocess.Popen([str(self.app), "ask", str(PROXY), str(self.options.apps), clients, str(seconds)],
+        return subprocess.Popen([str(self.app), "ask", str(self.ports["proxy"]), str(self.options.apps), clients, str(seconds)],
                                 stdout=subprocess.PIPE, text=True)
 
     def through_proxy(self, n, path):
-        link = http.client.HTTPConnection("127.0.0.1", PROXY, timeout=60)
+        link = http.client.HTTPConnection("127.0.0.1", self.ports["proxy"], timeout=60)
         try:
             link.request("GET", path, headers={"host": f"load-{n}.apps.test"})
             answer = link.getresponse()

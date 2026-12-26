@@ -617,7 +617,7 @@ impl ThisRegion {
             return Ok(None);
         };
         let release = self.stores.releases().get(release).await?;
-        let commit = self.stores.builds().get(release.build).await?.commit;
+        let commit = self.stores.releases().commit(&release).await?;
         Ok(Some((release, commit)))
     }
 

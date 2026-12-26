@@ -22,6 +22,8 @@ use crate::clusters::{Asked, ClusterEnrollment, MAX_VALID, VALID};
 use crate::identity::Credentials;
 use crate::uplink::{LinkState, ThisRegion, Uplink, UplinkOptions};
 
+mod many;
+
 const FIRST: &str = "1111111111111111111111111111111111111111";
 const SECOND: &str = "2222222222222222222222222222222222222222";
 

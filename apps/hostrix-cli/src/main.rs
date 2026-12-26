@@ -2402,6 +2402,21 @@ mod tests {
     }
 
     #[test]
+    fn every_command_is_documented() {
+        let docs = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs");
+        for language in ["en", "fr", "es"] {
+            let page = std::fs::read_to_string(docs.join(language).join("cli.md")).unwrap();
+            for command in Cli::command().get_subcommands() {
+                let name = command.get_name();
+                let there = page
+                    .split('`')
+                    .any(|code| code.split([' ', '[']).any(|word| word == name));
+                assert!(there, "docs/{language}/cli.md says nothing of {name}");
+            }
+        }
+    }
+
+    #[test]
     fn an_update_says_what_it_did_and_where_it_stopped() {
         let mut updates: Updates = serde_json::from_value(serde_json::json!({
             "version": "1.0.0", "signed": false, "preparation": null

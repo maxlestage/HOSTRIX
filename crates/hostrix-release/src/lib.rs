@@ -128,6 +128,14 @@ pub struct Change {
     pub after: Option<String>,
 }
 
+/// The digest of a configuration as it was frozen, whatever this version of
+/// HOSTRIX adds to what it reads of it.
+fn digest_of(frozen: &str) -> String {
+    // As `to_value` writes it: the keys in order.
+    let digest = Sha256::digest(frozen);
+    digest.iter().map(|b| format!("{b:02x}")).collect()
+}
+
 impl ReleaseConfig {
     /// Freezes what `plan` says, for `artifact` built from `origin`, with
     /// the secrets named `secrets`.
@@ -191,13 +199,7 @@ impl ReleaseConfig {
 
     /// Its SHA-256: the same configuration, the same digest.
     pub fn digest(&self) -> String {
-        // serde_json writes maps in key order (BTreeMap) and structs in
-        // field order: the text is canonical.
-        let text = serde_json::to_vec(self).unwrap_or_default();
-        Sha256::digest(&text)
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect()
+        digest_of(&self.to_value().to_string())
     }
 
     /// The instance this release describes, on `port`; `secrets` are the
@@ -343,7 +345,7 @@ pub async fn history(
             build: release.build,
             created_at: release.created_at,
             current: current == Some(release.id),
-            digest: config.as_ref().map(ReleaseConfig::digest),
+            digest: config.is_some().then(|| digest_of(&release.config)),
             reversible: config
                 .as_ref()
                 .and_then(|c| c.migrations.as_ref())

@@ -282,6 +282,11 @@ registros, las imágenes de contenedores y los volúmenes se quedan donde se hic
 > dirige; el servidor que toma el relevo las arranca otra vez, sin compilarlas, y les
 > envía los visitantes. Si le falta una compilación, la rehace desde su commit.
 
+**El que se pierde y luego vuelve** sigue a los demás: no retoma el mando por sí mismo.
+Otro dirige en menos de veinte segundos. Un servidor congelado (una máquina virtual en
+pausa, un disco bloqueado) deja de dirigir, y se para al despertar en vez de responder en
+lugar del nuevo.
+
 **Antes de parar el que dirige** (actualización, reinicio): `hostrix quorum --lead
 cloud-2`. Parado por systemd, pasa el relevo por sí mismo. Actualice primero los que
 esperan.

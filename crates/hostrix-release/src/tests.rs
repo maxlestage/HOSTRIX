@@ -51,6 +51,8 @@ fn a_frozen_configuration_is_read_back_the_same() {
     assert_eq!(back, config);
     assert_eq!(back.digest(), config.digest());
     assert_eq!(config.digest().len(), 64);
+    // That of what is kept, which a later version of HOSTRIX does not change.
+    assert_eq!(config.digest(), digest_of(&text));
     assert!(
         text.contains("\"mode_decided_by\":\"server\""),
         "read by GET /v1/apps/:id/mode"

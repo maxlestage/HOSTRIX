@@ -27,3 +27,27 @@ test "a measure that is missing is not a good one"
   assert_eq(wrong(remove(good "memory")) ["memory of hostrixd (MiB)"])
   assert(contains(load.report(remove(good "memory")) "| missing |"))
 end
+
+cloud = {
+  regions: 4
+  apps: 100
+  cpus: 4
+  join: {seconds: 1.1}
+  create: {known_seconds: 0.4}
+  deploy: {per_minute: 1077 orders: {p99_ms: 68.4} api: {p99_ms: 13.8}}
+  alone: {traffic: {wrong: 0}}
+  back: {seconds: 12.5}
+  lost: {seconds: 17.2 traffic: {wrong: 0}}
+  memory: {peak_mib: 150}
+}
+
+test "several regions have their own limits"
+  assert_eq(wrong(cloud) [])
+  report = load.report(cloud)
+  assert(contains(report "### 100 applications in 4 regions on 4 processors") report)
+  assert(contains(report "| a region lost is said (s) | 17.2 | ≤ 45 | yes |") report)
+end
+
+test "a region that stops without the global server"
+  assert_eq(wrong({..cloud alone: {traffic: {wrong: 2}}}) ["requests lost without the global server"])
+end

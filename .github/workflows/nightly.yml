@@ -6,7 +6,8 @@
 #   artifact for a month;
 # - the load: a hundred applications on a real hostrixd, deployed at once, asked
 #   through the proxy, redeployed and restarted; what is past the limits of
-#   tools/lib/load.ry fails. By hand, `apps` says how many (1000…);
+#   tools/lib/load.ry fails. By hand, `apps` says how many (1000…); then four
+#   regions under a global server, that is killed, and one of them after it;
 # - the RustSec advisories: new ones are published every day, even when
 #   nothing is pushed (`cargo audit`, `cargo deny check advisories`).
 #
@@ -68,7 +69,7 @@ jobs:
   load:
     name: Load (a hundred applications)
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/rythme
@@ -82,15 +83,18 @@ jobs:
       - run: tools/load.py --apps "$APPS" --out load.json
         env:
           APPS: ${{ inputs.apps || 100 }}
+      - run: tools/load_regions.py --regions 4 --apps 25 --out regions.json
       - name: Against the limits
         # `bash` said: a failure before the `|` is one.
         shell: bash
-        run: rythme tools/load_report.ry load.json | tee -a "$GITHUB_STEP_SUMMARY"
+        run: rythme tools/load_report.ry load.json regions.json | tee -a "$GITHUB_STEP_SUMMARY"
       - if: always()
         uses: actions/upload-artifact@v7
         with:
           name: nightly-load
-          path: load.json
+          path: |
+            load.json
+            regions.json
           retention-days: 90
           if-no-files-found: ignore
 

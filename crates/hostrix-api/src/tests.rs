@@ -7571,6 +7571,8 @@ mod audited {
     }
 }
 
+mod tenants;
+
 mod between_apps {
     use std::collections::BTreeSet;
     use std::sync::atomic::{AtomicBool, Ordering};

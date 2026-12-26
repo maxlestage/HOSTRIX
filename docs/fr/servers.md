@@ -289,6 +289,11 @@ les journaux, les images de conteneurs et les volumes restent où ils ont été 
 > reconstruire, et leur envoie les visiteurs. Si un build lui manque, il le refait depuis
 > son commit.
 
+**Celui qui est perdu, puis revient**, suit les autres : il ne reprend pas la main de
+lui-même. Un autre dirige en moins de vingt secondes. Un serveur figé (une machine
+virtuelle mise en pause, un disque bloqué) cesse de diriger, et s'arrête en se réveillant
+plutôt que de répondre à la place du nouveau.
+
 **Avant d'arrêter celui qui dirige** (mise à jour, redémarrage) : `hostrix quorum --lead
 cloud-2`. Arrêté par systemd, il passe la main de lui-même. Mettez à jour d'abord ceux
 qui attendent.
