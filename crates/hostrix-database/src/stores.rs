@@ -150,6 +150,11 @@ impl Stores {
         AppLinkStore(self)
     }
 
+    /// The prices, the plans, the credits, the budgets and the invoices.
+    pub fn billing(&self) -> billing::BillingStore<'_> {
+        billing::BillingStore(self)
+    }
+
     /// What each thing used, day by day, kept once it is gone.
     pub fn ledger(&self) -> LedgerStore<'_> {
         LedgerStore(self)
@@ -3219,6 +3224,7 @@ impl SecretRecordStore<'_> {
 }
 
 mod backups;
+pub mod billing;
 pub mod clusters;
 pub mod collected;
 pub mod executions;

@@ -26,6 +26,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 pub mod backups;
+pub mod bills;
 pub mod buckets;
 pub mod copies;
 pub mod databases;
@@ -277,6 +278,8 @@ pub enum Screen {
     Databases,
     /// What is installed from the catalogue.
     Services,
+    /// What the organisations use and pay.
+    Bills,
     /// The buckets.
     Buckets,
 }
@@ -382,6 +385,18 @@ pub(crate) enum Key {
     DatabaseEngines,
     /// Those of an organisation.
     Databases(String),
+    BillOrganizations,
+    /// The months of an organisation.
+    Months(String),
+    /// How an organisation is billed.
+    Terms(String),
+    /// Of that organisation, that month.
+    Bill(String, String),
+    /// What it used, that month.
+    Used(String, String),
+    BudgetSet(String),
+    /// Saved under that name.
+    InvoiceFile(String),
     ServiceOrganizations,
     ServiceProjects(String),
     Catalog,
@@ -606,6 +621,8 @@ pub struct Dashboard {
     pub databases: databases::Databases,
     /// What is installed from the catalogue.
     pub services: services::Services,
+    /// What the organisations pay.
+    pub bills: bills::Bills,
     /// The buckets.
     pub buckets: buckets::Buckets,
     /// What is copied elsewhere.
@@ -684,6 +701,7 @@ impl Dashboard {
             machines: machines::Machines::default(),
             databases: databases::Databases::default(),
             services: services::Services::default(),
+            bills: bills::Bills::default(),
             buckets: buckets::Buckets::default(),
             copies: copies::Copies::default(),
             incidents: Load::NotAsked,
@@ -969,6 +987,7 @@ impl Dashboard {
         self.machines = machines::Machines::default();
         self.databases = databases::Databases::default();
         self.services = services::Services::default();
+        self.bills = bills::Bills::default();
         self.buckets = buckets::Buckets::default();
         self.copies = copies::Copies::default();
         self.incidents = Load::NotAsked;
@@ -1023,6 +1042,10 @@ impl Dashboard {
             Screen::Services => {
                 self.said = None;
                 self.ask_services();
+            }
+            Screen::Bills => {
+                self.said = None;
+                self.ask_bills();
             }
             Screen::Databases => {
                 self.said = None;
@@ -1330,6 +1353,7 @@ impl Dashboard {
             || self.machines.waiting()
             || self.databases.waiting()
             || self.services.waiting()
+            || self.bills.waiting()
             || self.buckets.waiting()
             || self.copies.sending
             || matches!(self.incidents, Load::Loading)

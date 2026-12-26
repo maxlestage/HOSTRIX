@@ -76,6 +76,7 @@ pub mod apps;
 pub mod auth;
 pub mod backups;
 pub mod billing;
+mod bills;
 pub mod buckets;
 pub mod clusters;
 pub mod copies;
@@ -673,6 +674,27 @@ pub const ROUTES: &[RouteSpec] = &[
         "/v1/organizations/:org/consumption",
         Access::Needs(Permission::ViewMetrics),
     ),
+    route("GET", "/v1/billing/settings", Access::Needs(Permission::ViewMetrics)),
+    route("PUT", "/v1/billing/settings", Access::Needs(Permission::ManageOrganizations)),
+    route("GET", "/v1/billing/tariffs", Access::Needs(Permission::ViewMetrics)),
+    route("POST", "/v1/billing/tariffs", Access::Needs(Permission::ManageOrganizations)),
+    route("DELETE", "/v1/billing/tariffs/:tariff", Access::Needs(Permission::ManageOrganizations)),
+    route("GET", "/v1/billing/plans", Access::Needs(Permission::ViewMetrics)),
+    route("PUT", "/v1/billing/plans/:plan", Access::Needs(Permission::ManageOrganizations)),
+    route("DELETE", "/v1/billing/plans/:plan", Access::Needs(Permission::ManageOrganizations)),
+    route("POST", "/v1/billing/close", Access::Needs(Permission::ManageOrganizations)),
+    route("GET", "/v1/billing/reconciliation", Access::Needs(Permission::ManageOrganizations)),
+    route("GET", "/v1/billing/invoices", Access::Needs(Permission::ManageOrganizations)),
+    route("GET", "/v1/billing/invoices/:number", Access::Needs(Permission::ManageOrganizations)),
+    route("GET", "/v1/organizations/:org/billing", Access::Needs(Permission::ViewMetrics)),
+    route("GET", "/v1/organizations/:org/bill", Access::Needs(Permission::ViewMetrics)),
+    route("GET", "/v1/organizations/:org/bills", Access::Needs(Permission::ViewMetrics)),
+    route("GET", "/v1/organizations/:org/invoices/:number", Access::Needs(Permission::ViewMetrics)),
+    route("PUT", "/v1/organizations/:org/plan", Access::Needs(Permission::ManageOrganizations)),
+    route("PUT", "/v1/organizations/:org/discount", Access::Needs(Permission::ManageOrganizations)),
+    route("PUT", "/v1/organizations/:org/budget", Access::Needs(Permission::ManageApps)),
+    route("POST", "/v1/organizations/:org/credits", Access::Needs(Permission::ManageOrganizations)),
+    route("DELETE", "/v1/organizations/:org/credits/:credit", Access::Needs(Permission::ManageOrganizations)),
     route("GET", "/v1/recovery", Access::Needs(Permission::ViewApps)),
     route(
         "GET",
@@ -2176,6 +2198,7 @@ pub fn app(state: ApiState) -> App {
     recovery::routes(&mut app);
     reports::routes(&mut app);
     billing::routes(&mut app);
+    bills::routes(&mut app);
     incidents::routes(&mut app);
     executions::routes(&mut app);
     repairs::routes(&mut app);

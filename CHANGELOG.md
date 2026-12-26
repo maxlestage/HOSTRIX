@@ -50,6 +50,10 @@ repository variable `PUBLISH_RELEASES` is `true`
 - What each application, machine, database, disk and bucket uses, day by day, for the server
   and each organisation, kept once it is gone (`hostrix consumption`): the backups too, and
   the bytes exchanged with the visitors.
+- What it costs (`hostrix billing`, and the page Billing): prices from a day on, by kind of
+  thing; plans, credits and discounts; invoices that no longer change, as CSV, Markdown or a
+  page to print; where the month is going, budgets that are told of; and a check that what
+  was counted adds up.
 - MicroVMs: their disk could wait for ever for an answer lost between KVM and QEMU.
 - Before the application (`[edge]`): the proxy keeps the answers that may be shared, as
   their headers or its rules say, and gives them again, even while the application does not

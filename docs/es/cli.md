@@ -82,6 +82,10 @@ servidor; `--server` gana sobre ellos.
 | `anomalies [--all] [--expected NUMBER]` | [Lo que las personas y los programas nunca hacen](operations.md#lo-que-es-inusual), según el registro de auditoría; `--all` con lo que estaba previsto, `--expected` para decir que una lo estaba |
 | `security-incidents [NUMBER] [--all]` | Los [incidentes de seguridad](operations.md#un-incidente-de-seguridad): uno con su número, `open TÍTULO [--account E-MAIL]`, `approve`, `refuse` o `undo` una medida, `close NÚMERO CAUSA`; `--all` con los que han terminado |
 | `consumption [--org ORG] [--month MES \| --from DÍA [--to DÍA]] [--days]` | [Lo que se consumió](billing.md#lo-que-se-consumió), cosa por cosa o, con `--days`, día a día |
+| `billing bill ORG [--month MES]`, `billing bills ORG [--months N]`, `billing budget ORG IMPORTE\|none` | [Lo que paga una organización](billing.md#lo-que-cuesta), adónde va el mes, y su presupuesto |
+| `billing settings`, `billing prices\|set-prices\|drop-prices`, `billing plans\|set-plan\|drop-plan` | Quién factura, [los precios](billing.md#lo-que-cuesta) y los planes |
+| `billing show\|subscribe\|discount\|credit\|take-credit ORG …` | [Su plan, su descuento, sus créditos](billing.md#planes-créditos-y-descuentos) |
+| `billing close MES`, `billing invoices`, `billing invoice NÚMERO [--org ORG] [--format FORMATO]`, `billing check` | [Las facturas](billing.md#facturas), y [si las cuentas cuadran](billing.md#si-las-cuentas-cuadran) |
 | `compliance [--look]` | Lo que [la instalación se exige](operations.md#lo-que-la-instalación-se-exige), y quién no lo cumple; sale con 1 cuando una regla no se cumple |
 | `vulnerabilities [APP \| look APP \| accept APP NAME --reason WHY [--days N] \| refuse APP NAME]` | Las [vulnerabilidades](operations.md#lo-que-se-ejecuta-bibliotecas-vulnerabilidades-procedencia) conocidas de lo que ejecutan las aplicaciones; `accept` vive con una por un tiempo |
 | `sbom APP [--build BUILD]` | De qué está hecho el build en producción, u otro (CycloneDX) |

@@ -3477,3 +3477,310 @@ impl Period {
             .collect()
     }
 }
+
+/// Who bills, in what, and with which taxes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BillingSettings {
+    /// The currency (`EUR`).
+    pub currency: String,
+    /// Who bills.
+    pub seller: String,
+    /// Its address, on several lines.
+    pub address: String,
+    /// Its number for the taxes.
+    pub tax_number: String,
+    /// The taxes, in hundredths of a percent (2000: 20 %).
+    pub tax_bps: i64,
+    /// What is written at the end of the invoices.
+    pub terms: String,
+    /// Whether a month is closed by itself, a day after its end.
+    pub automatic: bool,
+    /// Since when they are so; not sent.
+    #[serde(skip_serializing)]
+    pub updated_at: Option<DateTime<Utc>>,
+}
+
+/// What each measure costs, in millionths of the currency.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rates {
+    /// A core for an hour.
+    pub cpu_hour: i64,
+    /// A GiB of memory for an hour.
+    pub memory_gib_hour: i64,
+    /// A GiB of disk for a month of 730 hours.
+    pub disk_gib_month: i64,
+    /// A GiB sent.
+    pub traffic_gib: i64,
+    /// A million requests.
+    pub million_requests: i64,
+}
+
+/// What things cost, from a day on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tariff {
+    /// Which one.
+    pub id: i64,
+    /// The first day it applies.
+    pub since: DateTime<Utc>,
+    /// For everything.
+    pub rates: Rates,
+    /// For what has its own prices, by kind.
+    pub kinds: BTreeMap<String, Rates>,
+}
+
+/// What an organisation may subscribe to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Plan {
+    /// Its name.
+    pub name: String,
+    /// What it is.
+    pub description: String,
+    /// What it costs a month, in millionths of the currency.
+    pub monthly: i64,
+    /// The consumption it comes with, in millionths of the currency.
+    pub included: i64,
+}
+
+/// What there is to pay, and how it comes to that: in millionths of the
+/// currency.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Amounts {
+    /// What was used.
+    pub usage: i64,
+    /// Of it, what the plan comes with.
+    pub included: i64,
+    /// What the plan costs.
+    pub subscription: i64,
+    /// What the discount takes off.
+    pub discount: i64,
+    /// What the credits pay.
+    pub credit: i64,
+    /// What is left, before the taxes.
+    pub net: i64,
+    /// The taxes.
+    pub tax: i64,
+    /// What there is to pay.
+    pub total: i64,
+}
+
+/// What one thing cost over a month, in millionths of the currency.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BillLine {
+    /// Its identifier.
+    pub resource: String,
+    /// What it is.
+    pub kind: String,
+    /// Its last name.
+    pub name: String,
+    /// In which project.
+    pub project: Option<String>,
+    /// Its processor.
+    pub cpu: i64,
+    /// Its memory.
+    pub memory: i64,
+    /// Its disk.
+    pub disk: i64,
+    /// What it sent.
+    pub traffic: i64,
+    /// Its requests.
+    pub requests: i64,
+    /// All together.
+    pub amount: i64,
+}
+
+/// The plan of a bill.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BillPlan {
+    /// Its name.
+    pub name: String,
+    /// What it costs a month.
+    pub monthly: i64,
+    /// The consumption it comes with.
+    pub included: i64,
+}
+
+/// Where a month is going.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BillForecast {
+    /// The whole days it is worked out from.
+    pub days: u32,
+    /// What there would be to pay.
+    pub total: i64,
+    /// The same, before the taxes.
+    pub net: i64,
+    /// If each day left cost what the cheapest did.
+    pub low: i64,
+    /// If each day left cost what the dearest did.
+    pub high: i64,
+}
+
+/// Who bills, as it was said then.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Seller {
+    /// Its name.
+    pub name: String,
+    /// Its address, on several lines.
+    pub address: String,
+    /// Its number for the taxes.
+    pub tax_number: String,
+    /// What is written at the end.
+    pub terms: String,
+}
+
+/// What a month costs an organisation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Bill {
+    /// Who bills.
+    pub seller: Seller,
+    /// The month (`2026-11`, UTC).
+    pub month: String,
+    /// The organisation.
+    pub organization: String,
+    /// The currency.
+    pub currency: String,
+    /// Whether there were prices.
+    pub priced: bool,
+    /// The plan.
+    pub plan: Option<BillPlan>,
+    /// The discount, of a hundred.
+    pub discount_percent: i64,
+    /// The taxes, in hundredths of a percent.
+    pub tax_bps: i64,
+    /// What it comes to.
+    #[serde(flatten)]
+    pub amounts: Amounts,
+    /// Thing by thing, the dearest first.
+    pub lines: Vec<BillLine>,
+    /// The number of its invoice; none: the month is not closed.
+    pub number: Option<String>,
+    /// When it was closed.
+    pub issued_at: Option<DateTime<Utc>>,
+    /// Where it is going, while it is under way.
+    pub forecast: Option<BillForecast>,
+}
+
+/// One month of an organisation, among others.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BillMonth {
+    /// The month (`2026-11`, UTC).
+    pub month: String,
+    /// The currency.
+    pub currency: String,
+    /// What it comes to.
+    #[serde(flatten)]
+    pub amounts: Amounts,
+    /// The number of its invoice; none: it is not closed.
+    pub number: Option<String>,
+}
+
+/// An invoice, among others.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Invoice {
+    /// Its number.
+    pub number: String,
+    /// The month (`2026-11`, UTC).
+    pub month: String,
+    /// The organisation, by its name then.
+    pub organization: String,
+    /// Which one it is, renamed or gone since.
+    pub organization_id: String,
+    /// The currency.
+    pub currency: String,
+    /// What there is to pay, in millionths of the currency.
+    pub total: i64,
+    /// When it was made.
+    pub issued_at: DateTime<Utc>,
+}
+
+/// A plan an organisation had, has or will have.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Subscription {
+    /// The name of the plan.
+    pub plan: String,
+    /// What it costs a month.
+    pub monthly: i64,
+    /// The consumption it comes with.
+    pub included: i64,
+    /// The first month.
+    pub since: DateTime<Utc>,
+    /// The first month without it; none: it goes on.
+    pub until: Option<DateTime<Utc>>,
+}
+
+/// What is taken off what an organisation pays.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Discount {
+    /// How much, of a hundred.
+    pub percent: i64,
+    /// Why.
+    pub reason: String,
+    /// The first month.
+    pub since: DateTime<Utc>,
+    /// The first month without it; none: it goes on.
+    pub until: Option<DateTime<Utc>>,
+}
+
+/// What an organisation does not have to pay.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Credit {
+    /// Which one.
+    pub id: i64,
+    /// How much was given.
+    pub amount: i64,
+    /// What is left of it.
+    pub left: i64,
+    /// Why.
+    pub reason: String,
+    /// When it is worth nothing any more; none: never.
+    pub expires: Option<DateTime<Utc>>,
+    /// When it was given.
+    pub created_at: DateTime<Utc>,
+}
+
+/// How an organisation is billed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Billing {
+    /// The currency.
+    pub currency: String,
+    /// The plans it had, has and will have, the oldest first.
+    pub subscriptions: Vec<Subscription>,
+    /// What is taken off, the oldest first.
+    pub discounts: Vec<Discount>,
+    /// Its credits, the oldest first.
+    pub credits: Vec<Credit>,
+    /// What it means to spend a month at most.
+    pub budget: Option<i64>,
+    /// How much of it was told to be spent this month, of a hundred: 80 or
+    /// 100.
+    #[serde(default)]
+    pub reached: Option<i64>,
+    /// Whether it was told that this month would pass it.
+    #[serde(default)]
+    pub foretold: bool,
+}
+
+/// Something that does not add up.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Gap {
+    /// What was compared: `invoice`, `measure`, `twice` or `unseen`.
+    pub what: String,
+    /// Of which thing; for an invoice, its number.
+    pub of: String,
+    /// Its name.
+    pub name: String,
+    /// What it should be.
+    pub expected: i64,
+    /// What it is.
+    pub found: i64,
+}
+
+/// What came out of comparing the counts of a month with one another.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reconciliation {
+    /// The month (`2026-11`, UTC).
+    pub month: String,
+    /// How many comparisons were made.
+    pub compared: u64,
+    /// Those that do not add up.
+    pub gaps: Vec<Gap>,
+}

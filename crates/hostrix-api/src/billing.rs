@@ -9,10 +9,11 @@
 use std::collections::HashMap;
 
 use chrono::{DateTime, Days, Months, NaiveDate, NaiveTime, Utc};
+use hostrix_billing::books::Spot;
 use hostrix_billing::meter::Consumption;
+use hostrix_billing::price::Bill;
 use hostrix_contracts::prelude::*;
-use hostrix_database::models::UsageDay;
-use hostrix_permissions::{Permission, Place};
+use hostrix_permissions::{Access, Permission, Place};
 use paquets::vitesse::{App, Json, Request};
 use serde::Deserialize;
 
@@ -91,15 +92,15 @@ fn days(from: DateTime<Utc>, to: DateTime<Utc>) -> Vec<DateTime<Utc>> {
         .collect()
 }
 
-/// Where what a row counts is.
-fn place(row: &UsageDay) -> Place {
+/// Where what is billed is.
+fn place(spot: Spot<'_>) -> Place {
     Place {
-        organization: row.organization,
-        project: row.project,
+        organization: spot.organization,
+        project: spot.project,
         // Its backups are where it is.
-        app: match row.kind.as_str() {
-            "application" => row.resource.parse().ok(),
-            "backups" => row
+        app: match spot.kind {
+            "application" => spot.resource.parse().ok(),
+            "backups" => spot
                 .resource
                 .strip_prefix("backups:")
                 .and_then(|of| of.parse().ok()),
@@ -107,6 +108,32 @@ fn place(row: &UsageDay) -> Place {
         },
         environment: None,
     }
+}
+
+/// Whether `access` may see what is used there.
+pub(crate) fn seen(access: &Access, spot: Spot<'_>) -> bool {
+    access.allows(Permission::ViewMetrics, &place(spot))
+}
+
+/// Whether `access` may see all that an organisation uses.
+pub(crate) fn seen_whole(access: &Access, organization: OrganizationId) -> bool {
+    let place = hostrix_permissions::Scope::Organization(organization).place();
+    access.whole(Permission::ViewMetrics, &place)
+}
+
+/// Whether `access` may see `bill`, of `organization`: all that is there,
+/// and all that was, gone or moved since.
+pub(crate) fn seen_billed(access: &Access, organization: OrganizationId, bill: &Bill) -> bool {
+    seen_whole(access, organization)
+        && bill.lines.iter().all(|line| {
+            let spot = Spot {
+                organization: Some(organization),
+                project: line.project,
+                kind: &line.kind,
+                resource: &line.resource,
+            };
+            seen(access, spot)
+        })
 }
 
 async fn consumption_of(
@@ -121,11 +148,11 @@ async fn consumption_of(
     let (from, to) = period.span(stores.now())?;
     let mut rows = stores.ledger().of(days(from, to), organization).await?;
     // A rule may keep them from what is inside of what they see.
-    let mut seen = HashMap::new();
+    let mut known = HashMap::new();
     rows.retain(|row| {
-        *seen
+        *known
             .entry((row.organization, row.resource.clone()))
-            .or_insert_with(|| caller.access.allows(Permission::ViewMetrics, &place(row)))
+            .or_insert_with(|| seen(&caller.access, Spot::of(row)))
     });
     Ok(Json(Consumption::of(from, to, &rows)))
 }

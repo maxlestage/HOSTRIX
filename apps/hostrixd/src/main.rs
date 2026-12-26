@@ -3162,7 +3162,10 @@ async fn run(
     }
     {
         // What is used is counted.
-        let meter = api_state.meter.clone();
+        let (meter, books) = (
+            api_state.meter.clone(),
+            hostrix_billing::books::Books::new(api_state.stores.clone(), api_state.events.clone()),
+        );
         let mut stop = stopped.clone();
         tokio::spawn(async move {
             let mut tick = tokio::time::interval(std::time::Duration::from_secs(300));
@@ -3177,6 +3180,9 @@ async fn run(
                 }
                 if stopping {
                     break;
+                }
+                if let Err(error) = books.look().await {
+                    tracing::warn!(%error, "the budgets were not looked at: the next time will");
                 }
             }
         });

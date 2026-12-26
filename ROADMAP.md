@@ -514,14 +514,14 @@ Objectif : mesurer et facturer, sans dépendre d'un fournisseur de paiement.
 - [x] 45.2 Heures de CPU et de RAM
 - [x] 45.3 Facturation du stockage
 - [x] 45.4 Facturation du trafic réseau
-- [ ] 45.5 Tarification configurable
-- [ ] 45.6 Plans et abonnements
-- [ ] 45.7 Historique des consommations
-- [ ] 45.8 Prévisions des dépenses
-- [ ] 45.9 Alertes de dépassement
-- [ ] 45.10 Export des factures
-- [ ] 45.11 Crédits et remises
-- [ ] 45.12 Rapprochement des consommations
+- [x] 45.5 Tarification configurable
+- [x] 45.6 Plans et abonnements
+- [x] 45.7 Historique des consommations
+- [x] 45.8 Prévisions des dépenses
+- [x] 45.9 Alertes de dépassement
+- [x] 45.10 Export des factures
+- [x] 45.11 Crédits et remises
+- [x] 45.12 Rapprochement des consommations
 
 ### Phase 46 · Advanced Intelligence
 Objectif : observer, diagnostiquer, proposer ; un humain valide ce qui est sensible. Prolonge `hostrix-healing`, sans le doubler.

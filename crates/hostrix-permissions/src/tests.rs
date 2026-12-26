@@ -541,3 +541,39 @@ fn a_barrier_on_one_thing_leaves_the_others() {
     };
     assert!(total.is_total() && !admin.barriers[0].is_total());
 }
+
+#[test]
+fn a_barrier_inside_leaves_nothing_whole() {
+    let (shop, blog) = (AppId::new(), AppId::new());
+    let (acme, web, other) = (
+        OrganizationId::new(),
+        ProjectId::new(),
+        OrganizationId::new(),
+    );
+    let homes = Homes::default().project(web, acme).app(shop, web);
+    let whole = |on, permission| {
+        let access = Access::new(Role::Admin, Vec::new()).knowing(homes.clone());
+        let access = access.less(vec![Barrier {
+            permissions: vec![Permission::ViewMetrics],
+            on,
+            why: String::new(),
+        }]);
+        [acme, other].map(|of| access.whole(permission, &Scope::Organization(of).place()))
+    };
+    let seen = |on| whole(on, Permission::ViewMetrics);
+    assert_eq!(seen(Reaches::Within(Scope::App(shop))), [false, true]);
+    assert_eq!(seen(Reaches::Within(Scope::Project(web))), [false, true]);
+    assert_eq!(
+        seen(Reaches::Within(Scope::Organization(acme))),
+        [false, true]
+    );
+    assert_eq!(seen(Reaches::Within(Scope::App(blog))), [true, true]);
+    assert_eq!(seen(Reaches::Beyond(Scope::Project(web))), [false, false]);
+    assert_eq!(
+        seen(Reaches::Beyond(Scope::Organization(acme))),
+        [true, false]
+    );
+    assert_eq!(seen(Reaches::Everywhere), [false, false]);
+    let apps = whole(Reaches::Everywhere, Permission::ViewApps);
+    assert_eq!(apps, [true, true], "of something else");
+}

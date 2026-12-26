@@ -28,17 +28,18 @@ use memoire_orm::{Migration, Migrator};
 use crate::audit::AuditEntry;
 use crate::models::{
     AccessRuleRecord, AnomalyRecord, ApiToken, App, AppBackup, AppEdition, AppLink, AppProject,
-    AppUsage, AuditCursor, AutoscalePolicy, BackupCheck, BackupPolicy, Build, BuildFingerprint,
-    BuildParts, ClusterEvent, ClusterOrder, ClusterRecord, CollectedAudit, CollectedEntry,
-    ComplianceRecord, ContainmentRecord, DataKey, Deployment, Device, Domain, Environment,
-    EnvironmentSettings, Execution, GrantRecord, IncidentRecord, Installation, InstancePeak,
-    Invitation, NeedDecision, NodeMachine, NodeRecord, NodeSettings, ObjectKey, OperationRecord,
-    Organization, PartList, Preview, Project, ProposalRecord, Quarantine, RecoveryCode,
+    AppUsage, AuditCursor, AutoscalePolicy, BackupCheck, BackupPolicy, BillingSettings,
+    BudgetRecord, Build, BuildFingerprint, BuildParts, ClusterEvent, ClusterOrder, ClusterRecord,
+    CollectedAudit, CollectedEntry, ComplianceRecord, ContainmentRecord, CreditRecord, DataKey,
+    Deployment, Device, DiscountRecord, Domain, Environment, EnvironmentSettings, Execution,
+    GoneOrganization, GrantRecord, IncidentRecord, Installation, InstancePeak, Invitation,
+    InvoiceRecord, NeedDecision, NodeMachine, NodeRecord, NodeSettings, ObjectKey, OperationRecord,
+    Organization, PartList, PlanRecord, Preview, Project, ProposalRecord, Quarantine, RecoveryCode,
     RecoveryObjective, RecoveryPoint, Release, RepairRecord, ResourceRecord, ScaleBounds,
     SecretEvent, SecretGiven, SecretRecord, SecretUse, SecurityIncident, ServiceAccount,
-    ServiceTrust, Session, SessionDevice, StoredObject, StrategyChoice, TokenLimit, UsageDay, User,
-    UserIdentity, VolumeHome, VolumeRestore, VulnerabilitiesTold, VulnerabilityWaiver,
-    WebhookDelivery,
+    ServiceTrust, Session, SessionDevice, StoredObject, StrategyChoice, SubscriptionRecord,
+    TariffRecord, TokenLimit, UsageDay, User, UserIdentity, VolumeHome, VolumeRestore,
+    VulnerabilitiesTold, VulnerabilityWaiver, WebhookDelivery,
 };
 use crate::{Database, db_error};
 
@@ -235,6 +236,16 @@ pub fn changes() -> Vec<Change> {
             .create_table::<SecurityIncident>()
             .create_table::<ContainmentRecord>(),
         Change::expand(43, "usage_days").create_table::<UsageDay>(),
+        Change::expand(44, "billing")
+            .create_table::<BillingSettings>()
+            .create_table::<TariffRecord>()
+            .create_table::<PlanRecord>()
+            .create_table::<SubscriptionRecord>()
+            .create_table::<CreditRecord>()
+            .create_table::<DiscountRecord>()
+            .create_table::<InvoiceRecord>()
+            .create_table::<BudgetRecord>()
+            .create_table::<GoneOrganization>(),
     ]
 }
 

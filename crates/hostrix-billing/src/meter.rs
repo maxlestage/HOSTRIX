@@ -40,7 +40,7 @@ const AHEAD: chrono::Duration = chrono::Duration::hours(1);
 const MIB: i128 = 1024 * 1024;
 
 /// The resources of the cloud that are counted.
-const COUNTED: [ResourceKind; 4] = [
+pub(crate) const COUNTED: [ResourceKind; 4] = [
     ResourceKind::Instance,
     ResourceKind::Volume,
     ResourceKind::Database,
@@ -75,7 +75,7 @@ struct Looks {
 }
 
 /// What a row counted.
-fn taken(row: &UsageDay) -> Quantities {
+pub(crate) fn taken(row: &UsageDay) -> Quantities {
     Quantities {
         cpu_milli_secs: row.cpu_milli_secs,
         memory_mib_secs: row.memory_mib_secs,
@@ -453,7 +453,7 @@ impl Meter {
 }
 
 /// What people call it.
-fn name_of(kind: ResourceKind) -> &'static str {
+pub(crate) fn name_of(kind: ResourceKind) -> &'static str {
     match kind {
         ResourceKind::Instance => "machine",
         kind => kind.text(),

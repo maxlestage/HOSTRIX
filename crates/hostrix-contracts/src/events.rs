@@ -6,7 +6,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::model::InstanceState;
 use hostrix_core::clock::{Clock, Timestamp};
-use hostrix_core::id::{AppId, BuildId, DeploymentId, EventId, InstanceId, ReleaseId, SnapshotId};
+use hostrix_core::id::{
+    AppId, BuildId, DeploymentId, EventId, InstanceId, OrganizationId, ReleaseId, SnapshotId,
+};
 
 /// One thing that happened.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -317,6 +319,14 @@ pub enum EventKind {
         /// A pre-release.
         prerelease: bool,
     },
+    /// What an organisation means to spend this month is spent, or is going
+    /// to be: only who may see its bills is told.
+    BudgetAlert {
+        /// Which one.
+        organization: OrganizationId,
+        /// What there is to say.
+        message: String,
+    },
     /// Something needs attention.
     Alert {
         /// How serious it is.
@@ -328,7 +338,7 @@ pub enum EventKind {
 
 impl EventKind {
     /// The name of every kind.
-    pub const NAMES: [&'static str; 29] = [
+    pub const NAMES: [&'static str; 30] = [
         "app_created",
         "app_deleted",
         "deployment_queued",
@@ -357,6 +367,7 @@ impl EventKind {
         "git_pushed",
         "pull_request_changed",
         "release_published",
+        "budget_alert",
         "alert",
     ];
 
@@ -391,6 +402,7 @@ impl EventKind {
             EventKind::GitPushed { .. } => "git_pushed",
             EventKind::PullRequestChanged { .. } => "pull_request_changed",
             EventKind::ReleasePublished { .. } => "release_published",
+            EventKind::BudgetAlert { .. } => "budget_alert",
             EventKind::Alert { .. } => "alert",
         }
     }
@@ -570,6 +582,10 @@ mod tests {
                 repository: "max/shop".into(),
                 tag: "v1".into(),
                 prerelease: false,
+            },
+            EventKind::BudgetAlert {
+                organization: OrganizationId::new(),
+                message: "80 %".into(),
             },
             EventKind::Alert {
                 severity: Severity::Info,

@@ -2267,3 +2267,191 @@ impl UsageDay {
         self.requests = self.requests.saturating_add(more.requests);
     }
 }
+
+/// In what is billed, and who bills: one for the whole installation.
+#[derive(Model, Debug, Clone, PartialEq, Eq, Serialize)]
+#[memoire(table = "billing_settings")]
+pub struct BillingSettings {
+    /// Always 1.
+    #[memoire(primary_key)]
+    #[serde(skip)]
+    pub id: i64,
+    /// The currency (`EUR`).
+    pub currency: String,
+    /// Who bills, as it is on the invoices.
+    pub seller: String,
+    /// Its address, on several lines.
+    pub address: String,
+    /// Its number for the taxes.
+    pub tax_number: String,
+    /// What is added for the taxes, in hundredths of a percent (2000: 20 %).
+    pub tax_bps: i64,
+    /// What is written at the end of the invoices.
+    pub terms: String,
+    /// Whether a month is closed by itself, a day after its end.
+    pub automatic: bool,
+    /// Since when they are so.
+    pub updated_at: DateTime<Utc>,
+}
+
+/// What things cost, from a day on: never changed once it applies.
+#[derive(Model, Debug, Clone, PartialEq, Eq)]
+#[memoire(table = "tariffs")]
+pub struct TariffRecord {
+    /// Which one.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// The first day (UTC) it applies.
+    #[memoire(index)]
+    pub since: DateTime<Utc>,
+    /// The prices, as JSON.
+    pub prices: String,
+    /// Who set it.
+    pub set_by: Option<UserId>,
+    /// When.
+    pub created_at: DateTime<Utc>,
+}
+
+/// What an organisation may subscribe to.
+#[derive(Model, Debug, Clone, PartialEq, Eq, Serialize)]
+#[memoire(table = "billing_plans")]
+pub struct PlanRecord {
+    /// The record.
+    #[memoire(primary_key, auto_increment)]
+    #[serde(skip)]
+    pub id: i64,
+    /// Its name.
+    #[memoire(unique)]
+    pub name: String,
+    /// What it is, for people.
+    pub description: String,
+    /// What it costs a month, in millionths of the currency.
+    pub monthly: i64,
+    /// The consumption it comes with, in millionths of the currency.
+    pub included: i64,
+}
+
+/// What an organisation subscribed to: the plan as it was then.
+#[derive(Model, Debug, Clone, PartialEq, Eq)]
+#[memoire(table = "billing_subscriptions")]
+pub struct SubscriptionRecord {
+    /// The record.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// Whose.
+    #[memoire(index)]
+    pub organization: OrganizationId,
+    /// The name of the plan.
+    pub plan: String,
+    /// What it costs a month, in millionths of the currency.
+    pub monthly: i64,
+    /// The consumption it comes with, in millionths of the currency.
+    pub included: i64,
+    /// The first month (its start, UTC).
+    pub since: DateTime<Utc>,
+    /// The first month without it; `None`: it goes on.
+    pub until: Option<DateTime<Utc>>,
+}
+
+/// What an organisation does not have to pay.
+#[derive(Model, Debug, Clone, PartialEq, Eq)]
+#[memoire(table = "billing_credits")]
+pub struct CreditRecord {
+    /// Which one.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// Whose.
+    #[memoire(index)]
+    pub organization: OrganizationId,
+    /// How much was given, in millionths of the currency.
+    pub amount: i64,
+    /// What is left of it.
+    pub left: i64,
+    /// Why.
+    pub reason: String,
+    /// The first day it is worth nothing; `None`: never.
+    pub expires: Option<DateTime<Utc>>,
+    /// Who gave it.
+    pub given_by: Option<UserId>,
+    /// When.
+    pub created_at: DateTime<Utc>,
+}
+
+/// What is taken off what an organisation pays.
+#[derive(Model, Debug, Clone, PartialEq, Eq)]
+#[memoire(table = "billing_discounts")]
+pub struct DiscountRecord {
+    /// The record.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// Whose.
+    #[memoire(index)]
+    pub organization: OrganizationId,
+    /// How much, of a hundred.
+    pub percent: i64,
+    /// Why.
+    pub reason: String,
+    /// The first month.
+    pub since: DateTime<Utc>,
+    /// The first month without it; `None`: it goes on.
+    pub until: Option<DateTime<Utc>>,
+}
+
+/// A month that is closed: never changed.
+#[derive(Model, Debug, Clone, PartialEq, Eq)]
+#[memoire(table = "invoices")]
+pub struct InvoiceRecord {
+    /// The record.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// Its number: one after the other in a year.
+    #[memoire(unique)]
+    pub number: String,
+    /// The year it was made in.
+    #[memoire(index)]
+    pub year: i64,
+    /// Its rank in it.
+    pub rank: i64,
+    /// Whose.
+    #[memoire(index)]
+    pub organization: OrganizationId,
+    /// Its month (its start, UTC).
+    #[memoire(index)]
+    pub month: DateTime<Utc>,
+    /// The bill, as JSON.
+    pub bill: String,
+    /// When it was made.
+    pub issued_at: DateTime<Utc>,
+}
+
+/// What an organisation means to spend a month at most: told, not enforced.
+#[derive(Model, Debug, Clone, PartialEq, Eq)]
+#[memoire(table = "budgets")]
+pub struct BudgetRecord {
+    /// Whose.
+    #[memoire(primary_key)]
+    pub organization: OrganizationId,
+    /// How much, in millionths of the currency.
+    pub amount: i64,
+    /// The month something was last told of.
+    pub month: Option<DateTime<Utc>>,
+    /// How far it was told to be, of a hundred.
+    pub told: i64,
+    /// Whether it was told that it would be passed.
+    pub foretold: bool,
+}
+
+/// An organisation that is deleted, and that may still have a month to pay.
+#[derive(Model, Debug, Clone, PartialEq, Eq)]
+#[memoire(table = "gone_organizations")]
+pub struct GoneOrganization {
+    /// Which one.
+    #[memoire(primary_key)]
+    pub id: OrganizationId,
+    /// Its last name.
+    pub name: String,
+    /// Since when it was there.
+    pub created_at: DateTime<Utc>,
+    /// When it was deleted.
+    pub gone_at: DateTime<Utc>,
+}
