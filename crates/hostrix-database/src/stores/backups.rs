@@ -4,6 +4,8 @@
 //! The destinations hold the truth: what this store says of a backup is
 //! corrected each time a destination is listed ([`AppBackupStore::held`]).
 
+use std::collections::BTreeMap;
+
 use chrono::{DateTime, Utc};
 use hostrix_contracts::prelude::*;
 use memoire_orm::prelude::*;
@@ -113,6 +115,21 @@ impl AppBackupStore<'_> {
             .all(self.0.db())
             .await
             .map_err(db_error)
+    }
+
+    /// The bytes held of each application, on every destination together.
+    pub async fn bytes(&self) -> HostrixResult<BTreeMap<AppId, u64>> {
+        let all = AppBackup::query().all(self.0.db()).await;
+        let mut bytes = BTreeMap::new();
+        for backup in all.map_err(db_error)? {
+            if backup.name.is_empty() {
+                continue;
+            }
+            let places = u64::try_from(names_in(&backup.kept_on).len()).unwrap_or(0);
+            let one = u64::try_from(backup.bytes).unwrap_or(0);
+            *bytes.entry(backup.app).or_default() += one * places;
+        }
+        Ok(bytes)
     }
 
     /// Notes a backup made, or an attempt that failed (no name). The

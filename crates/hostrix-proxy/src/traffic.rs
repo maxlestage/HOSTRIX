@@ -7,6 +7,9 @@
 //! `unanswered`), with the time until the headers of that answer. It is
 //! under way until its answer is sent whole; an upgraded connection (a
 //! WebSocket) is open until one side closes.
+//!
+//! What goes to the visitors and comes from them is counted in bytes, as it
+//! goes: the bodies as they are sent, not the headers.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -33,6 +36,48 @@ pub(crate) struct Open {
     _using: InUse,
 }
 
+/// Between two times what goes through is added to the counters.
+const EVERY: u64 = 1 << 20;
+
+/// What goes through for an application, added up little by little.
+#[derive(Debug)]
+pub(crate) struct Flow {
+    traffic: Traffic,
+    app: AppId,
+    received: u64,
+    sent: u64,
+}
+
+impl Flow {
+    pub(crate) fn received(&mut self, bytes: usize) {
+        self.received += bytes as u64;
+        self.add(EVERY);
+    }
+
+    pub(crate) fn sent(&mut self, bytes: usize) {
+        self.sent += bytes as u64;
+        self.add(EVERY);
+    }
+
+    fn add(&mut self, from: u64) {
+        if self.received + self.sent < from {
+            return;
+        }
+        let (received, sent) = (self.received, self.sent);
+        (self.received, self.sent) = (0, 0);
+        self.traffic.with(self.app, |counted| {
+            counted.received += received;
+            counted.sent += sent;
+        });
+    }
+}
+
+impl Drop for Flow {
+    fn drop(&mut self) {
+        self.add(1);
+    }
+}
+
 impl Drop for Open {
     fn drop(&mut self) {
         let upgraded = self.upgraded;
@@ -51,6 +96,16 @@ impl Traffic {
     fn with(&self, app: AppId, change: impl FnOnce(&mut AppTraffic)) {
         let mut apps = self.apps.lock().unwrap_or_else(PoisonError::into_inner);
         change(apps.entry(app).or_default());
+    }
+
+    /// What goes through for `app`.
+    pub(crate) fn flow(&self, app: AppId) -> Flow {
+        Flow {
+            traffic: self.clone(),
+            app,
+            received: 0,
+            sent: 0,
+        }
     }
 
     /// A request for `app` starts: under way until the guard goes.

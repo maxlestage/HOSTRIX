@@ -1,7 +1,8 @@
 //! What was used: how much, and what those who measure say to those who count.
 
+use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use hostrix_core::id::AppId;
+use hostrix_core::id::{AppId, OrganizationId};
 use serde::Serialize;
 
 /// How much was taken: whole numbers, so that adding them is exact.
@@ -14,9 +15,9 @@ pub struct Quantities {
     pub memory_mib_secs: i64,
     /// MiB of disk, times seconds.
     pub disk_mib_secs: i64,
-    /// The bytes received.
+    /// The bytes received, from those who ask.
     pub rx_bytes: i64,
-    /// The bytes sent.
+    /// The bytes sent, to those who ask.
     pub tx_bytes: i64,
     /// The requests answered.
     pub requests: i64,
@@ -110,4 +111,46 @@ pub trait Measures: std::fmt::Debug + Send + Sync {
 
     /// It could not be written: it is given again the next time.
     fn put_back(&self, measured: Measured);
+}
+
+/// What went through something, that nobody counted yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Carried {
+    /// Of which resource.
+    pub of: String,
+    /// The bytes received.
+    pub rx_bytes: i64,
+    /// The bytes sent.
+    pub tx_bytes: i64,
+    /// The requests answered.
+    pub requests: i64,
+}
+
+/// What carries bytes for resources of the cloud.
+pub trait Carries: std::fmt::Debug + Send + Sync {
+    /// What went through since the last time: it is given once.
+    fn take(&self) -> Vec<Carried>;
+
+    /// It could not be written: it is given again the next time.
+    fn put_back(&self, carried: Carried);
+}
+
+/// What is kept of something to put it back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Kept {
+    /// Of what.
+    pub of: String,
+    /// Its name.
+    pub name: String,
+    /// The organisation it belongs to.
+    pub organization: Option<OrganizationId>,
+    /// The bytes it takes, wherever it is kept; none: not known now.
+    pub bytes: Option<u64>,
+}
+
+/// What keeps backups.
+#[async_trait]
+pub trait Keeps: std::fmt::Debug + Send + Sync {
+    /// All that it keeps now.
+    async fn kept(&self) -> Vec<Kept>;
 }

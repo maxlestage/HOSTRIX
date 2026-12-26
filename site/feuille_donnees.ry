@@ -439,8 +439,8 @@ versions = [
     ["45" "Billing et Cost Management" [
       ["45.1" true false "Mesure de la consommation par ressource"]
       ["45.2" true false "Heures de CPU et de RAM"]
-      ["45.3" false false "Facturation du stockage"]
-      ["45.4" false false "Facturation du trafic réseau"]
+      ["45.3" true false "Facturation du stockage"]
+      ["45.4" true false "Facturation du trafic réseau"]
       ["45.5" false false "Tarification configurable"]
       ["45.6" false false "Plans et abonnements"]
       ["45.7" false false "Historique des consommations"]

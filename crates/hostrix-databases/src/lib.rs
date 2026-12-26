@@ -52,6 +52,7 @@ use hostrix_contracts::cloud::{
 };
 use hostrix_contracts::events::{Event, EventKind, EventSink, Severity};
 use hostrix_contracts::prelude::*;
+use hostrix_contracts::usage::{Keeps, Kept};
 use hostrix_core::clock::Clock;
 use hostrix_core::secret::Secret;
 use hostrix_network::Network;
@@ -256,6 +257,27 @@ fn enough(engine: Engine, capacity: &Capacity) -> HostrixResult<()> {
         )));
     }
     Ok(())
+}
+
+#[async_trait::async_trait]
+impl Keeps for Databases {
+    async fn kept(&self) -> Vec<Kept> {
+        let all = self.list(None).await.unwrap_or_default();
+        let mut kept = Vec::new();
+        for one in all {
+            // A host that does not answer: not known now.
+            let bytes = self.backups(&one).await.ok().map(|backups| backups.bytes);
+            if bytes != Some(0) {
+                kept.push(Kept {
+                    of: one.id.to_string(),
+                    name: one.name,
+                    organization: one.organization,
+                    bytes,
+                });
+            }
+        }
+        kept
+    }
 }
 
 impl Databases {

@@ -9963,12 +9963,14 @@
             "type": "integer"
           },
           "kind": {
+            "description": "`backups`: what is kept to put it back.",
             "enum": [
               "application",
               "machine",
               "database",
               "volume",
-              "bucket"
+              "bucket",
+              "backups"
             ],
             "type": "string"
           },

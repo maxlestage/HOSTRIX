@@ -26,6 +26,7 @@ use chrono::{DateTime, SubsecRound as _, Utc};
 use hostrix_contracts::cloud::{CopyFile, CopySource, Resource, ResourceId, ResourceKind};
 use hostrix_contracts::events::{Event, EventKind, EventSink, Severity};
 use hostrix_contracts::prelude::*;
+use hostrix_contracts::usage::{Keeps, Kept};
 use hostrix_core::clock::Clock;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Notify, watch};
@@ -291,6 +292,25 @@ fn told(failed: &BTreeMap<usize, String>, places: &[Destination]) -> String {
     let all = failed.iter();
     let all = all.map(|(at, why)| format!("{}: {why}", places[*at].name));
     all.collect::<Vec<_>>().join("; ")
+}
+
+#[async_trait::async_trait]
+impl Keeps for Copies {
+    /// Each for what it had at its last copy, once by destination: those
+    /// before it share what did not change.
+    async fn kept(&self) -> Vec<Kept> {
+        let known = lock(&self.0.known);
+        let copied = known.values().filter_map(|copied| {
+            let places = copied.copies.first()?.places.len() as u64;
+            Some(Kept {
+                of: copied.id.to_string(),
+                name: copied.name.clone(),
+                organization: copied.organization,
+                bytes: Some(copied.bytes.saturating_mul(places)),
+            })
+        });
+        copied.collect()
+    }
 }
 
 impl Copies {

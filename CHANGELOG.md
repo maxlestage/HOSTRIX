@@ -48,7 +48,8 @@ repository variable `PUBLISH_RELEASES` is `true`
 - After a restart of a server with cloud-init (Ubuntu), hostrix-agent, and with it the
   applications kept apart by systemd, might not start: a circle in the order of the services.
 - What each application, machine, database, disk and bucket uses, day by day, for the server
-  and each organisation, kept once it is gone (`hostrix consumption`).
+  and each organisation, kept once it is gone (`hostrix consumption`): the backups too, and
+  the bytes exchanged with the visitors.
 - MicroVMs: their disk could wait for ever for an answer lost between KVM and QEMU.
 - Before the application (`[edge]`): the proxy keeps the answers that may be shared, as
   their headers or its rules say, and gives them again, even while the application does not

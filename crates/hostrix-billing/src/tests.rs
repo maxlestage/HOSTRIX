@@ -14,7 +14,9 @@ use hostrix_database::models::{StoredObject, UsageDay};
 use hostrix_database::stores::{NewApp, Stores};
 use hostrix_database::{Database, DatabaseOptions};
 
-use crate::meter::{Consumption, Measured, Measures, Meter, Quantities, Used, day_of};
+use crate::meter::{
+    Carried, Carries, Consumption, Keeps, Kept, Measured, Measures, Meter, Quantities, Used, day_of,
+};
 
 const MIB: i64 = 1024 * 1024;
 
@@ -367,4 +369,112 @@ async fn an_application_counts_for_what_was_measured_where_it_was() {
     assert_eq!(theirs[0].project, Some(web.id));
     assert_eq!(theirs[0].counted_secs, 7200);
     assert_eq!(theirs[0].requests, 60);
+}
+
+#[tokio::test]
+async fn what_goes_through_a_bucket_counts_and_moves_no_time() {
+    #[derive(Debug, Default)]
+    struct Through(Mutex<Vec<Carried>>);
+    impl Carries for Through {
+        fn take(&self) -> Vec<Carried> {
+            std::mem::take(&mut self.0.lock().unwrap())
+        }
+        fn put_back(&self, carried: Carried) {
+            self.0.lock().unwrap().push(carried);
+        }
+    }
+    let p = place().await;
+    let id = p
+        .made(ResourceKind::Bucket, "files", serde_json::json!({}))
+        .await;
+    let through = Arc::new(Through::default());
+    p.meter.carrying(through.clone());
+    for of in [id.to_string(), "gone".to_owned()] {
+        through.put_back(Carried {
+            of,
+            rx_bytes: 5,
+            tx_bytes: 7,
+            requests: 2,
+        });
+    }
+    p.lives(60).await;
+    let used = p.only().await;
+    let q = used.quantities;
+    assert_eq!((q.rx_bytes, q.tx_bytes, q.requests), (5, 7, 2));
+    // Looked at after five minutes, then an hour later.
+    assert_eq!(used.counted_secs, 300);
+    p.lives(5).await;
+    assert_eq!(p.only().await.counted_secs, 3900);
+}
+
+#[tokio::test]
+async fn backups_count_for_as_long_as_they_are_there() {
+    #[derive(Debug, Default)]
+    struct Shelf(Mutex<Vec<Kept>>);
+    #[async_trait::async_trait]
+    impl Keeps for Shelf {
+        async fn kept(&self) -> Vec<Kept> {
+            self.0.lock().unwrap().clone()
+        }
+    }
+    let p = place().await;
+    let app = p.stores.apps().create(NewApp::new("shop")).await.unwrap();
+    // Two hours of a backup of 512 MiB held in two places.
+    let backup = hostrix_database::models::AppBackup {
+        id: 0,
+        app: app.id,
+        name: "one".into(),
+        taken_at: p.stores.now(),
+        took_secs: 1,
+        bytes: 512 * MIB,
+        kept_on: "disk,far".into(),
+        error: None,
+    };
+    p.stores.backups().note(backup).await.unwrap();
+    p.meter.measure(false).await.unwrap();
+    p.lives(120).await;
+    let used = p.only().await;
+    assert_eq!(
+        (used.kind.as_str(), used.name.as_str()),
+        ("backups", "shop")
+    );
+    assert!(near(used.quantities.disk_gib_hours(), 2.0));
+    p.stores.backups().held(app.id, "disk", &[]).await.unwrap();
+    p.stores.backups().held(app.id, "far", &[]).await.unwrap();
+
+    // Kept by two, one of which does not answer for an hour.
+    let organizations = p.stores.organizations();
+    let acme = organizations.create("acme", "", None).await.unwrap();
+    let organization = Some(acme.id);
+    let kept = |bytes| Kept {
+        of: "db".into(),
+        name: "main".into(),
+        organization,
+        bytes,
+    };
+    let (near_by, far) = (Arc::new(Shelf::default()), Arc::new(Shelf::default()));
+    for shelf in [&near_by, &far] {
+        *shelf.0.lock().unwrap() = vec![kept(Some(1 << 30))];
+        p.meter.keeping(shelf.clone());
+    }
+    p.lives(60).await;
+    *far.0.lock().unwrap() = vec![kept(None)];
+    p.lives(60).await;
+    *far.0.lock().unwrap() = vec![kept(Some(1 << 30))];
+    p.lives(60).await;
+    let rows = p.rows(organization).await;
+    let theirs = Consumption::of(DateTime::UNIX_EPOCH, p.stores.now(), &rows);
+    assert!(theirs.total.disk_gib_hours() <= 4.0);
+    assert!(theirs.total.disk_gib_hours() >= 2.0);
+    let before = theirs.total;
+
+    // Removed, then there again: not for the time between.
+    near_by.0.lock().unwrap().clear();
+    far.0.lock().unwrap().clear();
+    p.lives(180).await;
+    far.0.lock().unwrap().push(kept(Some(1 << 30)));
+    p.lives(60).await;
+    let rows = p.rows(organization).await;
+    let theirs = Consumption::of(DateTime::UNIX_EPOCH, p.stores.now(), &rows);
+    assert_eq!(theirs.total, before);
 }

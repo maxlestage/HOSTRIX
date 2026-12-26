@@ -96,9 +96,15 @@ fn place(row: &UsageDay) -> Place {
     Place {
         organization: row.organization,
         project: row.project,
-        app: (row.kind == "application")
-            .then(|| row.resource.parse().ok())
-            .flatten(),
+        // Its backups are where it is.
+        app: match row.kind.as_str() {
+            "application" => row.resource.parse().ok(),
+            "backups" => row
+                .resource
+                .strip_prefix("backups:")
+                .and_then(|of| of.parse().ok()),
+            _ => None,
+        },
         environment: None,
     }
 }

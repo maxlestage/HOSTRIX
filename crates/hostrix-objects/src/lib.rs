@@ -39,6 +39,7 @@ use hostrix_contracts::cloud::{
     ResourceKind, ResourceStore,
 };
 use hostrix_contracts::prelude::*;
+use hostrix_contracts::usage::{Carried, Carries};
 pub use hostrix_database::models::{ObjectKey, StoredObject};
 use hostrix_database::stores::Stores;
 use hostrix_database::stores::objects::{NULL_VERSION, Page, after_all};
@@ -231,6 +232,8 @@ struct Inner {
     root: PathBuf,
     keys: Mutex<HashMap<ResourceId, [u8; 32]>>,
     held: Mutex<HashMap<ResourceId, Held>>,
+    /// What went through each bucket, that nobody counted yet.
+    carried: Mutex<HashMap<String, Carried>>,
     /// One at a time: making a bucket, counting what one holds.
     alone: tokio::sync::Mutex<()>,
 }
@@ -290,7 +293,34 @@ impl Inner {
     }
 }
 
+impl Carries for Objects {
+    fn take(&self) -> Vec<Carried> {
+        std::mem::take(&mut *lock(&self.0.carried))
+            .into_values()
+            .collect()
+    }
+
+    fn put_back(&self, carried: Carried) {
+        self.carry(&carried.of, |now| {
+            now.rx_bytes += carried.rx_bytes;
+            now.tx_bytes += carried.tx_bytes;
+            now.requests += carried.requests;
+        });
+    }
+}
+
 impl Objects {
+    /// Counts what goes through the bucket `of`.
+    fn carry(&self, of: &str, change: impl FnOnce(&mut Carried)) {
+        let mut all = lock(&self.0.carried);
+        change(all.entry(of.to_owned()).or_insert_with(|| Carried {
+            of: of.to_owned(),
+            rx_bytes: 0,
+            tx_bytes: 0,
+            requests: 0,
+        }));
+    }
+
     /// The buckets kept in `store`, their objects in the folder `root`.
     pub fn new(store: Arc<dyn ResourceStore>, stores: Stores, vault: Vault, root: PathBuf) -> Self {
         Self(Arc::new(Inner {
@@ -300,6 +330,7 @@ impl Objects {
             root,
             keys: Mutex::default(),
             held: Mutex::default(),
+            carried: Mutex::default(),
             alone: tokio::sync::Mutex::default(),
         }))
     }

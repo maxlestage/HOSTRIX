@@ -504,6 +504,12 @@ pub struct AppTraffic {
     pub under_way: u64,
     /// The connections upgraded (WebSockets) open now.
     pub upgraded: u64,
+    /// The bytes received from the visitors: bodies, not headers.
+    #[serde(default)]
+    pub received: u64,
+    /// The bytes sent to them, as they were: compressed when they were.
+    #[serde(default)]
+    pub sent: u64,
 }
 
 impl AppTraffic {
@@ -541,6 +547,8 @@ impl AppTraffic {
             buckets,
             under_way: self.under_way,
             upgraded: self.upgraded,
+            received: self.received.saturating_sub(before.received),
+            sent: self.sent.saturating_sub(before.sent),
         }
     }
 
@@ -563,6 +571,8 @@ impl AppTraffic {
             buckets,
             under_way: other.under_way,
             upgraded: other.upgraded,
+            received: self.received + other.received,
+            sent: self.sent + other.sent,
         }
     }
 

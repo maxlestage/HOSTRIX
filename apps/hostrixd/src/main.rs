@@ -2898,6 +2898,15 @@ async fn run(
         tracing::info!(to = ?copies.places(), "the disks, the buckets and the databases are copied there");
         tokio::spawn(copies.run(stopped.clone()));
     }
+    if let Some(copies) = &copies {
+        api_state.meter.keeping(Arc::new(copies.clone()));
+    }
+    if let Some(databases) = &api_state.databases {
+        api_state.meter.keeping(Arc::new(databases.clone()));
+    }
+    if let Some(buckets) = &buckets {
+        api_state.meter.carrying(Arc::new(buckets.clone()));
+    }
     api_state.copies = copies.clone();
     // Automatic scaling, as the policies say, on what the metrics measure.
     if let Some(metrics) = &metrics

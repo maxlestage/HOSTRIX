@@ -14,12 +14,20 @@ hostrix consumption --from 2026-11-01 --to 2026-11-15 --days
 
 | Quoi | Comment cela compte |
 | --- | --- |
-| Application | Ce qui a été mesuré : son processeur, sa mémoire, ses volumes, son trafic, ses requêtes |
+| Application | Ce qui a été mesuré : son processeur, sa mémoire, ses volumes, ses requêtes, et les octets échangés avec ses visiteurs |
 | Machine | Ce qui lui a été donné, utilisé ou non ; son disque seul quand elle est arrêtée |
 | Base de données | De même, une fois de plus pour chaque copie déjà en place |
 | Disque | Sa taille |
-| Bucket | Ce qu'il contient, toutes les versions de ses objets, regardé une fois par heure |
+| Bucket | Ce qu'il contient, toutes les versions de ses objets, regardé une fois par heure, et ce qui y a été envoyé et lu |
+| Sauvegardes | Ce que prennent celles d'une application, d'une base, d'un disque ou d'un bucket, sur chaque destination, regardé une fois par heure |
 
+- **Le trafic** : le contenu de ce que les visiteurs envoient et reçoivent, compressé quand il
+  l'est ; ni les en-têtes, ni ce qu'un [edge](servers.md) répond depuis son cache, ni ce
+  qu'une application demande elle-même à d'autres. Celui des machines et des bases n'est pas
+  compté.
+- **Les sauvegardes** : un morceau de disque ou de bucket qui n'a pas changé est gardé une
+  seule fois pour toutes ses copies, qui comptent donc pour la dernière seule. Les
+  instantanés des machines ne comptent pas.
 - **Des heures** : une heure de cœur, c'est un cœur pendant une heure, ou deux pendant une
   demi-heure. La mémoire et le disque comptent en heures de Gio.
 - **Cela reste** : ce qui a été supprimé, ou est passé à une autre organisation, compte

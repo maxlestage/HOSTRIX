@@ -2254,7 +2254,10 @@ impl UsageDay {
     /// Adds what was counted since, and takes its name.
     pub fn add(&mut self, more: &UsageDay) {
         self.name.clone_from(&more.name);
-        self.until = more.until;
+        // What went through says nothing of the time.
+        if more.counted_secs > 0 {
+            self.until = more.until;
+        }
         self.counted_secs = self.counted_secs.saturating_add(more.counted_secs);
         self.cpu_milli_secs = self.cpu_milli_secs.saturating_add(more.cpu_milli_secs);
         self.memory_mib_secs = self.memory_mib_secs.saturating_add(more.memory_mib_secs);

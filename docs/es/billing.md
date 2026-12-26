@@ -14,12 +14,19 @@ hostrix consumption --from 2026-11-01 --to 2026-11-15 --days
 
 | Qué | Cómo cuenta |
 | --- | --- |
-| Aplicación | Lo que se midió: su procesador, su memoria, sus volúmenes, su tráfico, sus peticiones |
+| Aplicación | Lo que se midió: su procesador, su memoria, sus volúmenes, sus peticiones, y los bytes intercambiados con sus visitantes |
 | Máquina | Lo que se le dio, usado o no; solo su disco mientras está parada |
 | Base de datos | Lo mismo, una vez más por cada copia que ya está |
 | Disco | Su tamaño |
-| Bucket | Lo que contiene, todas las versiones de sus objetos, mirado una vez por hora |
+| Bucket | Lo que contiene, todas las versiones de sus objetos, mirado una vez por hora, y lo que se envió y se leyó |
+| Copias de seguridad | Lo que ocupan las de una aplicación, una base, un disco o un bucket, en cada destino, mirado una vez por hora |
 
+- **El tráfico**: el contenido de lo que los visitantes envían y reciben, comprimido cuando lo
+  está; ni las cabeceras, ni lo que un [edge](servers.md) responde desde su caché, ni lo que
+  una aplicación pide por sí misma a otros. El de las máquinas y las bases no se cuenta.
+- **Las copias de seguridad**: un trozo de disco o de bucket que no cambió se guarda una sola
+  vez para todas sus copias, que cuentan pues solo por la última. Las instantáneas de las
+  máquinas no cuentan.
 - **Horas**: una hora de núcleo es un núcleo durante una hora, o dos durante media hora. La
   memoria y el disco cuentan en horas de GiB.
 - **Se queda**: lo que se eliminó, o pasó a otra organización, sigue contando donde estaba,

@@ -3066,7 +3066,7 @@ fn schemas(spec: OpenApi) -> OpenApi {
             ],
             quantities(json!({
                 "resource": { "type": "string", "description": "Its identifier." },
-                "kind": { "type": "string", "enum": ["application", "machine", "database", "volume", "bucket"] },
+                "kind": { "type": "string", "enum": ["application", "machine", "database", "volume", "bucket", "backups"], "description": "`backups`: what is kept to put it back." },
                 "name": { "type": "string", "description": "Its last name." },
                 "organization": { "type": ["string", "null"], "description": "Null: the installation." },
                 "project": { "type": ["string", "null"] },

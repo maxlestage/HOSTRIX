@@ -767,7 +767,7 @@ impl Metrics {
             self.metered
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
-                .asked(app, at, sample.counted.requests);
+                .asked(app, at, &sample.counted);
             traffic
                 .entry(app)
                 .or_insert_with(|| Ring::new(self.capacity))
