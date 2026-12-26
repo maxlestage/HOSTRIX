@@ -1289,6 +1289,23 @@ impl Client {
         self.get(&["v1", "apps", app, "usage"], &query).await
     }
 
+    /// What was used over `period`, by an organisation, or by the whole
+    /// installation when none is said.
+    pub async fn consumption(
+        &self,
+        organization: Option<&str>,
+        period: &models::Period,
+    ) -> Result<models::Consumption> {
+        let query = period.query();
+        match organization {
+            Some(name) => {
+                let path = ["v1", "organizations", name, "consumption"];
+                self.get(&path, &query).await
+            }
+            None => self.get(&["v1", "consumption"], &query).await,
+        }
+    }
+
     /// The report of the last `days`: what each application used, and the
     /// incidents.
     pub async fn report(&self, days: Option<u32>) -> Result<Value> {

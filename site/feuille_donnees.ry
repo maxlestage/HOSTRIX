@@ -437,8 +437,8 @@ versions = [
   ]]
   ["4.0" "Cloud Business et écosystème" [
     ["45" "Billing et Cost Management" [
-      ["45.1" false false "Mesure de la consommation par ressource"]
-      ["45.2" false false "Heures de CPU et de RAM"]
+      ["45.1" true false "Mesure de la consommation par ressource"]
+      ["45.2" true false "Heures de CPU et de RAM"]
       ["45.3" false false "Facturation du stockage"]
       ["45.4" false false "Facturation du trafic réseau"]
       ["45.5" false false "Tarification configurable"]

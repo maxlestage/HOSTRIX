@@ -330,6 +330,7 @@ async fn remove(req: Request) -> Result<Response, ApiError> {
         ))
         .into());
     }
+    crate::billing::leaves(&req, one.app).await;
     marketplace.remove(one.id, query.keep_data).await?;
     let details = serde_json::json!({ "service": one.service, "data_kept": query.keep_data });
     let by = caller.who.user.id;

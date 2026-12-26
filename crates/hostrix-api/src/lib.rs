@@ -75,6 +75,7 @@ pub mod alerts;
 pub mod apps;
 pub mod auth;
 pub mod backups;
+pub mod billing;
 pub mod buckets;
 pub mod clusters;
 pub mod copies;
@@ -666,6 +667,12 @@ pub const ROUTES: &[RouteSpec] = &[
     ),
     route("GET", "/v1/advice", Access::Needs(Permission::ViewMetrics)),
     route("GET", "/v1/report", Access::Needs(Permission::ViewMetrics)),
+    route("GET", "/v1/consumption", Access::Needs(Permission::ViewMetrics)),
+    route(
+        "GET",
+        "/v1/organizations/:org/consumption",
+        Access::Needs(Permission::ViewMetrics),
+    ),
     route("GET", "/v1/recovery", Access::Needs(Permission::ViewApps)),
     route(
         "GET",
@@ -1623,6 +1630,8 @@ pub struct ApiState {
     pub incidents: hostrix_security::incidents::Incidents,
     /// What the installation asks of itself.
     pub compliance: Option<Arc<hostrix_security::compliance::Compliance>>,
+    /// What counts what is used.
+    pub meter: hostrix_billing::meter::Meter,
     /// Who sends the audit log on; `None`: it stays here.
     pub forwarder: Option<Arc<hostrix_security::forward::Forwarder>>,
     workloads: Arc<std::sync::OnceLock<hostrix_oidc::workload::Workloads>>,
@@ -1709,6 +1718,7 @@ impl ApiState {
         Self {
             auth: Auth::new(stores.clone()),
             incidents: hostrix_security::incidents::Incidents::new(stores.clone()),
+            meter: hostrix_billing::meter::Meter::new(stores.clone()),
             stores,
             started_at,
             public_url: None,
@@ -2165,6 +2175,7 @@ pub fn app(state: ApiState) -> App {
     traces::routes(&mut app);
     recovery::routes(&mut app);
     reports::routes(&mut app);
+    billing::routes(&mut app);
     incidents::routes(&mut app);
     executions::routes(&mut app);
     repairs::routes(&mut app);

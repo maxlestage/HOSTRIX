@@ -510,8 +510,8 @@ Objectif : une sécurité transversale.
 ### Phase 45 · Billing et Cost Management
 Objectif : mesurer et facturer, sans dépendre d'un fournisseur de paiement.
 
-- [ ] 45.1 Mesure de la consommation par ressource
-- [ ] 45.2 Heures de CPU et de RAM
+- [x] 45.1 Mesure de la consommation par ressource
+- [x] 45.2 Heures de CPU et de RAM
 - [ ] 45.3 Facturation du stockage
 - [ ] 45.4 Facturation du trafic réseau
 - [ ] 45.5 Tarification configurable

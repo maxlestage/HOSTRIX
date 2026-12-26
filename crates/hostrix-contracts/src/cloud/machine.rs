@@ -62,6 +62,11 @@ pub struct Seen {
     pub host: Option<String>,
     /// Whether it runs.
     pub running: bool,
+    /// Whether it could not be brought to what is wanted the last time: it
+    /// may not run, whatever [`running`](Self::running) says.
+    pub down: bool,
+    /// What it is given, while that is not yet what was asked.
+    pub given: Option<Capacity>,
     /// Where SSH answers, `host:port`.
     pub ssh: Option<String>,
     /// How many of the [`restarts`](MachineSpec::restarts) asked were done.
@@ -227,6 +232,8 @@ pub struct VolumeSeen {
     pub host: Option<String>,
     /// The machine that has it now.
     pub machine: Option<ResourceId>,
+    /// Its size, while that is not yet what was asked.
+    pub given_mib: Option<u64>,
     /// What it waits for, or why it is not as it should be.
     pub note: Option<String>,
 }

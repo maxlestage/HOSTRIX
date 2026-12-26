@@ -810,6 +810,8 @@ impl Compute {
             return;
         }
         let new = resource.state == ResourceState::Pending;
+        let given = found.status.as_ref().map(|status| status.capacity);
+        let given = given.filter(|given| *given != resource.capacity);
         match self.bring(host.as_ref(), &found).await {
             Ok(did) => {
                 self.recovered(machine);
@@ -819,6 +821,8 @@ impl Compute {
                 };
                 let note = |seen: &mut Seen| {
                     seen.running = did.running;
+                    seen.down = false;
+                    seen.given = given.filter(|_| did.waits);
                     seen.ssh.clone_from(&did.ssh);
                     seen.restarts = seen.restarts.max(did.restarts);
                     seen.note.clone_from(&did.note);
@@ -837,7 +841,11 @@ impl Compute {
                 };
                 tracing::warn!(machine = %resource.name, %error, "a machine is not as asked");
                 let why = error.to_string();
-                let note = |seen: &mut Seen| seen.note = Some(why.clone());
+                let note = |seen: &mut Seen| {
+                    seen.note = Some(why.clone());
+                    seen.down = true;
+                    seen.given = given;
+                };
                 self.say(id, note, state).await;
             }
         }
@@ -905,6 +913,7 @@ impl Compute {
                 let more = resource.capacity.beyond(&status.capacity);
                 if other && found.full && more != Capacity::default() {
                     other = false;
+                    did.waits = true;
                     did.wrong = true;
                     did.note = Some("its host has no room for its new size: it waits".to_owned());
                 }
@@ -1064,6 +1073,8 @@ struct Did {
     wrong: bool,
     /// Turned off from inside.
     off: bool,
+    /// Whether it waits for room to have its new size.
+    waits: bool,
 }
 
 /// An operation of HOSTRIX itself, asked once.

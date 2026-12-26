@@ -240,7 +240,8 @@ async fn machines_are_shared_between_the_hosts_and_wait_for_room() {
     // Larger than what is left beside it: it waits, and still runs.
     w.ask(&all[0], Ask::Resize(size(1000, 2048, 10_240))).await;
     let (_, spec) = w.settled(&all[0]).await;
-    assert!(spec.seen.running);
+    assert!(spec.seen.running && !spec.seen.down);
+    assert_ne!(spec.seen.given.unwrap(), size(1000, 2048, 10_240));
     assert!(spec.seen.note.unwrap().contains("no room for its new size"));
     let host = spec.seen.host.unwrap();
     let beside = async |w: &World| {
@@ -256,6 +257,7 @@ async fn machines_are_shared_between_the_hosts_and_wait_for_room() {
     w.compute.settle().await.unwrap();
     let (now, spec) = w.settled(&all[0]).await;
     assert_eq!((now.state, spec.seen.note), (ResourceState::Active, None));
+    assert_eq!(spec.seen.given, None);
     // No room yet for the last one: the larger took it.
     assert_eq!(w.now(&all[4]).await.0.state, ResourceState::Pending);
     w.ask(&all[0], Ask::Remove).await;

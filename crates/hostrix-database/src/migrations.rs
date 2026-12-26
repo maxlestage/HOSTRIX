@@ -36,7 +36,7 @@ use crate::models::{
     Organization, PartList, Preview, Project, ProposalRecord, Quarantine, RecoveryCode,
     RecoveryObjective, RecoveryPoint, Release, RepairRecord, ResourceRecord, ScaleBounds,
     SecretEvent, SecretGiven, SecretRecord, SecretUse, SecurityIncident, ServiceAccount,
-    ServiceTrust, Session, SessionDevice, StoredObject, StrategyChoice, TokenLimit, User,
+    ServiceTrust, Session, SessionDevice, StoredObject, StrategyChoice, TokenLimit, UsageDay, User,
     UserIdentity, VolumeHome, VolumeRestore, VulnerabilitiesTold, VulnerabilityWaiver,
     WebhookDelivery,
 };
@@ -234,6 +234,7 @@ pub fn changes() -> Vec<Change> {
         Change::expand(42, "security_incidents")
             .create_table::<SecurityIncident>()
             .create_table::<ContainmentRecord>(),
+        Change::expand(43, "usage_days").create_table::<UsageDay>(),
     ]
 }
 

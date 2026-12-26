@@ -9238,8 +9238,9 @@ mod variables {
 }
 
 mod regions {
-    use super::given_roles::world;
+    use super::given_roles::{world, world_with};
     use super::*;
+    use hostrix_billing::meter::{Measured, Measures, Quantities, day_of};
 
     #[tokio::test]
     async fn one_server_is_a_region_and_others_are_added() {
@@ -9516,6 +9517,103 @@ mod regions {
             assert!(audit.contains(&format!("cluster.{action}")), "{action}");
         }
         assert!(!audit.contains(given["protocol_key"].as_str().unwrap()));
+    }
+
+    #[tokio::test]
+    async fn what_was_used_is_said_to_who_may_see_it() {
+        #[derive(Debug)]
+        struct Said(std::sync::Mutex<Vec<Measured>>);
+        impl Measures for Said {
+            fn take(&self, app: Option<AppId>) -> Vec<Measured> {
+                let mut said = self.0.lock().unwrap();
+                let of = |m: &mut Measured| app.is_none_or(|app| app == m.app);
+                said.extract_if(.., of).collect()
+            }
+            fn put_back(&self, measured: Measured) {
+                self.0.lock().unwrap().push(measured);
+            }
+        }
+        let measures = Arc::new(Said(Vec::new().into()));
+        let w = world_with(|state, _| state.meter.measuring(measures.clone())).await;
+        let doc: Value = w.client.get(openapi::PATH).await.json();
+        let admin = w.of(Role::Admin);
+        let stores = &w.stores;
+        let organizations = stores.organizations();
+        let acme = organizations.create("acme", "", None).await.unwrap();
+        let web = organizations.create_project(acme.id, "web", None);
+        web.await.unwrap();
+        let app = stores
+            .apps()
+            .create(hostrix_database::stores::NewApp::new("counted"))
+            .await
+            .unwrap();
+        let measured = Measured {
+            app: app.id,
+            day: day_of(stores.now()),
+            secs: 3600,
+            quantities: Quantities {
+                cpu_milli_secs: 3_600_000,
+                requests: 7,
+                ..Quantities::default()
+            },
+        };
+        measures.put_back(measured);
+
+        // It moves: what it used until then was used by the installation.
+        let place = serde_json::json!({ "organization": "acme", "project": "web" });
+        let moved = w.status("PUT", "/v1/apps/counted/project", admin, place);
+        assert_eq!(moved.await, 200);
+        measures.put_back(measured);
+        let gone = w.status(
+            "DELETE",
+            "/v1/apps/counted?confirm=counted",
+            admin,
+            Value::Null,
+        );
+        assert_eq!(gone.await, 204);
+
+        let from = (stores.now() - chrono::Duration::days(2)).format("%Y-%m-%d");
+        let all = format!("/v1/consumption?from={from}");
+        let (status, used) = w.call("GET", &all, admin, Value::Null).await;
+        assert_eq!(status, 200, "{used}");
+        documented::conforms(&doc, "GET", "/v1/consumption", 200, &used);
+        assert_eq!(used["resources"][0]["name"], "counted");
+        assert_eq!(used["resources"][0]["organization"], Value::Null);
+        assert_eq!(used["total"]["cpu_hours"], 2.0);
+        assert_eq!(used["total"]["requests"], 14);
+        assert_eq!(used["days"].as_array().unwrap().len(), 1);
+
+        let theirs = "/v1/organizations/acme/consumption";
+        let (status, used) = w.call("GET", theirs, admin, Value::Null).await;
+        assert_eq!(status, 200, "{used}");
+        let route = "/v1/organizations/:org/consumption";
+        documented::conforms(&doc, "GET", route, 200, &used);
+        assert_eq!(used["resources"].as_array().unwrap().len(), 1);
+        assert_eq!(used["total"]["requests"], 7);
+
+        // A rule keeps from what is inside of what they see.
+        let rule = serde_json::json!({
+            "permissions": ["view_metrics"], "networks": ["203.0.113.0/24"],
+            "on": { "organization": "acme" },
+        });
+        let rule = w.status("PUT", "/v1/access-rules/acme", w.of(Role::Owner), rule);
+        assert_eq!(rule.await, 200);
+        let (_, used) = w.call("GET", &all, admin, Value::Null).await;
+        assert_eq!(used["total"]["requests"], 7, "{used}");
+        assert_eq!(w.status("GET", theirs, admin, Value::Null).await, 403);
+        for wrong in [
+            "month=hier",
+            "form=2026-11-01",
+            "to=2026-11-01",
+            "month=2026-11&from=2026-11-01",
+        ] {
+            let path = format!("/v1/consumption?{wrong}");
+            assert_eq!(
+                w.status("GET", &path, admin, Value::Null).await,
+                400,
+                "{wrong}"
+            );
+        }
     }
 
     #[tokio::test]

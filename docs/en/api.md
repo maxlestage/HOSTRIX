@@ -188,6 +188,7 @@ exists or not.
 | `GET /v1/security-incidents/:id` | view_audit |
 | `POST /v1/security-incidents/:id/close` | lock_users |
 | `POST /v1/security-incidents/:id/measures/:measure` | lock_users |
+| `GET /v1/consumption` | view_metrics |
 | `GET /v1/compliance` | view_audit |
 | `POST /v1/compliance/look` | view_audit |
 | `GET /v1/audit/collection` | view_audit |
@@ -228,6 +229,7 @@ exists or not.
 | `PUT /v1/organizations/:org/quotas` | manage_organizations |
 | `GET /v1/organizations/:org/capacity` | view_apps |
 | `PUT /v1/organizations/:org/capacity` | manage_organizations |
+| `GET /v1/organizations/:org/consumption` | view_metrics |
 | `GET /v1/organizations/:org/members` | manage_access |
 | `PUT /v1/organizations/:org/members/:user` | manage_access |
 | `DELETE /v1/organizations/:org/members/:user` | manage_access |

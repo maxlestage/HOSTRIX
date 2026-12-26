@@ -3384,3 +3384,96 @@ pub struct AccessRule {
     /// When it was last written.
     pub updated_at: DateTime<Utc>,
 }
+
+/// How much was used.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Quantities {
+    /// Thousandths of a core, times seconds.
+    pub cpu_milli_secs: i64,
+    /// MiB of memory, times seconds.
+    pub memory_mib_secs: i64,
+    /// MiB of disk, times seconds.
+    pub disk_mib_secs: i64,
+    /// Hours of a core.
+    pub cpu_hours: f64,
+    /// Hours of a GiB of memory.
+    pub memory_gib_hours: f64,
+    /// Hours of a GiB of disk.
+    pub disk_gib_hours: f64,
+    /// The bytes received.
+    pub rx_bytes: i64,
+    /// The bytes sent.
+    pub tx_bytes: i64,
+    /// The requests answered.
+    pub requests: i64,
+}
+
+/// What one thing used over a period.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UsedResource {
+    /// Its identifier.
+    pub resource: String,
+    /// `application`, `machine`, `database`, `volume` or `bucket`.
+    pub kind: String,
+    /// Its last name.
+    pub name: String,
+    /// Whose it was; none: the installation.
+    pub organization: Option<String>,
+    /// In which project.
+    pub project: Option<String>,
+    /// The seconds it was seen for.
+    pub counted_secs: i64,
+    /// How much.
+    #[serde(flatten)]
+    pub quantities: Quantities,
+}
+
+/// What was used in one day.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UsedDay {
+    /// When it starts (UTC).
+    pub day: DateTime<Utc>,
+    /// How much.
+    #[serde(flatten)]
+    pub quantities: Quantities,
+}
+
+/// What was used over a period; what is gone since is there too.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Consumption {
+    /// From when, included.
+    pub from: DateTime<Utc>,
+    /// Until when, excluded.
+    pub to: DateTime<Utc>,
+    /// All together.
+    pub total: Quantities,
+    /// Thing by thing.
+    pub resources: Vec<UsedResource>,
+    /// Day by day, those without anything left out.
+    pub days: Vec<UsedDay>,
+}
+
+/// Which days: a month (`2026-11`), or from a day to another, both included;
+/// the month under way when nothing is said.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Period {
+    /// The month.
+    pub month: Option<String>,
+    /// The first day (`2026-11-01`).
+    pub from: Option<String>,
+    /// The last day.
+    pub to: Option<String>,
+}
+
+impl Period {
+    pub(crate) fn query(&self) -> Vec<(&'static str, String)> {
+        let all = [
+            ("month", &self.month),
+            ("from", &self.from),
+            ("to", &self.to),
+        ];
+        all.into_iter()
+            .filter_map(|(name, value)| Some((name, value.clone()?)))
+            .collect()
+    }
+}
