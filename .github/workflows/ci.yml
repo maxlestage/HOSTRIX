@@ -97,14 +97,25 @@ jobs:
         env:
           ASKED: ${{ vars.PUBLISH_RELEASES }}
           AS_SECRET: ${{ secrets.PUBLISH_RELEASES != '' }}
-          KEY: ${{ secrets.RELEASE_KEY != '' }}
+          RELEASE_KEY: ${{ secrets.RELEASE_KEY }}
         run: |
+          set -euo pipefail
           if [ "${ASKED,,}" = true ]; then said="yes, once everything is green, if it is not published yet"
           elif [ "$AS_SECRET" = true ]; then said="no: PUBLISH_RELEASES is a secret, it must be a repository variable"
           elif [ -z "$ASKED" ]; then said="no: the repository variable PUBLISH_RELEASES is not set"
           else said="no: PUBLISH_RELEASES is \"$ASKED\", not \"true\""; fi
-          [ "$KEY" = true ] || said="$said; the secret RELEASE_KEY is not set"
           echo "::notice title=Publication::$said"
+          # The public half of the key, by which the servers know who signed.
+          key=$(tr -d '[:space:]' <<< "$RELEASE_KEY")
+          if [ -z "$key" ]; then said="the secret RELEASE_KEY is not set"
+          elif [[ ! $key =~ ^[0-9a-fA-F]{64}$ ]]; then said="the secret RELEASE_KEY is not 64 hexadecimal digits"
+          else
+            public=$(printf '%b' "$(sed 's/../\\x&/g' <<< "302e020100300506032b657004220420$key")" |
+              openssl pkey -inform DER -pubout -outform DER | tail -c 32 | od -An -v -tx1 | tr -d ' \n')
+            if grep -q "^public_keys = .*\"$public\"" config/hostrix.example.toml; then said="$public, known to the servers"
+            else said="$public, that config/hostrix.example.toml does not give to the servers"; fi
+          fi
+          echo "::notice title=Key of the releases::$said"
 
   rust:
     name: Rust, ${{ matrix.arch }} (fmt, clippy, tests, binaries)
