@@ -38,7 +38,8 @@
 #   master (workflow_dispatch), which publishes it;
 # - pages: master is published on GitHub Pages (actions/deploy-pages);
 # - release: off. HOSTRIX is private (LICENSE) and is not distributed. Only
-#   when the repository variable PUBLISH_RELEASES is "true": once merged into
+#   when PUBLISH_RELEASES is "true", a variable of the repository or, without
+#   one, a secret (either is set by its owner alone): once merged into
 #   master, a version not yet published (the version of Cargo.toml) becomes
 #   the GitHub release vX.Y.Z of this repository: the archive built by the
 #   rust job of this run, its SHA256SUMS, VERSION and RELEASE, the notes of
@@ -74,6 +75,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       site: ${{ steps.diff.outputs.site }}
+      publish: ${{ steps.publication.outputs.publish }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -83,27 +85,31 @@ jobs:
         run: |
           # master publishes the site: always tested there. Elsewhere, only when the
           # site, its tools, the version of Rythme, this workflow or ROADMAP.md (the roadmap page)
-          # differ from master.
+          # differ from master. Not "true": GitHub drops an output that holds the
+          # value of a secret, and PUBLISH_RELEASES may be one.
           if [ "$GITHUB_REF_NAME" = master ] || ! git rev-parse -q --verify origin/master >/dev/null; then
-            echo "site=true" >> "$GITHUB_OUTPUT"
+            echo "site=yes" >> "$GITHUB_OUTPUT"
           elif git diff --quiet origin/master HEAD -- site scripts tools .rythme-version .github ROADMAP.md; then
-            echo "site=false" >> "$GITHUB_OUTPUT"
+            echo "site=no" >> "$GITHUB_OUTPUT"
             echo "::notice title=Site::unchanged from master, its tests are skipped"
           else
-            echo "site=true" >> "$GITHUB_OUTPUT"
+            echo "site=yes" >> "$GITHUB_OUTPUT"
           fi
-      - name: Will this run publish a new version?
+      - id: publication
+        name: Will this run publish a new version?
         if: github.event_name != 'pull_request'
         env:
           ASKED: ${{ vars.PUBLISH_RELEASES }}
-          AS_SECRET: ${{ secrets.PUBLISH_RELEASES != '' }}
+          AS_SECRET: ${{ secrets.PUBLISH_RELEASES }}
           RELEASE_KEY: ${{ secrets.RELEASE_KEY }}
         run: |
           set -euo pipefail
-          if [ "${ASKED,,}" = true ]; then said="yes, once everything is green, if it is not published yet"
-          elif [ "$AS_SECRET" = true ]; then said="no: PUBLISH_RELEASES is a secret, it must be a repository variable"
-          elif [ -z "$ASKED" ]; then said="no: the repository variable PUBLISH_RELEASES is not set"
-          else said="no: PUBLISH_RELEASES is \"$ASKED\", not \"true\""; fi
+          asked=$(tr -d '[:space:]' <<< "${ASKED:-$AS_SECRET}")
+          if [ "${asked,,}" = true ]; then
+            echo "publish=asked" >> "$GITHUB_OUTPUT"
+            said="yes, once everything is green, if it is not published yet"
+          elif [ -z "$asked" ]; then said="no: PUBLISH_RELEASES is not set"
+          else said="no: PUBLISH_RELEASES is not what publishes"; fi
           echo "::notice title=Publication::$said"
           # The public half of the key, by which the servers know who signed.
           key=$(tr -d '[:space:]' <<< "$RELEASE_KEY")
@@ -306,7 +312,7 @@ jobs:
   test:
     name: Site (check, format, tests, browser)
     needs: changes
-    if: needs.changes.outputs.site == 'true'
+    if: needs.changes.outputs.site == 'yes'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -410,11 +416,11 @@ jobs:
 
   release:
     name: Publish the release (a new version only)
-    needs: [rust, dependencies, secrets, fuzz, test, merge]
+    needs: [changes, rust, dependencies, secrets, fuzz, test, merge]
     # Only when asked (PUBLISH_RELEASES): HOSTRIX is private. Then once merged
     # into master (a branch), or on master itself; never for a pull request.
     if: >-
-      always() && vars.PUBLISH_RELEASES == 'true' && needs.rust.result == 'success' &&
+      always() && needs.changes.outputs.publish == 'asked' && needs.rust.result == 'success' &&
       needs.dependencies.result == 'success' && needs.secrets.result == 'success' &&
       needs.fuzz.result == 'success' &&
       (needs.test.result == 'success' || needs.test.result == 'skipped') &&

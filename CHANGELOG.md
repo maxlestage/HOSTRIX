@@ -7,8 +7,8 @@ builds and tests its archives (`hostrix-linux-x86_64.tar.gz` and
 `hostrix-linux-aarch64.tar.gz`: `hostrixd`,
 `hostrix-agent`, the dashboard, the example configuration, the systemd units,
 with its `SHA256SUMS` and `VERSION`) and keeps it as an artifact of the run;
-it publishes it as a GitHub release of this repository only when the
-repository variable `PUBLISH_RELEASES` is `true`
+it publishes it as a GitHub release of this repository only when
+`PUBLISH_RELEASES` is `true`, set by its owner on GitHub
 (`tools/release_notes.ry`, `scripts/publish-release.sh`).
 
 ## 0.2.0 — 2026-12-27
