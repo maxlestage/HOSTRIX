@@ -8,7 +8,7 @@
 
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
@@ -61,7 +61,7 @@ pub(crate) struct Vpn {
     /// The devices, by the number WireGuard says in each packet.
     numbers: RwLock<HashMap<u32, Arc<Device>>>,
     line: Arc<Line>,
-    running: AbortHandle,
+    running: OnceLock<AbortHandle>,
 }
 
 /// The port, once it is open.
@@ -129,21 +129,23 @@ pub(crate) fn pair() -> HostrixResult<(VpnKey, VpnKey)> {
 impl Vpn {
     /// Listens for the devices, for as long as this is held.
     pub(crate) fn new(settings: VpnSettings) -> Arc<Self> {
-        Arc::new_cyclic(|this| {
-            let this = std::sync::Weak::clone(this);
-            let line = Arc::new(Line {
-                socket: RwLock::default(),
-                trouble: Mutex::new(Some("it is being opened".into())),
-            });
-            let running = tokio::spawn(run(this, Arc::clone(&line), settings.listen));
-            Self {
-                settings,
-                networks: RwLock::default(),
-                numbers: RwLock::default(),
-                line,
-                running: running.abort_handle(),
-            }
-        })
+        let line = Arc::new(Line {
+            socket: RwLock::default(),
+            trouble: Mutex::new(Some("it is being opened".into())),
+        });
+        let listen = settings.listen;
+        let this = Arc::new(Self {
+            settings,
+            networks: RwLock::default(),
+            numbers: RwLock::default(),
+            line: Arc::clone(&line),
+            running: OnceLock::new(),
+        });
+        // Once it is whole: what listens stops as soon as this is no more,
+        // and would take one still being made for one that is gone.
+        let running = tokio::spawn(run(Arc::downgrade(&this), line, listen));
+        let _ = this.running.set(running.abort_handle());
+        this
     }
 
     /// Where the devices find this server.
@@ -317,7 +319,9 @@ impl Vpn {
 
 impl Drop for Vpn {
     fn drop(&mut self) {
-        self.running.abort();
+        if let Some(running) = self.running.get() {
+            running.abort();
+        }
     }
 }
 
@@ -335,8 +339,8 @@ async fn run(vpn: std::sync::Weak<Vpn>, line: Arc<Line>, listen: SocketAddr) {
         }
         tokio::time::sleep(Duration::from_secs(5)).await;
     };
-    *held(&line.trouble) = None;
     *line.socket.write().unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&socket));
+    *held(&line.trouble) = None;
     let mut tick = tokio::time::interval(TICK);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let (mut came, mut buffer) = (vec![0; 65_536], vec![0; 65_536]);
