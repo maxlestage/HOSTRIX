@@ -203,7 +203,7 @@ ils sont : aucun réglage n'a été retiré. Une seule fois, à la main :
    Pas avant l'étape 1 : la 0.1.0 ne connaît pas ce réglage.
 
    ```toml
-   public_keys = ["7a427305ff0b0e17c7a0887f4e31c3637e0e2ceac80ee416bbddc524be57fc65"]
+   public_keys = ["fae65c8fca77dc253d7c2d83e65c216562b593b71a3a7abf481cf9ee580b0f04"]
    ```
 
 3. Lancez l'installateur de la nouvelle version. Il remplace aussi les services,
