@@ -452,10 +452,22 @@ pub(crate) struct CreatedToken {
     pub(crate) view: TokenView,
 }
 
+/// Those `limits`, unless they are to something `access` does not see:
+/// refused the same whether it is there or not.
+fn on_what_is_seen(access: &Access, limits: HostrixResult<Limits>) -> HostrixResult<Limits> {
+    let seen = |limits: &Limits| limits.on.is_none_or(|on| access.sees(&on.place()));
+    match limits {
+        Ok(limits) if seen(&limits) => Ok(limits),
+        Err(error) if error.kind() != ErrorKind::NotFound => Err(error),
+        hidden => {
+            access.check(Permission::ViewApps, &Place::app(AppId::new()))?;
+            hidden
+        }
+    }
+}
+
 async fn create_token(req: Request) -> Result<Response, ApiError> {
-    let who = require_somewhere(&req, Permission::ManageOwnTokens)
-        .await?
-        .who;
+    let caller = require_somewhere(&req, Permission::ManageOwnTokens).await?;
     let input: NewTokenBody = body(&req).await?;
     let valid_for = match input.valid_for_days {
         Some(0) => {
@@ -467,7 +479,9 @@ async fn create_token(req: Request) -> Result<Response, ApiError> {
         None => None,
     };
     let state = state(&req);
-    let limits = limits(state, input.role, input.on.as_ref()).await?;
+    let limits = limits(state, input.role, input.on.as_ref()).await;
+    let limits = on_what_is_seen(&caller.access, limits)?;
+    let who = caller.who;
     let made = state
         .auth
         .make_token(who.user.id, &input.name, valid_for, limits)

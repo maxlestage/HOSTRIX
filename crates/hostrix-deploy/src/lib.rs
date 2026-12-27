@@ -2786,7 +2786,7 @@ impl Deployer {
             return Ok(None);
         };
         let release = self.stores.releases().get(release).await?;
-        let commit = self.stores.builds().get(release.build).await?.commit;
+        let commit = self.stores.releases().commit(&release).await?;
         let back = |error: HostrixError| async move {
             let mut record = self.stores.apps().get(app).await?;
             record.mode = previous;

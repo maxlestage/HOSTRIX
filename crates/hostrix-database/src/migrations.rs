@@ -23,7 +23,7 @@
 use std::collections::BTreeSet;
 
 use hostrix_contracts::prelude::*;
-use memoire_orm::{Migration, Migrator};
+use memoire_orm::{Migration, Migrator, TableSchema};
 
 use crate::audit::AuditEntry;
 use crate::models::{
@@ -58,6 +58,7 @@ pub struct Change {
     migration: Migration,
     kind: Kind,
     sql: Vec<String>,
+    tables: Vec<&'static TableSchema>,
 }
 
 /// What a change does to the versions around it.
@@ -70,12 +71,21 @@ pub enum Kind {
 }
 
 impl Change {
+    /// One of the six from before the rule: it only adds.
+    fn first(version: i64, name: &str) -> Self {
+        Change {
+            migration: Migration::new(version, name),
+            ..Self::expand(version, name)
+        }
+    }
+
     /// A change that only adds.
     pub fn expand(version: i64, name: &str) -> Self {
         Change {
             migration: Migration::new(version, format!("{EXPAND}{name}")),
             kind: Kind::Expand,
             sql: Vec::new(),
+            tables: Vec::new(),
         }
     }
 
@@ -85,11 +95,13 @@ impl Change {
             migration: Migration::new(version, format!("{CONTRACT}{name}")),
             kind: Kind::Contract(after),
             sql: Vec::new(),
+            tables: Vec::new(),
         }
     }
 
     /// Creates the table of `M`.
     pub fn create_table<M: memoire_orm::Model>(mut self) -> Self {
+        self.tables.push(M::SCHEMA);
         self.migration = self.migration.create_table::<M>();
         self
     }
@@ -106,6 +118,11 @@ impl Change {
         self.sql.push(sql.to_owned());
         self.migration = self.migration.sql(sql);
         self
+    }
+
+    /// The tables it creates.
+    pub fn tables(&self) -> &[&'static TableSchema] {
+        &self.tables
     }
 
     /// Its kind.
@@ -254,8 +271,14 @@ pub fn changes() -> Vec<Change> {
 /// Every migration of HOSTRIX, in order: the six from before the rule, then
 /// [`changes`].
 pub fn migrations() -> Vec<Migration> {
-    let mut all = vec![
-        Migration::new(1, "create_core_tables")
+    let all = first().into_iter().chain(changes());
+    all.map(Change::into_migration).collect()
+}
+
+/// The six from before the rule.
+fn first() -> Vec<Change> {
+    vec![
+        Change::first(1, "create_core_tables")
             .create_table::<User>()
             .create_table::<App>()
             .create_table::<Environment>()
@@ -263,16 +286,14 @@ pub fn migrations() -> Vec<Migration> {
             .create_table::<Release>()
             .create_table::<Deployment>()
             .create_table::<Domain>(),
-        Migration::new(2, "create_audit_log").create_table::<AuditEntry>(),
-        Migration::new(3, "create_sessions_and_api_tokens")
+        Change::first(2, "create_audit_log").create_table::<AuditEntry>(),
+        Change::first(3, "create_sessions_and_api_tokens")
             .create_table::<Session>()
             .create_table::<ApiToken>(),
-        Migration::new(4, "create_recovery_codes").create_table::<RecoveryCode>(),
-        Migration::new(5, "create_webhook_deliveries").create_table::<WebhookDelivery>(),
-        Migration::new(6, "create_secrets").create_table::<SecretRecord>(),
-    ];
-    all.extend(changes().into_iter().map(Change::into_migration));
-    all
+        Change::first(4, "create_recovery_codes").create_table::<RecoveryCode>(),
+        Change::first(5, "create_webhook_deliveries").create_table::<WebhookDelivery>(),
+        Change::first(6, "create_secrets").create_table::<SecretRecord>(),
+    ]
 }
 
 /// The state of the migrations of a database.
@@ -515,6 +536,69 @@ mod tests {
             Change::expand(8, "add").create_table::<Later>(),
         ];
         assert!(check(&early).is_err());
+    }
+
+    /// What each migration makes, as `tables.txt` keeps it: a table that is
+    /// there already is not made again on the servers that have it, so what
+    /// it holds cannot be changed in its model alone.
+    #[test]
+    fn a_table_never_changes_without_a_migration() {
+        use std::fmt::Write as _;
+        let mut now = String::new();
+        for change in first().into_iter().chain(changes()) {
+            let version = change.migration.version();
+            for table in change.tables() {
+                for column in table.columns {
+                    let _ = write!(now, "{version} {}.{}", table.name, column.name);
+                    let _ = write!(now, " {:?}", column.kind);
+                    for (is, word) in [
+                        (column.primary_key, "key"),
+                        (column.auto_increment, "counted"),
+                        (column.nullable, "or nothing"),
+                        (column.unique, "unique"),
+                        (column.indexed, "indexed"),
+                    ] {
+                        if is {
+                            let _ = write!(now, ", {word}");
+                        }
+                    }
+                    if let Some(default) = column.default {
+                        let _ = write!(now, ", else {default}");
+                    }
+                    now.push('\n');
+                }
+                for index in table.indexes {
+                    let unique = if index.unique { "unique " } else { "" };
+                    let of = index.label(table);
+                    let _ = writeln!(now, "{version} {}: {unique}index of {of}", table.name);
+                }
+            }
+        }
+        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/src/tables.txt");
+        let kept = std::fs::read_to_string(file).unwrap_or_default();
+        let there: BTreeSet<&str> = now.lines().collect();
+        let gone: Vec<&str> = kept.lines().filter(|l| !there.contains(l)).collect();
+        assert!(
+            gone.is_empty(),
+            "changed without a migration: {gone:#?}\nAdd a table, or a change with `sql`. What no \
+             version published has may be taken out of tables.txt."
+        );
+        let versions = |text: &str| -> Vec<i64> {
+            let of = |line: &str| line.split(' ').next()?.parse().ok();
+            text.lines().filter_map(of).collect()
+        };
+        let last = versions(&kept).into_iter().max().unwrap_or(0);
+        let known: BTreeSet<&str> = kept.lines().collect();
+        let late: Vec<&str> = now
+            .lines()
+            .filter(|line| !known.contains(line) && versions(line)[0] <= last)
+            .collect();
+        assert!(late.is_empty(), "added without a migration: {late:#?}");
+        if now != kept && std::env::var_os("HOSTRIX_UPDATE_TABLES").is_some() {
+            std::fs::write(file, now).unwrap();
+            return;
+        }
+        assert_eq!(now, kept, "HOSTRIX_UPDATE_TABLES=1 writes what is new");
     }
 
     #[test]

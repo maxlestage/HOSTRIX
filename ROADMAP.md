@@ -556,14 +556,14 @@ Objectif : tout administrer depuis un téléphone ou une tablette.
 ### Phase 48 · Ultimate Cloud Production
 Objectif : prouver, puis publier.
 
-- [ ] 48.1 Tests de charge globaux
-- [ ] 48.2 Tests de panne multi-régions
-- [ ] 48.3 Tests de restauration totale
+- [x] 48.1 Tests de charge globaux
+- [x] 48.2 Tests de panne multi-régions
+- [x] 48.3 Tests de restauration totale
 - [ ] 48.4 ⏸ Audit de sécurité externe
-- [ ] 48.5 Vérification des permissions multi-tenant
-- [ ] 48.6 Tests de migrations de versions
-- [ ] 48.7 Tests de haute disponibilité
-- [ ] 48.8 Tests de facturation
-- [ ] 48.9 Documentation complète FR/EN/ES
+- [x] 48.5 Vérification des permissions multi-tenant
+- [x] 48.6 Tests de migrations de versions
+- [x] 48.7 Tests de haute disponibilité
+- [x] 48.8 Tests de facturation
+- [x] 48.9 Documentation complète FR/EN/ES
 - [ ] 48.10 ⏸ Démonstration du cloud complet
 - [ ] 48.11 ⏸ Publication de HOSTRIX Ultimate Cloud

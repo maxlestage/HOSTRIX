@@ -22,6 +22,15 @@ A backup also holds the configuration (`hostrix.toml`) and a manifest: every
 file with its size and SHA-256, checked right after decryption, before anything
 is restored (a file missing, changed or added stops the restore).
 
+And what the server is for the others: the authority of its nodes and of its
+regions, its link with the global server, its certificates, the internal
+addresses and the approved plugins. Restored elsewhere, your nodes and your
+regions recognise it and come back by themselves, if the address they call leads
+to the new one. A new server already started once has its own: they are set
+aside (`….before-<date>`). The logs are not kept; the applications are built
+again from their repository. Managed databases, buckets and machines have copies
+of their own (`[copies]`), and go with `--move-out`.
+
 Its keys (`backup.key`, `database.key`, `master.key`) are needed to read it
 elsewhere. With `[backups] passphrase` (better `HOSTRIX_BACKUPS__PASSPHRASE`, 12
 characters or more), they are sealed under it beside each backup
@@ -289,6 +298,25 @@ hostrixd, small native applications, every commit pushed at once):
   (`tools/lib/load.ry`). On a machine of yours, never the one that serves:
   `tools/load.py --apps 1000 --out load.json`, then
   `rythme tools/load_report.ry load.json`.
+
+### With regions
+
+A global server and four regions of 25 applications each, all on one machine of 4
+processors (`tools/load_regions.py`), then the global server and a region killed
+while the visitors ask:
+
+| | Measured |
+| --- | ---: |
+| Deployments per minute, ordered by the global server | 1,087 |
+| An answer of the global API meanwhile, 99 times in 100 | under 8 ms |
+| Requests lost while the global server is down | 0 |
+| Every application known again, once it is back | 11 s |
+| A region lost is said | 20 s |
+| Requests lost by the other regions | 0 |
+| Memory of the global server, at most | 136 MiB |
+
+`tools/load_regions.py --out regions.json`, then
+`rythme tools/load_report.ry regions.json`, does it again; the CI does every night.
 
 ## Monitoring and alerts
 
@@ -1068,6 +1096,9 @@ night green, its files signed. The summary of each run says those it lacks.
 
 To install a given archive, give it to the installer (`HOSTRIX_ARCHIVE=/path/to/hostrix-linux-x86_64.tar.gz`);
 to update from a folder of your own, `[updates] url = "file:///srv/hostrix-releases"`.
+
+A database left by a published version opens with the later ones: the CI opens that of
+each of them, in place then from its backup, and compares all that the API said of it.
 
 ## Troubleshooting
 

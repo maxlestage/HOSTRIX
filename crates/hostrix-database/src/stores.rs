@@ -1926,6 +1926,20 @@ impl ReleaseStore<'_> {
             .ok_or_else(|| missing("release", id))
     }
 
+    /// The commit of a release: the one it was deployed from, which is not
+    /// that of its build when the artifact of the same files was used again.
+    pub async fn commit(&self, release: &Release) -> HostrixResult<String> {
+        let frozen = serde_json::from_str::<serde_json::Value>(&release.config);
+        let frozen = frozen.ok().and_then(|config| {
+            let commit = config.get("commit")?.as_str()?;
+            (!commit.is_empty()).then(|| commit.to_owned())
+        });
+        match frozen {
+            Some(commit) => Ok(commit),
+            None => Ok(self.0.builds().get(release.build).await?.commit),
+        }
+    }
+
     /// The releases of an environment, newest first.
     pub async fn of_environment(
         &self,

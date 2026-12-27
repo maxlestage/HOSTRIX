@@ -364,7 +364,7 @@ fn sighup_reloads_the_proxy_without_stopping() {
     let file = dir.path().join("hostrix.toml");
     let config = |max_body: u32| {
         format!(
-            "[paths]\ndata_dir = \"{}\"\n[api]\nlisten = \"127.0.0.1:0\"\n[log]\nformat = \"json\"\n[proxy]\nhttp_port = 43212\nmax_body_mib = {max_body}\n",
+            "[paths]\ndata_dir = \"{}\"\n[api]\nlisten = \"127.0.0.1:0\"\n[log]\nformat = \"json\"\n[proxy]\nhttp_port = 24290\nmax_body_mib = {max_body}\n",
             dir.path().display()
         )
     };
@@ -431,7 +431,7 @@ fn a_lost_server_comes_back_from_its_backup() {
     std::fs::write(
         &file,
         format!(
-            "[paths]\ndata_dir = \"{}\"\n[api]\nlisten = \"127.0.0.1:0\"\n[log]\nformat = \"json\"\n[proxy]\nhttp_port = 43213\n[backups]\ndir = \"{}\"\n",
+            "[paths]\ndata_dir = \"{}\"\n[api]\nlisten = \"127.0.0.1:0\"\n[log]\nformat = \"json\"\n[proxy]\nhttp_port = 24291\n[backups]\ndir = \"{}\"\n",
             data.display(),
             dir.path().join("disk2").display()
         ),

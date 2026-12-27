@@ -72,6 +72,21 @@ repository variable `PUBLISH_RELEASES` is `true`
 - Fixed: for five minutes after an update, a browser could open the dashboard with files of
   two versions; and a page said the network failed until it was opened again, once the
   network was back.
+- Fixed: with several servers that go on for each other, one that had led and came back took
+  the lead from the one that had it, which stopped; and two could be elected for the same
+  number, so that a node could not tell their orders apart. One leader at most for each
+  number now, and one that comes back follows.
+- Fixed: a backup of a server that holds a cluster, regions, certificates or plugins did not
+  hold them: elsewhere, the nodes and the regions had to be joined again. They come back with
+  it, and so do their connections, by themselves.
+- Fixed: a commit whose files are those of an earlier one was said to serve under the earlier
+  commit.
+- Fixed: refusing to limit a token to what one does not see said whether it exists.
+- Fixed: the digest of a release changed with the version of HOSTRIX that showed it.
+- Proved every night or at every change: a global server and its regions under load and
+  losses, a server lost with all it had put back elsewhere, the data of each published
+  version opened by this one, every route tried on the things of another organisation, and a
+  year of invoices compared to the cent with an accountant's.
 - Before deploying: where the needs are going (`hostrix forecast`), what it would cost
   (`hostrix estimate`), what a node lost or added would change (`hostrix simulate`).
 - MicroVMs: their disk could wait for ever for an answer lost between KVM and QEMU.
@@ -185,8 +200,10 @@ repository variable `PUBLISH_RELEASES` is `true`
 - `hostrixd --move-out` and `HOSTRIX_MOVE_IN` move a whole server to another VPS,
   in one folder sealed under a passphrase, with `hostrix.env` and the key of the
   GitHub App.
-- The ports of the applications are set aside in the kernel: no outgoing
-  connection of the server can take the port of an application starting again.
+- The ports of the applications, of their services, of the databases and of the
+  SSH of the machines are set aside in the kernel: no outgoing connection of the
+  server can take the port of one starting again. Those of the databases of a
+  node are below the ones Linux gives (`--database-ports`, 22000-22099).
 - The certificates of the local authority say whose key signed them and that they
   are for a server: strict clients (iPhones, recent versions of Python) take them.
 - The folder of the keys is for hostrixd alone from the first start; at most

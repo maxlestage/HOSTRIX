@@ -52,7 +52,7 @@ struct Cluster {
 
 impl Cluster {
     fn start(&self, name: &str, n: u16) -> Node {
-        let first = 39_300 + n * 100;
+        let first = 31_300 + n * 100;
         Node(
             Command::new(env!("CARGO_BIN_EXE_hostrix-node"))
                 .args([
@@ -197,7 +197,7 @@ async fn three_nodes_one_lost_then_back() {
     // Each answers its own commands, from its own ports.
     for (name, n) in names.iter().zip(0u16..) {
         let port = reserve(&cluster, name).await.unwrap();
-        let first = 39_300 + n * 100;
+        let first = 31_300 + n * 100;
         assert!((first..first + 50).contains(&port), "{name}: {port}");
     }
     // Each takes instances.

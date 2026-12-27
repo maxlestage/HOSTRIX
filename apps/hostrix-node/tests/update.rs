@@ -223,8 +223,8 @@ async fn nodes_are_updated_one_by_one_and_a_bad_program_goes_back() {
         registry: registry.clone(),
     };
     tokio::spawn(async move { registry.accept(listener).await });
-    let first = world.node("node-a", "39600-39649").await;
-    let second = world.node("node-b", "39650-39699").await;
+    let first = world.node("node-a", "31600-31649").await;
+    let second = world.node("node-b", "31650-31699").await;
     for name in ["node-a", "node-b"] {
         for _ in 0..150 {
             if world.registry.connected(name) {

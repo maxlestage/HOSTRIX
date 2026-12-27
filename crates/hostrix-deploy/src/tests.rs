@@ -90,9 +90,11 @@ async fn world() -> World {
 
 /// A world whose deployer is set up by `setup` before it follows events.
 /// A range of ports of its own: worlds of tests running at once must not hand
-/// out the same port (a server has one `Ports` for everything).
+/// out the same port (a server has one `Ports` for everything). Below 32768:
+/// above, Linux takes the ports of the connections going out, and one could hold
+/// that of an instance about to start (on a server, the agent sets them aside).
 fn fresh_ports() -> Ports {
-    static NEXT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(42100);
+    static NEXT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(29_000);
     let start = NEXT.fetch_add(20, std::sync::atomic::Ordering::Relaxed);
     Ports::new(start..=start + 19).unwrap()
 }
@@ -270,7 +272,7 @@ async fn a_push_becomes_a_running_application() {
     let running = live(&world);
     assert_eq!(running.len(), 1);
     let port = running[0].port;
-    assert!((42100..=43000).contains(&port));
+    assert!((29_000..=31_199).contains(&port));
     let page = get(port, "/").await;
     assert!(
         page.starts_with("HTTP/1.0 200") || page.starts_with("HTTP/1.1 200"),
@@ -2479,6 +2481,11 @@ async fn the_same_files_with_the_same_settings_are_built_once() {
         .await
         .unwrap();
     assert_eq!(step(&reverted, 7).status, StepStatus::Skipped);
+    // Said to serve, whatever commit its artifact was built from.
+    let release = world.stores.releases().get(reverted.release).await.unwrap();
+    assert_eq!(release.build, first_build);
+    let commit = world.stores.releases().commit(&release).await.unwrap();
+    assert_eq!(commit, back);
 
     // Other files: built.
     let changed = world.origin.commit("VERSION", "3");

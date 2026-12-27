@@ -69,6 +69,7 @@ servidor; `--server` gana sobre ellos.
 | `logs <app> [-f] [--grep] [--instance] [--limit]` | Las líneas escritas; `-f` sigue con las nuevas |
 | `env <app> [--env] [set\|unset\|import\|apply]` | Las [variables](apps.md#variables) de una aplicación: `set NOMBRE=valor` (`set NOMBRE` la pide), `unset NOMBRE`, `import <archivo>`; `--apply` vuelve a desplegar con ellas |
 | `domains <app> [add\|verify\|remove <dominio>]` | Los dominios de una aplicación |
+| `triggers <app>`, `executions <app> [--state ESTADO] [--source ORIGEN] [--name NOMBRE] [--limit N]`, `executions <app> show\|retry\|cancel ID` | [Lo que llama a una aplicación sin visitante](apps.md#llamadas-sin-visitante): sus colas, sus eventos, sus horarios, sus flujos; qué fue de cada llamada, reintentar una, parar una |
 | `backups <app> [now\|policy\|off]` | Las copias propias de una aplicación: su política y las conservadas; una ahora; la frecuencia, lo que se conserva y dónde |
 | `backups <app> check [<nombre>]` | Una de ellas (la última) restaurada aparte, para saber que se puede |
 | `backups <app> restorable`, `backups <app> restore <nombre> --confirm <app>` | Las copias desde las que se puede restaurar; sus volúmenes traídos de vuelta, o uno (`--volume`), copiando primero lo que sustituyen |

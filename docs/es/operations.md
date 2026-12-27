@@ -23,6 +23,15 @@ cada archivo con su tamaño y su SHA-256, comprobados justo después del
 descifrado, antes de restaurar nada (un archivo que falta, cambiado o añadido
 detiene la restauración).
 
+Y lo que el servidor es para los demás: la autoridad de sus nodos y de sus
+regiones, su enlace con el servidor global, sus certificados, las direcciones
+internas y los plugins aprobados. Restaurado en otro sitio, sus nodos y sus
+regiones lo reconocen y vuelven por sí mismos, si la dirección a la que llaman
+lleva al nuevo. Un servidor nuevo ya iniciado una vez tiene los suyos: se apartan
+(`….before-<fecha>`). Los logs no se guardan; las aplicaciones se construyen de
+nuevo desde su repositorio. Las bases gestionadas, los buckets y las máquinas
+tienen sus propias copias (`[copies]`), y van con `--move-out`.
+
 Sus claves (`backup.key`, `database.key`, `master.key`) son necesarias para
 leerla en otro sitio. Con `[backups] passphrase` (mejor
 `HOSTRIX_BACKUPS__PASSPHRASE`, 12 caracteres o más), se sellan bajo esa frase
@@ -292,6 +301,25 @@ real, pequeñas aplicaciones nativas, todos los commits enviados a la vez):
   (`tools/lib/load.ry`). En una máquina suya, nunca la que sirve:
   `tools/load.py --apps 1000 --out load.json`, y luego
   `rythme tools/load_report.ry load.json`.
+
+### Con regiones
+
+Un servidor global y cuatro regiones de 25 aplicaciones cada una, todos en una misma
+máquina de 4 procesadores (`tools/load_regions.py`), y luego el servidor global y una
+región matados mientras los visitantes piden:
+
+| | Medido |
+| --- | ---: |
+| Despliegues por minuto, ordenados por el servidor global | 1087 |
+| Una respuesta de la API global mientras tanto, 99 veces de cada 100 | menos de 8 ms |
+| Peticiones perdidas mientras el servidor global está parado | 0 |
+| Todas las aplicaciones conocidas de nuevo, una vez que vuelve | 11 s |
+| Una región perdida se señala | 20 s |
+| Peticiones perdidas por las demás regiones | 0 |
+| Memoria del servidor global, como mucho | 136 MiB |
+
+`tools/load_regions.py --out regions.json`, y luego
+`rythme tools/load_report.ry regions.json`, lo hace de nuevo; la CI lo hace cada noche.
 
 ## Vigilancia y alertas
 
@@ -1097,6 +1125,10 @@ ejecución dice las que faltan.
 
 Para instalar un archivo concreto, déselo al instalador (`HOSTRIX_ARCHIVE=/ruta/hostrix-linux-x86_64.tar.gz`);
 para actualizar desde una carpeta propia, `[updates] url = "file:///srv/hostrix-releases"`.
+
+Una base de datos dejada por una versión publicada se abre con las siguientes: la CI
+abre la de cada una de ellas, en su sitio y luego desde su copia, y compara todo lo que
+la API decía de ella.
 
 ## Solución de problemas
 

@@ -109,6 +109,9 @@ openraft::declare_raft_types!(
         R = Outcome,
         NodeId = u64,
         Node = Peer,
+        // One leader at most is elected for a term: its number is enough to
+        // tell its orders from those of any other.
+        LeaderId = openraft::impls::leader_id_std::LeaderId<Self::Term, Self::NodeId>,
 );
 
 /// The log.

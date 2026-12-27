@@ -280,6 +280,11 @@ container images and the volumes stay where they were made.
 > server that takes over starts them again, without building them, and sends them the
 > visitors. One whose build it does not have is built again from its commit.
 
+**One that is lost, then comes back**, follows the others: it does not take the lead
+again by itself. Another leads within twenty seconds. A frozen server (a virtual machine
+that was paused, a disk that hangs) no longer leads, and stops when it wakes up rather
+than answer in place of the new one.
+
 **Before stopping the one that leads** (an update, a restart): `hostrix quorum --lead
 cloud-2`. Stopped by systemd, it hands over by itself. Update the ones that wait first.
 

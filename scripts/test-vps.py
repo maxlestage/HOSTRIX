@@ -283,7 +283,7 @@ runuser -u hostrix -- /usr/local/bin/hostrixd --config /etc/hostrix/hostrix.toml
 cat /tmp/doctor
 if grep -q "^  problem" /tmp/doctor; then exit 1; fi
 if command -v getenforce >/dev/null; then echo "SELinux: $(getenforce)"; fi
-grep -q 40000-41999 /proc/sys/net/ipv4/ip_local_reserved_ports
+grep -q 40000-42099,43000-43099 /proc/sys/net/ipv4/ip_local_reserved_ports
 hostrix --version
 """
 

@@ -538,3 +538,137 @@ fn the_applications_of_the_nodes_run_again_from_the_next_server() {
     });
     assert_eq!(deployed(&servers[second])["commit"], commit.as_str());
 }
+
+/// Asks the server at `address` for the application `name`, for `patience`
+/// at most: whether it answered that it is made.
+fn makes(address: &str, bearer: &str, name: &str, patience: Duration) -> bool {
+    use std::io::{Read as _, Write as _};
+    let Ok(mut stream) = std::net::TcpStream::connect(address) else {
+        return false;
+    };
+    stream.set_read_timeout(Some(patience)).unwrap();
+    let body = json!({ "name": name }).to_string();
+    let request = format!(
+        "POST /v1/apps HTTP/1.1\r\nHost: {address}\r\nauthorization: Bearer {bearer}\r\n\
+         content-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let mut answer = [0; 12];
+    stream.write_all(request.as_bytes()).is_ok()
+        && stream.read_exact(&mut answer).is_ok()
+        && &answer == b"HTTP/1.1 201"
+}
+
+/// Applications made without a pause, wherever they are taken, while the one
+/// that leads is killed, or frozen then let go with a request it had not read
+/// yet: each one answered is there at the end, whoever answered.
+#[test]
+fn what_was_answered_outlives_every_leader() {
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let temporary = tempfile::tempdir().unwrap();
+    let dir = temporary.path();
+    let ports = [23_100, 23_200, 23_300];
+    let mut servers = vec![
+        Server::new(dir, "cloud-1", ports[0], false),
+        Server::new(dir, "cloud-2", ports[1], true),
+        Server::new(dir, "cloud-3", ports[2], true),
+    ];
+    run(hostrixd(&servers[0].config)
+        .args(["--create-owner", EMAIL, "--name", "Owner"])
+        .env("HOSTRIX_OWNER_PASSWORD", PASSWORD));
+    servers[0].start();
+    assert_eq!(leader(&servers, &[0]), 0);
+    let bearer = servers[0].sign_in();
+    let (one, others) = servers.split_at_mut(1);
+    for (other, port) in others.iter_mut().zip(&ports[1..]) {
+        one[0].takes(&bearer, other, *port);
+    }
+    servers[0].whole(&bearer);
+
+    let answered = Mutex::new(Vec::new());
+    let over = AtomicBool::new(false);
+    let addresses: Vec<String> = servers.iter().map(|server| server.api.clone()).collect();
+    let mut last = 0;
+    std::thread::scope(|scope| {
+        // Whatever ends this block, the writers stop.
+        struct Over<'a>(&'a AtomicBool);
+        impl Drop for Over<'_> {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::Relaxed);
+            }
+        }
+        let _over = Over(&over);
+        for writer in 0..3 {
+            let (answered, over, addresses, bearer) = (&answered, &over, &addresses, &bearer);
+            scope.spawn(move || {
+                for n in 0.. {
+                    if over.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    let name = format!("app-{writer}-{n}");
+                    let address = &addresses[(writer + n) % addresses.len()];
+                    if makes(address, bearer, &name, Duration::from_secs(2)) {
+                        answered.lock().unwrap().push(name);
+                    }
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+            });
+        }
+        for round in 0..4 {
+            let now = leader(&servers, &[0, 1, 2]);
+            let before = answered.lock().unwrap().len();
+            eventually("applications made by this leader", SOON, || {
+                (answered.lock().unwrap().len() >= before + 10).then_some(())
+            });
+            let among: Vec<usize> = (0..3).filter(|&other| other != now).collect();
+            if round % 2 == 0 {
+                servers[now].kill();
+                last = leader(&servers, &among);
+            } else {
+                let pid = servers[now].running.as_ref().unwrap().0.id().to_string();
+                let signal =
+                    |signal: &str| run(std::process::Command::new("kill").args([signal, &pid]));
+                signal("-STOP");
+                // Sent to it while it is frozen, read once another leads.
+                let (late, address, bearer) = (&answered, &addresses[now], &bearer);
+                scope.spawn(move || {
+                    let name = format!("late-{round}");
+                    if makes(address, bearer, &name, SOON) {
+                        late.lock().unwrap().push(name);
+                    }
+                });
+                last = leader(&servers, &among);
+                signal("-CONT");
+                // It sees that it does not lead any more, and stops.
+                let mut frozen = servers[now].running.take().unwrap();
+                eventually("the one that was frozen stops", SOON, || {
+                    frozen.0.try_wait().unwrap()
+                });
+            }
+            servers[now].start();
+            eventually("it follows again", SOON, || {
+                servers[now].waits().then_some(())
+            });
+            servers[last].whole(&bearer);
+        }
+    });
+    let answered = answered.into_inner().unwrap();
+    assert!(answered.len() >= 40, "{}", answered.len());
+
+    // On the one that leads, then on another once this one is gone.
+    for _ in 0..2 {
+        let there = app_names(&servers[last], &bearer);
+        let lost: Vec<&String> = answered
+            .iter()
+            .filter(|name| !there.contains(name))
+            .collect();
+        assert!(lost.is_empty(), "of {}: {lost:?}", answered.len());
+        servers[last].kill();
+        let others: Vec<usize> = (0..3).filter(|&other| other != last).collect();
+        if servers[others[0]].running.is_none() || servers[others[1]].running.is_none() {
+            break;
+        }
+        last = leader(&servers, &others);
+    }
+}

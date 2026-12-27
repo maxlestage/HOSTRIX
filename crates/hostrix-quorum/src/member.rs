@@ -161,6 +161,9 @@ impl Member {
             max_in_snapshot_log_to_keep: 200,
             install_snapshot_timeout: 60_000,
             enable_pre_vote: Some(true),
+            // One that led before it stopped follows, as any other: at once a
+            // candidate, it would take the lead from the one that has it.
+            enable_leader_restore: Some(false),
             ..Config::default()
         };
         let config = config
@@ -175,7 +178,7 @@ impl Member {
         )
         .await
         .map_err(stopped)?;
-        Ok(Self {
+        let member = Self {
             id,
             raft,
             store,
@@ -183,7 +186,13 @@ impl Member {
             arrivals: Arc::default(),
             shelf: Arc::default(),
             ended: Arc::default(),
-        })
+        };
+        // Alone, it has nobody to wait for.
+        if matches!(&member.standing().members[..], [one] if one.id == id && one.votes) {
+            let asked = member.raft.trigger().elect(false).await;
+            asked.map_err(stopped)?;
+        }
+        Ok(member)
     }
 
     /// Its number.
