@@ -282,7 +282,7 @@ versions = [
       ["33.10" true false "GitHub relié depuis le tableau de bord : l'App créée en quelques touches, sans fichier à modifier ni redémarrage"]
       ["33.11" true false "Une application créée depuis le tableau de bord : choisir le dépôt, le nom, premier déploiement suivi en direct"]
       ["33.12" true false "Version 0.2.0 prête : son numéro, ses notes, ses archives x86_64 et ARM64 construites et essayées par la CI"]
-      ["33.13" false true "Publication de la 0.2.0 : la clé de signature (secret `RELEASE_KEY`) et l'accord (variable `PUBLISH_RELEASES`) se règlent sur GitHub"]
+      ["33.13" true false "Publication de la 0.2.0, le 27 décembre 2026 : signée avec la clé que l'installateur donne aux serveurs (secret `RELEASE_KEY`), avec l'accord de l'auteur (`PUBLISH_RELEASES`)"]
     ]]
   ]]
   ["2.1" "Fondations Cloud" [

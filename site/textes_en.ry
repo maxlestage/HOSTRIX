@@ -140,7 +140,7 @@ textes = {
   dash_pages: ["Overview" "Applications" "GitHub" "Deployments" "Builds" "Releases" "Runtimes" "Containers" "Dependencies" "Domains" "SSL" "Storage" "Databases" "Buckets" "Machines" "Services" "Regions" "Snapshots" "Backups" "Recovery" "Secrets" "Logs" "Monitoring" "Security" "Billing" "Approvals" "Users" "Permissions" "Settings"]
   dash_apps: [["shop" "live"] ["customers-api" "live"] ["blog" "building"] ["mail-worker" "live"]]
   roadmap_eyebrow: "Roadmap"
-  roadmap_titre: "Forty-eight phases, forty complete."
+  roadmap_titre: "Forty-eight phases, forty-one complete."
   roadmap_lead: "Everything is written and tested on every change: 1,564 tests, fuzzing, simulated failures, the whole journey end to end. What remains: runs on real machines, the external audit and the mobile applications."
   jalons: [["0.1" "Foundations, Core, nuage and paquets" true] ["0.2" "GitHub and repositories" true] ["0.3" "Detection and dependencies" true] ["0.4" "Build Engine and isolation" true] ["0.5" "Native Runtime" true] ["0.6" "Docker Runtime" true] ["0.7" "Automatic deployment" true] ["0.8" "Proxy, domains and HTTPS" true] ["0.9" "Dashboard, monitoring and backups" true] ["1.0" "Autonomous, secure production" false] ["2.0" "Several servers" false] ["2.1" "Cloud foundations" true] ["3.0" "Machines, storage and databases" true] ["3.1" "Networks, functions and services" true] ["3.2" "Edge and identity" true] ["4.0" "Costs, advice and mobile" false]]
   phases_titre: "The first 20 phases"

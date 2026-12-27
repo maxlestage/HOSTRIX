@@ -319,7 +319,7 @@ derrière l'interface `RuntimeProvider` (22.1).
 - [x] 33.10 GitHub relié depuis le tableau de bord : l'App créée en quelques touches, sans fichier à modifier ni redémarrage
 - [x] 33.11 Une application créée depuis le tableau de bord : choisir le dépôt, le nom, premier déploiement suivi en direct
 - [x] 33.12 Version 0.2.0 prête : son numéro, ses notes, ses archives x86_64 et ARM64 construites et essayées par la CI
-- [ ] 33.13 ⏸ Publication de la 0.2.0 : la clé de signature (secret `RELEASE_KEY`) et l'accord (variable `PUBLISH_RELEASES`) se règlent sur GitHub
+- [x] 33.13 Publication de la 0.2.0, le 27 décembre 2026 : signée avec la clé que l'installateur donne aux serveurs (secret `RELEASE_KEY`), avec l'accord de l'auteur (`PUBLISH_RELEASES`)
 
 ## Version 2.1 — Fondations Cloud
 
