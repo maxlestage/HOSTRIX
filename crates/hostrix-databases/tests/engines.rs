@@ -142,7 +142,7 @@ async fn settled(world: &World, id: ResourceId) {
 
 async fn lives(engine: Engine, docker: &Arc<DockerEngine>) {
     let dir = tempfile::tempdir().unwrap();
-    let world = World::new(dir.path(), named(dir.path(), docker, "", 43_900), None).await;
+    let world = World::new(dir.path(), named(dir.path(), docker, "", 32_100), None).await;
     let id = world.make("my-shop", engine).await;
     settled(&world, id).await;
     let shop = world.app("shop").await;
@@ -412,7 +412,7 @@ fn docker_kill(name: &str) {
 /// before.
 async fn follows(engine: Engine, docker: &Arc<DockerEngine>) {
     let dir = tempfile::tempdir().unwrap();
-    let here = named(dir.path(), docker, "", 43_920);
+    let here = named(dir.path(), docker, "", 32_120);
     let world = World::new(dir.path(), here.clone(), None).await;
     let versions: &[&str] = match engine {
         Engine::Postgresql => &["17.11", "17.12", "18.7"],
@@ -559,7 +559,7 @@ async fn follows(engine: Engine, docker: &Arc<DockerEngine>) {
 async fn stands_in(engine: Engine, docker: &Arc<DockerEngine>) {
     let dir = tempfile::tempdir().unwrap();
     let (here, there) = (dir.path().join("here"), dir.path().join("there"));
-    let node = named(&there, docker, "-b", 43_960);
+    let node = named(&there, docker, "-b", 32_160);
     let nodes = Arc::new(common::Nodes::default());
     let back = |nodes: &common::Nodes| {
         let node: Arc<dyn DatabaseHost> = Arc::new(common::far(Arc::clone(&node) as _));
@@ -569,7 +569,7 @@ async fn stands_in(engine: Engine, docker: &Arc<DockerEngine>) {
     let others = Arc::clone(&nodes) as Arc<dyn hostrix_databases::relief::Others>;
     let world = World::with(
         dir.path(),
-        named(&here, docker, "", 43_940),
+        named(&here, docker, "", 32_140),
         None,
         Some(others),
     )

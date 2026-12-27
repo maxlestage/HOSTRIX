@@ -70,7 +70,7 @@ struct Cli {
     /// and exits.
     #[arg(long)]
     confirm_firewall: bool,
-    /// Sets the ports of the applications aside in the kernel, for no
+    /// Sets the ports HOSTRIX gives aside in the kernel, for no
     /// connection to take one, and exits (what its service does first).
     #[arg(long)]
     set_ports_aside: bool,
@@ -480,7 +480,7 @@ fn main() -> ExitCode {
         if cli.set_ports_aside {
             let config = load(path.as_deref())?;
             if ports::set_aside(&config, Path::new(ports::RESERVED))? {
-                println!("the ports of the applications set aside in the kernel");
+                println!("the ports HOSTRIX gives set aside in the kernel");
             }
             return Ok(());
         }

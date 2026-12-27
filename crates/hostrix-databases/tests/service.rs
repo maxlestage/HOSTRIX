@@ -222,7 +222,7 @@ async fn a_server_gives_no_more_than_it_has() {
 #[tokio::test]
 async fn only_those_it_was_given_to_reach_it() {
     let dir = tempfile::tempdir().unwrap();
-    let ports = ServicePorts::in_memory(46_100..=46_120);
+    let ports = ServicePorts::in_memory(32_400..=32_420);
     let network = Network::new(ports, vec![IpAddr::V4(Ipv4Addr::LOCALHOST)]).restricted(None);
     let server = server();
     let host = Arc::new(server.clone());

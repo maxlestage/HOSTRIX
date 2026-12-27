@@ -200,8 +200,10 @@ repository variable `PUBLISH_RELEASES` is `true`
 - `hostrixd --move-out` and `HOSTRIX_MOVE_IN` move a whole server to another VPS,
   in one folder sealed under a passphrase, with `hostrix.env` and the key of the
   GitHub App.
-- The ports of the applications are set aside in the kernel: no outgoing
-  connection of the server can take the port of an application starting again.
+- The ports of the applications, of their services, of the databases and of the
+  SSH of the machines are set aside in the kernel: no outgoing connection of the
+  server can take the port of one starting again. Those of the databases of a
+  node are below the ones Linux gives (`--database-ports`, 22000-22099).
 - The certificates of the local authority say whose key signed them and that they
   are for a server: strict clients (iPhones, recent versions of Python) take them.
 - The folder of the keys is for hostrixd alone from the first start; at most

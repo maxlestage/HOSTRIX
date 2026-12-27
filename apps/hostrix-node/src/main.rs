@@ -94,8 +94,9 @@ struct Cli {
     /// nothing: it runs none.
     #[arg(long, env = "HOSTRIX_NODE_DATABASES", value_parser = databases::gives)]
     databases: Option<hostrix_contracts::cloud::Capacity>,
-    /// The ports of the loopback its databases listen on.
-    #[arg(long, default_value = "43000-43099")]
+    /// The ports of the loopback its databases listen on: like those of its
+    /// instances, below the ones Linux takes for connections going out.
+    #[arg(long, default_value = "22000-22099")]
     database_ports: String,
     /// Where it answers the visitors near it, as an edge, over HTTP
     /// (`[::]:80`); nothing: it is not an edge.

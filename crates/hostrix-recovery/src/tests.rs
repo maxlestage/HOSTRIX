@@ -170,7 +170,7 @@ async fn after_a_reboot_everything_runs_again() {
     let empty = server.app("empty").await;
 
     // Before: three applications deployed (shop twice: v2 runs).
-    let (before, _, before_instances) = server.boot(43100..=43119);
+    let (before, _, before_instances) = server.boot(32_200..=32_219);
     let first = server.origin.commits.last().unwrap().clone();
     for app in [shop, blog, gone] {
         before.deploy(app, &first, Trigger::Manual).await.unwrap();
@@ -230,7 +230,7 @@ async fn after_a_reboot_everything_runs_again() {
             .unwrap();
     }
     drop(before);
-    let (after, bus, after_instances) = server.boot(43120..=43139);
+    let (after, bus, after_instances) = server.boot(32_220..=32_239);
     let report = recover(&after).await.unwrap();
 
     assert_eq!(report.interrupted_builds, 1);
@@ -309,7 +309,7 @@ async fn after_a_reboot_everything_runs_again() {
 async fn a_new_installation_has_nothing_to_recover() {
     let server = Server::new().await;
     server.app("shop").await;
-    let (deployer, _, _) = server.boot(43140..=43149);
+    let (deployer, _, _) = server.boot(32_240..=32_249);
     let report = recover(&deployer).await.unwrap();
     assert!(report.is_empty());
     assert_eq!(report.idle, 1);

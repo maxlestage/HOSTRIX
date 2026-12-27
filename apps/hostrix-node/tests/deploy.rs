@@ -307,11 +307,11 @@ fn alive(pid: &str) -> bool {
 
 #[tokio::test]
 async fn a_deployment_runs_on_the_nodes_and_outlives_one() {
-    let world = world(&["node-a", "node-b"], 39_700..=39_749).await;
+    let world = world(&["node-a", "node-b"], 31_700..=31_749).await;
     let app = AppId::new();
     let artifact = world.artifact(app).await;
-    let first = Node::start(&world, "node-a", 39_600);
-    let second = Node::start(&world, "node-b", 39_650);
+    let first = Node::start(&world, "node-a", 31_600);
+    let second = Node::start(&world, "node-b", 31_650);
     let mut programs = [("node-a", Some(first)), ("node-b", Some(second))];
     world.online("node-a").await;
     world.online("node-b").await;
@@ -495,7 +495,7 @@ async fn an_edge_answers_near_the_visitors() {
     use hostrix_contracts::ports::Proxy as _;
     use hostrix_ssl::Issuer as _;
 
-    let world = world(&["edge-a"], 39_850..=39_899).await;
+    let world = world(&["edge-a"], 31_850..=31_899).await;
     let free = || {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         listener.local_addr().unwrap().port()
@@ -564,7 +564,7 @@ async fn an_edge_answers_near_the_visitors() {
     let (stop, stopped) = tokio::sync::watch::channel(false);
     tokio::spawn(edges.clone().follow(stopped));
 
-    let program = Node::start_with(&world, "edge-a", 39_800, world.port, &more);
+    let program = Node::start_with(&world, "edge-a", 31_800, world.port, &more);
     world.online("edge-a").await;
     // Nothing is said to the edges before the routes are all there.
     until("the edge is known", async || {
@@ -676,7 +676,7 @@ async fn an_edge_answers_near_the_visitors() {
     // was told.
     stop.send(true).unwrap();
     drop(program);
-    let _alone = Node::start_with(&world, "edge-a", 39_800, 1, &more);
+    let _alone = Node::start_with(&world, "edge-a", 31_800, 1, &more);
     until("alone, it answers with what it runs", async || {
         let (status, body) = at(http, "near.test").await?;
         (status == 200 && body == "from the artifact").then_some(())

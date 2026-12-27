@@ -25,7 +25,7 @@ Wants=network-pre.target
 
 [Service]
 Type=simple
-# The ports of the applications, that no connection may take: written in the
+# The ports HOSTRIX gives, that no connection may take: written in the
 # kernel, that the service itself cannot change (+: out of its sandbox).
 ExecStartPre=+-/usr/local/bin/hostrix-agent --config /etc/hostrix/hostrix.toml --set-ports-aside
 ExecStart=/usr/local/bin/hostrix-agent --config /etc/hostrix/hostrix.toml

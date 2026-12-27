@@ -91,7 +91,7 @@ impl Link for NearLink {
 /// `host`, as if it were on another server.
 pub fn far(host: Arc<dyn DatabaseHost>) -> Remote {
     let served = Served::new(host, Arc::new(NearDial));
-    Remote::new(Arc::new(NearLink(Arc::new(served))), 43_980..=43_999)
+    Remote::new(Arc::new(NearLink(Arc::new(served))), 32_180..=32_199)
 }
 
 pub struct World {
