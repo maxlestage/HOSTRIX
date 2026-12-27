@@ -201,7 +201,7 @@ no se ha quitado ningún ajuste. Una sola vez, a mano:
    antes del paso 1: la 0.1.0 no conoce este ajuste.
 
    ```toml
-   public_keys = ["7a427305ff0b0e17c7a0887f4e31c3637e0e2ceac80ee416bbddc524be57fc65"]
+   public_keys = ["fae65c8fca77dc253d7c2d83e65c216562b593b71a3a7abf481cf9ee580b0f04"]
    ```
 
 3. Ejecute el instalador de la versión nueva. También reemplaza los servicios,
