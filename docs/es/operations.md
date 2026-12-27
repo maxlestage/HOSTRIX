@@ -1118,7 +1118,8 @@ construye y prueba los archivos de cada versión (`hostrix-linux-x86_64.tar.gz` 
 `hostrix-linux-aarch64.tar.gz`, cada uno en una máquina de su arquitectura;
 su `SHA256SUMS` y `VERSION`, sus notas en `CHANGELOG.md`) y lo guarda como
 artefacto de su ejecución. Solo lo publica como release del repositorio
-si la variable del repositorio `PUBLISH_RELEASES` vale `true`.
+si `PUBLISH_RELEASES` vale `true`, como variable del repositorio o como secreto
+(la variable va primero).
 Debe entonces cumplir las condiciones de `tools/release_check.ry`: más reciente que
 la última, sus notas completas, todas las tareas de su versión hechas en
 `ROADMAP.md`, la última noche en verde, sus archivos firmados con una clave que el instalador da a los servidores

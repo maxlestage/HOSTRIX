@@ -1090,7 +1090,8 @@ builds and tests the archives of each version (`hostrix-linux-x86_64.tar.gz` and
 `hostrix-linux-aarch64.tar.gz`, each on a machine of its architecture;
 its `SHA256SUMS` and `VERSION`, notes in `CHANGELOG.md`) and keeps it as an
 artifact of its run. It publishes it as a release of the repository
-only when the repository variable `PUBLISH_RELEASES` is `true`.
+only when `PUBLISH_RELEASES` is `true`, as a variable of the repository or as a
+secret (the variable goes first).
 It must then meet the conditions of `tools/release_check.ry`: newer than the last
 one, its notes complete, every task of its version done in `ROADMAP.md`, the last
 night green, its files signed with a key the installer gives the servers
