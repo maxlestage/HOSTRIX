@@ -92,6 +92,19 @@ jobs:
           else
             echo "site=true" >> "$GITHUB_OUTPUT"
           fi
+      - name: Will this run publish a new version?
+        if: github.event_name != 'pull_request'
+        env:
+          ASKED: ${{ vars.PUBLISH_RELEASES }}
+          AS_SECRET: ${{ secrets.PUBLISH_RELEASES != '' }}
+          KEY: ${{ secrets.RELEASE_KEY != '' }}
+        run: |
+          if [ "${ASKED,,}" = true ]; then said="yes, once everything is green, if it is not published yet"
+          elif [ "$AS_SECRET" = true ]; then said="no: PUBLISH_RELEASES is a secret, it must be a repository variable"
+          elif [ -z "$ASKED" ]; then said="no: the repository variable PUBLISH_RELEASES is not set"
+          else said="no: PUBLISH_RELEASES is \"$ASKED\", not \"true\""; fi
+          [ "$KEY" = true ] || said="$said; the secret RELEASE_KEY is not set"
+          echo "::notice title=Publication::$said"
 
   rust:
     name: Rust, ${{ matrix.arch }} (fmt, clippy, tests, binaries)
