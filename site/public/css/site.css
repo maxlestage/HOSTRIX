@@ -727,7 +727,7 @@ facile-island { display: block; min-width: 0; }
 
 .road { position: relative; display: grid; gap: 10px; max-width: 760px; margin: 0 auto 26px; }
 .road-item { position: relative; display: flex; align-items: center; gap: 14px; padding: 14px 16px; border-radius: var(--radius-s); border: 1px solid var(--line); background: var(--surface); overflow: hidden; }
-.road-item::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: calc((var(--i) + 1) * 10%); background: linear-gradient(90deg, rgba(16, 185, 129, .14), transparent); pointer-events: none; }
+.road-item::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: calc((var(--i) + 1) * 6.25%); background: linear-gradient(90deg, rgba(16, 185, 129, .14), transparent); pointer-events: none; }
 .road-v { position: relative; display: grid; place-items: center; min-width: 52px; height: 34px; padding: 0 8px; border-radius: 10px; font: 800 .9rem var(--mono); background: var(--surface-2); border: 1px solid var(--line-2); }
 .road-t { position: relative; flex: 1; min-width: 0; font-weight: 600; font-size: .95rem; }
 .road-s { position: relative; display: inline-flex; align-items: center; gap: 4px; flex: none; font: 600 .72rem var(--mono); color: var(--dim); text-align: right; }
@@ -1060,3 +1060,4 @@ facile-island { display: block; min-width: 0; }
   .word > span { transform: none; }
 }
 .marquee-copy { display: contents; }
+.cta + .after { margin-top: 36px; }

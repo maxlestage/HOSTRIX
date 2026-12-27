@@ -9,12 +9,12 @@ textes = {
   menu: "Menú"
   langue: "Idioma"
   nav: [["#concept" "Concepto"] ["#pipeline" "Pipeline"] ["#modules" "Módulos"] ["#securite" "Seguridad"] ["/roadmap" "Hoja de ruta"] ["#faq" "FAQ"]]
-  badge: "Versión 0.1.0"
+  badge: "Versión 0.2.0"
   badge_texte: "Proyecto privado, en desarrollo"
   hero_sous: "Tu VPS. Tus aplicaciones. Tu infraestructura."
   hero_lead: "HOSTRIX es una plataforma independiente para alojar, compilar y desplegar aplicaciones web. Conecta un repositorio de GitHub: HOSTRIX detecta la tecnología, instala las dependencias, compila, elige el runtime y pone tu aplicación en línea, directamente en tu VPS."
   cta_decouvrir: "Descubrir HOSTRIX"
-  stats: [[48 "" "crates Rust especializadas"] [19 "" "pasos de despliegue verificados"] [596 "" "pruebas en cada cambio"] [0 "" "PaaS obligatorio"]]
+  stats: [[68 "" "crates Rust especializadas"] [19 "" "pasos de despliegue verificados"] [1564 "" "pruebas en cada cambio"] [0 "" "PaaS obligatorio"]]
   terminal_titre: "hostrix — despliegue"
   terminal_commande: "git push origin main"
   terminal_fin: "En línea en https://tienda.apps.example.com"
@@ -32,7 +32,7 @@ textes = {
     ["engrenage" "Automatización" "Detección, instalación, compilación y despliegue se encadenan solos, en cada push."]
     ["bouclier" "Seguridad" "Aplicaciones y builds aislados, secretos cifrados, mínimo privilegio en cada capa."]
     ["bouee" "Fiabilidad" "Snapshots, copias verificadas, restauración y recuperación automática tras un incidente."]
-    ["fusee" "Escalabilidad" "Un VPS hoy, varios nodos mañana: la arquitectura está lista para crecer."]
+    ["fusee" "Escalabilidad" "Un solo VPS basta. Añade nodos, regiones, o dos servidores más para que HOSTRIX continúe cuando uno de ellos cae."]
   ]
   pipeline_eyebrow: "El pipeline"
   pipeline_titre: "Del push a producción, en 19 pasos."
@@ -40,7 +40,7 @@ textes = {
   phases: ["Fuente" "Análisis" "Build" "Release" "Puesta en línea"]
   archi_eyebrow: "Arquitectura"
   archi_titre: "Siete capas, un monolito modular."
-  archi_lead: "HOSTRIX Core orquesta todos los módulos mediante interfaces Rust internas claramente definidas. Dos ejecutables: hostrixd, el demonio central, y hostrix-agent, el agente aislado de ejecución."
+  archi_lead: "HOSTRIX Core orquesta todos los módulos mediante interfaces Rust internas claramente definidas. Cuatro ejecutables: hostrixd, el demonio central; hostrix-agent, el agente aislado de ejecución; hostrix-node, para los demás servidores; hostrix, la línea de comandos."
   couches: [
     ["Interfaz" ["HOSTRIX Dashboard" "API REST" "WebSockets"]]
     ["Orquestación" ["HOSTRIX Core" "Event Manager" "Task Manager" "Scheduler" "Permissions" "Authentication"]]
@@ -65,9 +65,15 @@ textes = {
     ["reseau" "Proxy inverso nativo" "HTTP/1.1, HTTP/2, WebSockets, compresión, límites, enrutamiento por dominio, recargado en caliente sin cortar una conexión. Sin Nginx ni Traefik."]
     ["globe" "Dominios automáticos" "Cada aplicación recibe <nombre>.<tu dominio> en cuanto está en línea; tus dominios propios se verifican por DNS antes de enrutarse."]
     ["cadenas" "HTTPS automático" "Certificados Let's Encrypt (ACME HTTP-01), renovados solos, caducidades vigiladas; HTTP redirigido a HTTPS."]
-    ["cle" "Secretos cifrados" "Cifrado por sobre (XChaCha20-Poly1305), rotación, entregados a los builds y a las instancias, ocultos en los registros, nunca se vuelven a mostrar."]
+    ["cle" "Secretos cifrados" "Cifrado por sobre (XChaCha20-Poly1305), rotación, entregados a las instancias, y a los builds solo si tú lo dices, ocultos en los registros, nunca se vuelven a mostrar."]
     ["base" "Base nuage integrada" "Usuarios, builds, releases, dominios, eventos: todo se guarda localmente en nuage, cifrado, verificado al arrancar."]
     ["pouls" "Monitorización y alertas" "Procesador, memoria, disco y red por aplicación y del servidor, registros en directo y búsqueda, alertas por correo o webhook."]
+    ["serveur" "Varios servidores" "Nodos que se conectan solos con TLS mutuo, regiones, bordes cerca de los visitantes; las aplicaciones de un nodo perdido arrancan de nuevo en otro lugar."]
+    ["base" "Bases de datos" "PostgreSQL, MariaDB, MySQL, Valkey y Redis, dadas a tus aplicaciones en un paso, copiadas, y devueltas a cualquier segundo de los últimos siete días."]
+    ["puce" "Máquinas virtuales" "Un Linux propio junto a las aplicaciones, con QEMU y KVM, con sus discos, sus instantáneas y sus redes privadas, accesibles por WireGuard."]
+    ["boite" "Almacenamiento S3" "Archivos guardados por nombre, cifrados con una clave por espacio, versionados, releídos cada mes; compatible con las herramientas S3."]
+    ["eclair" "Funciones y colas" "Componentes WebAssembly, una instancia por petición; colas, horarios y pasos encadenados, reintentados solos."]
+    ["pouls" "Costes y consejos" "Lo que consume cada aplicación, facturas y presupuestos, y consejos que aceptas o rechazas."]
   ]
   tech_eyebrow: "Project Detector"
   tech_titre: "Once tecnologías reconocidas desde el primer día."
@@ -120,8 +126,8 @@ textes = {
   protections: ["Usuario sin privilegios" "Espacios de nombres Linux" "Cgroups delegados" "Seccomp: 44 llamadas rechazadas" "Sistema de solo lectura" "Carpeta de build desechable" "Red que se puede cortar" "Límites de memoria y CPU" "Límite de procesos" "Cuota de disco" "Límite de tiempo" "Cortafuegos nftables" "Bloqueo de SSH" "Secretos cifrados" "Webhooks firmados" "Registro de auditoría verificado"]
   interdits_titre: "Un build nunca puede alcanzar"
   interdits: ["Los secretos de HOSTRIX" "Los datos de otras aplicaciones" "La configuración del servidor" "Los archivos fuera de su carpeta" "Los privilegios de root" "Los demás procesos del servidor"]
-  roles_titre: "Cuatro roles, permisos por aplicación"
-  roles: [["Owner" "Control total"] ["Administrator" "Administración general"] ["Developer" "Repositorios, builds y despliegues"] ["Viewer" "Solo consulta"]]
+  roles_titre: "Ocho roles, permisos por aplicación"
+  roles: [["Owner" "Control total"] ["Admin" "Administración general"] ["Security" "Secretos, cuentas, registro de auditoría"] ["Operator" "Desplegar y mantener el servidor"] ["Developer" "Repositorios, builds y despliegues"] ["Billing" "Consumo y facturas"] ["Viewer" "Solo consulta"] ["Guest" "Lo que se le confía, nada más"]]
   backup_eyebrow: "Copias de seguridad"
   backup_titre: "Tus datos, protegidos y restaurables."
   backup_lead: "Una copia cifrada de la base y de los volúmenes cada 24 horas, en disco o en Cloudflare R2, con la configuración y las claves selladas por una frase secreta: un servidor nuevo se restaura solo con ella."
@@ -131,16 +137,16 @@ textes = {
   dash_eyebrow: "Dashboard"
   dash_titre: "Toda tu infraestructura, una sola pantalla."
   dash_lead: "El dashboard está escrito en Rust con Egui, compilado a WebAssembly y servido por el propio HOSTRIX. Modo oscuro, gráficos, búsqueda global, acciones rápidas."
-  dash_pages: ["Overview" "Applications" "GitHub" "Deployments" "Builds" "Releases" "Runtimes" "Containers" "Dependencies" "Domains" "SSL" "Storage" "Databases" "Snapshots" "Backups" "Recovery" "Secrets" "Logs" "Monitoring" "Security" "Users" "Permissions" "Settings"]
+  dash_pages: ["Overview" "Applications" "GitHub" "Deployments" "Builds" "Releases" "Runtimes" "Containers" "Dependencies" "Domains" "SSL" "Storage" "Databases" "Buckets" "Machines" "Services" "Regions" "Snapshots" "Backups" "Recovery" "Secrets" "Logs" "Monitoring" "Security" "Billing" "Approvals" "Users" "Permissions" "Settings"]
   dash_apps: [["tienda" "en línea"] ["api-clientes" "en línea"] ["blog" "build"] ["worker-correos" "en línea"]]
   roadmap_eyebrow: "Hoja de ruta"
-  roadmap_titre: "Veinte fases, diecinueve entregadas."
-  roadmap_lead: "Todo está escrito y probado en cada cambio: 596 pruebas, fuzzing, fallos simulados, el recorrido completo de principio a fin. Falta una prueba en un VPS real de OVHcloud antes de la 1.0."
-  jalons: [["0.1" "Cimientos, Core, nuage y paquets" true] ["0.2" "GitHub y repositorios" true] ["0.3" "Detección y dependencias" true] ["0.4" "Build Engine y aislamiento" true] ["0.5" "Native Runtime" true] ["0.6" "Docker Runtime" true] ["0.7" "Despliegue automático" true] ["0.8" "Proxy, dominios y HTTPS" true] ["0.9" "Dashboard, monitorización y copias" true] ["1.0" "Producción autónoma y segura" false]]
-  phases_titre: "Las 20 fases de desarrollo"
+  roadmap_titre: "Cuarenta y ocho fases, cuarenta terminadas."
+  roadmap_lead: "Todo está escrito y probado en cada cambio: 1564 pruebas, fuzzing, fallos simulados, el recorrido completo de principio a fin. Faltan las pruebas en máquinas reales, la auditoría externa y las aplicaciones móviles."
+  jalons: [["0.1" "Cimientos, Core, nuage y paquets" true] ["0.2" "GitHub y repositorios" true] ["0.3" "Detección y dependencias" true] ["0.4" "Build Engine y aislamiento" true] ["0.5" "Native Runtime" true] ["0.6" "Docker Runtime" true] ["0.7" "Despliegue automático" true] ["0.8" "Proxy, dominios y HTTPS" true] ["0.9" "Dashboard, monitorización y copias" true] ["1.0" "Producción autónoma y segura" false] ["2.0" "Varios servidores" false] ["2.1" "Cimientos Cloud" true] ["3.0" "Máquinas, almacenamiento y bases" true] ["3.1" "Redes, funciones y servicios" true] ["3.2" "Edge e identidad" true] ["4.0" "Costes, consejos y móvil" false]]
+  phases_titre: "Las 20 primeras fases"
   phases_liste: ["Cimientos Rust y workspace" "HOSTRIX Core e integración de nuage" "API paquets y autenticación" "Integración con GitHub" "Repository Manager" "Project Detector" "Dependency Manager híbrido" "Build Engine y Build Isolation" "Native Runtime" "Container Runtime" "Hybrid Execution Selector" "Deployment Engine y Releases" "Supervisor y Recovery Engine" "Proxy inverso, dominios y SSL" "Storage, Snapshots y Backups" "Monitorización, registros y alertas" "Dashboard web Egui" "Instalación en VPS y cortafuegos (prueba en un VPS real pendiente)" "Seguridad avanzada y pruebas de producción" "HOSTRIX 1.0: documentación, versiones publicadas, su propio sitio"]
-  apres_titre: "Después: HOSTRIX 2.0, en doce fases"
-  apres: ["Arquitectura y consolidación" "Dependencias y datos" "Deployment Intelligence" "Orquestador y nodos" "Runtimes avanzados" "Blue-green y canario" "Self-Healing" "Seguridad 2.0" "Observabilidad 2.0" "Móvil, CLI y SDK" "Recuperación ante desastres" "HOSTRIX 2.0 en producción"]
+  apres_titre: "Después, veintiocho fases más"
+  apres: ["Arquitectura y consolidación" "Dependencias y datos" "Deployment Intelligence" "Orquestador y nodos" "Runtimes avanzados" "Blue-green y canario" "Self-Healing" "Seguridad 2.0" "Observabilidad 2.0" "Móvil, CLI y SDK" "Recuperación ante desastres" "HOSTRIX 2.0 en producción" "Cualquier VPS" "Arquitectura Cloud" "Varias regiones" "Plano de control redundante" "Máquinas virtuales" "Almacenamiento" "Bases de datos" "Redes privadas" "Funciones y workflows" "Catálogo de servicios" "Edge y CDN" "Identidad y seguridad" "Costes y facturas" "Consejos" "Todo desde un teléfono" "Producción"]
   eco_eyebrow: "Ecosistema"
   eco_titre: "Construido con piezas bajo control."
   eco_lead: "HOSTRIX se apoya en proyectos independientes escritos en Rust. Y este sitio está escrito en Rythme, listo para que lo aloje el propio HOSTRIX."
@@ -162,6 +168,7 @@ textes = {
     ["¿Puedo usar mis propios dominios?" "Sí: cada aplicación recibe <nombre>.<tu dominio>, y tus dominios propios se verifican por DNS y luego se sirven en HTTPS con un certificado Let's Encrypt renovado automáticamente."]
     ["¿Cómo se protegen mis datos?" "Instantáneas de la base cada hora, una copia cifrada completa cada 24 horas (se guardan las 7 últimas), en disco o en R2. Cada restauración comprueba primero las huellas SHA-256; una base dañada se detecta al arrancar y se aparta, nunca se sobrescribe."]
     ["¿Hace falta la línea de comandos?" "Solo para instalar: un comando. Después, cada push despliega, y todo se gestiona desde el dashboard web, también en el móvil."]
+    ["¿Cuántos servidores hacen falta?" "Uno basta, en cualquier proveedor, en x86_64 o ARM64. Otros pueden unirse para llevar aplicaciones o bases; con tres servidores, HOSTRIX mismo continúa cuando uno de ellos cae."]
   ]
   final_titre: "Deploy. Run. Manage. Recover."
   final_texte: "Una plataforma autónoma, segura, escalable y bajo tu control, para alojar tus aplicaciones sin depender de un proveedor de PaaS."
@@ -180,7 +187,7 @@ textes = {
   mentions: "Aviso legal"
   confidentialite: "Privacidad"
   licence: "Licencia privada"
-  statut: "Versión 0.1.0 · proyecto privado"
+  statut: "Versión 0.2.0 · proyecto privado"
   fait_avec: "Sitio escrito en Rythme con Facile"
   droits: "© 2026 Maxime Nathan Lestage. Todos los derechos reservados."
   independant: "HOSTRIX es un proyecto independiente, sin relación con GitHub, Docker o Cloudflare. Los nombres y marcas citados pertenecen a sus propietarios."
@@ -209,7 +216,7 @@ textes = {
     ["Tus derechos" "Conforme al RGPD, puedes pedir al editor del sitio el acceso, la rectificación o el borrado de datos que te conciernen."]
   ]
   road_fait: "entregado"
-  road_attente: "prueba en VPS pendiente"
+  road_attente: "pruebas pendientes"
   rm_titre: "Hoja de ruta"
   rm_lead: "Cada versión, fase y tarea de HOSTRIX, y en qué punto está. Se mantiene en el repositorio y se publica aquí en cada cambio."
   rm_avancement: "de las tareas hechas"
