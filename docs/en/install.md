@@ -193,10 +193,16 @@ setting was removed. Once, by hand:
 1. **Back up, and keep that backup**: `hostrixd --backup-now`, hostrixd stopped. The database gains
    tables 0.1.0 does not know, and 0.1.0 then refuses to start on it: going back
    to 0.1.0 means restoring this backup.
-2. Run the installer of the new version. It also replaces the services, which
+2. From here on, updates are signed: add the key of the releases to
+   `/etc/hostrix/hostrix.toml`, under the line `[updates]` already there. Not
+   before step 1: 0.1.0 does not know this setting.
+
+   ```toml
+   public_keys = ["7a427305ff0b0e17c7a0887f4e31c3637e0e2ceac80ee416bbddc524be57fc65"]
+   ```
+
+3. Run the installer of the new version. It also replaces the services, which
    the sandbox of the builds needs.
-3. With `[updates] auto = true`, set `[updates] public_keys` first: without it
-   the configuration is refused. From here on, updates are signed.
 4. `hostrixd --doctor` says what is left to do.
 
 From one later version to the next, the previous one still starts on the

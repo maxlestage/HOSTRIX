@@ -7,8 +7,8 @@
 # - a new version is published once, on the commit given, with its notes and
 #   its files, the signature with them when there is one; published again, nothing changes; a file missing from a
 #   published release is added;
-# - a version that lacks a condition (its signature, a good night, a task of
-#   ROADMAP.md) is refused, and told what is missing;
+# - a version that lacks a condition (its signature, a key the servers are given,
+#   a good night, a task of ROADMAP.md) is refused, and told what is missing;
 # - files that do not match (VERSION, SHA256SUMS, the VERSION in the archive)
 #   are refused, and so is a tag that exists without a release.
 #
@@ -88,7 +88,8 @@ EOF
 chmod +x "$work/bin/gh"
 export PATH="$work/bin:$PATH" GITHUB_STATE="$work/github" GITHUB_REPOSITORY=owner/hostrix
 export GITHUB_SHA=0123456789abcdef0123456789abcdef01234567 CHANGELOG="$work/CHANGELOG.md"
-export ROADMAP="$work/ROADMAP.md"
+export ROADMAP="$work/ROADMAP.md" CONFIGURATION="$work/hostrix.toml"
+echo 'public_keys = ["abc123"]' > "$CONFIGURATION"
 printf '## Version 1.0 — One\n\n### Phase 1 · A\n- [x] 1.1 Done\n' > "$ROADMAP"
 echo success > "$work/github/nightly"
 publish() { DIST="$work/dist" RELEASE_VERSION=1.0.0 ./scripts/publish-release.sh; }
@@ -135,6 +136,10 @@ refused() { # refused WHY: said, and nothing published
 }
 refused "RELEASE.sig is not there"
 echo signature > "$work/dist/RELEASE.sig"
+refused "who signed is not known"
+echo def456 > "$work/dist/SIGNER"
+refused "\`public_keys\` does not hold def456"
+echo abc123 > "$work/dist/SIGNER"
 echo failure > "$work/github/nightly"
 refused "it ended with: failure"
 echo success > "$work/github/nightly"
@@ -149,6 +154,7 @@ echo v0.9.0 > "$work/github/latest"
 # Published once, on the commit given.
 pack 1.0.0 1.0.0
 echo signature > "$work/dist/RELEASE.sig"
+echo abc123 > "$work/dist/SIGNER"
 publish > "$work/out"
 release="$work/github/releases/v1.0.0"
 [ "$(cat "$release/target")" = "$GITHUB_SHA" ] || fail "published on another commit"

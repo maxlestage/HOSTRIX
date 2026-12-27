@@ -5,14 +5,16 @@ use roadmap
 
 ## The conditions of `version`: `{name missing}`, `missing` being empty when it
 ## is met. `facts` holds the texts `changelog` and `roadmap`, the version
-## `published` last (empty: none), whether the files are `signed`, and how the
+## `published` last (empty: none), the public key of the `signer` of the files
+## (empty: nobody), the `configuration` servers are installed with, and how the
 ## last `nightly` run ended (`success`…).
 fn conditions(version facts) = [
   {name: "newer than what is published" missing: _newer(version facts.published)}
   {name: "its notes in CHANGELOG.md" missing: _noted(version facts.changelog)}
   {name: "its tasks in ROADMAP.md" missing: _done(version facts.roadmap)}
   {name: "the last night (long fuzzing, load, advisories)" missing: _night(facts.nightly)}
-  {name: "its signature (the secret RELEASE_KEY)" missing: if facts.signed then "" else "RELEASE.sig is not there"}
+  {name: "its signature (the secret RELEASE_KEY)" missing: if facts.signer == "" then "RELEASE.sig is not there" else ""}
+  {name: "its key, given to the servers (config/hostrix.example.toml)" missing: _known(facts.signer facts.configuration)}
 ]
 
 ## Whether every condition is met.
@@ -44,6 +46,13 @@ fn _done(version plan)
     |> reject(fn([_ done _ _]) = done)
     |> map(fn([id _ _ _]) = id)
   if is_empty(left) then "" else "to do: {join(left ", ")}"
+end
+
+# Servers that do not know the key would refuse every update signed with it.
+fn _known(signer configuration)
+  given = lines(configuration).filter(fn(line) = starts_with(line "public_keys = ")) |> join("\n")
+  if signer != "" and contains(given "\"{signer}\"") then ""
+  else "`public_keys` does not hold {if signer == "" then "it" else signer}"
 end
 
 fn _night(ended) = if ended == "success" then "" else "it ended with: {if ended == "" then "nothing known" else ended}"

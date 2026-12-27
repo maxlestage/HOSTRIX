@@ -1111,16 +1111,18 @@ con la nueva y retire la antigua.
 
 ## Versiones
 
-HOSTRIX es privado (`LICENSE`): sus versiones no se publican.
+HOSTRIX no es software libre (`LICENSE`): sus versiones solo se publican por
+decisión de su autor.
 `hostrixd --version` y `hostrix-agent --version` dicen cuál se ejecuta. La CI
 construye y prueba los archivos de cada versión (`hostrix-linux-x86_64.tar.gz` y
 `hostrix-linux-aarch64.tar.gz`, cada uno en una máquina de su arquitectura;
 su `SHA256SUMS` y `VERSION`, sus notas en `CHANGELOG.md`) y lo guarda como
 artefacto de su ejecución. Solo lo publica como release del repositorio
-privado si la variable del repositorio `PUBLISH_RELEASES` vale `true`.
+si la variable del repositorio `PUBLISH_RELEASES` vale `true`.
 Debe entonces cumplir las condiciones de `tools/release_check.ry`: más reciente que
 la última, sus notas completas, todas las tareas de su versión hechas en
-`ROADMAP.md`, la última noche en verde, sus archivos firmados. El resumen de cada
+`ROADMAP.md`, la última noche en verde, sus archivos firmados con una clave que el instalador da a los servidores
+(`public_keys` de `config/hostrix.example.toml`). El resumen de cada
 ejecución dice las que faltan.
 
 Para instalar un archivo concreto, déselo al instalador (`HOSTRIX_ARCHIVE=/ruta/hostrix-linux-x86_64.tar.gz`);

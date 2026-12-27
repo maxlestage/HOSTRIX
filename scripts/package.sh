@@ -5,7 +5,8 @@
 # dashboard, the example configuration, the systemd units), dist/SHA256SUMS,
 # dist/VERSION and dist/RELEASE (what the release is, read by the updates), signed
 # in dist/RELEASE.sig when RELEASE_KEY holds the key of the releases
-# (hostrix-agent --new-release-key): the files of a release.
+# (hostrix-agent --new-release-key): the files of a release. dist/SIGNER, the
+# public key of who signed, is for scripts/publish-release.sh.
 #
 # Needs the release binaries, in the folder HOSTRIX_BINARIES or in
 # target/release (those published are made by scripts/build-portable.py, to
@@ -38,5 +39,8 @@ tar -C "$work" -czf "dist/$name.tar.gz" "$name"
 (cd dist && sha256sum "$name.tar.gz" > SHA256SUMS)
 # What hostrix-agent --update reads first.
 echo "$version" > dist/VERSION
-"$from/hostrix-agent" --describe-release dist
+said=$("$from/hostrix-agent" --describe-release dist)
+echo "$said"
+# The public key of who signed it; empty when nobody did.
+echo "$said" | sed -n 's/^RELEASE: .*, signed by \([0-9a-f]*\)$/\1/p' > dist/SIGNER
 echo "packed dist/$name.tar.gz ($version, $(du -h "dist/$name.tar.gz" | cut -f1))"

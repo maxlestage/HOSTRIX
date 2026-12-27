@@ -13,7 +13,8 @@
 # - the installer runs again (an upgrade): the configuration stays;
 # - the server moves (--move-out, HOSTRIX_MOVE_IN) to an empty one: its owner
 #   signs in there, with the configuration it had;
-# - an archive altered is refused.
+# - an archive altered is refused, and so is an update that nobody signed, or
+#   that another key did.
 #
 # A system without the GNU C library, and one too old, are refused.
 #
@@ -25,7 +26,8 @@ archive=hostrix-linux-$(uname -m).tar.gz
 
 inside() {
   cat <<'EOF'
-set -euo pipefail
+set -Eeuo pipefail
+trap 'echo "failed: line $LINENO: $BASH_COMMAND" >&2' ERR
 # The programs of HOSTRIX run without the installer's settings, which they
 # would read as their own configuration (HOSTRIX_<KEY>).
 clean() { env -u HOSTRIX_ARCHIVE -u HOSTRIX_START -u HOSTRIX_EMAIL -u HOSTRIX_PASSWORD -u HOSTRIX_FIREWALL "$@"; }
@@ -75,11 +77,21 @@ grep -q "^CapabilityBoundingSet=CAP_NET_ADMIN" /etc/systemd/system/hostrix-agent
 # A newer release is seen (here, in a folder).
 mkdir -p /tmp/releases && echo 9.9.9 > /tmp/releases/VERSION
 clean HOSTRIX_UPDATES__URL=file:///tmp/releases hostrix-agent --check-update | grep -q "HOSTRIX 9.9.9 is out"
-# Nothing nobody signed is installed without being asked.
-if clean HOSTRIX_UPDATES__URL=file:///tmp/releases hostrix-agent --update > /tmp/unsigned.log 2>&1; then
-  echo "an unsigned release was installed" >&2; exit 1
-fi
-grep -q -- "--allow-unsigned" /tmp/unsigned.log
+# It is not installed: nobody signed it, then another key did (this server knows
+# the key of HOSTRIX), then no key is known to check it with.
+not_updated() {
+  local why="$1"; shift
+  if clean HOSTRIX_UPDATES__URL=file:///tmp/releases hostrix-agent "$@" --update > /tmp/update.log 2>&1; then
+    echo "a release was installed that should not be: $why" >&2; exit 1
+  fi
+  grep -q -- "$why" /tmp/update.log || { cat /tmp/update.log >&2; exit 1; }
+}
+sed 's/"version": "[^"]*"/"version": "9.9.9"/' /src/dist/RELEASE > /tmp/releases/RELEASE
+not_updated "RELEASE.sig"
+printf '%0128d' 7 > /tmp/releases/RELEASE.sig
+not_updated "its signature is of no key known here"
+sed 's/^public_keys = .*/public_keys = []/' /etc/hostrix/hostrix.toml > /tmp/no-key.toml
+not_updated "--allow-unsigned" --config /tmp/no-key.toml
 case "$(getent passwd hostrix | cut -d: -f7)" in */nologin) ;; *) echo "hostrix may log in" >&2; exit 1 ;; esac
 
 answers

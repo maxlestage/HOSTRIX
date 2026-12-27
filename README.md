@@ -54,8 +54,8 @@ running as root: with `HOSTRIX_FIREWALL=1`, it applies the firewall (nftables:
 SSH, 80 and 443 only; SSH connections limited per address; addresses failing
 to log in banned, for longer each time). Its rules: `hostrix-agent
 --print-firewall`; its settings: `[firewall]` in the configuration.
-`hostrix-agent --update` installs a newer release: checked against its
-SHA256SUMS, its programs tried first, `hostrixd` restarted while systemd keeps
+`hostrix-agent --update` installs a newer release: its signature checked
+(`[updates] public_keys`), the server backed up, its programs tried first, `hostrixd` restarted while systemd keeps
 ports 80 and 443 open (`hostrixd.socket`: no client refused), and put back if
 it does not answer (`[updates] auto = true` to do it by itself).
 With `HOSTRIX_DOMAIN=hostrix.example.com`, the dashboard is at that name, in

@@ -4,8 +4,9 @@
 #   rythme tools/release_check.ry [VERSION]    # that of Cargo.toml
 #
 # What is not in the files comes from the environment: PUBLISHED, the version
-# published last; NIGHTLY, how the last nightly run ended; SIGNED, "yes" when
-# the files are. CHANGELOG and ROADMAP: other files than those of the repository.
+# published last; NIGHTLY, how the last nightly run ended; SIGNER, the public
+# key of who signed the files. CHANGELOG, ROADMAP and CONFIGURATION: other files
+# than those of the repository.
 use lib/notes
 use lib/release
 
@@ -21,7 +22,8 @@ told = release.conditions(version {
   roadmap: read_file(said("ROADMAP" "ROADMAP.md")) |> unwrap
   published: said("PUBLISHED" "")
   nightly: said("NIGHTLY" "")
-  signed: said("SIGNED" "") == "yes"
+  signer: said("SIGNER" "")
+  configuration: read_file(said("CONFIGURATION" "config/hostrix.example.toml")) |> unwrap
 })
 
 print(release.report(version told))

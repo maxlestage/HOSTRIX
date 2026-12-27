@@ -120,7 +120,7 @@ test "a private project: no link to its code, no way to install it, no open lice
     assert_eq(b.contains("Apache-2.0") false)
     assert_eq(b.contains("open source") false)
   end
-  assert(client.get("/").body.contains("0.1.0") "the version")
+  assert(client.get("/").body.contains("0.2.0") "the version")
   assert(client.get("/legal").body.contains("licence privée") "the license, in the legal notice")
 end
 
