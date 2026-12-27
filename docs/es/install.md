@@ -196,10 +196,16 @@ no se ha quitado ningún ajuste. Una sola vez, a mano:
    parado. La base de datos gana
    tablas que la 0.1.0 no conoce, y la 0.1.0 se niega entonces a arrancar con
    ella: volver atrás exige restaurar esta copia.
-2. Ejecute el instalador de la versión nueva. También reemplaza los servicios,
+2. Las actualizaciones van ahora firmadas: añada la clave de las versiones a
+   `/etc/hostrix/hostrix.toml`, bajo la línea `[updates]` que ya está ahí. No
+   antes del paso 1: la 0.1.0 no conoce este ajuste.
+
+   ```toml
+   public_keys = ["7a427305ff0b0e17c7a0887f4e31c3637e0e2ceac80ee416bbddc524be57fc65"]
+   ```
+
+3. Ejecute el instalador de la versión nueva. También reemplaza los servicios,
    que el entorno aislado de los builds necesita.
-3. Con `[updates] auto = true`, ponga antes `[updates] public_keys`: sin ello la
-   configuración se rechaza. Las actualizaciones van ahora firmadas.
 4. `hostrixd --doctor` dice lo que queda por hacer.
 
 De una versión posterior a la siguiente, la anterior sigue arrancando con la

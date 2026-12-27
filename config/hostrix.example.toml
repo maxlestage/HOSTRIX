@@ -157,9 +157,9 @@ auto = false
 url = "https://github.com/maxlestage/HOSTRIX/releases/latest/download"
 check_every_hours = 24
 health_timeout_secs = 60
-# The keys the releases are signed with (hostrix-agent --new-release-key
-# makes one); needed by auto and by the nodes.
-public_keys = []
+# The keys the releases are signed with: this one is the key of HOSTRIX. An
+# update signed by another one is refused. Needed by auto and by the nodes.
+public_keys = ["7a427305ff0b0e17c7a0887f4e31c3637e0e2ceac80ee416bbddc524be57fc65"]
 # How long each node has to come back with its instances.
 node_timeout_secs = 300
 

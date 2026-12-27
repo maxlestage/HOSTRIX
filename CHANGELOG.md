@@ -40,8 +40,15 @@ simulated one only. The iOS and Android clients are not made.
 - From 0.1.0, back up first (`hostrixd --backup-now`, hostrixd stopped) and keep that backup:
   the database gains tables that 0.1.0 does not know, and going back means restoring it. Then
   run the installer again. `docs/en/install.md` says it step by step.
-- An update must be signed now. Give the public key of the releases in `[updates] public_keys`;
-  `auto = true` is refused without it, and a release nobody signed needs `--allow-unsigned`.
+- An update must be signed now. A new server knows the key of the releases. To one installed
+  with 0.1.0, give it once the backup is made, before the installer, under the line
+  `[updates]` of `/etc/hostrix/hostrix.toml` (`auto = true` is refused without it, and a
+  release nobody signed needs `--allow-unsigned`):
+
+  ```toml
+  public_keys = ["7a427305ff0b0e17c7a0887f4e31c3637e0e2ceac80ee416bbddc524be57fc65"]
+  ```
+
 - A secret is given to the instances only, and decrypted when they
   start. The commands of a build get a secret only when it says so
   (`PUT /v1/apps/:id/secrets/:name` with `"at": ["build"]` or

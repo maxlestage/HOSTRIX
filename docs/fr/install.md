@@ -198,10 +198,16 @@ ils sont : aucun réglage n'a été retiré. Une seule fois, à la main :
    arrêté. La base
    gagne des tables que la 0.1.0 ne connaît pas, et la 0.1.0 refuse alors de
    démarrer dessus : y revenir demande de restaurer cette sauvegarde.
-2. Lancez l'installateur de la nouvelle version. Il remplace aussi les services,
+2. Les mises à jour sont désormais signées : ajoutez la clé des versions dans
+   `/etc/hostrix/hostrix.toml`, sous la ligne `[updates]` qui s'y trouve déjà.
+   Pas avant l'étape 1 : la 0.1.0 ne connaît pas ce réglage.
+
+   ```toml
+   public_keys = ["7a427305ff0b0e17c7a0887f4e31c3637e0e2ceac80ee416bbddc524be57fc65"]
+   ```
+
+3. Lancez l'installateur de la nouvelle version. Il remplace aussi les services,
    ce dont le bac à sable des builds a besoin.
-3. Avec `[updates] auto = true`, réglez d'abord `[updates] public_keys` : sans
-   cela, la configuration est refusée. Les mises à jour sont désormais signées.
 4. `hostrixd --doctor` dit ce qui reste à faire.
 
 D'une version suivante à l'autre, la précédente démarre toujours sur la base :
