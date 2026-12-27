@@ -1,7 +1,7 @@
 # Release notes
 
-Each version of HOSTRIX has its section here. HOSTRIX is private (`LICENSE`):
-its versions are published only when asked. To make one: raise `version` in `Cargo.toml`
+Each version of HOSTRIX has its section here. HOSTRIX is not free software
+(`LICENSE`): its versions are published only when asked. To make one: raise `version` in `Cargo.toml`
 (`[workspace.package]`) and add its section below, `## X.Y.Z — date`. The CI
 builds and tests its archives (`hostrix-linux-x86_64.tar.gz` and
 `hostrix-linux-aarch64.tar.gz`: `hostrixd`,
@@ -11,105 +11,92 @@ it publishes it as a GitHub release of this repository only when the
 repository variable `PUBLISH_RELEASES` is `true`
 (`tools/release_notes.ry`, `scripts/publish-release.sh`).
 
-## 0.2.0 — 2026-12-23
+## 0.2.0 — 2026-12-27
 
-- Programs have accounts of their own (`hostrix service-accounts`): keys that always end,
-  or none at all, for a CI that proves who it is (`hostrix exchange`, GitHub Actions, GitLab…).
-- API tokens limited to a role, to an application, an environment, a project.
-- Rules of access (`hostrix access-rules`): from where, at which hours, with a second factor,
-  from a session just opened. `hostrixd --suspend-access-rules` for whoever locked themselves out.
-- An application reserved to its people (`[access]` in `hostrix.toml`): the proxy asks at each
-  request who comes, sends them to sign in to HOSTRIX, and tells the application who it is,
-  signed. Programs show a key; what is said public stays open.
-- The keys of the server (`hostrix keys`): what each protects and how old it is; the master
-  key of the secrets replaced without stopping anything, by itself if asked (`[keys]`), the one
-  before kept for the backups made with it.
-- The certificates of the nodes are renewed over their connection (they ended after a year),
-  and the authority that signs them, and those of the regions, is replaced with nobody left
-  out (`hostrix keys rotate nodes`), by itself a year before it ends.
-- What the applications are made of: at each build the libraries of the lock files are kept;
-  the vulnerabilities known in what runs are looked up each night if asked
-  (`[security] vulnerabilities = "osv"`), told once, accepted for a reason and a time
-  (`hostrix vulnerabilities`, the Security tab).
-- The bill of materials of a build (`hostrix sbom`, CycloneDX) and its signed provenance
-  (`hostrix provenance`, SLSA).
-- One place for every audit log: sent as it is written, signed, to an address of yours
-  (`[audit] forward_url`), with those of the regions that give theirs (`[region] audit`).
-  `hostrix audit` reads them.
-- What the installation asks of itself (`[compliance]`): second factor, age of the keys,
-  backups, vulnerabilities, audit log sent outside; checked each night, kept in the audit
-  log (`hostrix compliance`). A build that would bring a vulnerability can be refused.
-- What people and programs never do is told, as the audit log says it: guessed passwords,
-  sign-ins from a new place, many things removed, a program that does something new
-  (`hostrix anomalies`). Nothing is stopped, nothing leaves the server.
-- Security incidents: opened by what is critical or by hand, with what could contain them
-  (sign out, revoke the tokens, lock the account), done once someone allows it
-  (`hostrix security-incidents`).
-- After a restart of a server with cloud-init (Ubuntu), hostrix-agent, and with it the
-  applications kept apart by systemd, might not start: a circle in the order of the services.
-- What each application, machine, database, disk and bucket uses, day by day, for the server
-  and each organisation, kept once it is gone (`hostrix consumption`): the backups too, and
-  the bytes exchanged with the visitors.
-- What it costs (`hostrix billing`, and the page Billing): prices from a day on, by kind of
-  thing; plans, credits and discounts; invoices that no longer change, as CSV, Markdown or a
-  page to print; where the month is going, budgets that are told of; and a check that what
-  was counted adds up.
-- What could be better is recommended (`hostrix recommendations`, and the page
-  Recommendations): what is given too much, what will soon lack, instances all in one place,
-  a day that cost far more, what keeps breaking, what nobody uses. Each says why, how sure it
-  is, what it risks and costs, how to go back. Nothing is done before a person approves it,
-  as they read it; then it is said whether it held.
-- The whole cloud from a phone: the first account is made in the browser, with the link
-  the installation ends with (`hostrixd --setup-link`); one page for all that waits for an
-  answer (`hostrix approvals`); an application deployed, brought back, scaled and set; an
-  incident taken by someone, with what they say of it (`hostrix incident`); the
-  organisations, the journal, the plugins, the updates, one's own account; every region in
-  one view, down to the server of each. Without the network, for who asks for it, what was
-  read stays readable a week on their device, and nothing is done.
-- Fixed: a table made in MariaDB or MySQL while HOSTRIX copied the database was in the copy and
-  in the log after it, and going back to a moment then failed. Tables now wait for the copy to
-  end; rows do not.
-- Fixed: for five minutes after an update, a browser could open the dashboard with files of
-  two versions; and a page said the network failed until it was opened again, once the
-  network was back.
-- Fixed: with several servers that go on for each other, one that had led and came back took
-  the lead from the one that had it, which stopped; and two could be elected for the same
-  number, so that a node could not tell their orders apart. One leader at most for each
-  number now, and one that comes back follows.
-- Fixed: a backup of a server that holds a cluster, regions, certificates or plugins did not
-  hold them: elsewhere, the nodes and the regions had to be joined again. They come back with
-  it, and so do their connections, by themselves.
-- Fixed: a commit whose files are those of an earlier one was said to serve under the earlier
-  commit.
-- Fixed: refusing to limit a token to what one does not see said whether it exists.
-- Fixed: the digest of a release changed with the version of HOSTRIX that showed it.
-- Proved every night or at every change: a global server and its regions under load and
-  losses, a server lost with all it had put back elsewhere, the data of each published
-  version opened by this one, every route tried on the things of another organisation, and a
-  year of invoices compared to the cent with an accountant's.
-- Before deploying: where the needs are going (`hostrix forecast`), what it would cost
-  (`hostrix estimate`), what a node lost or added would change (`hostrix simulate`).
-- MicroVMs: their disk could wait for ever for an answer lost between KVM and QEMU.
-- Before the application (`[edge]`): the proxy keeps the answers that may be shared, as
-  their headers or its rules say, and gives them again, even while the application does not
-  answer. Each deployment empties it; `hostrix purge` does it by path, by tag or whole.
-- Limits by address and networks refused, for each application; so many connections at once
-  for one address, whatever it asks.
-- `[routing] balance = "latency"`: the instance that answers fastest.
-- Edges (`hostrix-node --edge-http --edge-https`): nodes that answer the visitors near them
-  with their cache or the instances they run, else ask the server. Domains, limits and
-  certificates come to them; purges too, and those they missed; they go on without the
-  server. `hostrix edges`: what each region answered, and how fast.
-- Services installed in one click (`hostrix services`, the Services page): ten to start
-  with (Gitea, Grafana, Meilisearch, Memos, Miniflux, ntfy, Umami, Uptime Kuma,
-  Vaultwarden, WordPress) and four infrastructures, with their settings, their secrets and
-  their databases. Later versions with the data copied first, back to the version before
-  with its data, and taken away without anything left.
-- Services and plugins of others: signed, by the publishers named in `hostrix.toml`, read
-  before they are accepted (`hostrix service publish`, `hostrix plugin publish`,
-  `hostrix plugins bring`).
-- Repaired: an application in a container could not write in its volumes when hostrixd has
-  no privilege, as it is installed. The container now runs as the user of its volume.
+The first version one can run on several servers, with databases, virtual machines and
+storage of its own, and use whole from a phone. The applications of 0.1.0 go on as they are.
+
+What it brings, in short:
+
+- **Applications**: previews, environments, canary and blue-green deployments, scaling by itself,
+  functions, queues, applications that sleep, variables written in the dashboard.
+- **Services**: databases, buckets, virtual machines, private networks, and ten services
+  installed in one click.
+- **Several servers**: nodes, regions, edges near the visitors, and a HOSTRIX that goes on when
+  one of its three servers is lost.
+- **Any provider**: twelve Linux systems, x86_64 and ARM64, and a whole server moved to
+  another VPS in one folder.
+- **Security and money**: rules of access, vulnerabilities, compliance, incidents;
+  consumption, invoices, budgets, recommendations.
+- **The phone**: GitHub connected, applications deployed, approvals answered, from the dashboard
+  or `hostrix`, the command line.
+
+It has not run on a rented VPS yet: its installation, its updates and its applications are
+tried in virtual machines and containers. Machines at a provider (Hetzner) were tried with a
+simulated one only. The iOS and Android clients are not made.
+
+### Before updating
+
+- From 0.1.0, back up first (`hostrixd --backup-now`, hostrixd stopped) and keep that backup:
+  the database gains tables that 0.1.0 does not know, and going back means restoring it. Then
+  run the installer again. `docs/en/install.md` says it step by step.
+- An update must be signed now. Give the public key of the releases in `[updates] public_keys`;
+  `auto = true` is refused without it, and a release nobody signed needs `--allow-unsigned`.
+- A secret is given to the instances only, and decrypted when they
+  start. The commands of a build get a secret only when it says so
+  (`PUT /v1/apps/:id/secrets/:name` with `"at": ["build"]` or
+  `["build", "run"]`); a secret of the instances alone no longer makes a new
+  build. Deleting an application deletes its secrets.
+- The logs ask `view_logs` and the metrics `view_metrics` (a
+  `viewer` has both); a user shows `disabled`; who may not see an application
+  is answered 403 whether it exists or not.
+- `POST /v1/me/totp/enable` asks the password, and
+  `/v1/me/totp/disable` and `/v1/me/recovery-codes` ask a code too; turning
+  two-factor authentication on ends the other sessions.
+
+### Applications
+
+- GitHub is connected from the dashboard, on a phone too: a few touches make the
+  GitHub App and choose its repositories, with no key to copy, no file to change
+  and no restart. The same page makes an application from a repository and
+  deploys it. `[github]` in `hostrix.toml` still gives an App instead.
+- The variables of an application are written in HOSTRIX: in the dashboard (its
+  Variables tab, one by one or a whole `.env` pasted), with `hostrix env`, or by
+  the API, for each environment, and applied at once if asked. What is a secret
+  is recognised and kept encrypted.
+- Environments per application (`development`, `staging`, custom), each with
+  its releases, instances, domains, secrets (`NAME@environment`), volumes and
+  settings (branch, deployment on push, instances, memory, CPU, variables);
+  deploying one never stops another. `/v1/apps/:id/environments` adds,
+  changes, deploys and deletes them.
+- A preview per pull request (`[deployments] previews`, never for a fork):
+  its environment `preview-<number>`, deployed at each push, at
+  `preview-<number>-<app>.<base>`, its health in `GET /v1/apps/:id/previews`;
+  deleted when the pull request is closed or after `preview_ttl_hours`.
+- The address of a preview is said in its pull request, in one comment kept up to date.
+- One deployment strategy per application (`[deploy] strategy`, or
+  `PUT /v1/apps/:id/strategy`): `zero_downtime` (the default, as before) or
+  `standard` (the old instances stop first; the release before started again
+  if the new one fails), `blue_green` or `canary`.
+- Blue-green deployments (`strategy = "blue_green"`): the new release
+  prepared beside, checked, the routes of every domain switched in one change
+  (`Proxy::set_routes`, atomic in the HOSTRIX proxy); the release before kept
+  ready for `blue_green_keep_mins`, a rollback then switching back at once.
+- Canary deployments of production (`strategy = "canary"`, `[canary]`): a share
+  of the traffic, watched, then more; back as soon as too many requests fail or
+  are too slow; `GET`/`POST /v1/apps/:id/canary` to follow it and decide; the
+  proxy counts requests, errors and latency per instance.
+- Automatic scaling (`PUT /v1/apps/:id/autoscaling`): CPU thresholds per
+  instance, sustained for a time before acting, a cooldown after each change,
+  within the bounds and the `[autoscaling]` limits of the server (instances
+  together, free memory kept); an alert for each change. Said plainly: on one
+  server it is never high availability.
+- Scaling by hand (`POST /v1/apps/:id/environments/:env/scale`): instances,
+  memory and CPU; the running release made again from the same build,
+  nothing rebuilt, kept by the next deployments; bounds per environment
+  (`PUT …/bounds`, from 1 to 64), deployments run within them.
+- An application nobody uses can sleep (`[run] sleep_after_secs`): the next request starts
+  it and waits for it.
 - Functions: a WebAssembly component deployed as any application, each request in an
   instance of its own, with its limits (`[function]`), no file, no process, and no network
   but the hosts written. `hostrixd --template rust-function` writes one in Rust.
@@ -117,9 +104,93 @@ repository variable `PUBLISH_RELEASES` is `true`
   workflows (`[[workflows.<name>.steps]]`) and calls one does not wait for (`hostrix call`).
   Tried again later and later, kept 14 days with what was sent and answered
   (`hostrix executions`, the Executions tab), tried again or stopped by hand.
-- The address of a preview is said in its pull request, in one comment kept up to date.
-- An application nobody uses can sleep (`[run] sleep_after_secs`): the next request starts
-  it and waits for it.
+- Nothing done twice: the plan of a git tree is read once; a build made
+  from the same files with the same settings (plan, mode, runtimes, versions
+  of the secrets, HOSTRIX) is reused, its artifact checked first, instead of
+  built again; at most `builds.max_parallel` builds at once on the server.
+- What a project needs, proposed before it applies: the variables it expects
+  (example files and the code of eight languages; required, secret), the data
+  it keeps (SQLite, uploads, `VOLUME`s), the services it talks to and the
+  resources an instance takes, each with why. `GET /v1/apps/:id/needs` shows
+  them; each is accepted, modified or refused (`PUT …/needs/:key`), from the
+  next deployment; a required variable accepted and not given stops the
+  deployment before the build, saying which. Fuzzed.
+- Templates ready to deploy (`templates/`, built into HOSTRIX): an API in
+  Rust, Node.js, Python or Go, a PHP site, a static site and a Facile
+  application, each answering `/health`; `hostrixd --template` writes one,
+  `GET /v1/templates` gives them.
+- The artifacts kept as `[deployments]` says: the newest ones
+  (`artifacts_kept`), younger than `artifacts_max_age_days`, within
+  `artifacts_max_mib` per application, the one running always kept. Shared
+  between nodes behind an interface (`ArtifactPeer`): a node that lacks an
+  artifact obtains it from another as a bundle, refused unless its record,
+  its links, its size and its SHA-256 are those expected.
+- Applications no longer wait for each other: pushes, scales, rollbacks and
+  switches of mode are done in order for each application, side by side
+  between them.
+- The proxy: weights per instance (0: no traffic), paths sent to other
+  instances (the longest prefix), `least_connections` beside round robin
+  (requests counted until their body is sent), and session affinity by an
+  HttpOnly cookie that never gives the address away; `[routing] balance` and
+  `sticky` in `hostrix.toml`, frozen with each release.
+- `[routing] balance = "latency"`: the instance that answers fastest.
+- Containers: secrets given as read-only files too (`/run/secrets/NAME`,
+  never in an image, deleted with the container); base images pulled again
+  at each build; the `HEALTHCHECK` of an image makes its instance unhealthy;
+  old images (beyond those of the last releases) and untagged ones removed
+  after each deployment.
+- Destructive database migrations (a table or column dropped or renamed, a type
+  changed, rows deleted) are found in the files of a project at each deployment:
+  the release that makes one is no longer reversible, a rollback over it is
+  refused unless forced, and the automatic rollback alerts instead.
+- A deleted application takes its scale bounds and autoscaling policy along.
+- hostrixd now installs the runtimes a server lacks (`[runtimes]`): Node.js
+  and Go, and Rythme and Facile too, checksums verified, readable in the
+  build sandbox, first in the `PATH` of the instances; `.facile-version` and
+  `.rythme-version` pin them. A runtime the server has is not installed again.
+- The runtimes over time: a dated history (`history.jsonl`), an update that
+  installs the newest version beside the others, going back to the previous
+  version (the newest held back, kept for the releases using it), and an
+  uninstall that refuses a version a running release uses.
+- Signed runtimes: the list of checksums of Node.js is trusted only when one
+  of its releasers signed it (their 30 keys are in the repository, checked
+  with OpenPGP); nothing is installed without a published checksum; the
+  runtimes in place have their software bill of materials (CycloneDX).
+- Offline: a runtime already installed is used only if its files are still
+  those installed (each installation keeps their SHA-256); otherwise, or with
+  nothing fitting, the refusal says what was asked, what cannot be reached,
+  what is installed and why it does not do.
+- Native applications isolated by systemd (`native_isolation = "systemd"`):
+  each a service of its own, a Linux user of its own, its artifact read-only,
+  one folder to write in, its own `/tmp`, the data of HOSTRIX out of sight, no
+  capability, the system calls of a service only. hostrixd stays without
+  privilege: hostrix-agent makes the units on its socket (its user only),
+  from the instance asked, by its own rules.
+- A change of runtime checked first (refused with every reason: no engine,
+  a Dockerfile going native, volumes going native, data without backups),
+  the server backed up before, nothing migrated, the mode back if anything
+  fails.
+
+### Before the application
+
+- Before the application (`[edge]`): the proxy keeps the answers that may be shared, as
+  their headers or its rules say, and gives them again, even while the application does not
+  answer. Each deployment empties it; `hostrix purge` does it by path, by tag or whole.
+- Limits by address and networks refused, for each application; so many connections at once
+  for one address, whatever it asks.
+- Edges (`hostrix-node --edge-http --edge-https`): nodes that answer the visitors near them
+  with their cache or the instances they run, else ask the server. Domains, limits and
+  certificates come to them; purges too, and those they missed; they go on without the
+  server. `hostrix edges`: what each region answered, and how fast.
+- Each change of the proxy is checked whole first (addresses, certificates,
+  destinations that answer), applied at once, and what was there before comes
+  back when what follows fails. A reload with one wrong certificate or setting
+  changes nothing.
+- Weighted routing spreads its requests instead of sending long runs to the
+  same instance.
+
+### Data and services
+
 - Databases (`[databases]`, `hostrix databases`, the Databases page): PostgreSQL, MariaDB,
   MySQL, Valkey and Redis, as their publishers make them, each in a container without any
   privilege. Given to an application, whose secret `DATABASE_URL` or `REDIS_URL` has the
@@ -133,9 +204,6 @@ repository variable `PUBLISH_RELEASES` is `true`
   that gives room to databases (`HOSTRIX_NODE_DATABASES`): it takes its place when its server
   is lost, or when asked, at the same address (`hostrix databases standbys`, `switch`).
   Off by default.
-- An application deleted stops at once, and is routed no more: until now what ran went on
-  until the next start of `hostrixd`. What the applications in containers write is in their
-  logs, as for the others, and Docker keeps 30 MiB of it for each at most.
 - Buckets (`[objects]`, `hostrix buckets`, the Buckets page): files kept by name, for the
   programs that speak S3. On your server, encrypted with a key for each bucket, at a name
   of your own in HTTPS. Older versions kept, objects nobody can remove before a date,
@@ -161,62 +229,17 @@ repository variable `PUBLISH_RELEASES` is `true`
   and names of one's own for the machines. Phones and computers come in from anywhere by
   WireGuard (`[compute] vpn`, `hostrix networks device`, a code to scan), and the networks of
   two servers or two regions are linked the same way (`hostrix networks link`).
-- Copies elsewhere (`[copies]`, `hostrix copies`): the disks of the machines, the disks apart
-  and the buckets, sent to the destinations of the backups, another HOSTRIX among them. Only
-  what changed leaves, encrypted; the newest copy is read again, whole, on its own; what is
-  altered is mended from it. One command, or a page, puts one back, on a new server too.
 - Machines at a provider (`[compute.providers.NAME]`, `--host NAME`): a server of Hetzner
   Cloud, made, resized and removed like the others. Never without being named, nor beyond
   what the section allows. Not yet tried with a real account.
-- HOSTRIX itself can be on three servers, or five (`[quorum]`, `hostrix quorum`, the
-  Regions page): one leads, the others have the same state, and one of them goes on
-  within about ten seconds when it is lost. What the API confirmed is never lost. Never
-  two lead at once, and the nodes and the regions do not obey one that led before.
-  The applications of the nodes go on meanwhile, and nothing is built again: the
-  builds are copied to every server.
-  `hostrixd --quorum-alone` goes on with the last one left.
-- A region can be a whole HOSTRIX of its own, joined to a global server
-  (`[region]`, `hostrix clusters`, the Regions page). The global one sees what it
-  runs and what happens there, and has it deploy, restart or scale. Cut off, the
-  region goes on alone, then says what happened; an order is done at most once, and
-  refused when the region changed in between. The link is mutual TLS 1.3, opened by
-  the region: no port to open on its side.
-- GitHub is connected from the dashboard, on a phone too: a few touches make the
-  GitHub App and choose its repositories, with no key to copy, no file to change
-  and no restart. The same page makes an application from a repository and
-  deploys it. `[github]` in `hostrix.toml` still gives an App instead.
-- The variables of an application are written in HOSTRIX: in the dashboard (its
-  Variables tab, one by one or a whole `.env` pasted), with `hostrix env`, or by
-  the API, for each environment, and applied at once if asked. What is a secret
-  is recognised and kept encrypted.
-- HOSTRIX installs on a VPS of any provider: Debian, Ubuntu, AlmaLinux, Rocky
-  Linux, RHEL, Fedora, Amazon Linux, openSUSE, Arch Linux… Its programs start
-  from glibc 2.28 on, the installer uses the packages of the system, and
-  `HOSTRIX_ANY_OS` is no longer needed.
-- HOSTRIX publishes its own dashboard, its API and the webhooks of GitHub at
-  `api.public_url`, in HTTPS, through its proxy (`HOSTRIX_DOMAIN` at
-  installation): no tunnel, no other proxy, a phone is enough. Each client is
-  counted by its own address there, and no application can take that name.
-- `hostrixd --move-out` and `HOSTRIX_MOVE_IN` move a whole server to another VPS,
-  in one folder sealed under a passphrase, with `hostrix.env` and the key of the
-  GitHub App.
-- The ports of the applications, of their services, of the databases and of the
-  SSH of the machines are set aside in the kernel: no outgoing connection of the
-  server can take the port of one starting again. Those of the databases of a
-  node are below the ones Linux gives (`--database-ports`, 22000-22099).
-- The certificates of the local authority say whose key signed them and that they
-  are for a server: strict clients (iPhones, recent versions of Python) take them.
-- The folder of the keys is for hostrixd alone from the first start; at most
-  sixteen repositories are fetched at once (half the memory at the peak of a
-  hundred deployments); a repository that cannot be read says why.
-- With `native_isolation = "systemd"`, the logs of the applications are read
-  (systemd made their files for root alone), from a folder hostrixd cannot
-  change, and the user of each has a name for
-  the programs that ask (`libnss-systemd`, on Debian and Ubuntu).
-- Opening the database waits up to two seconds for the one who just had it.
-- `hostrix`, the command line, is installed on the server and updated with it.
-- The shield of the API no longer takes, once in some twenty thousand, the
-  random key of a WebSocket for an attack.
+- Services installed in one click (`hostrix services`, the Services page): ten to start
+  with (Gitea, Grafana, Meilisearch, Memos, Miniflux, ntfy, Umami, Uptime Kuma,
+  Vaultwarden, WordPress) and four infrastructures, with their settings, their secrets and
+  their databases. Later versions with the data copied first, back to the version before
+  with its data, and taken away without anything left.
+- Services and plugins of others: signed, by the publishers named in `hostrix.toml`, read
+  before they are accepted (`hostrix service publish`, `hostrix plugin publish`,
+  `hostrix plugins bring`).
 - Plugins: a channel of alerts can be a program written by others. Its package
   is signed by a publisher named in the configuration, what it may do is read
   then approved by an administrator, and it runs in a sandbox with no network:
@@ -224,46 +247,93 @@ repository variable `PUBLISH_RELEASES` is `true`
   it never sees. A key, a plugin or a version can be revoked, and all of it is
   audited. `hostrix plugins` installs them, `hostrix plugin` helps to write one
   (`examples/plugins/ntfy`). None runs until `[plugins] enabled = true`.
-- A version is published only when it meets its conditions
-  (`tools/release_check.ry`): newer, its notes and its tasks complete, the last
-  night green, its files signed, no secret found in the repository.
-- The documentation has three more subjects, in each language: the architecture,
-  several servers, and how to come from 0.1.0.
+
+### Several servers
+
 - Applications run on the nodes of a cluster: `[placement] nodes = true` in
   their `hostrix.toml`, with labels if needed. What was built is sent and
   checked, the instances are spread, watched and measured there, the proxy
   reaches them through the connections the nodes open. They move when their node
   is lost, at the same address. Containers stay on the server.
-- Signing in with a provider (OpenID Connect: Google, GitLab, Keycloak,
-  Microsoft Entra…), beside the password: `[oidc]`. The account must exist; its
-  second factor is still asked. The dashboard shows the button.
-- The HTTP health check reads the whole answer: an application that writes it in
-  several parts no longer finds its connection cut, nor says so in its logs.
-- A stop of hostrixd longer than the timeout of the heartbeats no longer holds
-  every node out of placement when it starts again.
-- `/etc/hostrix/hostrix.env`: the secrets of the configuration, kept out of
-  `hostrix.toml`. The service, the agent, `--doctor` and the updates read it.
-- A push is never forgotten: past a thousand events waiting (some hundreds of
-  repositories pushed at once), those a deployment was to be made of could be
-  lost without a word. What has work to do now gets every event.
-- After a restart of the server, the applications start again two for each
-  processor at once, instead of four.
-- Load tests: a hundred, then a thousand applications on one server, their
-  measures against limits, every night (`tools/load.py`,
-  `tools/load_report.ry`).
+- Nodes (`[cluster] listen`, `/v1/nodes`): registered with their certificate
+  and protocol key given once, welcomed when they speak a common version and
+  are not revoked, their capacity and instances followed by heartbeats, lost
+  when silent past `heartbeat_timeout_secs` and back at their next heartbeat
+  (`node_changed` events), revoked at once.
+- `hostrix-node`, the program of the remote nodes (in the archive, with its
+  systemd unit and its software bill of materials): it dials out to the
+  Control Plane with its enrollment, sends its heartbeats with what the
+  machine has free, runs what it is asked with the same runtime as hostrixd
+  (shared, not copied), connects again by itself, stops when refused.
+- Placement over the nodes, every check made before a node is asked
+  anything: secrets set, volumes kept on their node, labels matched, room
+  for memory, CPU and ports; otherwise spread to the roomiest nodes, every
+  reason given when nowhere fits. Nodes drained, held out after an incident
+  until reintegrated, labelled (`/v1/nodes/:name/…`);
+  `POST /v1/apps/:id/placement` says where instances would go.
+- A node goes on without the Control Plane: the instances it was told to
+  keep are journaled on its disk and started again if it restarts alone; its
+  events are queued (append-only, bounded, losses said); connected again it
+  sends what it runs and its events, published once and acknowledged.
+- Mutual TLS between the Control Plane and its nodes (TLS 1.3): an
+  authority per cluster issues each node a certificate of its own and can
+  revoke it (a signed revocation list, checked at each connection); each side
+  proves who it is, a node speaks only for itself, and dials out (no
+  administration port on the nodes).
+- The Control Plane sends its commands to a node through the connection the
+  node opened (`Registry::command`, answered or timed out); a cluster
+  simulated on one machine (three `hostrix-node` programs) is tested: spread,
+  one killed and lost, the others untouched, back and held out, reintegrated.
+- The protocol between the Control Plane and its nodes
+  (`hostrix-agent-protocol`): length-prefixed frames, each message numbered
+  in its session and authenticated (HMAC-SHA256, checked before its body is
+  read), never taken twice nor out of time, versions agreed at the hello,
+  messages of a newer peer read as unknown. Fuzzed.
+- Several regions: the page **Regions** of the dashboard and `hostrix regions`
+  (the machines, what they are made of, what they have free, a region drained
+  for a maintenance); an application chooses its regions, the countries its
+  data stays in, and what keeps its instances apart (`[placement] regions`,
+  `countries`, `spread`); a region none of whose nodes answers is said lost, and
+  its instances start in another one allowed.
+- The base of HOSTRIX Ultimate Cloud: regions and availability zones
+  (`/v1/regions`), one model for every resource of the cloud with a version,
+  requests sent twice done once (`Idempotency-Key`), conflicts said (409), and
+  quotas by organisation (`/v1/organizations/:org/capacity`). One server is the
+  region `local` by itself: nothing to set, nothing changes for what runs on it.
+- A region can be a whole HOSTRIX of its own, joined to a global server
+  (`[region]`, `hostrix clusters`, the Regions page). The global one sees what it
+  runs and what happens there, and has it deploy, restart or scale. Cut off, the
+  region goes on alone, then says what happened; an order is done at most once, and
+  refused when the region changed in between. The link is mutual TLS 1.3, opened by
+  the region: no port to open on its side.
+- HOSTRIX itself can be on three servers, or five (`[quorum]`, `hostrix quorum`, the
+  Regions page): one leads, the others have the same state, and one of them goes on
+  within about ten seconds when it is lost. What the API confirmed is never lost. Never
+  two lead at once, and the nodes and the regions do not obey one that led before.
+  The applications of the nodes go on meanwhile, and nothing is built again: the
+  builds are copied to every server.
+  `hostrixd --quorum-alone` goes on with the last one left.
+
+### Installing and moving
+
+- HOSTRIX installs on a VPS of any provider: Debian, Ubuntu, AlmaLinux, Rocky
+  Linux, RHEL, Fedora, Amazon Linux, openSUSE, Arch Linux… Its programs start
+  from glibc 2.28 on, the installer uses the packages of the system, and
+  `HOSTRIX_ANY_OS` is no longer needed.
 - HOSTRIX runs on Linux ARM64 too: `hostrix-linux-aarch64.tar.gz`, built and
   tested on a machine of that architecture, with the same filter of system
   calls around the builds. One signed `RELEASE` covers both archives. A cluster
   has only one architecture: a node of another one is refused.
-- **Security**: the sandbox of the builds no longer shows the sockets of the
-  system. The command of a build could reach that of Docker, which is as good
-  as root, even with the network cut.
-- The service of hostrixd no longer takes back what the sandbox and the limits
-  of the builds need (`ProtectControlGroups=`, `ProtectKernelTunables=`): the CI
-  now tries them under systemd with what the unit says.
-- An alert goes to every channel at once: one that does not answer no longer
-  holds the others back. The address of a webhook, which is a secret, is no
-  longer in the error of a delivery.
+- `hostrixd --move-out` and `HOSTRIX_MOVE_IN` move a whole server to another VPS,
+  in one folder sealed under a passphrase, with `hostrix.env` and the key of the
+  GitHub App.
+- HOSTRIX publishes its own dashboard, its API and the webhooks of GitHub at
+  `api.public_url`, in HTTPS, through its proxy (`HOSTRIX_DOMAIN` at
+  installation): no tunnel, no other proxy, a phone is enough. Each client is
+  counted by its own address there, and no application can take that name.
+- `hostrix`, the command line, is installed on the server and updated with it.
+- `/etc/hostrix/hostrix.env`: the secrets of the configuration, kept out of
+  `hostrix.toml`. The service, the agent, `--doctor` and the updates read it.
 - An update of HOSTRIX is signed (Ed25519, `[updates] public_keys`), and done in
   order: what does not go together is refused first, the server is backed up,
   the nodes of the cluster are updated one after the other, then this server. A
@@ -271,13 +341,16 @@ repository variable `PUBLISH_RELEASES` is `true`
   stops there. `hostrix updates` and `GET /v1/updates` say how it went.
   **Before updating**: `[updates] auto = true` now needs `public_keys`, and a
   release nobody signed needs `--allow-unsigned`.
-- What may be lost (RPO) and how long a restore may take (RTO) are objectives,
-  of the server (`[backups] rpo_hours`, `rto_minutes`) and of each application
-  (`hostrix recovery <app> --rpo --rto`). They are measured on the backups and
-  the restores that really happened, held in the report and in
-  `GET /v1/recovery`, and a check of the health when they are not met.
-- The dashboard has a *Backups* tab for each application: how they go, what
-  would be lost, making or checking one now.
+- `hostrixd --doctor` examines the server and says what is wrong with what
+  to do about it: configuration, permissions, ports, systemd, Docker, disk,
+  database, certificates, backups, the agent and the nodes, versions. It
+  works with hostrixd stopped, changes nothing, holds no secret (`--json`
+  for a program; exits 1 on a problem).
+- After a restart of the server, the applications start again two for each
+  processor at once, instead of four.
+
+### Backups and restores
+
 - The backups that are kept are proved to restore, not only the one just made:
   every week (`[backups] check_every_hours`), one backup of the server and one
   of each application is restored aside from each destination, all of them in
@@ -287,9 +360,6 @@ repository variable `PUBLISH_RELEASES` is `true`
   restore`, `POST /v1/apps/:id/backups/restore`, or, hostrixd stopped,
   `hostrixd --restore-backup <name> --into <app>`. What is replaced is backed
   up first, and what runs of the application is started again.
-- A restore no longer empties a volume before it is sure of what takes its
-  place: each one is unpacked beside, then exchanged at once; its files keep
-  their owner when hostrixd may give them.
 - An application may have a backup policy of its own: how often, a short
   retention (the newest) and a long one (the last of each day, week and
   month), and the destinations it names. `hostrix backups <app>`,
@@ -297,26 +367,36 @@ repository variable `PUBLISH_RELEASES` is `true`
   made again. `[backups]` takes `keep_daily`, `keep_weekly`, `keep_monthly`
   for the backups of the server, and more destinations
   (`[[backups.destinations]]`).
-- Two backups never freeze the same application at the same time any more.
-- `hostrix-mobile-core`, what the iOS and Android clients will share: one
-  state, its actions, several servers, a token of its own per device kept in
-  the safe of the device and replaced before it ends, the last answers kept
-  on the screen without the network. The clients themselves are not made yet.
-- `hostrix login` to a server already known, from the same computer, no longer
-  fails because the name of the token is taken: the token is replaced.
+- What may be lost (RPO) and how long a restore may take (RTO) are objectives,
+  of the server (`[backups] rpo_hours`, `rto_minutes`) and of each application
+  (`hostrix recovery <app> --rpo --rto`). They are measured on the backups and
+  the restores that really happened, held in the report and in
+  `GET /v1/recovery`, and a check of the health when they are not met.
+- The dashboard has a *Backups* tab for each application: how they go, what
+  would be lost, making or checking one now.
+- Copies elsewhere (`[copies]`, `hostrix copies`): the disks of the machines, the disks apart
+  and the buckets, sent to the destinations of the backups, another HOSTRIX among them. Only
+  what changed leaves, encrypted; the newest copy is read again, whole, on its own; what is
+  altered is mended from it. One command, or a page, puts one back, on a new server too.
+- Migrations in two steps, expand then contract: a new version only adds to
+  the database, so going back to the previous one stays possible; only a
+  later change that removes keeps an older HOSTRIX from starting.
+
+### The dashboard, the command line, the API
+
+- The whole cloud from a phone: the first account is made in the browser, with the link
+  the installation ends with (`hostrixd --setup-link`); one page for all that waits for an
+  answer (`hostrix approvals`); an application deployed, brought back, scaled and set; an
+  incident taken by someone, with what they say of it (`hostrix incident`); the
+  organisations, the journal, the plugins, the updates, one's own account; every region in
+  one view, down to the server of each. Without the network, for who asks for it, what was
+  read stays readable a week on their device, and nothing is done.
 - The dashboard has pages for the nodes (drain, reintegrate), the alerts
   (incidents, channels, a test), the runtimes and NUAGE; one search field for
   everything; favorites; restart or deploy of several applications at once; a
   light mode; English, French and Spanish; and it can be installed like an
   application, opening without the network (nothing the API answers is kept).
   New routes: `GET /v1/runtimes`, `GET /v1/database`.
-- Live over WebSocket, beside the events (builds, deployments, alerts, the
-  nodes of a cluster): the logs of an application as it writes them
-  (`GET /v1/apps/:id/logs/live`, with `tail`, `q`, `instance`, and `after` to
-  go on after a disconnection without losing a line), the measures of the
-  server (`GET /v1/metrics/live`) and of an application
-  (`GET /v1/apps/:id/metrics/live`). Signed with the header or a ticket,
-  checked again every minute, closed when the access ends.
 - `hostrix`, the command line (`apps/hostrix-cli`, in the release archive):
   `login` and `logout` (a token of its own per computer, the password never
   kept), several servers (`servers`, `use`, `--server`), applications,
@@ -325,22 +405,48 @@ repository variable `PUBLISH_RELEASES` is `true`
   per kind of failure, completion for bash, zsh, fish, elvish and powershell.
   `hostrixd` no longer takes `HOSTRIX_API_URL`, `HOSTRIX_API_TOKEN` and
   `HOSTRIX_PASSWORD` for settings.
+- Live over WebSocket, beside the events (builds, deployments, alerts, the
+  nodes of a cluster): the logs of an application as it writes them
+  (`GET /v1/apps/:id/logs/live`, with `tail`, `q`, `instance`, and `after` to
+  go on after a disconnection without losing a line), the measures of the
+  server (`GET /v1/metrics/live`) and of an application
+  (`GET /v1/apps/:id/metrics/live`). Signed with the header or a ticket,
+  checked again every minute, closed when the access ends.
 - `hostrix-sdk`, the Rust client of the API: sign-in and tokens,
   applications, deployments, releases and rollbacks, logs, status, incidents
   and reports, domains, nodes. Typed answers checked against `openapi.json`,
   refusals with their code, no redirect followed with the token, no plain
   HTTP beyond this machine unless asked.
-- `hostrixd --doctor` examines the server and says what is wrong with what
-  to do about it: configuration, permissions, ports, systemd, Docker, disk,
-  database, certificates, backups, the agent and the nodes, versions. It
-  works with hostrixd stopped, changes nothing, holds no secret (`--json`
-  for a program; exits 1 on a problem).
+- The API under `/api/v2/` too, beside `/v1/`: the same routes, checked to
+  answer the same, with its own OpenAPI document (`/api/v2/openapi.json`).
+
+### Watching
+
+- One detection for every kind of trouble (`GET /v1/status`): beside the
+  processes, certificates, backups and disk, now the answers of the
+  applications, the connections, memory, processors, the proxy and its routes,
+  corruption (read again every day) and lost nodes; each check says its kind and
+  since when.
+- The history of incidents (`GET /v1/incidents`, `GET /v1/incidents/:id`): what was
+  seen, measured and logged, the diagnosis, the repairs, how each one ended and
+  how long it took; even a crash loop taken back within seconds.
+- Policies for repairs (`[healing]`): for each kind of fault, whether HOSTRIX
+  repairs by itself, asks a person (`GET /v1/repairs`, `POST /v1/repairs/:id`) or
+  only alerts, with how sure, how long, how many times. What may lose data is
+  always asked.
+- The repairs themselves: an application started again (also by hand,
+  `POST /v1/apps/:id/restart`), taken back, built again, or left in quarantine;
+  certificates, backups and routes made again; old builds deleted once allowed; a
+  damaged database put back from its snapshot, once an owner agrees.
 - Alerts of your own over a duration (`[[alerts.thresholds]]`): a measure of
   the server (`cpu_percent`, `memory_percent`, `disk_percent`) or of an
   application (`cpu_percent`, `memory_mib`, `error_percent`, `p95_ms`) that
   stays at a level for so many minutes alerts once, and says when it is over.
   A report of the last days to take away (`GET /v1/report`), as JSON,
   Markdown or CSV: what each application used, and the incidents.
+- An alert goes to every channel at once: one that does not answer no longer
+  holds the others back. The address of a webhook, which is a secret, is no
+  longer in the error of a delivery.
 - Distributed tracing: every request the proxy forwards is in a trace (W3C
   Trace Context). A request that comes with a `traceparent` stays in its
   trace, the application receives one naming the span of the proxy, and the
@@ -349,6 +455,34 @@ repository variable `PUBLISH_RELEASES` is `true`
   the logs that name it (`GET /v1/apps/:id/traces/:trace`), and they are
   exported to an OpenTelemetry collector (`[tracing] otlp_endpoint`, OTLP
   over HTTP).
+- The proxy counts the requests for each application, with nothing added to
+  the application: requests per second, time to answer (p50, p95, p99), share
+  of errors (5xx, and those no instance answered), availability, requests
+  under way and upgraded connections. Kept every 15 seconds for a day
+  (`GET /v1/apps/:id/traffic`), shown in the Metrics tab of the dashboard.
+- What each application uses is kept over the days: its CPU, memory,
+  instances, volumes, network and requests are added up hour by hour in the
+  database (`[metrics] keep_days`, 90 by default), survive a restart, and are
+  answered by the hour or by the day (`GET /v1/apps/:id/usage`); the last 7
+  days are shown in the Metrics tab of the dashboard.
+- A push is never forgotten: past a thousand events waiting (some hundreds of
+  repositories pushed at once), those a deployment was to be made of could be
+  lost without a word. What has work to do now gets every event.
+
+### Costs and advice
+
+- What each application, machine, database, disk and bucket uses, day by day, for the server
+  and each organisation, kept once it is gone (`hostrix consumption`): the backups too, and
+  the bytes exchanged with the visitors.
+- What it costs (`hostrix billing`, and the page Billing): prices from a day on, by kind of
+  thing; plans, credits and discounts; invoices that no longer change, as CSV, Markdown or a
+  page to print; where the month is going, budgets that are told of; and a check that what
+  was counted adds up.
+- What could be better is recommended (`hostrix recommendations`, and the page
+  Recommendations): what is given too much, what will soon lack, instances all in one place,
+  a day that cost far more, what keeps breaking, what nobody uses. Each says why, how sure it
+  is, what it risks and costs, how to go back. Nothing is done before a person approves it,
+  as they read it; then it is said whether it held.
 - Resource intelligence: HOSTRIX keeps what each instance took by itself,
   by environment and hour, and says where an environment is given more than
   it needs (or nearly reaches what it is given), what to give it instead and
@@ -356,16 +490,91 @@ repository variable `PUBLISH_RELEASES` is `true`
   `GET /v1/advice` for everything at once). Nothing is applied by itself:
   `POST …/advice/apply` applies the advice named, as a scale by hand, and
   refuses when it is no longer the one that was read. Audited.
-- What each application uses is kept over the days: its CPU, memory,
-  instances, volumes, network and requests are added up hour by hour in the
-  database (`[metrics] keep_days`, 90 by default), survive a restart, and are
-  answered by the hour or by the day (`GET /v1/apps/:id/usage`); the last 7
-  days are shown in the Metrics tab of the dashboard.
-- The proxy counts the requests for each application, with nothing added to
-  the application: requests per second, time to answer (p50, p95, p99), share
-  of errors (5xx, and those no instance answered), availability, requests
-  under way and upgraded connections. Kept every 15 seconds for a day
-  (`GET /v1/apps/:id/traffic`), shown in the Metrics tab of the dashboard.
+- Before deploying: where the needs are going (`hostrix forecast`), what it would cost
+  (`hostrix estimate`), what a node lost or added would change (`hostrix simulate`).
+
+### Accounts and access
+
+- Organisations (`/v1/organizations`): projects that group applications,
+  members and roles on an organisation or a project, invitations accepted
+  with a token (by an account, or by making one), and quotas: applications,
+  projects, members, and the instances of an environment. An application is
+  made in a project (`POST /v1/apps` with `organization` and `project`) or
+  moved into one (`PUT /v1/apps/:id/project`).
+- Three more roles, `operator`, `security` and `billing`, and `guest` for who
+  holds nothing by themselves. A role can be given on one application or on
+  one of its environments (`/v1/apps/:id/access`); every route of an
+  application checks the permission there, and the lists (applications,
+  status, incidents, repairs, live events) show what one may see.
+  `GET /v1/roles` lists the roles and the permissions, each one an action on
+  a resource; `POST /v1/users/:id/lock` locks a user out.
+- Signing in with a provider (OpenID Connect: Google, GitLab, Keycloak,
+  Microsoft Entra…), beside the password: `[oidc]`. The account must exist; its
+  second factor is still asked. The dashboard shows the button.
+- Programs have accounts of their own (`hostrix service-accounts`): keys that always end,
+  or none at all, for a CI that proves who it is (`hostrix exchange`, GitHub Actions, GitLab…).
+- API tokens limited to a role, to an application, an environment, a project.
+- Rules of access (`hostrix access-rules`): from where, at which hours, with a second factor,
+  from a session just opened. `hostrixd --suspend-access-rules` for whoever locked themselves out.
+- An application reserved to its people (`[access]` in `hostrix.toml`): the proxy asks at each
+  request who comes, sends them to sign in to HOSTRIX, and tells the application who it is,
+  signed. Programs show a key; what is said public stays open.
+- Sessions and devices are listed and ended one by one (`/v1/me/sessions`,
+  `/v1/me/devices`), the password changes through the API (`/v1/me/password`),
+  and a lost second factor is reset by an admin or with
+  `hostrixd --reset-two-factor`.
+
+### Security
+
+- **Security**: the sandbox of the builds no longer shows the sockets of the
+  system. The command of a build could reach that of Docker, which is as good
+  as root, even with the network cut.
+- The keys of the server (`hostrix keys`): what each protects and how old it is; the master
+  key of the secrets replaced without stopping anything, by itself if asked (`[keys]`), the one
+  before kept for the backups made with it.
+- The certificates of the nodes are renewed over their connection (they ended after a year),
+  and the authority that signs them, and those of the regions, is replaced with nobody left
+  out (`hostrix keys rotate nodes`), by itself a year before it ends.
+- What the applications are made of: at each build the libraries of the lock files are kept;
+  the vulnerabilities known in what runs are looked up each night if asked
+  (`[security] vulnerabilities = "osv"`), told once, accepted for a reason and a time
+  (`hostrix vulnerabilities`, the Security tab).
+- The bill of materials of a build (`hostrix sbom`, CycloneDX) and its signed provenance
+  (`hostrix provenance`, SLSA).
+- One place for every audit log: sent as it is written, signed, to an address of yours
+  (`[audit] forward_url`), with those of the regions that give theirs (`[region] audit`).
+  `hostrix audit` reads them.
+- What the installation asks of itself (`[compliance]`): second factor, age of the keys,
+  backups, vulnerabilities, audit log sent outside; checked each night, kept in the audit
+  log (`hostrix compliance`). A build that would bring a vulnerability can be refused.
+- What people and programs never do is told, as the audit log says it: guessed passwords,
+  sign-ins from a new place, many things removed, a program that does something new
+  (`hostrix anomalies`). Nothing is stopped, nothing leaves the server.
+- Security incidents: opened by what is critical or by hand, with what could contain them
+  (sign out, revoke the tokens, lock the account), done once someone allows it
+  (`hostrix security-incidents`).
+- The audit log is copied apart from the database: files of their own next
+  to the backups, only ever added to, sent to every backup destination
+  encrypted and never deleted with the old backups
+  (`hostrixd --audit-copies`, `--fetch-audit-copy`). The log is checked
+  against its copy at each start, every day, by `--check-integrity` and by
+  `GET /v1/audit/integrity`: entries removed, a log rewritten or a database
+  put back from an older backup are found, and the copy is kept whole aside.
+- Every route of the API that changes something leaves an entry in the audit
+  log, said for each in the API description (`x-hostrix-audit`); a route
+  that forgot would get one all the same (`api.change`). New entries:
+  `github.push`, `github.pull_request` and `github.release` for each
+  application concerned (a deployment is traced back to who pushed),
+  `alerts.test`, `audit.copy.restart`.
+- Secrets: a history that outlives the versions
+  (`GET /v1/apps/:id/secrets/:name`), an earlier value set again without
+  leaving the server (`…/restore`), and revocation (`…/revoke`): the value
+  of a version is erased for good, a secret whose current version is revoked
+  is given to nothing, and the answer names the environments whose instances
+  still hold it. The logs of an application hide the secrets its instances
+  were given; a credential written in `[env]` of `hostrix.toml` is refused;
+  an artifact that holds a secret of its build is refused; hostrixd and the
+  instances write no core dump.
 - Applications can be kept apart on the internal network
   (`[network] between_apps = "restricted"`): an application learns and reaches
   only its own instances and the applications it was given
@@ -381,251 +590,96 @@ repository variable `PUBLISH_RELEASES` is `true`
   `[firewall] confirm_secs`, a reload that changes what comes in waits for
   `hostrix-agent --confirm-firewall`, and returns to the rules before when
   nobody confirms.
-- HOSTRIX hosts its own site: the `hostrix.toml` at the root of its
-  repository deploys `site/` (Rythme served by Facile).
-- hostrixd now installs the runtimes a server lacks (`[runtimes]`): Node.js
-  and Go, and Rythme and Facile too, checksums verified, readable in the
-  build sandbox, first in the `PATH` of the instances; `.facile-version` and
-  `.rythme-version` pin them. A runtime the server has is not installed again.
-- The crates reviewed (`docs/architecture/crates.md`): each one's layer,
-  dependencies and dependents, checked by a test; an unused configuration
-  type removed from `hostrix-core`, outdated descriptions rewritten.
-- Sessions and devices are listed and ended one by one (`/v1/me/sessions`,
-  `/v1/me/devices`), the password changes through the API (`/v1/me/password`),
-  and a lost second factor is reset by an admin or with
-  `hostrixd --reset-two-factor`.
-- Three more roles, `operator`, `security` and `billing`, and `guest` for who
-  holds nothing by themselves. A role can be given on one application or on
-  one of its environments (`/v1/apps/:id/access`); every route of an
-  application checks the permission there, and the lists (applications,
-  status, incidents, repairs, live events) show what one may see.
-  `GET /v1/roles` lists the roles and the permissions, each one an action on
-  a resource; `POST /v1/users/:id/lock` locks a user out.
-- Secrets: a history that outlives the versions
-  (`GET /v1/apps/:id/secrets/:name`), an earlier value set again without
-  leaving the server (`…/restore`), and revocation (`…/revoke`): the value
-  of a version is erased for good, a secret whose current version is revoked
-  is given to nothing, and the answer names the environments whose instances
-  still hold it. The logs of an application hide the secrets its instances
-  were given; a credential written in `[env]` of `hostrix.toml` is refused;
-  an artifact that holds a secret of its build is refused; hostrixd and the
-  instances write no core dump.
-- The audit log is copied apart from the database: files of their own next
-  to the backups, only ever added to, sent to every backup destination
-  encrypted and never deleted with the old backups
-  (`hostrixd --audit-copies`, `--fetch-audit-copy`). The log is checked
-  against its copy at each start, every day, by `--check-integrity` and by
-  `GET /v1/audit/integrity`: entries removed, a log rewritten or a database
-  put back from an older backup are found, and the copy is kept whole aside.
-- Every route of the API that changes something leaves an entry in the audit
-  log, said for each in the API description (`x-hostrix-audit`); a route
-  that forgot would get one all the same (`api.change`). New entries:
-  `github.push`, `github.pull_request` and `github.release` for each
-  application concerned (a deployment is traced back to who pushed),
-  `alerts.test`, `audit.copy.restart`.
-- Changed: a secret is given to the instances only, and decrypted when they
-  start. The commands of a build get a secret only when it says so
-  (`PUT /v1/apps/:id/secrets/:name` with `"at": ["build"]` or
-  `["build", "run"]`); a secret of the instances alone no longer makes a new
-  build. Deleting an application deletes its secrets.
-- Organisations (`/v1/organizations`): projects that group applications,
-  members and roles on an organisation or a project, invitations accepted
-  with a token (by an account, or by making one), and quotas: applications,
-  projects, members, and the instances of an environment. An application is
-  made in a project (`POST /v1/apps` with `organization` and `project`) or
-  moved into one (`PUT /v1/apps/:id/project`).
-- Changed: the logs ask `view_logs` and the metrics `view_metrics` (a
-  `viewer` has both); a user shows `disabled`; who may not see an application
-  is answered 403 whether it exists or not.
-- Changed: `POST /v1/me/totp/enable` asks the password, and
-  `/v1/me/totp/disable` and `/v1/me/recovery-codes` ask a code too; turning
-  two-factor authentication on ends the other sessions.
-- The whole recovery is proved on real processes behind the real proxy: a release
-  that hangs taken back alone, or once a person agrees, and a crash loop with
-  nothing behind left to a person.
+- The ports of the applications, of their services, of the databases and of the
+  SSH of the machines are set aside in the kernel: no outgoing connection of the
+  server can take the port of one starting again. Those of the databases of a
+  node are below the ones Linux gives (`--database-ports`, 22000-22099).
+
+### Fixed
+
+- An application in a container could not write in its volumes when hostrixd has
+  no privilege, as it is installed. The container now runs as the user of its volume.
+- An application deleted stops at once, and is routed no more: until now what ran went on
+  until the next start of `hostrixd`. What the applications in containers write is in their
+  logs, as for the others, and Docker keeps 30 MiB of it for each at most.
+- A restore no longer empties a volume before it is sure of what takes its
+  place: each one is unpacked beside, then exchanged at once; its files keep
+  their owner when hostrixd may give them.
+- Two backups never freeze the same application at the same time any more.
+- For five minutes after an update, a browser could open the dashboard with files of
+  two versions; and a page said the network failed until it was opened again, once the
+  network was back.
+- After a restart of a server with cloud-init (Ubuntu), hostrix-agent, and with it the
+  applications kept apart by systemd, might not start: a circle in the order of the services.
+- With `native_isolation = "systemd"`, the logs of the applications are read
+  (systemd made their files for root alone), from a folder hostrixd cannot
+  change, and the user of each has a name for
+  the programs that ask (`libnss-systemd`, on Debian and Ubuntu).
+- The folder of the keys is for hostrixd alone from the first start; at most
+  sixteen repositories are fetched at once (half the memory at the peak of a
+  hundred deployments); a repository that cannot be read says why.
+- The certificates of the local authority say whose key signed them and that they
+  are for a server: strict clients (iPhones, recent versions of Python) take them.
+- The service of hostrixd no longer takes back what the sandbox and the limits
+  of the builds need (`ProtectControlGroups=`, `ProtectKernelTunables=`): the CI
+  now tries them under systemd with what the unit says.
+- The digest of a release changed with the version of HOSTRIX that showed it.
+- The HTTP health check reads the whole answer: an application that writes it in
+  several parts no longer finds its connection cut, nor says so in its logs.
 - An instance that stops at its start fails the deployment at once, instead of at
   the end of its grace.
-- Fixed: an application that speaks HTTP/1.0 no longer closes the connection of
+- An application that speaks HTTP/1.0 no longer closes the connection of
   its visitors at each request.
-- The history of incidents (`GET /v1/incidents`, `GET /v1/incidents/:id`): what was
-  seen, measured and logged, the diagnosis, the repairs, how each one ended and
-  how long it took; even a crash loop taken back within seconds.
-- Policies for repairs (`[healing]`): for each kind of fault, whether HOSTRIX
-  repairs by itself, asks a person (`GET /v1/repairs`, `POST /v1/repairs/:id`) or
-  only alerts, with how sure, how long, how many times. What may lose data is
-  always asked.
-- The repairs themselves: an application started again (also by hand,
-  `POST /v1/apps/:id/restart`), taken back, built again, or left in quarantine;
-  certificates, backups and routes made again; old builds deleted once allowed; a
-  damaged database put back from its snapshot, once an owner agrees.
-- Fixed: the deployments of production no longer delete the artifact another
+- The deployments of production no longer delete the artifact another
   environment runs; `--restore-snapshot` puts the database back as it was when the
   snapshot is damaged too; one instance crashing in a loop beside others that work
   is a warning, not a failure of the whole application.
-- One detection for every kind of trouble (`GET /v1/status`): beside the
-  processes, certificates, backups and disk, now the answers of the
-  applications, the connections, memory, processors, the proxy and its routes,
-  corruption (read again every day) and lost nodes; each check says its kind and
-  since when.
-- Fixed: an application whose instances are all unhealthy is critical, not a
+- An application whose instances are all unhealthy is critical, not a
   warning; a restart of HOSTRIX no longer alerts for applications still starting
   again.
-- Each change of the proxy is checked whole first (addresses, certificates,
-  destinations that answer), applied at once, and what was there before comes
-  back when what follows fails. A reload with one wrong certificate or setting
-  changes nothing.
-- Fixed: a domain whose certificate is missing no longer redirects to a page
+- A domain whose certificate is missing no longer redirects to a page
   that cannot open; one wrong certificate no longer keeps the others from being
   served at start; switching a route to HTTPS no longer undoes a deployment made
   at the same moment.
-- Destructive database migrations (a table or column dropped or renamed, a type
-  changed, rows deleted) are found in the files of a project at each deployment:
-  the release that makes one is no longer reversible, a rollback over it is
-  refused unless forced, and the automatic rollback alerts instead.
-- Canary deployments of production (`strategy = "canary"`, `[canary]`): a share
-  of the traffic, watched, then more; back as soon as too many requests fail or
-  are too slow; `GET`/`POST /v1/apps/:id/canary` to follow it and decide; the
-  proxy counts requests, errors and latency per instance.
-- Applications no longer wait for each other: pushes, scales, rollbacks and
-  switches of mode are done in order for each application, side by side
-  between them.
-- Weighted routing spreads its requests instead of sending long runs to the
-  same instance.
-- The proxy: weights per instance (0: no traffic), paths sent to other
-  instances (the longest prefix), `least_connections` beside round robin
-  (requests counted until their body is sent), and session affinity by an
-  HttpOnly cookie that never gives the address away; `[routing] balance` and
-  `sticky` in `hostrix.toml`, frozen with each release.
-- Blue-green deployments (`strategy = "blue_green"`): the new release
-  prepared beside, checked, the routes of every domain switched in one change
-  (`Proxy::set_routes`, atomic in the HOSTRIX proxy); the release before kept
-  ready for `blue_green_keep_mins`, a rollback then switching back at once.
-- One deployment strategy per application (`[deploy] strategy`, or
-  `PUT /v1/apps/:id/strategy`): `zero_downtime` (the default, as before) or
-  `standard` (the old instances stop first; the release before started again
-  if the new one fails), `blue_green` or `canary`.
-- A deleted application takes its scale bounds and autoscaling policy along.
-- Automatic scaling (`PUT /v1/apps/:id/autoscaling`): CPU thresholds per
-  instance, sustained for a time before acting, a cooldown after each change,
-  within the bounds and the `[autoscaling]` limits of the server (instances
-  together, free memory kept); an alert for each change. Said plainly: on one
-  server it is never high availability.
-- Scaling by hand (`POST /v1/apps/:id/environments/:env/scale`): instances,
-  memory and CPU; the running release made again from the same build,
-  nothing rebuilt, kept by the next deployments; bounds per environment
-  (`PUT …/bounds`, from 1 to 64), deployments run within them.
-- A change of runtime checked first (refused with every reason: no engine,
-  a Dockerfile going native, volumes going native, data without backups),
-  the server backed up before, nothing migrated, the mode back if anything
-  fails.
-- Containers: secrets given as read-only files too (`/run/secrets/NAME`,
-  never in an image, deleted with the container); base images pulled again
-  at each build; the `HEALTHCHECK` of an image makes its instance unhealthy;
-  old images (beyond those of the last releases) and untagged ones removed
-  after each deployment.
-- Native applications isolated by systemd (`native_isolation = "systemd"`):
-  each a service of its own, a Linux user of its own, its artifact read-only,
-  one folder to write in, its own `/tmp`, the data of HOSTRIX out of sight, no
-  capability, the system calls of a service only. hostrixd stays without
-  privilege: hostrix-agent makes the units on its socket (its user only),
-  from the instance asked, by its own rules.
-- The Control Plane sends its commands to a node through the connection the
-  node opened (`Registry::command`, answered or timed out); a cluster
-  simulated on one machine (three `hostrix-node` programs) is tested: spread,
-  one killed and lost, the others untouched, back and held out, reintegrated.
-- A node goes on without the Control Plane: the instances it was told to
-  keep are journaled on its disk and started again if it restarts alone; its
-  events are queued (append-only, bounded, losses said); connected again it
-  sends what it runs and its events, published once and acknowledged.
-- Placement over the nodes, every check made before a node is asked
-  anything: secrets set, volumes kept on their node, labels matched, room
-  for memory, CPU and ports; otherwise spread to the roomiest nodes, every
-  reason given when nowhere fits. Nodes drained, held out after an incident
-  until reintegrated, labelled (`/v1/nodes/:name/…`);
-  `POST /v1/apps/:id/placement` says where instances would go.
-- `hostrix-node`, the program of the remote nodes (in the archive, with its
-  systemd unit and its software bill of materials): it dials out to the
-  Control Plane with its enrollment, sends its heartbeats with what the
-  machine has free, runs what it is asked with the same runtime as hostrixd
-  (shared, not copied), connects again by itself, stops when refused.
-- Nodes (`[cluster] listen`, `/v1/nodes`): registered with their certificate
-  and protocol key given once, welcomed when they speak a common version and
-  are not revoked, their capacity and instances followed by heartbeats, lost
-  when silent past `heartbeat_timeout_secs` and back at their next heartbeat
-  (`node_changed` events), revoked at once.
-- Mutual TLS between the Control Plane and its nodes (TLS 1.3): an
-  authority per cluster issues each node a certificate of its own and can
-  revoke it (a signed revocation list, checked at each connection); each side
-  proves who it is, a node speaks only for itself, and dials out (no
-  administration port on the nodes).
-- The protocol between the Control Plane and its nodes
-  (`hostrix-agent-protocol`): length-prefixed frames, each message numbered
-  in its session and authenticated (HMAC-SHA256, checked before its body is
-  read), never taken twice nor out of time, versions agreed at the hello,
-  messages of a newer peer read as unknown. Fuzzed.
-- Templates ready to deploy (`templates/`, built into HOSTRIX): an API in
-  Rust, Node.js, Python or Go, a PHP site, a static site and a Facile
-  application, each answering `/health`; `hostrixd --template` writes one,
-  `GET /v1/templates` gives them.
-- A preview per pull request (`[deployments] previews`, never for a fork):
-  its environment `preview-<number>`, deployed at each push, at
-  `preview-<number>-<app>.<base>`, its health in `GET /v1/apps/:id/previews`;
-  deleted when the pull request is closed or after `preview_ttl_hours`.
-- Environments per application (`development`, `staging`, custom), each with
-  its releases, instances, domains, secrets (`NAME@environment`), volumes and
-  settings (branch, deployment on push, instances, memory, CPU, variables);
-  deploying one never stops another. `/v1/apps/:id/environments` adds,
-  changes, deploys and deletes them.
-- The artifacts kept as `[deployments]` says: the newest ones
-  (`artifacts_kept`), younger than `artifacts_max_age_days`, within
-  `artifacts_max_mib` per application, the one running always kept. Shared
-  between nodes behind an interface (`ArtifactPeer`): a node that lacks an
-  artifact obtains it from another as a bundle, refused unless its record,
-  its links, its size and its SHA-256 are those expected.
-- Nothing done twice: the plan of a git tree is read once; a build made
-  from the same files with the same settings (plan, mode, runtimes, versions
-  of the secrets, HOSTRIX) is reused, its artifact checked first, instead of
-  built again; at most `builds.max_parallel` builds at once on the server.
-- What a project needs, proposed before it applies: the variables it expects
-  (example files and the code of eight languages; required, secret), the data
-  it keeps (SQLite, uploads, `VOLUME`s), the services it talks to and the
-  resources an instance takes, each with why. `GET /v1/apps/:id/needs` shows
-  them; each is accepted, modified or refused (`PUT …/needs/:key`), from the
-  next deployment; a required variable accepted and not given stops the
-  deployment before the build, saying which. Fuzzed.
+- Opening the database waits up to two seconds for the one who just had it.
+- The shield of the API no longer takes, once in some twenty thousand, the
+  random key of a WebSocket for an attack.
+- A stop asked at the very moment hostrixd said it was ready ended it
+  at once, without its clean stop; the signals are now listened for first.
+- On a new server, the first build in the sandbox failed (a folder of
+  the caches not made yet).
+
+### How it is made
+
+- Proved every night or at every change: a global server and its regions under load and
+  losses, a server lost with all it had put back elsewhere, the data of each published
+  version opened by this one, every route tried on the things of another organisation, and a
+  year of invoices compared to the cent with an accountant's.
+- The whole recovery is proved on real processes behind the real proxy: a release
+  that hangs taken back alone, or once a person agrees, and a crash loop with
+  nothing behind left to a person.
 - The database through a whole life, in one test: encrypted, migrated,
   written, a failed transaction leaving nothing, a backup, the process killed
   while it writes, every acknowledged write found again with sound pages, then
   the backup restored on a new server.
-- Migrations in two steps, expand then contract: a new version only adds to
-  the database, so going back to the previous one stays possible; only a
-  later change that removes keeps an older HOSTRIX from starting.
+- Load tests: a hundred, then a thousand applications on one server, their
+  measures against limits, every night (`tools/load.py`,
+  `tools/load_report.ry`).
 - At startup, what HOSTRIX relies on in NUAGE and MEMOIRE (encryption, a
   wrong key refused, durability, transactions, integrity check, encrypted
   backups) is checked on a database of its own; an engine that lacks it is
   refused, saying what is missing, and the versions are in the journal.
-- Offline: a runtime already installed is used only if its files are still
-  those installed (each installation keeps their SHA-256); otherwise, or with
-  nothing fitting, the refusal says what was asked, what cannot be reached,
-  what is installed and why it does not do.
-- Signed runtimes: the list of checksums of Node.js is trusted only when one
-  of its releasers signed it (their 30 keys are in the repository, checked
-  with OpenPGP); nothing is installed without a published checksum; the
-  runtimes in place have their software bill of materials (CycloneDX).
-- The runtimes over time: a dated history (`history.jsonl`), an update that
-  installs the newest version beside the others, going back to the previous
-  version (the newest held back, kept for the releases using it), and an
-  uninstall that refuses a version a running release uses.
-- Runtimes asked through an interface (`RuntimeProvider`): a structured
-  request (runtime, versions, tools, platform, isolation) and a structured
-  report (version, place, checksum, installed now or already there, what
-  does not fit), written in the build log.
 - A stronger CI: the documentation built with every warning an error (four
   broken links fixed), a scan for secrets, the software bill of materials of
   `hostrixd` and `hostrix-agent` (CycloneDX), and every night ten minutes of
   fuzzing per target and the new RustSec advisories.
-- The API under `/api/v2/` too, beside `/v1/`: the same routes, checked to
-  answer the same, with its own OpenAPI document (`/api/v2/openapi.json`).
+- A version is published only when it meets its conditions
+  (`tools/release_check.ry`): newer, its notes and its tasks complete, the last
+  night green, its files signed, no secret found in the repository.
+- Runtimes asked through an interface (`RuntimeProvider`): a structured
+  request (runtime, versions, tools, platform, isolation) and a structured
+  report (version, place, checksum, installed now or already there, what
+  does not fit), written in the build log.
 - Control Plane and Data Plane apart: the deployment engine reaches the
   instances only through the `DataPlane` interface, this machine being the
   node of the single-node mode (`LocalNode`).
@@ -634,22 +688,18 @@ repository variable `PUBLISH_RELEASES` is `true`
   clock and the secrets; two unused interfaces removed.
 - The architecture checked on every run: no crate uses a layer below its
   own, and no dependency, tests included, forms a cycle.
+- The crates reviewed (`docs/architecture/crates.md`): each one's layer,
+  dependencies and dependents, checked by a test; an unused configuration
+  type removed from `hostrix-core`, outdated descriptions rewritten.
+- The documentation has three more subjects, in each language: the architecture,
+  several servers, and how to come from 0.1.0.
+- `hostrix-mobile-core`, what the iOS and Android clients will share: one
+  state, its actions, several servers, a token of its own per device kept in
+  the safe of the device and replaced before it ends, the last answers kept
+  on the screen without the network. The clients themselves are not made yet.
+- HOSTRIX hosts its own site: the `hostrix.toml` at the root of its
+  repository deploys `site/` (Rythme served by Facile).
 - HOSTRIX is private: a proprietary license (`LICENSE`), all rights reserved.
-- Fixed: a stop asked at the very moment hostrixd said it was ready ended it
-  at once, without its clean stop; the signals are now listened for first.
-- Fixed: on a new server, the first build in the sandbox failed (a folder of
-  the caches not made yet).
-- The base of HOSTRIX Ultimate Cloud: regions and availability zones
-  (`/v1/regions`), one model for every resource of the cloud with a version,
-  requests sent twice done once (`Idempotency-Key`), conflicts said (409), and
-  quotas by organisation (`/v1/organizations/:org/capacity`). One server is the
-  region `local` by itself: nothing to set, nothing changes for what runs on it.
-- Several regions: the page **Regions** of the dashboard and `hostrix regions`
-  (the machines, what they are made of, what they have free, a region drained
-  for a maintenance); an application chooses its regions, the countries its
-  data stays in, and what keeps its instances apart (`[placement] regions`,
-  `countries`, `spread`); a region none of whose nodes answers is said lost, and
-  its instances start in another one allowed.
 
 ## 0.1.0 — 2026-12-21
 

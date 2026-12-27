@@ -172,8 +172,8 @@ jobs:
           runs="repos/$GITHUB_REPOSITORY/actions/workflows/nightly.yml/runs?branch=master&status=completed&per_page=1"
           NIGHTLY=$(gh api "$runs" --jq '.workflow_runs[0].conclusion // empty') || NIGHTLY=
           PUBLISHED=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>/dev/null) || PUBLISHED=
-          if [ -f dist/RELEASE.sig ]; then SIGNED=yes; else SIGNED=no; fi
-          export NIGHTLY PUBLISHED SIGNED
+          SIGNER=$(cat dist/SIGNER)
+          export NIGHTLY PUBLISHED SIGNER
           rythme tools/release_check.ry >> "$GITHUB_STEP_SUMMARY" || true
       - uses: taiki-e/install-action@v2
         with:
@@ -419,7 +419,8 @@ jobs:
             cp "/tmp/$arch/VERSION" dist/
           done
           tar -xzf dist/hostrix-linux-x86_64.tar.gz -C /tmp
-          /tmp/hostrix-linux-x86_64/hostrix-agent --describe-release dist
+          /tmp/hostrix-linux-x86_64/hostrix-agent --describe-release dist | tee /tmp/said
+          sed -n 's/^RELEASE: .*, signed by \([0-9a-f]*\)$/\1/p' /tmp/said > dist/SIGNER
       - uses: ./.github/actions/rythme
       - name: The release of this version, unless published already
         env:

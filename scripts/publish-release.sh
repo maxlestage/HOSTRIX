@@ -8,7 +8,8 @@
 # checked first: their VERSION is the version of Cargo.toml, the archives
 # (x86_64 and ARM64) match their SHA256SUMS and hold the same VERSION. A new
 # version must also meet the conditions of tools/release_check.ry: newer, its
-# notes and its tasks complete, the last nightly run good, its files signed.
+# notes and its tasks complete, the last nightly run good, its files signed
+# with a key the servers are given (config/hostrix.example.toml).
 #
 #   GITHUB_REPOSITORY=owner/repo GITHUB_SHA=… scripts/publish-release.sh
 #
@@ -71,9 +72,11 @@ fi
 if published=$(gh api "repos/$repository/releases/latest" --jq '.tag_name' 2>/dev/null); then :; else published=""; fi
 nightly=$(gh api "repos/$repository/actions/workflows/nightly.yml/runs?branch=master&status=completed&per_page=1" \
   --jq '.workflow_runs[0].conclusion // empty') || die "how the last night ended is not known"
-signed=no
-if [ -f "$dist/RELEASE.sig" ]; then signed=yes; fi
-(cd "$root" && CHANGELOG="$changelog" PUBLISHED="$published" NIGHTLY="$nightly" SIGNED="$signed" \
+signer=""
+if [ -f "$dist/RELEASE.sig" ]; then
+  signer=$(cat "$dist/SIGNER") || die "who signed is not known: run hostrix-agent --describe-release again"
+fi
+(cd "$root" && CHANGELOG="$changelog" PUBLISHED="$published" NIGHTLY="$nightly" SIGNER="$signer" \
   rythme tools/release_check.ry "$version") || die "$version is not published: see what is missing above"
 set --
 for file in $files; do set -- "$@" "$dist/$file"; done
