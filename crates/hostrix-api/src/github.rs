@@ -18,11 +18,11 @@
 use hostrix_contracts::prelude::*;
 use hostrix_database::audit::{Actor, NewEntry};
 use hostrix_github::{Begun, GitHubApp, Link, LinkedApp};
-use hostrix_permissions::Permission;
+use hostrix_permissions::{Permission, Place};
 use paquets::vitesse::{App, Json, Request};
 use serde::{Deserialize, Serialize};
 
-use crate::apps::{AppView, audit, on_app};
+use crate::apps::{AppView, audit, caller_and_app, on_app};
 use crate::auth::{body, require, require_somewhere};
 use crate::{ApiError, record, state};
 
@@ -213,15 +213,30 @@ async fn connect(req: Request) -> Result<Json<AppView>, ApiError> {
     // Said before anything is looked up: there is no GitHub App at all.
     require_somewhere(&req, Permission::ManageApps).await?;
     let github = github(&req)?;
-    let (who, mut app) = on_app(&req, Permission::ManageApps).await?;
+    let (caller, mut app) = caller_and_app(&req, Permission::ManageApps).await?;
+    caller
+        .access
+        .check(Permission::ManageApps, &Place::app(app.id))?;
+    let who = caller.who.clone();
     let input: ConnectBody = body(&req).await?;
     let name = input.repository.trim();
+    let out_of_reach = || {
+        ApiError(HostrixError::invalid(format!(
+            "the GitHub App does not reach {name} for this application: install it on this \
+             repository, or have who administers this HOSTRIX connect it, then try again"
+        )))
+    };
     let reachable = github.reachable(name).await.map_err(|e| match e.kind() {
-        ErrorKind::NotFound => ApiError(HostrixError::invalid(format!(
-            "the GitHub App does not reach {name}: install it on this repository, then try again"
-        ))),
+        ErrorKind::NotFound => out_of_reach(),
         _ => ApiError(e),
     })?;
+    let before = app.repository.clone();
+    app.repository = Some(reachable.repository.full_name.clone());
+    // One that is not for this person is as if it were not there.
+    if !crate::apps::may_have_repository(&req, &caller, &app).await? {
+        return Err(out_of_reach());
+    }
+    app.repository = before;
     if reachable.repository.archived {
         return Err(ApiError(HostrixError::invalid(format!(
             "{name} is archived: it receives no pushes"
@@ -235,6 +250,7 @@ async fn connect(req: Request) -> Result<Json<AppView>, ApiError> {
     app.repository = Some(reachable.repository.full_name.clone());
     app.branch = branch;
     let app = state(&req).stores.apps().update(app).await?;
+    state(&req).stores.apps().give_repository(&app).await?;
     audit(
         &req,
         who.user.id,

@@ -99,7 +99,18 @@ impl Kept {
     }
 
     fn size(&self) -> u64 {
-        self.body.len() as u64 + OVERHEAD
+        // Its headers too: an application could fill the memory with them.
+        let headers = self
+            .headers
+            .iter()
+            .map(|(name, value)| name.as_str().len() + value.len());
+        let asked = self
+            .asked
+            .iter()
+            .map(|(name, value)| name.as_str().len() + value.len());
+        let tags = self.tags.iter().map(String::len);
+        let all: usize = headers.chain(asked).chain(tags).sum();
+        (self.body.len() + all) as u64 + OVERHEAD
     }
 
     /// Whether it may be given when the application does not answer.

@@ -831,6 +831,34 @@ async fn limits_reach_the_docker_api() {
 }
 
 #[tokio::test]
+async fn an_image_is_built_within_the_limits_of_builds() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("docker.sock");
+    let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+    let api = Arc::new(Mutex::new(Api::default()));
+    tokio::spawn(serve(listener, Arc::clone(&api)));
+    let limits = BuildLimits {
+        cpu_millis: Some(1500),
+        memory_mib: Some(512),
+        timeout: Some(Duration::from_secs(60)),
+    };
+    let engine = DockerEngine::connect(socket.to_str().unwrap()).unwrap();
+    let engine = engine.with_build_limits(limits);
+    let context = tar::Builder::new(Vec::new()).into_inner().unwrap();
+    let built = engine.build(context, "Dockerfile", "shop:1", &NullLogs);
+    built.await.unwrap();
+    let asked = api.lock().unwrap().build_queries[0].clone();
+    for wanted in [
+        "memory=536870912",
+        "memswap=536870912",
+        "cpuperiod=100000",
+        "cpuquota=150000",
+    ] {
+        assert!(asked.contains(wanted), "{wanted}: {asked}");
+    }
+}
+
+#[tokio::test]
 async fn the_healthcheck_of_the_image_is_heard() {
     let engine = MemoryEngine::new();
     engine.add_image("shop:1");

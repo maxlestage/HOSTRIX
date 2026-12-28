@@ -7,7 +7,7 @@ use hostrix_build::{BuildLog, BuildReport, BuildStatus, Cancel};
 use hostrix_contracts::events::{NoEvents, StepStatus};
 use hostrix_contracts::prelude::HostrixResult;
 use hostrix_core::clock::ManualClock;
-use hostrix_core::id::BuildId;
+use hostrix_core::id::{AppId, BuildId};
 use hostrix_dependency::install::{Fetch, FixedReleases, Release};
 use hostrix_dependency::{Runtime, Version};
 use hostrix_manifest::plan_for;
@@ -39,6 +39,7 @@ async fn build(dir: &Path, pipeline: &Pipeline, env: BTreeMap<String, String>) -
         build: log.build(),
         dir: dir.to_path_buf(),
         env,
+        writable: Vec::new(),
         values: BTreeMap::new(),
         log,
         cancel: Cancel::default(),
@@ -226,11 +227,12 @@ async fn dependencies_are_restored_by_the_next_build() {
         ),
         ("package.json", "{}"),
     ];
+    let app = AppId::new();
     let first = project(&files);
     let plan = plan_for(first.path()).unwrap();
     let report = build(
         first.path(),
-        &pipeline(AppId::new(), &plan, Vec::new(), &toolbox).unwrap(),
+        &pipeline(app, &plan, Vec::new(), &toolbox).unwrap(),
         build_env(&plan),
     )
     .await;
@@ -247,7 +249,7 @@ async fn dependencies_are_restored_by_the_next_build() {
     let second = project(&files);
     let report = build(
         second.path(),
-        &pipeline(AppId::new(), &plan, Vec::new(), &toolbox).unwrap(),
+        &pipeline(app, &plan, Vec::new(), &toolbox).unwrap(),
         build_env(&plan),
     )
     .await;
@@ -436,12 +438,14 @@ mod incremental {
         let app = AppId::new();
         let built = project(&[(".next/cache/a", "old"), ("node_modules/.cache/b", "old")]);
         assert_eq!(
-            cache.save(app, Stack::Node, built.path()).unwrap(),
+            cache.save(&app.into(), Stack::Node, built.path()).unwrap(),
             [".next/cache", "node_modules/.cache"]
         );
         let next = project(&[(".next/cache/a", "mine")]);
         assert_eq!(
-            cache.restore(app, Stack::Node, next.path()).unwrap(),
+            cache
+                .restore(&app.into(), Stack::Node, next.path())
+                .unwrap(),
             ["node_modules/.cache"]
         );
         assert_eq!(

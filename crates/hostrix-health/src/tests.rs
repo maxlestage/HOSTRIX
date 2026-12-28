@@ -4,14 +4,90 @@ use std::sync::atomic::{AtomicU16, Ordering};
 
 use hostrix_contracts::events::NoEvents;
 use hostrix_contracts::model::{
-    Artifact, ExecutionMode, InstanceSpec, InstanceState, ResourceLimits,
+    Artifact, ExecutionMode, InstanceSpec, InstanceState, InstanceStatus, ResourceLimits,
 };
-use hostrix_contracts::ports::NullLogs;
+use hostrix_contracts::ports::{NullLogs, Runtime};
 use hostrix_core::clock::ManualClock;
 use hostrix_core::id::{AppId, BuildId, ReleaseId};
 use hostrix_runtime::MemoryRuntime;
 
 use super::*;
+
+/// An instance `runtime` started.
+async fn running(runtime: Arc<dyn Runtime>) -> (Instances, InstanceId) {
+    let clock = Arc::new(ManualClock::default());
+    let instances = Instances::new(runtime, Arc::new(NoEvents), clock);
+    let spec = InstanceSpec {
+        placement: Default::default(),
+        instance: InstanceId::new(),
+        app: AppId::new(),
+        release: ReleaseId::new(),
+        artifact: Artifact {
+            build: BuildId::new(),
+            location: "/x".into(),
+            sha256: "0".repeat(64),
+            mode: ExecutionMode::Native,
+            start_command: Some("x".into()),
+        },
+        env: BTreeMap::new(),
+        port: 41000,
+        limits: ResourceLimits::default(),
+        volumes: Vec::new(),
+        secrets: Default::default(),
+    };
+    let instance = spec.instance;
+    instances.start(&spec, &NullLogs).await.unwrap();
+    (instances, instance)
+}
+
+/// A runtime whose instances have rights of their own, and that cannot run a
+/// command with them.
+struct Apart(Arc<MemoryRuntime>);
+
+#[async_trait::async_trait]
+impl Runtime for Apart {
+    async fn start(
+        &self,
+        spec: &InstanceSpec,
+        logs: &dyn hostrix_contracts::ports::LogSink,
+    ) -> HostrixResult<InstanceStatus> {
+        self.0.start(spec, logs).await
+    }
+
+    async fn stop(&self, instance: InstanceId, grace: u32) -> HostrixResult<InstanceStatus> {
+        self.0.stop(instance, grace).await
+    }
+
+    async fn status(&self, instance: InstanceId) -> HostrixResult<InstanceStatus> {
+        self.0.status(instance).await
+    }
+}
+
+#[tokio::test]
+async fn a_command_never_takes_the_rights_of_hostrix() {
+    let dir = tempfile::tempdir().unwrap();
+    let wrote = dir.path().join("wrote");
+    let check = HealthCheck::Command {
+        command: format!("touch {}", wrote.display()),
+    };
+    let apart = running(Arc::new(Apart(MemoryRuntime::new()))).await;
+    for instance in [Some(apart), None] {
+        let context = CommandContext {
+            instance,
+            ..CommandContext::default()
+        };
+        let report = probe(&check, 41000, Duration::from_secs(5), &context).await;
+        assert!(!report.healthy, "{report:?}");
+        assert!(!wrote.exists());
+        // It would not pass later: said at once, rather than after its grace.
+        let mut never = policy(check.clone());
+        never.grace = Duration::from_secs(60);
+        let waiting = wait_until_healthy(&never, 41000, &context);
+        let said = tokio::time::timeout(Duration::from_secs(5), waiting).await;
+        let error = said.expect("at once").unwrap_err();
+        assert_eq!(error.kind(), hostrix_core::ErrorKind::NotImplemented);
+    }
+}
 
 /// A server whose answer can change: the status of every response.
 async fn server(status: Arc<AtomicU16>) -> u16 {
@@ -112,7 +188,9 @@ async fn tcp_and_command_checks() {
 
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("ready"), "").unwrap();
+    let (instances, instance) = running(MemoryRuntime::new()).await;
     let context = CommandContext {
+        instance: Some((instances, instance)),
         dir: Some(dir.path().to_path_buf()),
         env: BTreeMap::from([("WANTED".to_owned(), "41000".to_owned())]),
     };

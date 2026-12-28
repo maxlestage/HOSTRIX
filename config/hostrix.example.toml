@@ -136,6 +136,9 @@ open_udp = []
 # Your own address or network, never banned: trusted = ["203.0.113.7"]
 trusted = []
 trusted_interfaces = ["docker0"]
+# The provider tells whoever asks from the server (169.254.169.254) what it
+# was made with: refused to the applications and to the builds.
+cloud_metadata = false
 ping = true
 ssh_connections_per_minute = 6
 ban_after_failures = 5

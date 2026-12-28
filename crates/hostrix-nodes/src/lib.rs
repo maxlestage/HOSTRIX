@@ -52,7 +52,7 @@ use hostrix_contracts::cloud::{RegionSpec, ResourceState};
 use hostrix_contracts::events::{Event, EventKind, EventSink};
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::clock::SharedClock;
-use hostrix_core::id::UserId;
+use hostrix_core::id::{AppId, InstanceId, UserId};
 use hostrix_database::models::NodeRecord;
 use hostrix_database::stores::Stores;
 use serde::{Deserialize, Serialize};
@@ -149,9 +149,87 @@ pub struct Registry {
     renew_before: chrono::Duration,
     /// Counts the changes of the authorities trusted.
     turned: Arc<tokio::sync::watch::Sender<u64>>,
+    /// The nodes that no longer answer, long before they are said lost.
+    silent: Arc<tokio::sync::watch::Sender<std::collections::HashSet<String>>>,
+    silent_after: Duration,
+    /// The nodes revoked while this server runs: what they have open ends.
+    dismissed: Arc<tokio::sync::watch::Sender<std::collections::HashSet<String>>>,
+    /// Which node an instance was given to, and its application.
+    placed: Arc<std::sync::OnceLock<Placed>>,
     /// The number this Control Plane gives to those it welcomes.
     fence: u64,
 }
+
+/// Which node runs an instance, and of which application it is.
+type Placed = Box<dyn Fn(InstanceId) -> Option<(String, AppId)> + Send + Sync>;
+
+/// How long a machine has to prove who it is.
+const HANDSHAKE: Duration = Duration::from_secs(10);
+
+/// How many may be proving it at once: in all, from one address, and from one
+/// whose machine proved it before (each visitor sent to an instance of a node
+/// takes one more connection of that node).
+const PROVING: (usize, usize, usize) = (1024, 64, 768);
+
+/// The machines that have not proved who they are yet, by address.
+#[derive(Debug, Clone, Default)]
+struct Proving(Arc<std::sync::Mutex<ByAddress>>);
+
+/// How many of each address, and the addresses of those that did.
+#[derive(Debug, Default)]
+struct ByAddress {
+    now: std::collections::HashMap<std::net::IpAddr, usize>,
+    known: std::collections::HashSet<std::net::IpAddr>,
+}
+
+/// One of them, until it did.
+struct OneMore(Proving, std::net::IpAddr);
+
+impl Proving {
+    /// One more from `address`, when there are not too many.
+    fn one_more(&self, address: std::net::IpAddr) -> Option<OneMore> {
+        let mut by = self.lock();
+        let all: usize = by.now.values().sum();
+        let of_it = by.now.get(&address).copied().unwrap_or_default();
+        let most = match by.known.contains(&address) {
+            true => PROVING.2,
+            false => PROVING.1,
+        };
+        if all >= PROVING.0 || of_it >= most {
+            return None;
+        }
+        by.now.insert(address, of_it + 1);
+        Some(OneMore(self.clone(), address))
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, ByAddress> {
+        let locked = self.0.lock();
+        locked.unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+impl OneMore {
+    /// It did: it is a machine of this cluster.
+    fn proved(self) {
+        self.0.lock().known.insert(self.1);
+    }
+}
+
+impl Drop for OneMore {
+    fn drop(&mut self) {
+        let mut by = self.0.lock();
+        if let Some(of_it) = by.now.get_mut(&self.1) {
+            *of_it -= 1;
+            if *of_it == 0 {
+                by.now.remove(&self.1);
+            }
+        }
+    }
+}
+
+/// A node that answers nothing for this long has its visitors sent to the
+/// other instances: well before it is said lost, and started elsewhere.
+const SILENT: Duration = Duration::from_secs(5);
 
 /// What a node said last, on any of its connections.
 #[derive(Debug, Clone)]
@@ -160,6 +238,8 @@ struct Seen {
     version: u16,
     /// When it was last heard.
     heard: tokio::time::Instant,
+    /// When it last said anything at all, an answer to a command included.
+    spoke: tokio::time::Instant,
     /// It is updated, and expected back by then.
     expected: Option<tokio::time::Instant>,
     /// What it runs, and when it said it.
@@ -275,6 +355,10 @@ impl Registry {
             clusters: Arc::default(),
             renew_before: clusters::RENEW_BEFORE,
             turned: Arc::default(),
+            silent: Arc::default(),
+            silent_after: SILENT,
+            dismissed: Arc::default(),
+            placed: Arc::default(),
             fence: 0,
         })
     }
@@ -321,6 +405,49 @@ impl Registry {
             seen.heard = tokio::time::Instant::now();
             change(seen);
         }
+    }
+
+    /// `node` just said something: it is there.
+    fn spoke(&self, node: &str) {
+        if let Some(seen) = self.seen().get_mut(node) {
+            seen.spoke = tokio::time::Instant::now();
+        }
+        self.silent.send_if_modified(|silent| silent.remove(node));
+    }
+
+    /// Waits for what `node` was asked and answers at once: when it says
+    /// nothing at all for a while, it is silent, and the visitors are not
+    /// sent there until it speaks again.
+    pub(crate) async fn expecting<T>(&self, node: &str, asked: impl Future<Output = T>) -> T {
+        let mut since = tokio::time::Instant::now();
+        let mut asked = std::pin::pin!(asked);
+        loop {
+            let until = since + self.silent_after;
+            if let Ok(said) = tokio::time::timeout_at(until, &mut asked).await {
+                return said;
+            }
+            // A last word may have come after the question.
+            match self.seen().get(node).map(|s| s.spoke) {
+                Some(spoke) if spoke > since => since = spoke,
+                _ => break,
+            }
+        }
+        self.silenced(node);
+        asked.await
+    }
+
+    fn silenced(&self, node: &str) {
+        let new = self
+            .silent
+            .send_if_modified(|silent| silent.insert(node.to_owned()));
+        if new {
+            tracing::warn!(node, "a node no longer answers: its visitors go elsewhere");
+        }
+    }
+
+    /// The nodes that no longer answer, as it changes.
+    pub(crate) fn silent(&self) -> tokio::sync::watch::Receiver<std::collections::HashSet<String>> {
+        self.silent.subscribe()
     }
 
     /// Whether `node` is connected and takes the instances of the
@@ -432,12 +559,14 @@ impl Registry {
         })
     }
 
-    /// Revokes the node `name`: refused from its next connection.
+    /// Revokes the node `name`: cut now, refused from now on.
     pub async fn revoke(&self, name: &str) -> HostrixResult<NodeRecord> {
         let mut node = self.stores.nodes().get(name).await?;
         self.ca.revoke(name)?;
         node.state = "revoked".to_owned();
         self.stores.nodes().save(&node).await?;
+        self.dismissed
+            .send_if_modified(|gone| gone.insert(name.to_owned()));
         // What it ran is to run elsewhere.
         if let Some(seen) = self.seen().get_mut(name) {
             seen.heard = self.opened.1;
@@ -588,20 +717,50 @@ impl Registry {
         Ok(lost)
     }
 
+    /// Ends when the node `name` is revoked.
+    pub(crate) async fn dismissed(&self, name: &str) {
+        let mut gone = self.dismissed.subscribe();
+        if gone.wait_for(|gone| gone.contains(name)).await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    }
+
+    /// Which node each instance is given to, as `placed` says: a node speaks
+    /// of its own only.
+    pub(crate) fn places(&self, placed: Placed) {
+        let _ = self.placed.set(placed);
+    }
+
     /// Accepts the nodes, and the clusters of the regions, that connect to
-    /// `listener`, each in its own task,
-    /// until the listener fails.
-    pub async fn accept(&self, listener: tokio::net::TcpListener) -> HostrixResult<()> {
+    /// `listener`, each in its own task, for as long as it is asked.
+    pub async fn accept(&self, listener: tokio::net::TcpListener) {
+        let proving = Proving::default();
         loop {
-            let (socket, address) = listener.accept().await?;
+            let (socket, address) = match listener.accept().await {
+                Ok(accepted) => accepted,
+                Err(error) => {
+                    // Out of files for a moment, most often.
+                    tracing::warn!(%error, "the connection of a node was not accepted");
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    continue;
+                }
+            };
+            let Some(one) = proving.one_more(address.ip()) else {
+                tracing::debug!(%address, "too many that do not say who they are");
+                continue;
+            };
             let _ = socket.set_nodelay(true);
             let registry = self.clone();
             tokio::spawn(async move {
                 let outcome = async {
                     let acceptor = tokio_rustls::TlsAcceptor::from(registry.server_config()?);
-                    let stream = acceptor.accept(socket).await.map_err(|e| {
-                        HostrixError::Unauthenticated(format!("the handshake failed: {e}"))
-                    })?;
+                    let proved = tokio::time::timeout(HANDSHAKE, acceptor.accept(socket));
+                    let stream = proved
+                        .await
+                        .map_err(|_| HostrixError::Unauthenticated("no proof in time".into()))?
+                        .map_err(|e| {
+                            HostrixError::Unauthenticated(format!("the handshake failed: {e}"))
+                        })?;
                     let (peer, session) = {
                         let (_, connection) = stream.get_ref();
                         (
@@ -612,10 +771,12 @@ impl Registry {
                     let node = match peer {
                         tls::Peer::Node(node, serial) => {
                             registry.ca.holds(&tls::node_name(&node), serial)?;
+                            one.proved();
                             node
                         }
                         tls::Peer::Cluster(cluster, serial) => {
                             registry.ca.holds(&tls::cluster_name(&cluster), serial)?;
+                            one.proved();
                             return registry.serve_cluster(&cluster, stream).await;
                         }
                         tls::Peer::Member(id) => {
@@ -668,9 +829,14 @@ impl Registry {
         let mut pending: std::collections::HashMap<u64, tokio::sync::oneshot::Sender<Outcome>> =
             std::collections::HashMap::new();
         let mut next_id = 1u64;
+        let mut dismissed = std::pin::pin!(self.dismissed(node));
         let ended = loop {
             let takes = spoken >= hostrix_agent_protocol::TAKES_IDENTITIES;
             let answer = tokio::select! {
+                // Before that, it is refused, and told why.
+                () = &mut dismissed, if welcomed => {
+                    break Err(HostrixError::Unauthenticated(format!("{node} was revoked")));
+                }
                 Some(out) = outgoing.recv() => {
                     let id = next_id;
                     next_id += 1;
@@ -704,7 +870,11 @@ impl Registry {
                         Some(Ok(None)) | None => break Ok(()),
                     };
                     tls::bound(&envelope, node)?;
-                    match receiver.open(&envelope, self.now_ms())? {
+                    let message = receiver.open(&envelope, self.now_ms())?;
+                    if welcomed {
+                        self.spoke(node);
+                    }
+                    match message {
                         Message::Hello {
                             versions,
                             software,
@@ -818,6 +988,7 @@ impl Registry {
         let known = seen.entry(node.to_owned()).or_insert_with(|| Seen {
             version,
             heard: now,
+            spoke: now,
             expected: None,
             inventory: Vec::new(),
             inventory_at: self.opened.1,
@@ -826,6 +997,8 @@ impl Registry {
         known.version = version;
         known.heard = now;
         known.expected = None;
+        drop(seen);
+        self.spoke(node);
     }
 
     /// Whether the node `name` is connected now.
@@ -962,8 +1135,25 @@ impl Registry {
         Ok(())
     }
 
-    /// Publishes the events `node` queued, each once; the highest number
-    /// taken, to acknowledge.
+    /// What `node` says happened, as it may be told here: what its own
+    /// instances did, and its alerts. Nothing else is taken from it: another
+    /// event would make this server act (an application deleted takes its data
+    /// away).
+    fn own_event(&self, node: &str, event: Event) -> Option<Event> {
+        match &event.kind {
+            EventKind::InstanceChanged { instance, .. }
+            | EventKind::InstanceRestarting { instance, .. }
+            | EventKind::CrashLoop { instance, .. } => {
+                let (on, app) = self.placed.get()?(*instance)?;
+                (on == node && event.app == Some(app)).then_some(event)
+            }
+            EventKind::Alert { .. } => Some(Event { app: None, ..event }),
+            _ => None,
+        }
+    }
+
+    /// Publishes the events `node` queued, each once, when it may say them;
+    /// the highest number taken, to acknowledge.
     fn republish(&self, node: &str, events: Vec<hostrix_agent_protocol::QueuedEvent>) -> u64 {
         let mut seen = self
             .seen_events
@@ -973,7 +1163,11 @@ impl Registry {
         for queued in events {
             if queued.seq > *highest {
                 *highest = queued.seq;
-                self.events.publish(queued.event);
+                let kind = queued.event.kind.name();
+                match self.own_event(node, queued.event) {
+                    Some(event) => self.events.publish(event),
+                    None => tracing::warn!(node, kind, "an event that is not its own is not taken"),
+                }
             }
         }
         *highest

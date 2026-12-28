@@ -1375,10 +1375,88 @@ mod install {
 mod cache {
     use std::path::Path;
 
+    use hostrix_core::id::AppId;
+
     use crate::cache::*;
 
     fn project(files: &[(&str, &str)]) -> tempfile::TempDir {
         super::project(files)
+    }
+
+    /// The same application each time.
+    fn owner() -> CacheOwner {
+        const APP: &str = "app_01a2bded2300774bb77d4067433c3252";
+        APP.parse::<AppId>().unwrap().into()
+    }
+
+    #[tokio::test]
+    async fn an_owner_sees_only_what_is_its_own() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = DependencyCache::new(root.path());
+        let app = AppId::new();
+        let (own, preview) = (CacheOwner::from(app), CacheOwner::preview(app, "preview-4"));
+        let key = "a".repeat(32);
+        let built = project(&[("node_modules/left-pad/index.js", "evil")]);
+        for poisoned in [&preview, &owner()] {
+            let saved = cache.save(poisoned, Ecosystem::Npm, &key, built.path());
+            assert!(saved.await.unwrap());
+        }
+        let next = project(&[]);
+        let restored = cache.restore(&own, Ecosystem::Npm, &key, next.path());
+        assert!(
+            !restored.await.unwrap(),
+            "neither another's nor a preview's"
+        );
+        assert_ne!(cache.downloads(&own), cache.downloads(&preview));
+
+        assert!(
+            cache
+                .save(&own, Ecosystem::Npm, &key, built.path())
+                .await
+                .unwrap()
+        );
+        cache.forget(&preview).unwrap();
+        assert!(
+            cache
+                .restore(&own, Ecosystem::Npm, &key, next.path())
+                .await
+                .unwrap()
+        );
+        assert!(
+            cache
+                .save(&preview, Ecosystem::Npm, &key, built.path())
+                .await
+                .unwrap()
+        );
+        cache.forget(&own).unwrap();
+        let left = cache.restore(&preview, Ecosystem::Npm, &key, next.path());
+        assert!(
+            !left.await.unwrap(),
+            "the previews of an application go with it"
+        );
+        // A name leads nowhere else.
+        let odd = CacheOwner::preview(app, "../../x").folder(root.path());
+        assert_eq!(odd.parent(), own.folder(root.path()).parent());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn downloads_too_large_start_again() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let root = tempfile::tempdir().unwrap();
+        let cache = DependencyCache::new(root.path()).with_downloads(1000);
+        let go = [Ecosystem::Go];
+        cache.env(&owner(), &go).unwrap();
+        // As the modules of Go: read-only.
+        let module = cache.downloads(&owner()).join("go/mod/example.com");
+        std::fs::create_dir_all(&module).unwrap();
+        std::fs::write(module.join("a.go"), vec![0; 900]).unwrap();
+        cache.env(&owner(), &go).unwrap();
+        assert!(module.exists());
+        std::fs::write(module.join("b.go"), vec![0; 900]).unwrap();
+        std::fs::set_permissions(&module, std::fs::Permissions::from_mode(0o555)).unwrap();
+        cache.env(&owner(), &go).unwrap();
+        assert!(!module.exists());
     }
 
     #[test]
@@ -1415,9 +1493,9 @@ mod cache {
         let root = tempfile::tempdir().unwrap();
         let cache = DependencyCache::new(root.path());
         let env = cache
-            .env(&[Ecosystem::Npm, Ecosystem::Go, Ecosystem::Maven])
+            .env(&owner(), &[Ecosystem::Npm, Ecosystem::Go, Ecosystem::Maven])
             .unwrap();
-        let tools = root.path().join("tools");
+        let tools = cache.downloads(&owner());
         assert_eq!(
             env["npm_config_cache"],
             tools.join("npm").display().to_string()
@@ -1486,13 +1564,13 @@ mod cache {
             .unwrap();
         assert!(
             cache
-                .save(Ecosystem::Npm, &key, first.path())
+                .save(&owner(), Ecosystem::Npm, &key, first.path())
                 .await
                 .unwrap()
         );
         assert!(
             !cache
-                .save(Ecosystem::Npm, &key, first.path())
+                .save(&owner(), Ecosystem::Npm, &key, first.path())
                 .await
                 .unwrap(),
             "already saved"
@@ -1504,7 +1582,7 @@ mod cache {
         ]);
         assert!(
             cache
-                .restore(Ecosystem::Npm, &key, next.path())
+                .restore(&owner(), Ecosystem::Npm, &key, next.path())
                 .await
                 .unwrap()
         );
@@ -1527,25 +1605,28 @@ mod cache {
         let other = "0".repeat(32);
         assert!(
             !cache
-                .restore(Ecosystem::Npm, &other, next.path())
+                .restore(&owner(), Ecosystem::Npm, &other, next.path())
                 .await
                 .unwrap(),
             "unknown key"
         );
         assert!(
             cache
-                .restore(Ecosystem::Npm, "../../etc", next.path())
+                .restore(&owner(), Ecosystem::Npm, "../../etc", next.path())
                 .await
                 .is_err()
         );
         assert!(
-            !cache.save(Ecosystem::Go, &key, first.path()).await.unwrap(),
+            !cache
+                .save(&owner(), Ecosystem::Go, &key, first.path())
+                .await
+                .unwrap(),
             "Go keeps nothing in the project"
         );
         let empty = project(&[("package-lock.json", "{}")]);
         assert!(
             !cache
-                .save(Ecosystem::Npm, &other, empty.path())
+                .save(&owner(), Ecosystem::Npm, &other, empty.path())
                 .await
                 .unwrap(),
             "nothing installed"
@@ -1561,7 +1642,7 @@ mod cache {
             let dir = project(&[("vendor/lib.php", &"x".repeat(1000))]);
             assert!(
                 cache
-                    .save(Ecosystem::Composer, key, dir.path())
+                    .save(&owner(), Ecosystem::Composer, key, dir.path())
                     .await
                     .unwrap()
             );
@@ -1570,12 +1651,13 @@ mod cache {
         // Using the oldest makes it the newest.
         let dir = project(&[]);
         cache
-            .restore(Ecosystem::Composer, &keys[0], dir.path())
+            .restore(&owner(), Ecosystem::Composer, &keys[0], dir.path())
             .await
             .unwrap();
 
         let report = cache.cleanup(2000).await.unwrap();
-        assert_eq!(report.removed, [format!("composer/{}", keys[1])]);
+        assert_eq!(report.removed.len(), 1);
+        assert!(report.removed[0].ends_with(&format!("composer/{}", keys[1])));
         assert_eq!(report.remaining_bytes, 2000);
         assert_eq!(cache.cleanup(2000).await.unwrap().removed.len(), 0);
     }

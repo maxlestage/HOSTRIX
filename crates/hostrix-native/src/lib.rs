@@ -26,12 +26,12 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use hostrix_contracts::model::{InstanceSpec, InstanceState, InstanceStatus};
-use hostrix_contracts::ports::{LogSink, Runtime};
+use hostrix_contracts::ports::{CommandCheck, LogSink, Runtime};
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::clock::Clock;
 use hostrix_core::id::InstanceId;
 use hostrix_process::Signal;
-use tokio::io::{AsyncBufReadExt as _, BufReader};
+use tokio::io::AsyncReadExt as _;
 use tokio::sync::watch;
 
 /// The `PATH` of instances that do not bring theirs.
@@ -118,12 +118,17 @@ impl NativeRuntime {
 }
 
 /// Copies the lines of `stream` into the shared log file.
-async fn pump(stream: impl tokio::io::AsyncRead + Unpin, file: Arc<Mutex<std::fs::File>>) {
-    let mut lines = BufReader::new(stream).lines();
-    while let Ok(Some(line)) = lines.next_line().await {
+async fn pump(mut stream: impl tokio::io::AsyncRead + Unpin, file: Arc<Mutex<std::fs::File>>) {
+    let write = |line: &str| {
         let mut file = file.lock().unwrap_or_else(PoisonError::into_inner);
         let _ = writeln!(file, "{line}");
+    };
+    let mut lines = hostrix_core::lines::Lines::default();
+    let mut part = vec![0; 16 * 1024];
+    while let Ok(read @ 1..) = stream.read(&mut part).await {
+        lines.take(&part[..read], write);
     }
+    lines.finish(write);
 }
 
 #[async_trait]
@@ -264,6 +269,10 @@ impl Runtime for NativeRuntime {
             }
         }
         self.status(instance).await
+    }
+
+    async fn command_check(&self, _: InstanceId, _: &str) -> CommandCheck {
+        CommandCheck::Beside
     }
 
     async fn status(&self, instance: InstanceId) -> HostrixResult<InstanceStatus> {

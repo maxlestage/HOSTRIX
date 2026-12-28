@@ -1,6 +1,6 @@
 use hostrix_contracts::model::{Balance, PathRoute, RouteChange};
 use hostrix_core::id::AppId;
-use http_body_util::BodyExt;
+use http_body_util::{BodyExt, Full};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpStream;
 
@@ -340,6 +340,136 @@ async fn http2_clients_are_served_too() {
         let body = String::from_utf8_lossy(&body);
         assert!(body.contains(&format!("shop.example.com {path}")), "{body}");
     }
+    running.stop.send_replace(true);
+    running.served.await.unwrap();
+}
+
+/// A connection that asks nothing any more holds its place for a time only,
+/// in both versions of HTTP.
+#[tokio::test]
+async fn a_connection_that_asks_nothing_is_closed() {
+    let one = instance("one").await;
+    let mut quick = HttpProxy::new();
+    quick.idle = Duration::from_millis(300);
+    let running = proxy(quick).await;
+    let to = route("shop.example.com", &[one]);
+    running.proxy.set_route(to).await.unwrap();
+    let soon = Duration::from_secs(5);
+
+    let stream = TcpStream::connect(running.addr).await.unwrap();
+    let (mut sender, connection) =
+        hyper::client::conn::http2::handshake(TokioExecutor::new(), TokioIo::new(stream))
+            .await
+            .unwrap();
+    let connection = tokio::spawn(connection);
+    let ask = || {
+        let request = Request::builder().uri("http://shop.example.com/a");
+        let request = request.version(http::Version::HTTP_2);
+        request.body(Full::new(Bytes::new())).unwrap()
+    };
+    // As long as it asks, it stays.
+    for _ in 0..4 {
+        let answer = sender.send_request(ask()).await.unwrap();
+        answer.into_body().collect().await.unwrap();
+        tokio::time::sleep(Duration::from_millis(150)).await;
+    }
+    let ended = tokio::time::timeout(soon, connection).await;
+    ended.expect("closed").unwrap().unwrap();
+
+    let mut stream = TcpStream::connect(running.addr).await.unwrap();
+    let request = b"GET /a HTTP/1.1\r\nHost: shop.example.com\r\n\r\n";
+    stream.write_all(request).await.unwrap();
+    let mut said = Vec::new();
+    let read = tokio::time::timeout(soon, stream.read_to_end(&mut said)).await;
+    read.expect("closed").unwrap();
+    assert!(said.starts_with(b"HTTP/1.1 200"));
+
+    // An answer that takes longer is not cut.
+    let mut stream = TcpStream::connect(running.addr).await.unwrap();
+    let request = b"GET /slow HTTP/1.1\r\nHost: shop.example.com\r\n\r\n";
+    stream.write_all(request).await.unwrap();
+    let mut first = [0; 12];
+    let read = tokio::time::timeout(Duration::from_secs(20), stream.read_exact(&mut first)).await;
+    read.unwrap().unwrap();
+    assert_eq!(&first, b"HTTP/1.1 200");
+    running.stop.send_replace(true);
+    running.served.await.unwrap();
+}
+
+/// Past the first request, what goes through a switched connection is out of
+/// sight: only a WebSocket is switched to.
+#[test]
+fn no_other_protocol_than_a_websocket_is_switched_to() {
+    let asking = |to: &'static str| {
+        let mut headers = HeaderMap::new();
+        headers.insert(header::CONNECTION, HeaderValue::from_static("Upgrade"));
+        headers.insert(header::UPGRADE, HeaderValue::from_static(to));
+        upgrade_of(&headers).is_some()
+    };
+    assert!(asking("websocket") && asking("WebSocket"));
+    assert!(!asking("h2c") && !asking("h2c, websocket") && !asking("tcp"));
+}
+
+/// An application must never read who comes in from what a visitor writes.
+#[test]
+fn what_a_visitor_says_of_themselves_is_dropped_however_it_is_written() {
+    let mut headers = HeaderMap::new();
+    for name in SAID_HEADERS.into_iter().chain([KEY_HEADER]) {
+        let mixed = name.replacen('-', "_", 1);
+        for name in [name.to_owned(), name.replace('-', "_"), mixed] {
+            let name = HeaderName::from_bytes(name.as_bytes()).unwrap();
+            headers.append(&name, HeaderValue::from_static("the-boss"));
+            headers.append(name, HeaderValue::from_static("twice"));
+        }
+    }
+    headers.insert("x-other", HeaderValue::from_static("kept"));
+    introduce(&mut headers, &[(SAID_HEADERS[0], "ana@example.com".into())]);
+    assert_eq!(headers.len(), 2, "{headers:?}");
+    assert_eq!(headers[SAID_HEADERS[0]], "ana@example.com");
+}
+
+/// Instances that take the request, then go without a word: what only reads
+/// is asked of another one, once; nothing else is asked twice.
+#[tokio::test]
+async fn a_reading_goes_to_another_instance_when_the_first_one_goes() {
+    use tokio::io::AsyncReadExt as _;
+
+    let up = instance("up").await;
+    let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let mut gone = Vec::new();
+    for _ in 0..2 {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        gone.push(listener.local_addr().unwrap());
+        let asked = Arc::clone(&asked);
+        tokio::spawn(async move {
+            loop {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut request = [0; 1024];
+                let _ = stream.read(&mut request).await;
+                asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+        });
+    }
+    let running = proxy(HttpProxy::with_limits(Limits::default())).await;
+    let p = &running.proxy;
+    p.set_route(route("shop.example.com", &[gone[0], up]))
+        .await
+        .unwrap();
+    p.set_route(route("gone.example.com", &gone)).await.unwrap();
+    for _ in 0..4 {
+        let (status, _, body) = get(running.addr, "shop.example.com", "/").await;
+        assert_eq!(status, 200, "{body}");
+    }
+    assert!(asked.swap(0, std::sync::atomic::Ordering::SeqCst) >= 1);
+    // One more, not all of them.
+    let (status, ..) = get(running.addr, "gone.example.com", "/").await;
+    assert_eq!(status, 502);
+    assert_eq!(asked.swap(0, std::sync::atomic::Ordering::SeqCst), 2);
+    // A purchase is never made twice.
+    let body = Bytes::from("one");
+    let (status, ..) = send(running.addr, "gone.example.com", "/", body, &[]).await;
+    assert_eq!(status, 502);
+    assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1);
     running.stop.send_replace(true);
     running.served.await.unwrap();
 }

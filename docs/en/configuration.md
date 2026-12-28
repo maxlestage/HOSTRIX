@@ -111,6 +111,7 @@ Applied by hostrix-agent. See [Operations](operations.md#firewall).
 | `open_tcp`, `open_udp` | `[]` | Other ports open to all (the proxy's are open anyway) |
 | `trusted` | `[]` | Addresses or networks let in everywhere and never banned |
 | `trusted_interfaces` | `["docker0"]` | Interfaces let in everywhere (`br-*` for every `br-…`) |
+| `cloud_metadata` | `false` | Whether the applications and the builds may ask the provider about this server (`169.254.169.254`): at some, it answers its keys. Root always may |
 | `ping` | `true` | Answer ping (10 a second at most) |
 | `ssh_connections_per_minute` | `6` | New SSH connections per address and minute |
 | `ban_after_failures`, `failure_window_secs` | `5`, `600` | Failed logins that ban an address, and within what time |

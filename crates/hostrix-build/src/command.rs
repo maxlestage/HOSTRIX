@@ -5,7 +5,8 @@
 //! it is stopped when the build is cancelled or when it takes longer than
 //! its time limit. Its exit code decides the step.
 
-use std::path::Path;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
@@ -14,7 +15,7 @@ use async_trait::async_trait;
 use hostrix_contracts::ports::LogSink;
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::id::BuildId;
-use tokio::io::{AsyncBufReadExt as _, BufReader};
+use tokio::io::AsyncReadExt as _;
 
 use crate::log::BuildLog;
 use crate::pipeline::{Step, StepContext, StepOutcome};
@@ -24,8 +25,14 @@ pub const DEFAULT_PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bi
 
 /// What confines a command: a user, a cgroup… (`hostrix-build-isolation`).
 pub trait Isolation: Send + Sync + std::fmt::Debug {
-    /// Prepares the command before it starts (its user, its group…).
-    fn configure(&self, command: &mut tokio::process::Command) -> HostrixResult<()>;
+    /// Prepares the command before it starts (its user, its group…) and
+    /// gives it `env`, its variables: what starts a sandbox runs outside of
+    /// it, and must not see those a project chose (`LD_PRELOAD`…).
+    fn configure(
+        &self,
+        command: &mut tokio::process::Command,
+        env: &BTreeMap<String, String>,
+    ) -> HostrixResult<()>;
     /// Confines the started process (`pid`), and every one it starts.
     fn attach(&self, pid: u32) -> HostrixResult<()>;
     /// Stops every process of the command, its children included.
@@ -56,8 +63,14 @@ pub trait Isolation: Send + Sync + std::fmt::Debug {
 /// Confines each command of a build when it starts: an [`Isolation`] of its
 /// own, for the build and the directory it runs in.
 pub trait Confiner: Send + Sync + std::fmt::Debug {
-    /// The isolation of a command of `build` in `dir`.
-    fn confine(&self, build: BuildId, dir: &Path) -> HostrixResult<Arc<dyn Isolation>>;
+    /// The isolation of a command of `build` in `dir`, that writes in
+    /// `writable` too.
+    fn confine(
+        &self,
+        build: BuildId,
+        dir: &Path,
+        writable: &[PathBuf],
+    ) -> HostrixResult<Arc<dyn Isolation>>;
 }
 
 /// Runs `command` with `sh -c`.
@@ -95,11 +108,13 @@ impl CommandStep {
     }
 }
 
-async fn pump(stream: impl tokio::io::AsyncRead + Unpin, log: BuildLog) {
-    let mut lines = BufReader::new(stream).lines();
-    while let Ok(Some(line)) = lines.next_line().await {
-        log.line(&line);
+async fn pump(mut stream: impl tokio::io::AsyncRead + Unpin, log: BuildLog) {
+    let mut lines = hostrix_core::lines::Lines::default();
+    let mut part = vec![0; 16 * 1024];
+    while let Ok(read @ 1..) = stream.read(&mut part).await {
+        lines.take(&part[..read], |line| log.line(line));
     }
+    lines.finish(|line| log.line(line));
 }
 
 #[async_trait]
@@ -114,7 +129,10 @@ impl Step for CommandStep {
         // command is released after it.
         let (isolation, made) = match (&self.isolation, &self.confiner) {
             (Some(isolation), _) => (Some(Arc::clone(isolation)), false),
-            (None, Some(confiner)) => (Some(confiner.confine(ctx.build, &ctx.dir)?), true),
+            (None, Some(confiner)) => (
+                Some(confiner.confine(ctx.build, &ctx.dir, &ctx.writable)?),
+                true,
+            ),
             (None, None) => (None, false),
         };
         let outcome = self.run_in(ctx, isolation.as_ref()).await;
@@ -146,19 +164,20 @@ impl CommandStep {
             .args(args)
             .current_dir(&ctx.dir)
             .env_clear()
-            .envs(&ctx.env)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
-        if !ctx.env.contains_key("PATH") {
-            command.env("PATH", DEFAULT_PATH);
-        }
-        if !ctx.env.contains_key("HOME") {
-            command.env("HOME", &ctx.dir);
-        }
-        if let Some(isolation) = isolation {
-            isolation.configure(&mut command)?;
+        let mut env = ctx.env.clone();
+        env.entry("PATH".to_owned())
+            .or_insert_with(|| DEFAULT_PATH.to_owned());
+        env.entry("HOME".to_owned())
+            .or_insert_with(|| ctx.dir.display().to_string());
+        match isolation {
+            Some(isolation) => isolation.configure(&mut command, &env)?,
+            None => {
+                command.envs(&env);
+            }
         }
         let mut child = command
             .spawn()

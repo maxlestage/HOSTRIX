@@ -89,6 +89,7 @@ impl World {
             build: self.build,
             dir: project,
             env: BTreeMap::new(),
+            writable: Vec::new(),
             values: BTreeMap::new(),
             log,
             cancel: Cancel::default(),

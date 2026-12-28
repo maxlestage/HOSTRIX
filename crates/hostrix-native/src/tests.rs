@@ -223,7 +223,8 @@ mod systemd {
         units.start(&first).await.unwrap();
         let file = |spec: &InstanceSpec| logs.join(format!("{}.log", spec.instance));
         let made = std::fs::metadata(file(&first)).unwrap();
-        assert_eq!((made.mode() & 0o777, made.gid()), (0o640, group));
+        // hostrixd reads it, and empties it once it is long.
+        assert_eq!((made.mode() & 0o777, made.gid()), (0o660, group));
         assert_eq!(made.permissions().mode() & 0o007, 0, "nobody else reads it");
 
         // Gone, its last line still to be read; then for long enough.

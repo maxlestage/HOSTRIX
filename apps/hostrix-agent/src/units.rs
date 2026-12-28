@@ -48,7 +48,7 @@ pub fn settings(config: &HostrixConfig) -> UnitSettings {
         ]
         .iter()
         .map(|d| data.join(d))
-        .chain([PathBuf::from("/etc/hostrix")])
+        .chain(["/etc/hostrix", "/run/hostrix"].map(PathBuf::from))
         .collect(),
         nft_table: None,
     }

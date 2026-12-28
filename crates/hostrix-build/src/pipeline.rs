@@ -66,6 +66,9 @@ pub struct StepContext {
     pub dir: PathBuf,
     /// The variables of the commands.
     pub env: BTreeMap<String, String>,
+    /// What its commands may write besides its directory (the caches of its
+    /// application).
+    pub writable: Vec<PathBuf>,
     /// Values left by the steps before (`artifact`, `runtime.node`…).
     pub values: BTreeMap<String, String>,
     /// The live log.

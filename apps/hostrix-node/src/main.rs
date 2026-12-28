@@ -233,14 +233,15 @@ const CONNECT_WITHIN: Duration = Duration::from_secs(10);
 async fn session(agent: &NodeAgent, control: &Controls) -> HostrixResult<Ended> {
     // Made each time: the certificate is replaced while this runs.
     let connector = tokio_rustls::TlsConnector::from(agent.credentials.client()?);
-    let connecting = tokio::net::TcpStream::connect(control.current());
-    let socket = tokio::time::timeout(CONNECT_WITHIN, connecting)
+    // A machine that stopped may take the connection still, and never go on.
+    let connecting = async {
+        let socket = tokio::net::TcpStream::connect(control.current()).await?;
+        let stream = connector.connect(tls::control_server_name(), socket).await;
+        stream.map_err(|e| HostrixError::Unavailable(format!("the handshake failed: {e}")))
+    };
+    let stream = tokio::time::timeout(CONNECT_WITHIN, connecting)
         .await
         .map_err(|_| HostrixError::Timeout(format!("{control} does not answer")))??;
-    let stream = connector
-        .connect(tls::control_server_name(), socket)
-        .await
-        .map_err(|e| HostrixError::Unavailable(format!("the handshake failed: {e}")))?;
     agent.run(stream).await
 }
 
@@ -344,6 +345,8 @@ async fn run(cli: Cli) -> HostrixResult<End> {
             // Applications are kept apart on the server of hostrixd, where
             // the internal network is.
             apart: false,
+            // They are built by hostrixd.
+            builds: hostrix_container::BuildLimits::default(),
         },
     )?;
     let node: Arc<dyn DataPlane> = Arc::new(machine.node);
@@ -364,6 +367,7 @@ async fn run(cli: Cli) -> HostrixResult<End> {
         node,
         clock,
         heartbeat: Duration::from_secs(cli.heartbeat_secs.max(1)),
+        quiet: hostrix_nodes::agent::QUIET,
         software: version().to_owned(),
         journal,
         updates: Some(Arc::clone(&software)),

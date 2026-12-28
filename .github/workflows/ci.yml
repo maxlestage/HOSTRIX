@@ -15,6 +15,14 @@
 #   virtual machines: installed, published in HTTPS through their firewall, an
 #   application deployed with its variables, the machine restarted, everything
 #   moved from one to another (scripts/test-vps.py);
+# - demonstrations: the five of the roadmap, in virtual machines and measured:
+#   everything from a phone, from GitHub to HTTPS, a new version without an
+#   interruption, a node lost, a new server from a backup
+#   (scripts/demonstrate.py); then the whole cloud on one machine, with its
+#   databases, its files, its machines, a region and the bill
+#   (scripts/demonstrate-cloud.py); then three servers of HOSTRIX and two
+#   nodes, the one that leads lost, back, then handing over
+#   (scripts/demonstrate-servers.py). The report is in the summary of the run;
 # - dependencies: `cargo audit` and `cargo deny check` (RustSec advisories,
 #   licenses, sources; deny.toml, .cargo/audit.toml);
 # - secrets: no key, token or password in the files (ripsecrets; a known false
@@ -76,6 +84,7 @@ jobs:
     outputs:
       site: ${{ steps.diff.outputs.site }}
       publish: ${{ steps.publication.outputs.publish }}
+      signer: ${{ steps.publication.outputs.signer }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -118,6 +127,7 @@ jobs:
           else
             public=$(printf '%b' "$(sed 's/../\\x&/g' <<< "302e020100300506032b657004220420$key")" |
               openssl pkey -inform DER -pubout -outform DER | tail -c 32 | od -An -v -tx1 | tr -d ' \n')
+            echo "signer=$public" >> "$GITHUB_OUTPUT"
             if grep -q "^public_keys = .*\"$public\"" config/hostrix.example.toml; then said="$public, known to the servers"
             else said="$public, that config/hostrix.example.toml does not give to the servers"; fi
           fi
@@ -125,6 +135,7 @@ jobs:
 
   rust:
     name: Rust, ${{ matrix.arch }} (fmt, clippy, tests, binaries)
+    needs: changes
     strategy:
       fail-fast: false
       matrix:
@@ -141,7 +152,7 @@ jobs:
       - uses: actions/checkout@v7
       - name: Toolchain (rust-toolchain.toml)
         run: rustup show active-toolchain || rustup toolchain install
-      - uses: Swatinem/rust-cache@v2.9.3
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Documentation (rustdoc, every warning an error)
@@ -180,9 +191,10 @@ jobs:
           version=$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/version = |"/, ""); print; exit }' Cargo.lock)
           cargo install wasm-bindgen-cli --version "$version" --locked
           ./scripts/build-dashboard.sh
-      - name: The files of a release (signed when the secret RELEASE_KEY holds the key)
+      # Not signed here: every dependency has run its code in this job, and none is
+      # to come near the key (the release job, scripts/sign-release.sh).
+      - name: The files of a release
         env:
-          RELEASE_KEY: ${{ secrets.RELEASE_KEY }}
           HOSTRIX_BINARIES: target/portable/bin
         run: ./scripts/package.sh
       - name: Installer (shellcheck, twelve Linux systems)
@@ -198,14 +210,14 @@ jobs:
         if: matrix.arch == 'x86_64' && github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
+          SIGNER: ${{ needs.changes.outputs.signer }}
         run: |
           runs="repos/$GITHUB_REPOSITORY/actions/workflows/nightly.yml/runs?branch=master&status=completed&per_page=1"
           NIGHTLY=$(gh api "$runs" --jq '.workflow_runs[0].conclusion // empty') || NIGHTLY=
           PUBLISHED=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>/dev/null) || PUBLISHED=
-          SIGNER=$(cat dist/SIGNER)
-          export NIGHTLY PUBLISHED SIGNER
+          export NIGHTLY PUBLISHED
           rythme tools/release_check.ry >> "$GITHUB_STEP_SUMMARY" || true
-      - uses: taiki-e/install-action@v2
+      - uses: taiki-e/install-action@72c3ce8c13229c05980c8b8d810f42bc12148908 # v2
         with:
           tool: cargo-cyclonedx@0.5.10
       - name: Software bill of materials (CycloneDX)
@@ -218,7 +230,6 @@ jobs:
             dist/SHA256SUMS
             dist/VERSION
             dist/RELEASE
-            dist/RELEASE.sig
             dist/hostrixd.cdx.json
             dist/hostrix-agent.cdx.json
             dist/hostrix-node.cdx.json
@@ -255,12 +266,58 @@ jobs:
       - name: Installed, published, deployed, restarted, moved
         run: python3 scripts/test-vps.py ${{ matrix.first }} ${{ matrix.second }}
 
+  demonstrations:
+    name: The demonstrations (a phone, no interruption, a node lost, a new server, the whole cloud, several servers)
+    needs: rust
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+      - name: The archive built by the rust job of this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name hostrix-linux-x86_64 --dir dist
+      - name: Virtual machines (QEMU, KVM)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 qemu-utils
+          sudo chmod 0666 /dev/kvm
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - name: The browser of the phone (Playwright, Chromium)
+        run: |
+          npm install --no-save --prefix "$RUNNER_TEMP/phone" playwright@latest
+          npx --prefix "$RUNNER_TEMP/phone" playwright install --with-deps chromium
+          echo "NODE_PATH=$RUNNER_TEMP/phone/node_modules" >> "$GITHUB_ENV"
+      - name: The five demonstrations, measured
+        run: python3 scripts/demonstrate.py
+      - name: The whole cloud (databases, files, machines, a region, the bill), measured
+        run: |
+          sudo apt-get install -y -qq --no-install-recommends passt bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          python3 scripts/demonstrate-cloud.py
+      - name: Three servers of HOSTRIX and two nodes, the one that leads lost, measured
+        run: python3 scripts/demonstrate-servers.py
+      - name: What was measured
+        if: always()
+        run: cat dist/demonstrations/*.md >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: demonstrations
+          path: dist/demonstrations
+          retention-days: 7
+
   dependencies:
     name: Dependencies (cargo audit, cargo deny)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: taiki-e/install-action@v2
+      - uses: taiki-e/install-action@72c3ce8c13229c05980c8b8d810f42bc12148908 # v2
         with:
           tool: cargo-audit@0.23.0,cargo-deny@0.22.3
       - name: Known vulnerabilities, unmaintained or unsound crates (RustSec)
@@ -273,7 +330,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: taiki-e/install-action@v2
+      - uses: taiki-e/install-action@72c3ce8c13229c05980c8b8d810f42bc12148908 # v2
         with:
           tool: ripsecrets@0.1.11
       - name: No key, token or password in the files
@@ -286,10 +343,10 @@ jobs:
       - uses: actions/checkout@v7
       - name: Nightly Rust (libFuzzer needs it)
         run: rustup toolchain install nightly --profile minimal
-      - uses: taiki-e/install-action@v2
+      - uses: taiki-e/install-action@72c3ce8c13229c05980c8b8d810f42bc12148908 # v2
         with:
           tool: cargo-fuzz@0.13.2
-      - uses: Swatinem/rust-cache@v2.9.3
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: fuzz
       - name: A minute each, from the seeds
@@ -369,10 +426,11 @@ jobs:
 
   merge:
     name: Merge into master
-    needs: [rust, vps, dependencies, secrets, fuzz, test]
+    needs: [rust, vps, demonstrations, dependencies, secrets, fuzz, test]
     if: >-
       always() && github.event_name == 'push' && github.ref_name != 'master' &&
       needs.rust.result == 'success' && needs.vps.result == 'success' &&
+      needs.demonstrations.result == 'success' &&
       needs.dependencies.result == 'success' && needs.secrets.result == 'success' &&
       needs.fuzz.result == 'success' &&
       (needs.test.result == 'success' || needs.test.result == 'skipped')
@@ -414,13 +472,44 @@ jobs:
             fi
           fi
 
+  describe:
+    name: What the release is, both architectures (RELEASE)
+    needs: rust
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+      - name: The archives built by the rust jobs of this run, described together
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          for arch in x86_64 aarch64; do
+            gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "hostrix-linux-$arch" --dir "/tmp/$arch"
+            cp "/tmp/$arch/hostrix-linux-$arch.tar.gz" dist/
+          done
+          tar -xzf dist/hostrix-linux-x86_64.tar.gz -C /tmp
+          env -u GH_TOKEN /tmp/hostrix-linux-x86_64/hostrix-agent --describe-release dist
+      - name: Signed, as a trial, with a key made for it
+        run: |
+          RELEASE_KEY=$(openssl rand -hex 32) ./scripts/sign-release.sh
+          rm dist/RELEASE.sig dist/SIGNER
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release
+          path: dist/RELEASE
+
   release:
     name: Publish the release (a new version only)
-    needs: [changes, rust, dependencies, secrets, fuzz, test, merge]
+    needs: [changes, rust, describe, dependencies, secrets, fuzz, test, merge]
     # Only when asked (PUBLISH_RELEASES): HOSTRIX is private. Then once merged
     # into master (a branch), or on master itself; never for a pull request.
     if: >-
       always() && needs.changes.outputs.publish == 'asked' && needs.rust.result == 'success' &&
+      needs.describe.result == 'success' &&
       needs.dependencies.result == 'success' && needs.secrets.result == 'success' &&
       needs.fuzz.result == 'success' &&
       (needs.test.result == 'success' || needs.test.result == 'skipped') &&
@@ -435,10 +524,11 @@ jobs:
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v7
-      - name: The files built by the rust jobs of this run, described and signed together
+      # Nothing built by this run is started here, next to the key and a token
+      # that writes: only read, checked and sent.
+      - name: The files built by the rust jobs of this run
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_KEY: ${{ secrets.RELEASE_KEY }}
         run: |
           set -euo pipefail
           mkdir -p dist
@@ -448,9 +538,11 @@ jobs:
             cat "/tmp/$arch/SHA256SUMS" >> dist/SHA256SUMS
             cp "/tmp/$arch/VERSION" dist/
           done
-          tar -xzf dist/hostrix-linux-x86_64.tar.gz -C /tmp
-          /tmp/hostrix-linux-x86_64/hostrix-agent --describe-release dist | tee /tmp/said
-          sed -n 's/^RELEASE: .*, signed by \([0-9a-f]*\)$/\1/p' /tmp/said > dist/SIGNER
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name release --dir dist
+      - name: Signed (the secret RELEASE_KEY holds the key)
+        env:
+          RELEASE_KEY: ${{ secrets.RELEASE_KEY }}
+        run: ./scripts/sign-release.sh
       - uses: ./.github/actions/rythme
       - name: The release of this version, unless published already
         env:

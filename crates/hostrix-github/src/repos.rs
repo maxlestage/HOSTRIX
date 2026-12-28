@@ -93,15 +93,18 @@ impl GitHubApp {
         })
     }
 
-    /// A token to fetch `full_name` with git (read access to its contents),
-    /// or `None` when the App is not installed there, or there is none: a
+    /// A token to fetch `full_name` with git: it reads its contents and nothing
+    /// else, of no other repository. `None` when the App is not installed there, or there is none: a
     /// public repository is fetched without one.
     pub async fn clone_token(&self, full_name: &str) -> HostrixResult<Option<Secret<String>>> {
         if !self.is_connected() {
             return Ok(None);
         }
         match self.installation_for(full_name).await {
-            Ok(installation) => Ok(Some(self.installation_token(installation).await?.token)),
+            Ok(installation) => {
+                let token = self.reading_token(installation, full_name).await?;
+                Ok(Some(token.token))
+            }
             Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
             Err(e) => Err(e),
         }

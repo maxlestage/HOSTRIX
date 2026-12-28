@@ -401,6 +401,102 @@ async fn a_stream_goes_only_to_who_asked_from_the_node_asked() {
     accepting.abort();
 }
 
+/// A node that stops answering, its connection still open: whoever was
+/// carried there is let go, and so is whoever comes, until it speaks again.
+#[tokio::test]
+async fn the_visitors_of_a_silent_node_are_let_go() {
+    use hostrix_agent_protocol::Command;
+    use tokio::io::AsyncReadExt as _;
+
+    let mut world = world().await;
+    world.registry.silent_after = Duration::from_millis(200);
+    world.registry.register("paris-1", None).await.unwrap();
+    let (mut node, _served) = connect(&world, "paris-1");
+    node.say(&hello("paris-1", vec![1, 2, 3])).await;
+    assert!(matches!(node.hear().await, Some(Message::Welcome { .. })));
+    node.sender.speak(3);
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let instance = hostrix_core::id::InstanceId::new();
+    let registry = world.registry.clone();
+    let _relay = crate::agent::AbortOnDrop(tokio::spawn(cluster::relay(
+        listener,
+        registry.clone(),
+        "paris-1".into(),
+        instance,
+    )));
+    // Whether a visitor is let go at once.
+    let let_go = async |visitor: &mut tokio::net::TcpStream| {
+        tokio::time::timeout(Duration::from_millis(500), visitor.read(&mut [0; 1]))
+            .await
+            .is_ok()
+    };
+    let mut before = tokio::net::TcpStream::connect(address).await.unwrap();
+    let opened = |message| {
+        matches!(
+            message,
+            Some(Message::Command {
+                command: Command::Open { .. },
+                ..
+            })
+        )
+    };
+    assert!(opened(node.hear().await));
+    assert!(!let_go(&mut before).await, "it waits for the node");
+
+    // Slow at one thing, and heard meanwhile: it is there.
+    let ask = || {
+        let logs = Command::Logs {
+            instance,
+            offset: 0,
+            last: false,
+        };
+        let asked = registry.command("paris-1", logs, Duration::from_millis(600));
+        registry.expecting("paris-1", asked)
+    };
+    let speaks = async {
+        for _ in 0..10 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            node.say(&heartbeat(4000)).await;
+        }
+    };
+    let (outcome, ()) = tokio::join!(ask(), speaks);
+    assert!(outcome.is_err());
+    assert!(registry.silent().borrow().is_empty());
+
+    // A last word just after the question, then nothing: its visitors do not
+    // wait for the end of the question.
+    let last_word = async {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        node.say(&heartbeat(4000)).await;
+        tokio::time::sleep(Duration::from_millis(350)).await;
+        registry.silent().borrow().contains("paris-1")
+    };
+    let (outcome, silent) = tokio::join!(ask(), last_word);
+    assert!(outcome.is_err());
+    assert!(silent);
+    assert!(let_go(&mut before).await);
+    node.say(&heartbeat(4000)).await;
+    let mut silent = registry.silent();
+    silent.wait_for(|s| s.is_empty()).await.unwrap();
+    let mut before = tokio::net::TcpStream::connect(address).await.unwrap();
+    // After the questions it left.
+    while !opened(node.hear().await) {}
+
+    assert!(ask().await.is_err());
+    assert!(registry.silent().borrow().contains("paris-1"));
+    assert!(let_go(&mut before).await);
+    let mut meanwhile = tokio::net::TcpStream::connect(address).await.unwrap();
+    assert!(let_go(&mut meanwhile).await);
+
+    node.say(&heartbeat(4000)).await;
+    let mut silent = registry.silent();
+    silent.wait_for(|s| s.is_empty()).await.unwrap();
+    let mut after = tokio::net::TcpStream::connect(address).await.unwrap();
+    assert!(!let_go(&mut after).await, "carried there again");
+}
+
 /// A node that is connected and answers nothing more (its network cut, its
 /// machine frozen): a deployment does not wait for it longer than for a node
 /// lost, and the application runs here.
@@ -567,6 +663,7 @@ mod agent {
             })),
             clock: Arc::new(world.clock.clone()),
             heartbeat: Duration::from_millis(50),
+            quiet: crate::agent::QUIET,
             software: "test".into(),
             journal: Arc::new(
                 crate::journal::Journal::open(&world._dir.path().join(format!("journal-{name}")))
@@ -601,6 +698,77 @@ mod agent {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         assert!(online, "the heartbeat never came");
+        running.abort();
+        let _ = served.await;
+    }
+
+    #[tokio::test]
+    async fn a_node_revoked_is_cut_off_at_once() {
+        let world = world().await;
+        world.registry.register("paris-1", None).await.unwrap();
+        let (control_end, node_end) = tokio::io::duplex(64 * 1024);
+        let registry = world.registry.clone();
+        let served = tokio::spawn(async move { registry.serve("paris-1", control_end).await });
+        let agent = agent(&world, "paris-1");
+        let running = tokio::spawn(async move { agent.run(node_end).await });
+        for _ in 0..200 {
+            if world.registry.connected("paris-1") {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(world.registry.connected("paris-1"));
+        world.registry.revoke("paris-1").await.unwrap();
+        let soon = Duration::from_secs(5);
+        let _ = tokio::time::timeout(soon, served).await.unwrap();
+        let _ = tokio::time::timeout(soon, running).await.unwrap();
+        assert!(!world.registry.connected("paris-1"));
+        // What it said last does not take it back.
+        let mut node = world.stores.nodes().get("paris-1").await.unwrap();
+        assert_eq!(node.state, "revoked");
+        node.state = "online".to_owned();
+        let _ = world.stores.nodes().save(&node).await;
+        let node = world.stores.nodes().get("paris-1").await.unwrap();
+        assert_eq!(node.state, "revoked");
+    }
+
+    #[tokio::test]
+    async fn a_control_plane_that_says_nothing_any_more_is_left() {
+        let world = world().await;
+        let (mut control_end, node_end) = tokio::io::duplex(1024 * 1024);
+        let key = world.registry.key_of("lyon-1");
+        let mut agent = agent(&world, "lyon-1");
+        agent.quiet = Duration::from_millis(300);
+        let running = tokio::spawn(async move { agent.run(node_end).await });
+        let now = world.clock.now().timestamp_millis();
+        let mut sender = Sender::new(key, CONTROL, 1).unwrap();
+        frame::read(&mut control_end).await.unwrap().unwrap();
+        let welcome = Message::Welcome {
+            version: 1,
+            fence: 0,
+        };
+        frame::write(&mut control_end, &sealed(&mut sender, now, welcome))
+            .await
+            .unwrap();
+        // Its machine is frozen: the connection stays open, and that is all.
+        let ended = tokio::time::timeout(Duration::from_secs(5), running).await;
+        let error = ended.unwrap().unwrap().unwrap_err();
+        assert_eq!(error.kind(), hostrix_core::ErrorKind::Timeout, "{error}");
+        drop(control_end);
+    }
+
+    #[tokio::test]
+    async fn a_control_plane_with_nothing_to_say_is_not_left() {
+        let world = world().await;
+        world.registry.register("paris-1", None).await.unwrap();
+        let (control_end, node_end) = tokio::io::duplex(64 * 1024);
+        let registry = world.registry.clone();
+        let served = tokio::spawn(async move { registry.serve("paris-1", control_end).await });
+        let mut agent = agent(&world, "paris-1");
+        agent.quiet = Duration::from_millis(900);
+        let running = tokio::spawn(async move { agent.run(node_end).await });
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        assert!(!running.is_finished(), "asked, it answers");
         running.abort();
         let _ = served.await;
     }
@@ -925,6 +1093,7 @@ mod alone {
             capacity: Arc::new(FixedCapacity(Capacity::default())),
             clock: Arc::new(world.clock.clone()),
             heartbeat: Duration::from_millis(30),
+            quiet: crate::agent::QUIET,
             software: "test".into(),
             journal,
             updates: None,
@@ -1063,6 +1232,37 @@ mod alone {
         }
         assert_eq!(journal.waiting(), 2);
 
+        // What it may not say: that an application of another node changed,
+        // or that one is deleted, which would take its data away.
+        let elsewhere = InstanceId::new();
+        for (app, kind) in [
+            (spec.app, EventKind::AppDeleted),
+            (
+                AppId::new(),
+                EventKind::InstanceChanged {
+                    instance: spec.instance,
+                    state: InstanceState::Unhealthy,
+                },
+            ),
+            (
+                spec.app,
+                EventKind::InstanceChanged {
+                    instance: elsewhere,
+                    state: InstanceState::Unhealthy,
+                },
+            ),
+        ] {
+            journal.publish(Event::new(&world.clock, Some(app), kind));
+        }
+        let (placed, app) = (spec.instance, spec.app);
+        world
+            .registry
+            .places(Box::new(move |instance| match instance {
+                _ if instance == placed => Some(("lyon-1".to_owned(), app)),
+                _ if instance == elsewhere => Some(("paris-1".to_owned(), app)),
+                _ => None,
+            }));
+
         // Back with the Control Plane: inventory, events published once,
         // acknowledged, dropped.
         world.clock.advance(Duration::from_secs(60));
@@ -1097,6 +1297,11 @@ mod alone {
             republished,
             [InstanceState::Crashed, InstanceState::Running]
         );
+        let seen: Vec<String> = {
+            let seen = world.seen.1.lock().unwrap();
+            seen.iter().map(|e| e.kind.name().to_owned()).collect()
+        };
+        assert!(!seen.contains(&"app_deleted".to_owned()), "{seen:?}");
         running.abort();
         let _ = served.await;
 
@@ -1108,7 +1313,7 @@ mod alone {
             seq: 1,
             event: Event::new(&world.clock, None, EventKind::AppCreated),
         }];
-        assert_eq!(world.registry.republish("lyon-1", resent), 2);
+        assert_eq!(world.registry.republish("lyon-1", resent), 5);
         assert_eq!(world.seen.1.lock().unwrap().len(), before);
     }
 }
@@ -1880,4 +2085,22 @@ mod edges {
         world.clock.advance(Duration::from_secs(3700));
         assert_eq!(edges.regions(app).await.unwrap()[0].hour.requests, 0);
     }
+}
+
+#[test]
+fn a_machine_that_proved_who_it_is_may_come_more_often() {
+    let proving = Proving::default();
+    let (known, unknown) = ([192, 0, 2, 1].into(), [192, 0, 2, 2].into());
+    let take = |address, most: usize| {
+        let taken: Vec<_> = (0..most + 1)
+            .map_while(|_| proving.one_more(address))
+            .collect();
+        assert_eq!(taken.len(), most);
+        taken
+    };
+    let mut first = take(known, PROVING.1);
+    first.pop().unwrap().proved();
+    drop(first);
+    let _held = take(known, PROVING.2);
+    let _others = take(unknown, PROVING.1);
 }

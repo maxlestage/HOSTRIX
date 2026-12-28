@@ -149,6 +149,9 @@ pub struct NodeAgent {
     pub clock: SharedClock,
     /// Between two heartbeats.
     pub heartbeat: Duration,
+    /// For how long the Control Plane may say nothing before it is left for
+    /// the next one ([`QUIET`]).
+    pub quiet: Duration,
     /// The version of its software.
     pub software: String,
     /// What it keeps on its disk: its last validated configuration, its
@@ -200,6 +203,81 @@ fn is_update(command: &Command) -> bool {
         command,
         Command::UpdateOffer { .. } | Command::UpdateChunk { .. } | Command::UpdateSwitch
     )
+}
+
+/// For how long the Control Plane may say nothing: it is asked three times
+/// meanwhile.
+pub const QUIET: Duration = Duration::from_secs(15);
+
+/// What is written to the Control Plane, that fails when it takes nothing of it
+/// for too long: its machine stopped.
+struct Taken<W> {
+    into: W,
+    quiet: Duration,
+    /// Until when, since it takes nothing.
+    until: Option<std::pin::Pin<Box<tokio::time::Sleep>>>,
+}
+
+impl<W> Taken<W> {
+    fn new(into: W, quiet: Duration) -> Self {
+        Taken {
+            into,
+            quiet,
+            until: None,
+        }
+    }
+
+    /// `done`, or an error when that has been awaited for too long.
+    fn or_silent<T>(
+        &mut self,
+        cx: &mut std::task::Context<'_>,
+        done: std::task::Poll<std::io::Result<T>>,
+    ) -> std::task::Poll<std::io::Result<T>> {
+        if done.is_ready() {
+            self.until = None;
+            return done;
+        }
+        let quiet = self.quiet;
+        let until = self
+            .until
+            .get_or_insert_with(|| Box::pin(tokio::time::sleep(quiet)));
+        until.as_mut().poll(cx).map(|()| {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                silent().to_string(),
+            ))
+        })
+    }
+}
+
+impl<W: AsyncWrite + Unpin> AsyncWrite for Taken<W> {
+    fn poll_write(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        bytes: &[u8],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        let done = std::pin::Pin::new(&mut self.into).poll_write(cx, bytes);
+        self.or_silent(cx, done)
+    }
+
+    fn poll_flush(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        let done = std::pin::Pin::new(&mut self.into).poll_flush(cx);
+        self.or_silent(cx, done)
+    }
+
+    fn poll_shutdown(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.into).poll_shutdown(cx)
+    }
+}
+
+fn silent() -> HostrixError {
+    HostrixError::Timeout("the Control Plane says nothing any more".into())
 }
 
 /// The most events sent in one message.
@@ -257,7 +335,8 @@ impl NodeAgent {
     where
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
-        let (mut reader, mut writer) = tokio::io::split(stream);
+        let (mut reader, writer) = tokio::io::split(stream);
+        let mut writer = Taken::new(writer, self.quiet);
         let mut sender = Sender::new(self.key, &self.name, HELLO)?;
         let mut receiver = Receiver::new(self.key, CONTROL);
         let hello = Message::Hello {
@@ -271,7 +350,9 @@ impl NodeAgent {
             machine: self.capacity.machine(),
         };
         frame::write(&mut writer, &sender.seal(&hello, self.now_ms())?).await?;
-        let Some(answer) = frame::read(&mut reader).await? else {
+        let quiet = self.quiet;
+        let answer = tokio::time::timeout(quiet, frame::read(&mut reader)).await;
+        let Some(answer) = answer.map_err(|_| silent())?? else {
             return Ok(Ended::Closed);
         };
         let version = match receiver.open(&answer, self.now_ms())? {
@@ -340,8 +421,15 @@ impl NodeAgent {
         }));
         let mut look = tokio::time::interval(LOOK_EVERY);
         look.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut ask = tokio::time::interval(quiet / 3);
+        ask.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut alive = tokio::time::Instant::now() + quiet;
         loop {
             tokio::select! {
+                // Its machine stopped, or the way to it: nothing closes such
+                // a connection before a quarter of an hour, and another server
+                // may lead already.
+                () = tokio::time::sleep_until(alive) => break Err(silent()),
                 _ = tick.tick() => {
                     let beat = Message::Heartbeat {
                         capacity: self.capacity.capacity(),
@@ -356,6 +444,11 @@ impl NodeAgent {
                         }
                     }
                     self.flush(&mut writer, &mut sender, &mut sent_upto).await?;
+                }
+                // None, and it answers how far it has them: so it is there.
+                _ = ask.tick() => {
+                    let none = Message::Events { events: Vec::new() };
+                    frame::write(&mut writer, &sender.seal(&none, self.now_ms())?).await?;
                 }
                 // What runs, as it is after the answers sent already: said
                 // when it changed.
@@ -434,6 +527,8 @@ impl NodeAgent {
                         }
                         _ => {}
                     }
+                    // An update takes a while, here.
+                    alive = tokio::time::Instant::now() + quiet;
                 }
             }
         }
@@ -611,5 +706,34 @@ pub(crate) struct AbortOnDrop(pub(crate) tokio::task::JoinHandle<()>);
 impl Drop for AbortOnDrop {
     fn drop(&mut self) {
         self.0.abort();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+    #[tokio::test(start_paused = true)]
+    async fn a_control_plane_that_takes_nothing_is_left() {
+        let quiet = Duration::from_secs(15);
+        let (mut there, here) = tokio::io::duplex(1024);
+        let mut writer = Taken::new(here, quiet);
+        // Slow, but it takes some of it each time.
+        let reading = tokio::spawn(async move {
+            let mut some = [0; 1024];
+            for _ in 0..10 {
+                tokio::time::sleep(Duration::from_secs(10)).await;
+                there.read_exact(&mut some).await.unwrap();
+            }
+            there
+        });
+        writer.write_all(&[7; 10 * 1024]).await.unwrap();
+        let _there = reading.await.unwrap();
+        // Nothing more, and nothing closes the connection.
+        let since = tokio::time::Instant::now();
+        let error = writer.write_all(&[7; 2048]).await.unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+        assert_eq!(since.elapsed().as_secs(), quiet.as_secs());
     }
 }

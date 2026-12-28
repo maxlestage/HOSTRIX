@@ -707,7 +707,18 @@ async fn private_repositories_are_fetched_with_an_installation_token() {
     let clock = ManualClock::default();
     let issued = issuing(clock.clone());
     let github = FakeGitHub::new(move |req, n| match req.path.as_str() {
-        "/repos/acme/private/installation" => answer(200, json!({ "id": 9 })),
+        "/repos/acme/private/installation" | "/repos/acme/old/installation" => {
+            answer(200, json!({ "id": 9 }))
+        }
+        "/repos/acme/old" => answer(200, json!({ "id": 77, "full_name": "acme/new" })),
+        p if p.ends_with("/access_tokens")
+            && (req.body.as_ref()).is_some_and(|b| b["repositories"][0] == "old") =>
+        {
+            answer(
+                422,
+                json!({ "message": "There is at least one repository that does not exist" }),
+            )
+        }
         p if p.ends_with("/access_tokens") => issued.answer_to(req, n),
         "/repos/acme/broken/installation" => answer(500, json!({ "message": "oops" })),
         _ => answer(404, json!({ "message": "Not Found" })),
@@ -722,6 +733,11 @@ async fn private_repositories_are_fetched_with_an_installation_token() {
             .iter()
             .any(|c| c.path == "/app/installations/9/access_tokens")
     );
+    // Renamed, it is still found by its old name, but no token is made for it.
+    assert!(app.clone_token("acme/old").await.unwrap().is_some());
+    let asked = github.calls().last().unwrap().body.clone().unwrap();
+    assert_eq!(asked["repository_ids"], json!([77]));
+    assert!(asked.get("repositories").is_none());
     assert!(app.clone_token("someone/public").await.unwrap().is_none());
     assert!(app.clone_token("acme/broken").await.is_err());
     assert_eq!(

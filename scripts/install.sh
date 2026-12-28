@@ -18,7 +18,8 @@
 # Settings, by variables (sudo -E, or before bash: `... | sudo VAR=x bash`):
 #   HOSTRIX_EMAIL=you@example.com   also creates the owner account (the
 #                                   password is asked, or read from
-#                                   HOSTRIX_PASSWORD)
+#                                   HOSTRIX_PASSWORD; without one, a link
+#                                   makes it in a browser, on a phone too)
 #   HOSTRIX_DOMAIN=hostrix.you.com  publishes the dashboard there, in HTTPS
 #                                   (its DNS points to this server; needs
 #                                   HOSTRIX_EMAIL, given to Let's Encrypt):
@@ -37,7 +38,10 @@
 #                                   hostrixd --move-out put in this folder
 #                                   (its passphrase is asked, or read from
 #                                   HOSTRIX_MOVE_PASSPHRASE)
-#   HOSTRIX_URL=https://…           where the archive and its SHA256SUMS are
+#   HOSTRIX_URL=https://…           where the release is (its archive, its
+#                                   SHA256SUMS, RELEASE and RELEASE.sig)
+#   HOSTRIX_KEY=…                   the public key it is signed with, when it
+#                                   is a release of yours; empty: not checked
 #   HOSTRIX_START=0                 installs without starting the service
 #   HOSTRIX_ROOT=/dir               installs under /dir only: no package, no
 #                                   user, no service (tests)
@@ -48,6 +52,8 @@ set -euo pipefail
 # password must reach no other program.
 ROOT="${HOSTRIX_ROOT:-}"
 URL="${HOSTRIX_URL:-https://github.com/maxlestage/HOSTRIX/releases/latest/download}"
+# The key the releases of HOSTRIX are signed with (docs/en/operations.md).
+KEY="${HOSTRIX_KEY-fae65c8fca77dc253d7c2d83e65c216562b593b71a3a7abf481cf9ee580b0f04}"
 GIVEN_ARCHIVE="${HOSTRIX_ARCHIVE:-}"
 EMAIL="${HOSTRIX_EMAIL:-}"
 DOMAIN="${HOSTRIX_DOMAIN:-}"
@@ -59,9 +65,11 @@ WITH_FIREWALL="${HOSTRIX_FIREWALL:-0}"
 START="${HOSTRIX_START:-1}"
 # Whether this run made the configuration.
 NEW_CONFIG=0
+# Whether the owner chooses the password in a browser.
+BY_LINK=0
 MOVE_IN="${HOSTRIX_MOVE_IN:-}"
 MOVE_PASSPHRASE="${HOSTRIX_MOVE_PASSPHRASE:-}"
-unset HOSTRIX_ROOT HOSTRIX_URL HOSTRIX_ARCHIVE HOSTRIX_EMAIL HOSTRIX_NAME HOSTRIX_DOMAIN \
+unset HOSTRIX_ROOT HOSTRIX_URL HOSTRIX_KEY HOSTRIX_ARCHIVE HOSTRIX_EMAIL HOSTRIX_NAME HOSTRIX_DOMAIN \
   HOSTRIX_PASSWORD HOSTRIX_DOCKER HOSTRIX_MACHINES HOSTRIX_FIREWALL HOSTRIX_START \
   HOSTRIX_MOVE_IN HOSTRIX_MOVE_PASSPHRASE HOSTRIX_ANY_OS
 ARCHIVE=hostrix-linux-$(uname -m)
@@ -180,7 +188,7 @@ install_packages() {
   with=$(manager)
   # Only what is missing: some systems have a smaller `curl` of their own,
   # which its package would not replace.
-  for pair in curl:curl tar:tar gzip:gzip awk:gawk nft:nftables bwrap:bubblewrap runuser:util-linux useradd:; do
+  for pair in curl:curl tar:tar gzip:gzip awk:gawk nft:nftables bwrap:bubblewrap runuser:util-linux openssl:openssl useradd:; do
     program="${pair%%:*}"
     command -v "$program" >/dev/null 2>&1 && continue
     missing+=("$program")
@@ -323,6 +331,123 @@ make_user() {
   fi
 }
 
+# The archive is one that RELEASE describes, and RELEASE is signed with the key
+# of the releases, that whoever takes the place of the server has not.
+check_signature() {
+  local work="$1" file
+  if [ -z "$KEY" ]; then
+    warn "HOSTRIX_KEY is empty: the signature of the release is not checked"
+    return 0
+  fi
+  [[ $KEY =~ ^[0-9a-f]{64}$ ]] || die "HOSTRIX_KEY is not 64 hexadecimal digits"
+  for file in RELEASE RELEASE.sig; do
+    curl -fsSL --retry 3 -o "$work/$file" "$URL/$file" ||
+      die "$file cannot be downloaded from $URL: a release that is not signed is not installed"
+  done
+  { printf 'hostrix release\n'; cat "$work/RELEASE"; } > "$work/message"
+  # An Ed25519 public key, and what it signed, as openssl reads them.
+  unhex "302a300506032b6570032100$KEY" > "$work/key.der"
+  unhex "$(tr -cd '0-9a-f' < "$work/RELEASE.sig")" > "$work/signature"
+  if [[ $(openssl pkeyutl -help 2>&1) = *-rawin* ]]; then
+    openssl pkeyutl -verify -rawin -pubin -keyform DER -inkey "$work/key.der" \
+      -sigfile "$work/signature" -in "$work/message" > /dev/null 2>&1
+  else
+    # Before OpenSSL 3 it signs and checks no message of this kind.
+    verify_with_python "$KEY" "$work/signature" "$work/message"
+  fi ||
+    die "the release is not signed with the key of HOSTRIX: not installed"
+  grep -q "\"archive_sha256\": *\"$(sha256sum "$work/$ARCHIVE.tar.gz" | cut -d' ' -f1)\"" "$work/RELEASE" ||
+    die "the archive is not the one the release describes: not installed"
+  say "release checked (Ed25519 signature)"
+}
+
+# Whether the file $3 has the Ed25519 signature $2 of the key $1, as RFC 8032
+# says to check it (section 5.1.7), with nothing but Python.
+verify_with_python() {
+  local python found
+  for found in python3 /usr/libexec/platform-python; do
+    ! command -v "$found" > /dev/null 2>&1 || { python="$found" && break; }
+  done
+  if [ -z "${python:-}" ]; then
+    real || die "the signature of the release takes OpenSSL 3 or Python 3 to be checked"
+    say "packages: python3 (it checks the signature of the release)"
+    install_with "$(manager)" python3 ||
+      die "python3 could not be installed, and the openssl of this system is too old to check the signature of the release"
+    python=python3
+  fi
+  "$python" -I - "$@" << 'PYTHON'
+import hashlib
+import sys
+
+P = 2**255 - 19
+L = 2**252 + 27742317777372353535851937790883648493
+D = -121665 * pow(121666, P - 2, P) % P
+
+
+def add(p, q):
+    a = (p[1] - p[0]) * (q[1] - q[0]) % P
+    b = (p[1] + p[0]) * (q[1] + q[0]) % P
+    c = 2 * p[3] * q[3] * D % P
+    d = 2 * p[2] * q[2] % P
+    e, f, g, h = b - a, d - c, d + c, b + a
+    return e * f % P, g * h % P, f * g % P, e * h % P
+
+
+def times(n, p):
+    q = (0, 1, 1, 0)
+    while n:
+        if n & 1:
+            q = add(q, p)
+        p = add(p, p)
+        n >>= 1
+    return q
+
+
+def point(data):
+    y = int.from_bytes(data, "little")
+    sign, y = y >> 255, y & (2**255 - 1)
+    square = (y * y - 1) * pow(D * y * y + 1, P - 2, P) % P
+    x = pow(square, (P + 3) // 8, P)
+    if (x * x - square) % P:
+        x = x * pow(2, (P - 1) // 4, P) % P
+    if y >= P or (x * x - square) % P or (not x and sign):
+        sys.exit("not a point")
+    x = P - x if x & 1 != sign else x
+    return x, y, 1, x * y % P
+
+
+key = bytes.fromhex(sys.argv[1])
+signature, message = (open(name, "rb").read() for name in sys.argv[2:4])
+s = int.from_bytes(signature[32:], "little")
+if len(signature) != 64 or s >= L:
+    sys.exit("not a signature")
+base = point((4 * pow(5, P - 2, P) % P).to_bytes(32, "little"))
+said = hashlib.sha512(signature[:32] + key + message).digest()
+said = int.from_bytes(said, "little") % L
+one, other = times(s, base), add(point(signature[:32]), times(said, point(key)))
+same = all((one[i] * other[2] - other[i] * one[2]) % P == 0 for i in (0, 1))
+sys.exit(0 if same else "not its signature")
+PYTHON
+}
+
+# A release signed long ago is not put in the place of a newer one: its
+# weaknesses are known.
+not_older() {
+  local there here
+  [ -x "$BIN/hostrixd" ] || return 0
+  there=$("$BIN/hostrixd" --version 2>/dev/null | awk '{ print $2 }') || return 0
+  here=$("$1" --version | awk '{ print $2 }')
+  [[ $there =~ ^[0-9.]+$ && $here =~ ^[0-9.]+$ ]] || return 0
+  [ "$(printf '%s\n' "$there" "$here" | sort -V | tail -n 1)" = "$here" ] ||
+    die "HOSTRIX $there is installed, and $URL gives $here, older: not installed (HOSTRIX_ARCHIVE installs one you downloaded)"
+}
+
+# The bytes that hexadecimal digits say.
+unhex() {
+  # shellcheck disable=SC2001 # not the same in every bash
+  printf '%b' "$(sed 's/../\\x&/g' <<< "$1")"
+}
+
 # The archive to install, checked: its path.
 fetch_archive() {
   local work="$1"
@@ -343,6 +468,7 @@ fetch_archive() {
       die "the archive cannot be downloaded from $URL"
     curl -fsSL --retry 3 -o "$work/SHA256SUMS" "$URL/SHA256SUMS" ||
       die "its SHA256SUMS cannot be downloaded from $URL"
+    check_signature "$work"
   fi
   (cd "$work" && grep " $ARCHIVE.tar.gz\$" SHA256SUMS | sha256sum -c --status) ||
     die "the archive does not match its SHA256SUMS: not installed"
@@ -513,9 +639,15 @@ make_owner() {
   [ -n "$EMAIL" ] || return 0
   local password="$PASSWORD"
   if [ -z "$password" ]; then
-    [ -r /dev/tty ] || die "HOSTRIX_EMAIL needs HOSTRIX_PASSWORD when nobody can type it"
-    read -r -s -p "Password of $EMAIL (12 characters or more): " password </dev/tty
-    echo
+    # Nobody to type it, or a phone where it is easier in the browser.
+    if { : </dev/tty; } 2>/dev/null; then
+      read -r -s -p "Password of $EMAIL (12 characters or more; none: a link to choose it in a browser): " password </dev/tty || true
+      echo
+    fi
+    if [ -z "$password" ]; then
+      BY_LINK=1
+      return 0
+    fi
   fi
   if printf '%s\n' "$password" | as_hostrix --create-owner "$EMAIL" --name "$OWNER_NAME" >/dev/null; then
     say "owner account: $EMAIL"
@@ -596,6 +728,7 @@ main() {
   [ -x "$work/$ARCHIVE/hostrixd" ] || die "the archive holds no hostrixd"
   "$work/$ARCHIVE/hostrixd" --version >/dev/null 2>&1 ||
     die "the programs of this release do not start on this system: $("$work/$ARCHIVE/hostrixd" --version 2>&1 | head -n 1)"
+  [ -n "$GIVEN_ARCHIVE" ] || not_older "$work/$ARCHIVE/hostrixd"
   install_files "$work/$ARCHIVE"
   let_it_work "$work/$ARCHIVE"
   check_config
@@ -619,7 +752,7 @@ HOSTRIX is installed.
 EOF
   # A server that had its configuration has its account.
   local link=""
-  if [ -z "$EMAIL" ] && [ -z "$MOVE_IN" ] && [ "$NEW_CONFIG" = 1 ]; then
+  if [ "$BY_LINK" = 1 ] || { [ -z "$EMAIL" ] && [ -z "$MOVE_IN" ] && [ "$NEW_CONFIG" = 1 ]; }; then
     link=$(as_hostrix --setup-link) || warn "no link for the first account: ask again with hostrixd --setup-link"
   fi
   if [ -n "$link" ]; then

@@ -127,8 +127,9 @@ async fn world_with(setup: impl FnOnce(&mut Deployer, &Instances)) -> World {
             ..NewApp::new("shop").repository("acme/shop").branch("main")
         })
         .await
-        .unwrap()
-        .id;
+        .unwrap();
+    stores.apps().give_repository(&app).await.unwrap();
+    let app = app.id;
 
     let mut origin = origin();
     origin.commit("hostrix.toml", MANIFEST);
@@ -567,6 +568,7 @@ mod modes {
             created.mode = dashboard;
             created = stores.apps().update(created).await.unwrap();
         }
+        stores.apps().give_repository(&created).await.unwrap();
         let mut origin = origin();
         for (path, content) in files {
             origin.commit(path, content);
@@ -1259,6 +1261,52 @@ async fn new_instances_that_fail_leave_the_old_ones_serving() {
         .stop_app(world.app, Duration::from_secs(5))
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn a_command_that_passes_no_more_keeps_no_known_release_out_of_service() {
+    let mut world = world().await;
+    let deployer = world.deployer.clone();
+    let there = world._dir.path().join("there");
+    std::fs::write(&there, "").unwrap();
+    let command = format!("command = \"test -f {}\"", there.display());
+    let manifest = MANIFEST.replace("grace_secs = 30", "grace_secs = 2");
+    let checked = manifest.replace("path = \"/built.txt\"", &command);
+    assert_ne!(checked, manifest);
+    world.origin.commit("hostrix.toml", &checked);
+    let commit = world.origin.commits.last().unwrap().clone();
+    let deploy = |commit: String| {
+        let deployer = deployer.clone();
+        async move { deployer.deploy(world.app, &commit, Trigger::Manual).await }
+    };
+    let v1 = deploy(commit).await.unwrap();
+    world.origin.commit("hostrix.toml", &manifest);
+    let v2 = deploy(world.origin.commits.last().unwrap().clone());
+    let v2 = v2.await.unwrap();
+
+    // What it looks at is gone. While another release answers, that one stays.
+    std::fs::remove_file(&there).unwrap();
+    let error = deployer.rollback(world.app, Some(1)).await.unwrap_err();
+    assert!(error.to_string().contains("become healthy"), "{error}");
+    assert!(live(&world).iter().any(|i| i.release == v2.release));
+    // A new one is refused.
+    world.origin.commit("hostrix.toml", &checked);
+    let refused = deploy(world.origin.commits.last().unwrap().clone());
+    assert!(refused.await.is_err());
+
+    // Nothing answers any more, as when the server starts: it is served, and
+    // its people are told.
+    let stopping = world.instances.stop_app(world.app, Duration::from_secs(5));
+    stopping.await.unwrap();
+    let back = deployer.rollback(world.app, Some(1)).await.unwrap();
+    assert_eq!(back.release, v1.release);
+    let alerts = world
+        .bus
+        .history(&hostrix_events::Filter::all().kind("alert"));
+    assert!(
+        (alerts.iter()).any(|e| format!("{:?}", e.kind).contains("only their port is checked")),
+        "{alerts:?}"
+    );
 }
 
 #[tokio::test]

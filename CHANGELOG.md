@@ -21,6 +21,44 @@ it publishes it as a GitHub release of this repository only when
   each message is encrypted for the device. It needs `api.public_url` in `https://`;
   `alerts.push = false` turns it off. `GET`, `POST` and `DELETE /v1/me/push`,
   `POST /v1/me/push/test`.
+- **Installing without typing a password**: with `HOSTRIX_EMAIL` and no password, the installer
+  ends with the link that makes the first account in a browser, on a phone too.
+- **A backup is restored on a server just installed**, even started once: `--restore-backup`
+  refused it, or found the wrong key after `--list-backups`. What the new server had is set
+  aside; one that is used is refused, and says why.
+- **A node that stops answering no longer keeps the visitors waiting**: after five seconds, they
+  go to the other instances, long before the node is said lost. A request that only reads
+  (`GET`, `HEAD`, `OPTIONS`) goes once to another instance when the first one ends without a word.
+- **Security**: the whole of HOSTRIX was read again for what someone who may deploy, a node, a
+  visitor or a build could do beyond what they were given. **Update soon a server that runs the
+  code of several people.** What changes:
+  - each application has its own cache of dependencies, and each preview its own (the shared one
+    is emptied at the first start: the next build of each downloads again);
+  - a health check by command runs where the application runs, never with the rights of HOSTRIX;
+    it is refused with `native_isolation = "systemd"`. An application deployed before whose command
+    does not pass there goes on with a check of its port, and an alert says so;
+  - a private repository is fetched with the GitHub App only for an application connected by who
+    manages every application, or in an organisation that uses it; those connected already stay so.
+    Private submodules in other repositories are no longer fetched;
+  - a domain added to an application of an organisation is proved with a `TXT` record before it is
+    served; those there already stay served. One that nobody proved no longer keeps the name;
+  - an account made with an invitation goes to whoever proves its address with a sign-in
+    provider; an invitation ends with the rights of who made it;
+  - a node revoked is cut off at once, and is listened to for its own instances only;
+  - the connections that ask nothing are closed after 75 seconds; only WebSockets are switched to;
+  - builds of images are held within `[builds]`; repositories, logs and downloads have limits;
+  - sign-ins tried at the same time are counted, IPv6 addresses by network, and a device already
+    known is not locked out by the failures of others;
+  - with the firewall on, applications and builds no longer reach the metadata of the provider
+    (`firewall.cloud_metadata = true` lets them);
+  - the installer checks the signature of the release, on every system, and installs none older
+    than the one there.
+- **A leading server that freezes is left** by its nodes: when its machine stopped without closing
+  its connections, they went on waiting for it instead of going to the server that took over.
+- **Demonstrated at each change**, on servers of Debian in virtual machines, with a visitor who
+  never stops asking for the site: everything from a phone, a push online without a gap, a node
+  lost, a new server from a backup, the whole cloud, and three servers of which the one that
+  leads is lost (`scripts/demonstrate*.py`; what was measured is in the summary of each run).
 
 ## 0.2.0 — 2026-12-27
 

@@ -127,12 +127,6 @@ pub fn endpoint(url: &str, dir: &Path) -> HostrixResult<String> {
     }
 }
 
-fn host(url: &str) -> Option<&str> {
-    let rest = url.split_once("://")?.1;
-    let authority = rest.split('/').next()?;
-    Some(authority.rsplit('@').next().unwrap_or(authority))
-}
-
 #[derive(Serialize)]
 struct BatchRequest<'a> {
     operation: &'static str,
@@ -201,7 +195,10 @@ pub async fn download(
     }
     let endpoint = endpoint(url, dir)?;
     let authorization = token
-        .filter(|_| host(&endpoint).is_some() && host(&endpoint) == host(url))
+        .filter(|_| {
+            crate::submodules::host(&endpoint).is_some()
+                && crate::submodules::host(&endpoint) == crate::submodules::host(url)
+        })
         .map(|token| {
             let pair = format!("{TOKEN_USER}:{}", token.expose());
             Secret::new(format!(

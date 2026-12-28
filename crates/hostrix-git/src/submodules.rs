@@ -18,7 +18,7 @@ use std::sync::atomic::AtomicBool;
 use gix::bstr::ByteSlice;
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 
-use crate::{FetchRequest, checkout, failed, fetch};
+use crate::{FetchRequest, failed, fetch};
 
 /// How deep submodules of submodules go.
 pub const MAX_NESTING: usize = 5;
@@ -166,8 +166,12 @@ pub fn resolve_url(parent: &str, url: &str) -> HostrixResult<String> {
     } else {
         url.to_owned()
     };
-    let allowed = resolved.starts_with("https://")
-        || (resolved.starts_with("file://") && parent.starts_with("file://"));
+    // Only what everybody reads the same way.
+    let plain = !resolved.contains(['?', '#', '\\', '%'])
+        && !resolved.contains(|c: char| c.is_whitespace() || c.is_control());
+    let allowed = plain
+        && (host(&resolved).is_some() && resolved.starts_with("https://")
+            || (resolved.starts_with("file://") && parent.starts_with("file://")));
     if allowed {
         Ok(resolved)
     } else {
@@ -177,11 +181,12 @@ pub fn resolve_url(parent: &str, url: &str) -> HostrixResult<String> {
     }
 }
 
-/// The host of `url`, if it has one.
+/// The host of `url` (and its port), when it has one that everybody reads the
+/// same way: a token goes to the same host only.
 pub(crate) fn host(url: &str) -> Option<&str> {
-    let rest = url.split_once("://")?.1;
-    let authority = rest.split('/').next()?;
-    Some(authority.rsplit('@').next().unwrap_or(authority))
+    let authority = url.strip_prefix("https://")?.split('/').next()?;
+    let plain = |c: char| c.is_ascii_alphanumeric() || ".-:".contains(c);
+    (!authority.is_empty() && authority.chars().all(plain)).then_some(authority)
 }
 
 /// The directory a submodule from `url` is cached in, inside `repo_dir`.
@@ -212,9 +217,20 @@ pub fn checkout_recursive(
 ) -> HostrixResult<usize> {
     // Nested submodules are cached next to the first level ones.
     let modules_root = repo_dir.to_path_buf();
-    write_level(&modules_root, repo_dir, request, commit, dest, interrupt, 0)
+    let budget = &mut crate::Budget::default();
+    write_level(
+        &modules_root,
+        repo_dir,
+        request,
+        commit,
+        dest,
+        interrupt,
+        budget,
+        0,
+    )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn write_level(
     modules_root: &Path,
     repo_dir: &Path,
@@ -222,9 +238,10 @@ fn write_level(
     commit: &str,
     dest: &Path,
     interrupt: &AtomicBool,
+    budget: &mut crate::Budget,
     level: usize,
 ) -> HostrixResult<usize> {
-    let mut files = checkout(repo_dir, commit, dest, interrupt)?;
+    let mut files = crate::checkout_within(repo_dir, commit, dest, interrupt, budget)?;
     let modules = submodules(repo_dir, commit, &request.url)?;
     if !modules.is_empty() && level >= MAX_NESTING {
         return Err(HostrixError::invalid(format!(
@@ -253,6 +270,7 @@ fn write_level(
             &module.commit,
             &target,
             interrupt,
+            budget,
             level + 1,
         )?;
         tracing::debug!(path = %module.path, commit = %module.commit, "submodule written");

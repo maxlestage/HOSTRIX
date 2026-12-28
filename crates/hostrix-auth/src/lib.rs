@@ -438,9 +438,10 @@ impl Auth {
 
     /// Counts a failed sign-in, and writes the lock it starts in the audit log.
     async fn sign_in_failed(&self, attempt: &SignIn) {
+        let whom = self.counted(attempt).await;
         if let Some(lock) = self
             .throttle
-            .failed(&attempt.email, attempt.ip.as_deref(), self.now())
+            .failed(&whom, attempt.ip.as_deref(), self.now())
         {
             let (what, secs) = match lock {
                 Locked::Account(d) => ("account", d.as_secs()),
@@ -511,7 +512,7 @@ impl Auth {
 
     /// Checks an e-mail address and a password, and opens a session.
     pub async fn sign_in(&self, attempt: SignIn) -> HostrixResult<NewSession> {
-        self.check_lock(&attempt)?;
+        let _trying = self.check_lock(&attempt).await?;
         let user = match self.stores.users().by_email(&attempt.email).await {
             Ok(user) => Some(user),
             Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::InvalidInput) => None,
@@ -543,10 +544,38 @@ impl Auth {
         self.open(&user, attempt, "password").await
     }
 
-    /// Refuses `attempt` while its account or its address is locked.
-    fn check_lock(&self, attempt: &SignIn) -> HostrixResult<()> {
-        let Some(lock) = self.locked(&attempt.email, attempt.ip.as_deref()) else {
-            return Ok(());
+    /// Under what the failures of `attempt` count: its account; or its device,
+    /// when the account signed in with it before. Who guesses the password of
+    /// someone from elsewhere does not keep them out.
+    async fn counted(&self, attempt: &SignIn) -> String {
+        let of_account = attempt.email.trim().to_lowercase();
+        let Some(token) = &attempt.device else {
+            return of_account;
+        };
+        if !looks_like(token.expose(), DEVICE_PREFIX) {
+            return of_account;
+        }
+        let hash = token_hash(token.expose());
+        let known = self.stores.devices().by_hash(&hash).await;
+        let Ok(Some(device)) = known.map(|d| d.filter(|d| d.revoked_at.is_none())) else {
+            return of_account;
+        };
+        match self.stores.users().get(device.user).await {
+            Ok(user) if user.email == of_account => format!("{of_account} on {}", device.id),
+            _ => of_account,
+        }
+    }
+
+    /// Refuses `attempt` while its account or its address is locked; until
+    /// what is given back goes, it counts among those being tried.
+    async fn check_lock(&self, attempt: &SignIn) -> HostrixResult<throttle::Trying> {
+        let whom = self.counted(attempt).await;
+        let begun = self
+            .throttle
+            .begin(&whom, attempt.ip.as_deref(), self.now());
+        let lock = match begun {
+            Ok(trying) => return Ok(trying),
+            Err(lock) => lock,
         };
         let whom = match lock {
             Locked::Account(_) => "this account",
@@ -595,7 +624,7 @@ impl Auth {
         attempt.user_agent = attempt
             .user_agent
             .map(|agent| agent.chars().take(MAX_USER_AGENT).collect());
-        self.throttle.succeeded(&attempt.email);
+        self.throttle.succeeded(&self.counted(&attempt).await);
         let token = new_token(SESSION_PREFIX)?;
         let now = self.now();
         let session = Session {
@@ -677,12 +706,15 @@ impl Auth {
     /// password, and a code when two-factor authentication is on. A failure
     /// counts as a failed sign-in.
     async fn prove(&self, user: &User, proof: &Proof) -> HostrixResult<()> {
-        if let Some(lock) = self.locked(&user.email, None) {
-            return Err(HostrixError::LimitExceeded(format!(
-                "too many failed tries for this account: try again in {} s",
-                lock.retry_after().as_secs()
-            )));
-        }
+        let _trying = self
+            .throttle
+            .begin(&user.email, None, self.now())
+            .map_err(|lock| {
+                HostrixError::LimitExceeded(format!(
+                    "too many failed tries for this account: try again in {} s",
+                    lock.retry_after().as_secs()
+                ))
+            })?;
         let wrong = if !verify_password(proof.password.expose(), &user.password_hash).await {
             Some("the current password is wrong")
         } else if let Some(secret) = &user.totp_secret {

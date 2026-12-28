@@ -10,6 +10,7 @@
 use hostrix_contracts::prelude::*;
 use hostrix_database::models::{GrantRecord, Invitation, Role, User};
 use hostrix_database::stores::NewInvitation;
+use hostrix_permissions::{Access, Place};
 
 use crate::{Auth, looks_like, new_token, token_hash};
 
@@ -63,11 +64,23 @@ impl Auth {
         if !looks_like(token, INVITATION_PREFIX) {
             return Err(no_such_invitation());
         }
-        self.stores
+        let invitation = self
+            .stores
             .organizations()
             .invitation(&token_hash(token))
             .await?
-            .ok_or_else(no_such_invitation)
+            .ok_or_else(no_such_invitation)?;
+        // It is worth what who made it may still give.
+        if let Some(by) = invitation.created_by {
+            let by = self.stores.users().get(by).await?;
+            let given = self.stores.grants().of_user(by.id).await?;
+            let place = Place::organization(invitation.organization);
+            let access = Access::of(by.role, &given);
+            if by.disabled || access.check_give(invitation.role, &place).is_err() {
+                return Err(no_such_invitation());
+            }
+        }
+        Ok(invitation)
     }
 
     /// `user`, signed in, accepts the invitation of `token`: it must be
@@ -118,6 +131,8 @@ impl Auth {
         let user = self
             .create_user(&invitation.email, name, Role::Guest, password)
             .await?;
+        // Holding the invitation does not say the address is theirs.
+        self.stores.users().to_prove(user.id).await?;
         let grant = organizations.accept(&invitation, user.id).await?;
         Ok((invitation, user, grant))
     }

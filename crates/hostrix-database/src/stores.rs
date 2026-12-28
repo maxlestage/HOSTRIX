@@ -549,6 +549,67 @@ impl AppStore<'_> {
         Ok(found.and_then(|c| serde_json::from_value(serde_json::Value::String(c.strategy)).ok()))
     }
 
+    /// Whether `app` may be fetched from its repository with the rights of the
+    /// GitHub App.
+    pub async fn repository_given(&self, app: &App) -> HostrixResult<bool> {
+        let Some(repository) = &app.repository else {
+            return Ok(false);
+        };
+        let given = AppRepository::query()
+            .filter(AppRepository::APP.eq(app.id))
+            .first(self.0.db())
+            .await
+            .map_err(db_error)?;
+        Ok(given.is_some_and(|given| given.repository.eq_ignore_ascii_case(repository)))
+    }
+
+    /// Whether another application of `organization` was given `repository`.
+    pub async fn repository_known_in(
+        &self,
+        organization: OrganizationId,
+        repository: &str,
+    ) -> HostrixResult<bool> {
+        for home in self.0.organizations().apps_of(organization).await? {
+            let app = self.get(home.app).await?;
+            let same = app.repository.as_deref();
+            if same.is_some_and(|same| same.eq_ignore_ascii_case(repository))
+                && self.repository_given(&app).await?
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Lets `app` be fetched from the repository it has now with the rights of
+    /// the GitHub App.
+    pub async fn give_repository(&self, app: &App) -> HostrixResult<()> {
+        let Some(repository) = &app.repository else {
+            return Ok(());
+        };
+        let given = AppRepository {
+            id: 0,
+            app: app.id,
+            repository: repository.clone(),
+            given_at: self.0.now(),
+        };
+        self.0
+            .database()
+            .transaction(|tx| {
+                let mut given = given.clone();
+                Box::pin(async move {
+                    AppRepository::delete_many()
+                        .filter(AppRepository::APP.eq(given.app))
+                        .execute(tx)
+                        .await?;
+                    given.insert(tx).await?;
+                    Ok(())
+                })
+            })
+            .await
+            .map_err(db_error)
+    }
+
     /// Chooses the strategy of `app` (`None`: as its `hostrix.toml` says).
     pub async fn set_strategy(
         &self,
@@ -626,6 +687,10 @@ impl AppStore<'_> {
                             .execute(tx)
                             .await?;
                     }
+                    AppRepository::delete_many()
+                        .filter(AppRepository::APP.eq(id))
+                        .execute(tx)
+                        .await?;
                     StrategyChoice::delete_many()
                         .filter(StrategyChoice::APP.eq(id))
                         .execute(tx)
@@ -738,6 +803,10 @@ impl AppStore<'_> {
                         .await?;
                     Preview::delete_many()
                         .filter(Preview::APP.eq(id))
+                        .execute(tx)
+                        .await?;
+                    ProvedDomain::delete_many()
+                        .filter(ProvedDomain::APP.eq(id))
                         .execute(tx)
                         .await?;
                     Domain::delete_many()
@@ -1158,7 +1227,7 @@ impl NodeStore<'_> {
         home.insert(self.0.db()).await.map_err(db_error)
     }
 
-    /// Saves `node` as it is now.
+    /// Saves `node` as it is now; one revoked meanwhile stays so.
     pub async fn save(&self, node: &NodeRecord) -> HostrixResult<()> {
         if !NODE_STATES.contains(&node.state.as_str()) {
             return Err(HostrixError::invalid(format!(
@@ -1166,9 +1235,34 @@ impl NodeStore<'_> {
                 node.state
             )));
         }
-        node.clone().update(self.0.db()).await.map_err(db_error)
+        let revoked = self
+            .0
+            .database()
+            .transaction(|tx| {
+                let node = node.clone();
+                Box::pin(async move {
+                    let now = NodeRecord::query()
+                        .filter(NodeRecord::NAME.eq(node.name.as_str()))
+                        .first(tx)
+                        .await?;
+                    if node.state != REVOKED && now.is_some_and(|now| now.state == REVOKED) {
+                        return Ok(true);
+                    }
+                    node.update(tx).await?;
+                    Ok(false)
+                })
+            })
+            .await
+            .map_err(db_error)?;
+        if revoked {
+            return Err(HostrixError::Conflict(format!("{} is revoked", node.name)));
+        }
+        Ok(())
     }
 }
+
+/// The state of a node that is refused for ever.
+const REVOKED: &str = "revoked";
 
 // ----- previews -------------------------------------------------------------------
 
@@ -2150,8 +2244,49 @@ impl DomainStore<'_> {
         Ok(domain)
     }
 
+    /// The organisation of the application of `domain` proved that it is its
+    /// own.
+    pub async fn proved(&self, domain: &Domain) -> HostrixResult<()> {
+        let mut record = ProvedDomain {
+            id: 0,
+            domain: domain.id,
+            app: domain.app,
+            since: self.0.now(),
+        };
+        match record.insert(self.0.db()).await {
+            Err(e) if !e.is_unique_violation() => Err(db_error(e)),
+            _ => Ok(()),
+        }
+    }
+
+    /// The domains of an application that it may serve: those of an
+    /// organisation, once proved (one under the base domain is verified at
+    /// once); all of them when it is of none.
+    pub async fn served(&self, app: AppId) -> HostrixResult<Vec<Domain>> {
+        let mut domains = self.of_app(app).await?;
+        if domains.iter().all(|domain| domain.verified)
+            || self.0.organizations().home_of(app).await?.is_none()
+        {
+            return Ok(domains);
+        }
+        let proved = ProvedDomain::query()
+            .filter(ProvedDomain::APP.eq(app))
+            .all(self.0.db())
+            .await
+            .map_err(db_error)?;
+        domains.retain(|domain| {
+            domain.verified || proved.iter().any(|proved| proved.domain == domain.id)
+        });
+        Ok(domains)
+    }
+
     /// Removes a domain.
     pub async fn remove(&self, id: DomainId) -> HostrixResult<()> {
+        ProvedDomain::delete_many()
+            .filter(ProvedDomain::DOMAIN.eq(id))
+            .execute(self.0.db())
+            .await
+            .map_err(db_error)?;
         if Domain::delete_by_key(self.0.db(), id)
             .await
             .map_err(db_error)?
@@ -2170,6 +2305,36 @@ impl DomainStore<'_> {
 pub struct UserStore<'a>(&'a Stores);
 
 impl UserStore<'_> {
+    /// The address of `user` is still to prove.
+    pub async fn to_prove(&self, user: UserId) -> HostrixResult<()> {
+        let mut record = AddressToProve {
+            id: 0,
+            user,
+            since: self.0.now(),
+        };
+        record.insert(self.0.db()).await.map_err(db_error)
+    }
+
+    /// Whether it is.
+    pub async fn is_to_prove(&self, user: UserId) -> HostrixResult<bool> {
+        let found = AddressToProve::query()
+            .filter(AddressToProve::USER.eq(user))
+            .first(self.0.db())
+            .await
+            .map_err(db_error)?;
+        Ok(found.is_some())
+    }
+
+    /// It was.
+    pub async fn proved(&self, user: UserId) -> HostrixResult<()> {
+        AddressToProve::delete_many()
+            .filter(AddressToProve::USER.eq(user))
+            .execute(self.0.db())
+            .await
+            .map_err(db_error)?;
+        Ok(())
+    }
+
     /// Creates a user. `password_hash` is already hashed (`hostrix-auth`).
     pub async fn create(
         &self,

@@ -216,13 +216,17 @@ impl Channel for Secure {
 
 /// Answers the other members on `listener`, until the end of the process or
 /// of the task.
-pub async fn serve(
-    listener: TcpListener,
-    member: Member,
-    credentials: Credentials,
-) -> HostrixResult<()> {
+pub async fn serve(listener: TcpListener, member: Member, credentials: Credentials) {
     loop {
-        let (socket, address) = listener.accept().await?;
+        let (socket, address) = match listener.accept().await {
+            Ok(accepted) => accepted,
+            Err(error) => {
+                // Out of files for a moment, most often.
+                tracing::warn!(%error, "the connection of a member was not accepted");
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                continue;
+            }
+        };
         let (member, credentials) = (member.clone(), credentials.clone());
         tokio::spawn(async move {
             if let Err(error) = attend(socket, &member, &credentials).await {

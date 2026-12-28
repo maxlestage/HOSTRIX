@@ -25,22 +25,23 @@ curl -fsSL https://raw.githubusercontent.com/maxlestage/HOSTRIX/master/scripts/i
 Comprueba el sistema, instala lo que falta (`curl`, `tar`, `nftables`,
 `bubblewrap`…) con los paquetes del sistema, deja pasar la web por su
 cortafuegos (firewalld, ufw) si tiene uno, crea el usuario de sistema `hostrix` (sin inicio de sesión), descarga la última
-versión y la comprueba con sus `SHA256SUMS`, la instala, escribe la
+versión, comprueba que HOSTRIX la firmó (Ed25519) y que está entera, la instala, escribe la
 configuración si no hay ninguna, la comprueba, y arranca los servicios.
 
 Ajustes, dados como variables antes de `bash`:
 
 | Variable | Efecto |
 | --- | --- |
-| `HOSTRIX_EMAIL=usted@example.com` | Crea también la cuenta propietaria; se pide la contraseña |
+| `HOSTRIX_EMAIL=usted@example.com` | Crea también la cuenta propietaria; se pide la contraseña (vacía: elegida en un navegador, con el enlace dado al final) |
 | `HOSTRIX_DOMAIN=hostrix.example.com` | Publica el panel en este nombre, en HTTPS (con `HOSTRIX_EMAIL`, dada a Let's Encrypt; en una configuración nueva) |
-| `HOSTRIX_PASSWORD=…` | La contraseña, cuando nadie puede escribirla (12 caracteres o más) |
+| `HOSTRIX_PASSWORD=…` | La contraseña, dada de antemano (12 caracteres o más) |
 | `HOSTRIX_NAME="Su nombre"` | El nombre del propietario (`Owner` por defecto) |
 | `HOSTRIX_DOCKER=1` | Instala también Docker, para aplicaciones en contenedores |
 | `HOSTRIX_MACHINES=1` | Instala también QEMU y passt, para las [máquinas virtuales](servers.md#máquinas-virtuales), y las activa en una configuración nueva |
 | `HOSTRIX_FIREWALL=1` | Activa el cortafuegos en una configuración nueva, con los puertos en los que escucha el servidor SSH |
 | `HOSTRIX_ARCHIVE=/ruta.tar.gz` | Instala este archivo (hecho con `scripts/package.sh`) en lugar de descargar |
-| `HOSTRIX_URL=https://…` | Dónde están el archivo y sus `SHA256SUMS` |
+| `HOSTRIX_URL=https://…` | Dónde está la versión: su archivo, `SHA256SUMS`, `RELEASE` y `RELEASE.sig` |
+| `HOSTRIX_KEY=…` | La clave pública que la firma, para una versión suya; vacía: la firma no se comprueba |
 | `HOSTRIX_START=0` | Instala sin arrancar los servicios |
 | `HOSTRIX_MOVE_IN=/carpeta` | Trae aquí el servidor puesto en esta carpeta por `hostrixd --move-out` ([mudarse](#cambiar-de-vps)) |
 | `HOSTRIX_MOVE_PASSPHRASE=…` | Su frase, cuando nadie puede escribirla |
@@ -71,7 +72,7 @@ systemctl reload hostrix-agent       # vuelve a aplicar el cortafuegos
 
 ## La cuenta propietaria
 
-Si no se dio `HOSTRIX_EMAIL`, la instalación termina con un enlace: ábralo en un
+Si no se dio ninguna contraseña, la instalación termina con un enlace: ábralo en un
 navegador, también desde un teléfono, para crear la primera cuenta. Sirve una
 vez, durante un día, y solo mientras el servidor no tenga ninguna cuenta; quien
 lo tenga es dueño del servidor, así que guárdelo para usted. Para tener otro (el

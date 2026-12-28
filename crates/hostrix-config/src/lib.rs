@@ -1085,6 +1085,9 @@ pub struct FirewallSettings {
     pub trusted: Vec<String>,
     /// Interfaces let in everywhere: the containers' bridge.
     pub trusted_interfaces: Vec<String>,
+    /// Whether the applications and the builds may ask the provider about this
+    /// server (`169.254.169.254`).
+    pub cloud_metadata: bool,
     /// Whether the server answers ping.
     pub ping: bool,
     /// New SSH connections an address may open in a minute.
@@ -1115,6 +1118,7 @@ impl Default for FirewallSettings {
             open_udp: Vec::new(),
             trusted: Vec::new(),
             trusted_interfaces: vec!["docker0".to_owned()],
+            cloud_metadata: false,
             ping: true,
             ssh_connections_per_minute: 6,
             ban_after_failures: 5,

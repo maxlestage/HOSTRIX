@@ -185,7 +185,7 @@ pub fn analyze(dir: &Path, root: Option<&str>) -> HostrixResult<Analysis> {
                 "app.root {root:?} is not inside the repository"
             )));
         }
-        if !dir.join(root).is_dir() {
+        if !hostrix_core::tree::inside(dir, root)?.is_some_and(|at| at.is_dir()) {
             return Err(HostrixError::invalid(format!(
                 "app.root {root:?} is not a folder of the repository"
             )));

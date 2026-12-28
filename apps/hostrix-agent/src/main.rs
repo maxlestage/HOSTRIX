@@ -124,6 +124,7 @@ fn policy(config: &HostrixConfig) -> HostrixResult<Policy> {
         ping: f.ping,
         trusted,
         trusted_interfaces: f.trusted_interfaces.clone(),
+        metadata: f.cloud_metadata,
     })
 }
 
@@ -608,7 +609,7 @@ mod tests {
             manifest: read("RELEASE"),
             signature: read("RELEASE.sig"),
         };
-        let keys = hostrix_update::Keys::parse(&[public]).unwrap();
+        let keys = hostrix_update::Keys::parse(&[&public]).unwrap();
         let release = signed.verify(&keys).unwrap();
         release.holds(&archive).unwrap();
         for (arch, folder) in hostrix_update::ARCHIVES {
@@ -618,6 +619,30 @@ mod tests {
             );
         }
         assert_eq!(release.protocols, hostrix_agent_protocol::VERSIONS);
+        // The script of the CI signs the same, without any program built here.
+        let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../../scripts/sign-release.sh");
+        let sign = |key: &str| {
+            std::process::Command::new(script)
+                .arg(dir.path())
+                .env("RELEASE_KEY", key)
+                .output()
+                .unwrap()
+        };
+        assert!(describe_release(dir.path(), None).is_ok());
+        let said = sign(&format!("{secret}\n"));
+        assert!(said.status.success(), "{said:?}");
+        assert_eq!(read("RELEASE.sig"), signed.signature);
+        assert_eq!(read("SIGNER"), format!("{public}\n"));
+        // A key badly copied is refused, and not shown.
+        let said = sign(&secret[1..]);
+        assert!(!said.status.success() && !dir.path().join("RELEASE.sig").exists());
+        let shown = [said.stdout, said.stderr].concat();
+        assert!(!String::from_utf8_lossy(&shown).contains(&secret[1..]));
+        // Another archive than the one described is refused.
+        pack(hostrix_update::ARCHIVE, "0.2.1\n");
+        assert!(!sign(&secret).status.success());
+        pack(hostrix_update::ARCHIVE, "0.2.0\n");
+        assert!(sign(&secret).status.success());
         // Without the key, no signature is left from before.
         let said = describe_release(dir.path(), None).unwrap();
         assert_eq!(said, "0.2.0, not signed");

@@ -71,6 +71,47 @@ fn fetches_a_precise_commit_that_is_not_a_tip() {
 }
 
 #[test]
+fn a_repository_too_large_is_refused_before_it_is_written() {
+    let origin = origin();
+    let cache = tempfile::tempdir().unwrap();
+    let repo = cache.path().join("app.git");
+    let stop = AtomicBool::new(false);
+    let fetched = fetch(&repo, &FetchRequest::branch(&origin.url, "main"), &stop).unwrap();
+    // README.md, src and src/main.rs.
+    for (mut budget, why) in [
+        (Budget::of(2, 1 << 20), "too many files"),
+        (Budget::of(10, 12), "too large"),
+    ] {
+        let dest = cache.path().join("code");
+        let refused = checkout_within(&repo, &fetched.commit, &dest, &stop, &mut budget);
+        let error = refused.unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidInput);
+        assert!(error.to_string().contains(why), "{error}");
+        assert_eq!(std::fs::read_dir(&dest).unwrap().count(), 0);
+    }
+    // What one checkout wrote is no longer there for the next.
+    let mut budget = Budget::of(5, 1 << 20);
+    let dest = |name: &str| cache.path().join(name);
+    checkout_within(&repo, &fetched.commit, &dest("a"), &stop, &mut budget).unwrap();
+    let again = checkout_within(&repo, &fetched.commit, &dest("b"), &stop, &mut budget);
+    assert!(again.is_err());
+}
+
+#[test]
+fn a_fetch_interrupted_says_why() {
+    let dir = tempfile::tempdir().unwrap();
+    let interrupt = AtomicBool::new(true);
+    let endless = |stop: &AtomicBool| -> HostrixResult<()> {
+        while !stop.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        Err(HostrixError::other("cut"))
+    };
+    let error = within(dir.path(), &interrupt, endless).unwrap_err();
+    assert!(error.to_string().contains("interrupted"), "{error}");
+}
+
+#[test]
 fn checks_out_the_files_without_git_metadata() {
     let origin = origin();
     let cache = tempfile::tempdir().unwrap();
@@ -237,10 +278,16 @@ mod submodules {
     fn the_token_only_goes_to_the_same_host() {
         use crate::submodules::host;
         assert_eq!(host("https://github.com/acme/lib.git"), Some("github.com"));
-        assert_eq!(
-            host("https://x-access-token:t@github.com/a/b"),
-            Some("github.com")
-        );
+        // What a client may read another way has none: the token goes nowhere.
+        for odd in [
+            "https://evil.example?@github.com/a/b",
+            "https://evil.example#@github.com/a/b",
+            "https://evil.example\\@github.com/a/b",
+            "https://x-access-token:t@github.com/a/b",
+            "http://github.com/a/b",
+        ] {
+            assert_eq!(host(odd), None, "{odd}");
+        }
         assert_ne!(
             host("https://gitlab.com/a/b"),
             host("https://github.com/a/b")

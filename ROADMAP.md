@@ -238,7 +238,7 @@ derrière l'interface `RuntimeProvider` (22.1).
 - [x] 24.6 Un nœud sans Control Plane garde sa dernière configuration validée et ses applications, met ses événements en file et se resynchronise
 - [x] 24.7 Tests de cluster simulés : plusieurs nœuds sur une machine, perte et retour d'un nœud
 - [x] 24.9 Déployer sur les nœuds : `[placement] nodes = true` dans le `hostrix.toml` ; artefact envoyé et vérifié, instances réparties, lancées, surveillées et mesurées à distance, trafic du proxy porté par le canal TLS, instances replacées quand un nœud est perdu (les conteneurs restent sur la machine de `hostrixd`)
-- [ ] 24.8 ⏸ Essai multi-nœuds sur de vraies machines
+- [ ] 24.8 ⏸ Essai multi-nœuds sur de vraies machines ; en machines virtuelles, à chaque envoi : fait (32.8)
 
 ### Phase 25 · Advanced Runtime
 - [x] 25.1 Natif : chaque application dans une unité ou un scope systemd, utilisateur Linux dédié, fichiers restreints, `/tmp` isolé
@@ -303,8 +303,9 @@ derrière l'interface `RuntimeProvider` (22.1).
 - [x] 32.3 Binaires Linux ARM64 : construits et testés sur une machine ARM64, une seule signature pour les deux architectures, un nœud d'une autre architecture refusé
 - [x] 32.4 Documentation 2.0 (FR, EN, ES) : architecture, multi-serveurs, CLI, SDK, plugins, migration de version
 - [x] 32.5 Audit final ; les conditions de publication d'une version vérifiées par la CI
-- [ ] 32.6 ⏸ Tests sur un VPS OVH (avec 18.4) et sur plusieurs nœuds réels
-- [ ] 32.7 ⏸ Les cinq démonstrations : GitHub → HTTPS sans intervention ; nouvelle version sans interruption ; perte d'un nœud ; serveur neuf depuis une sauvegarde ; tout depuis un téléphone
+- [ ] 32.6 ⏸ Tests sur un VPS OVH (avec 18.4) et sur plusieurs nœuds réels ; en machines virtuelles : fait (32.8)
+- [x] 32.7 Les cinq démonstrations : GitHub → HTTPS sans intervention ; nouvelle version sans interruption ; perte d'un nœud ; serveur neuf depuis une sauvegarde ; tout depuis un téléphone. Mesurées à chaque envoi, sur des machines virtuelles et un téléphone simulé (`scripts/demonstrate.py`) ; sur de vrais serveurs avec 32.6
+- [x] 32.8 Trois serveurs HOSTRIX et deux nœuds, en machines virtuelles, à chaque envoi : celui qui mène est perdu, revient, puis passe la main ; mesuré pour un visiteur qui n'arrête jamais (`scripts/demonstrate-servers.py`)
 
 ### Phase 33 · Liberté : n'importe quel VPS, les variables dans HOSTRIX
 - [x] 33.1 Variables d'une application écrites dans HOSTRIX : API, `hostrix env`, un `.env` entier, secrets reconnus, appliquées aussitôt si on le demande
@@ -559,11 +560,11 @@ Objectif : prouver, puis publier.
 - [x] 48.1 Tests de charge globaux
 - [x] 48.2 Tests de panne multi-régions
 - [x] 48.3 Tests de restauration totale
-- [ ] 48.4 ⏸ Audit de sécurité externe
+- [ ] 48.4 ⏸ Audit de sécurité externe (la relecture interne est faite et ses corrections testées ; reste le regard d'un tiers)
 - [x] 48.5 Vérification des permissions multi-tenant
 - [x] 48.6 Tests de migrations de versions
 - [x] 48.7 Tests de haute disponibilité
 - [x] 48.8 Tests de facturation
 - [x] 48.9 Documentation complète FR/EN/ES
-- [ ] 48.10 ⏸ Démonstration du cloud complet
+- [x] 48.10 Démonstration du cloud complet : organisation, bases, fichiers, machines et réseau privé, région, facture, sur une machine (`scripts/demonstrate-cloud.py`) ; sur plusieurs vrais serveurs avec 32.6
 - [ ] 48.11 ⏸ Publication de HOSTRIX Ultimate Cloud

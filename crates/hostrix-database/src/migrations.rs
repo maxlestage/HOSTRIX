@@ -23,24 +23,25 @@
 use std::collections::BTreeSet;
 
 use hostrix_contracts::prelude::*;
+use memoire_orm::prelude::*;
 use memoire_orm::{Migration, Migrator, TableSchema};
 
 use crate::audit::AuditEntry;
 use crate::models::{
-    AccessRuleRecord, AnomalyRecord, ApiToken, App, AppBackup, AppEdition, AppLink, AppProject,
-    AppUsage, AuditCursor, AutoscalePolicy, BackupCheck, BackupPolicy, BillingSettings,
-    BudgetRecord, Build, BuildFingerprint, BuildParts, ClusterEvent, ClusterOrder, ClusterRecord,
-    CollectedAudit, CollectedEntry, ComplianceRecord, ContainmentRecord, CreditRecord, DataKey,
-    Deployment, Device, DiscountRecord, Domain, Environment, EnvironmentSettings, Execution,
-    GoneOrganization, GrantRecord, IncidentNote, IncidentRecord, Installation, InstancePeak,
-    Invitation, InvoiceRecord, NeedDecision, NodeMachine, NodeRecord, NodeSettings, ObjectKey,
-    OperationRecord, Organization, PartList, PlanRecord, Preview, Project, ProposalRecord,
-    PushDevice, Quarantine, RecommendationRecord, RecoveryCode, RecoveryObjective, RecoveryPoint,
-    Release, RepairRecord, ResourceRecord, ScaleBounds, SecretEvent, SecretGiven, SecretRecord,
-    SecretUse, SecurityIncident, ServiceAccount, ServiceTrust, Session, SessionDevice,
-    StoredObject, StrategyChoice, SubscriptionRecord, TariffRecord, TokenLimit, UsageDay, User,
-    UserIdentity, VolumeHome, VolumeRestore, VulnerabilitiesTold, VulnerabilityWaiver,
-    WebhookDelivery,
+    AccessRuleRecord, AddressToProve, AnomalyRecord, ApiToken, App, AppBackup, AppEdition, AppLink,
+    AppProject, AppRepository, AppUsage, AuditCursor, AutoscalePolicy, BackupCheck, BackupPolicy,
+    BillingSettings, BudgetRecord, Build, BuildFingerprint, BuildParts, ClusterEvent, ClusterOrder,
+    ClusterRecord, CollectedAudit, CollectedEntry, ComplianceRecord, ContainmentRecord,
+    CreditRecord, DataKey, Deployment, Device, DiscountRecord, Domain, Environment,
+    EnvironmentSettings, Execution, GoneOrganization, GrantRecord, IncidentNote, IncidentRecord,
+    Installation, InstancePeak, Invitation, InvoiceRecord, NeedDecision, NodeMachine, NodeRecord,
+    NodeSettings, ObjectKey, OperationRecord, Organization, PartList, PlanRecord, Preview, Project,
+    ProposalRecord, ProvedDomain, PushDevice, Quarantine, RecommendationRecord, RecoveryCode,
+    RecoveryObjective, RecoveryPoint, Release, RepairRecord, ResourceRecord, Role, ScaleBounds,
+    SecretEvent, SecretGiven, SecretRecord, SecretUse, SecurityIncident, ServiceAccount,
+    ServiceTrust, Session, SessionDevice, StoredObject, StrategyChoice, SubscriptionRecord,
+    TariffRecord, TokenLimit, UsageDay, User, UserIdentity, VolumeHome, VolumeRestore,
+    VulnerabilitiesTold, VulnerabilityWaiver, WebhookDelivery,
 };
 use crate::{Database, db_error};
 
@@ -49,6 +50,9 @@ pub const EXPAND: &str = "expand:";
 
 /// The name of a contract migration starts with this.
 pub const CONTRACT: &str = "contract:";
+
+/// The migration that says the tables of the two before it are filled.
+const FILLED: i64 = 51;
 
 /// Words an expand change must not use: they remove or rename.
 const REMOVING: &[&str] = &["drop ", "delete ", "truncate ", "rename "];
@@ -267,6 +271,11 @@ pub fn changes() -> Vec<Change> {
         Change::expand(45, "recommendations").create_table::<RecommendationRecord>(),
         Change::expand(46, "incident_notes").create_table::<IncidentNote>(),
         Change::expand(47, "push_devices").create_table::<PushDevice>(),
+        Change::expand(48, "app_repositories").create_table::<AppRepository>(),
+        Change::expand(49, "addresses_to_prove").create_table::<AddressToProve>(),
+        Change::expand(50, "proved_domains").create_table::<ProvedDomain>(),
+        // Says that `fill` was done: it creates nothing.
+        Change::expand(FILLED, "proofs_filled"),
     ]
 }
 
@@ -341,7 +350,69 @@ pub async fn migrate_with(db: &Database, migrations: Vec<Migration>) -> HostrixR
 
 /// Applies the pending migrations of HOSTRIX.
 pub async fn migrate(db: &Database) -> HostrixResult<Vec<i64>> {
-    migrate_with(db, migrations()).await
+    if status(db).await?.applied.contains(&FILLED) {
+        return migrate_with(db, migrations()).await;
+    }
+    let before = migrations().into_iter().filter(|m| m.version() < FILLED);
+    let mut done = migrate_with(db, before.collect()).await?;
+    fill(db).await?;
+    done.extend(migrate_with(db, migrations()).await?);
+    Ok(done)
+}
+
+/// Writes in the tables of migrations 48 to 50 what was so before them. In
+/// Rust: the engine of HOSTRIX runs no SQL. Cut short, it is done again.
+async fn fill(db: &Database) -> HostrixResult<()> {
+    // The repositories used until now stay so.
+    for app in App::query().all(db.db()).await.map_err(db_error)? {
+        let Some(repository) = app.repository else {
+            continue;
+        };
+        let mut given = AppRepository {
+            id: 0,
+            app: app.id,
+            repository,
+            given_at: app.updated_at,
+        };
+        unless_there(given.insert(db.db()).await)?;
+    }
+    // The domains served until now stay so.
+    for domain in Domain::query().all(db.db()).await.map_err(db_error)? {
+        let mut proved = ProvedDomain {
+            id: 0,
+            domain: domain.id,
+            app: domain.app,
+            since: domain.created_at,
+        };
+        unless_there(proved.insert(db.db()).await)?;
+    }
+    // The accounts made with an invitation until now.
+    let known = UserIdentity::query().all(db.db()).await.map_err(db_error)?;
+    let known: BTreeSet<UserId> = known.iter().map(|identity| identity.user).collect();
+    let guests = User::query().all(db.db()).await.map_err(db_error)?;
+    let guests: BTreeSet<UserId> = guests
+        .iter()
+        .filter(|user| user.role == Role::Guest && !known.contains(&user.id))
+        .map(|user| user.id)
+        .collect();
+    for invitation in Invitation::query().all(db.db()).await.map_err(db_error)? {
+        let (Some(user), Some(since)) = (invitation.accepted_by, invitation.accepted_at) else {
+            continue;
+        };
+        if guests.contains(&user) {
+            let mut record = AddressToProve { id: 0, user, since };
+            unless_there(record.insert(db.db()).await)?;
+        }
+    }
+    Ok(())
+}
+
+/// What `inserted` says, unless the record was there already.
+fn unless_there(inserted: memoire_orm::Result<()>) -> HostrixResult<()> {
+    match inserted {
+        Err(e) if !e.is_unique_violation() => Err(db_error(e)),
+        _ => Ok(()),
+    }
 }
 
 /// Which migrations are applied and which are pending.
@@ -368,7 +439,6 @@ pub async fn status(db: &Database) -> HostrixResult<MigrationStatus> {
 
 #[cfg(test)]
 mod tests {
-    use memoire_orm::prelude::*;
 
     use super::*;
     use crate::{Database, DatabaseOptions};
@@ -422,6 +492,101 @@ mod tests {
                 pending: vec![]
             }
         );
+    }
+
+    #[tokio::test]
+    async fn what_was_so_before_the_new_tables_stays_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = open(dir.path());
+        let first = migrations().into_iter().filter(|m| m.version() < 48);
+        migrate_with(&db, first.collect()).await.unwrap();
+        let now = chrono::Utc::now();
+        let app = |name: &str, repository: Option<&str>| App {
+            id: AppId::new(),
+            name: name.into(),
+            repository: repository.map(str::to_owned),
+            branch: "main".into(),
+            stack: None,
+            mode: None,
+            auto_deploy: false,
+            created_by: None,
+            created_at: now,
+            updated_at: now,
+        };
+        let (mut shop, mut blog) = (app("shop", Some("max/shop")), app("blog", None));
+        shop.insert(db.db()).await.unwrap();
+        blog.insert(db.db()).await.unwrap();
+        let user = async |email: &str, role| {
+            let mut user = User {
+                id: UserId::new(),
+                email: email.into(),
+                name: String::new(),
+                role,
+                password_hash: String::new(),
+                totp_secret: None,
+                disabled: false,
+                created_at: now,
+                updated_at: now,
+            };
+            user.insert(db.db()).await.unwrap();
+            user.id
+        };
+        let mut domain = Domain {
+            id: hostrix_core::id::DomainId::new(),
+            app: shop.id,
+            environment: hostrix_core::id::EnvironmentId::new(),
+            hostname: "shop.example.com".into(),
+            verified: false,
+            tls: crate::models::TlsStatus::None,
+            tls_expires_at: None,
+            created_at: now,
+        };
+        domain.insert(db.db()).await.unwrap();
+        let guest = user("cy@example.com", Role::Guest).await;
+        let admin = user("ana@example.com", Role::Admin).await;
+        let known = user("dee@example.com", Role::Guest).await;
+        let mut identity = UserIdentity {
+            id: 0,
+            user: known,
+            issuer: "https://idp.example.com".into(),
+            subject: "dee".into(),
+            created_at: now,
+        };
+        identity.insert(db.db()).await.unwrap();
+        for (n, by) in [Some(guest), Some(guest), Some(admin), Some(known), None]
+            .into_iter()
+            .enumerate()
+        {
+            let mut invitation = Invitation {
+                id: 0,
+                organization: OrganizationId::new(),
+                email: "someone@example.com".into(),
+                role: Role::Viewer,
+                token_hash: format!("hash {n}"),
+                created_at: now,
+                created_by: None,
+                expires_at: now,
+                accepted_at: by.map(|_| now),
+                accepted_by: by,
+            };
+            invitation.insert(db.db()).await.unwrap();
+        }
+
+        // Cut before it is said done, it is done again.
+        let most = migrations().into_iter().filter(|m| m.version() < FILLED);
+        migrate_with(&db, most.collect()).await.unwrap();
+        fill(&db).await.unwrap();
+        assert_eq!(migrate(&db).await.unwrap(), [FILLED]);
+        let given = AppRepository::query().all(db.db()).await.unwrap();
+        let given: Vec<_> = given.iter().map(|g| (g.app, &*g.repository)).collect();
+        assert_eq!(given, [(shop.id, "max/shop")]);
+        let to_prove = AddressToProve::query().all(db.db()).await.unwrap();
+        let to_prove: Vec<_> = to_prove.iter().map(|a| a.user).collect();
+        assert_eq!(to_prove, [guest]);
+        let proved = ProvedDomain::query().all(db.db()).await.unwrap();
+        let proved: Vec<_> = proved.iter().map(|p| (p.app, p.domain)).collect();
+        assert_eq!(proved, [(shop.id, domain.id)]);
+        assert!(migrate(&db).await.unwrap().is_empty());
     }
 
     #[tokio::test]

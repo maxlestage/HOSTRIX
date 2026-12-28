@@ -150,6 +150,20 @@ fn page(host: &str, path: &str, https: Option<&Path>) -> Option<String> {
         .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
+/// The authorization of the owner.
+fn signed_in(address: &str) -> String {
+    let (status, signed) = api(
+        address,
+        "POST",
+        "/v1/auth/sign-in",
+        &[],
+        &format!(r#"{{"email":"{EMAIL}","password":"{PASSWORD}"}}"#),
+    );
+    assert_eq!(status, 201, "{signed}");
+    let token: serde_json::Value = serde_json::from_str(&signed).unwrap();
+    format!("Bearer {}", token["token"].as_str().unwrap())
+}
+
 #[test]
 fn from_a_push_to_https_then_from_a_backup_to_a_new_server() {
     for tool in ["git", "curl", "openssl", "python3"] {
@@ -174,16 +188,7 @@ fn from_a_push_to_https_then_from_a_backup_to_a_new_server() {
         .args(["--create-owner", EMAIL, "--name", "Owner"])
         .env("HOSTRIX_OWNER_PASSWORD", PASSWORD));
     let (server, address) = start(&first);
-    let (status, signed) = api(
-        &address,
-        "POST",
-        "/v1/auth/sign-in",
-        &[],
-        &format!(r#"{{"email":"{EMAIL}","password":"{PASSWORD}"}}"#),
-    );
-    assert_eq!(status, 201, "{signed}");
-    let token: serde_json::Value = serde_json::from_str(&signed).unwrap();
-    let bearer = format!("Bearer {}", token["token"].as_str().unwrap());
+    let bearer = signed_in(&address);
     let auth = [("authorization", bearer.as_str())];
 
     // The application, linked to its repository.
@@ -298,6 +303,12 @@ fn from_a_push_to_https_then_from_a_backup_to_a_new_server() {
     assert!(!refused.status.success());
     let said = String::from_utf8_lossy(&refused.stdout);
     assert!(said.contains("give [backups] passphrase"), "{said}");
+    // Installed, it has started once, with keys and a database of its own,
+    // and it was asked for the link of the first account.
+    run(hostrixd(&second).arg("--setup-link"));
+    let (server, _) = start(&second);
+    stop(server);
+    run(hostrixd(&second).arg("--list-backups"));
     run(hostrixd(&second)
         .arg("--restore-backup")
         .arg(&name)
@@ -314,6 +325,42 @@ fn from_a_push_to_https_then_from_a_backup_to_a_new_server() {
         );
         assert_eq!(mode & 0o777, 0o600, "{file}");
     }
+    // What the first start made is set aside, not lost.
+    let aside = |what: &str| {
+        let mut kept = std::fs::read_dir(&fresh).unwrap();
+        kept.any(|e| {
+            let name = e.unwrap().file_name();
+            name.to_string_lossy()
+                .starts_with(&format!("{what}.before-"))
+        })
+    };
+    assert!(aside("db") && aside("secrets"));
+    // One that is used never becomes another.
+    let used = config(
+        dir.path(),
+        &dir.path().join("server-used"),
+        &mirror,
+        &github,
+        &key,
+    );
+    run(hostrixd(&used)
+        .args(["--create-owner", EMAIL, "--name", "Owner"])
+        .env("HOSTRIX_OWNER_PASSWORD", PASSWORD));
+    let (server, address) = start(&used);
+    let bearer = signed_in(&address);
+    let auth = [("authorization", bearer.as_str())];
+    let mine = r#"{"name":"mine","repository":"acme/shop","branch":"main"}"#;
+    assert_eq!(api(&address, "POST", "/v1/apps", &auth, mine).0, 201);
+    stop(server);
+    let refused = hostrixd(&used)
+        .arg("--restore-backup")
+        .arg(&name)
+        .env("HOSTRIX_BACKUPS__PASSPHRASE", PASSPHRASE)
+        .output()
+        .unwrap();
+    assert!(!refused.status.success());
+    let said = String::from_utf8_lossy(&refused.stdout);
+    assert!(said.contains("of its own"), "{said}");
     // The configuration of the old server, put aside to compare.
     let old = std::fs::read_to_string(fresh.join("restored-hostrix.toml")).unwrap();
     assert!(old.contains("server-1"), "{old}");

@@ -18,7 +18,7 @@
 use hostrix_contracts::prelude::*;
 use hostrix_database::audit::{Actor, NewEntry};
 use hostrix_database::models::App as AppModel;
-use hostrix_webhooks::{Delivery, GitHubEvent, MAX_BODY_BYTES};
+use hostrix_webhooks::{Delivery, GitHubEvent, MAX_BODY_BYTES, SIGNATURE_HEADER};
 use paquets::vitesse::{App, IntoResponse, Json, Request, Response};
 use serde::Serialize;
 
@@ -76,11 +76,22 @@ async fn audit_for(
 
 /// Turns what GitHub says into HOSTRIX events; how many.
 async fn act(state: &ApiState, event: GitHubEvent) -> HostrixResult<usize> {
-    let apps =
-        |repository: String| async move { state.stores.apps().by_repository(&repository).await };
+    // Those that may know of it: the App tells of repositories that are not for
+    // everybody.
+    let apps = |repository: String, public: bool| async move {
+        let mut told = Vec::new();
+        for app in state.stores.apps().by_repository(&repository).await? {
+            if public || state.stores.apps().repository_given(&app).await? {
+                told.push(app);
+            } else {
+                tracing::warn!(app = %app.name, %repository, "not told: connected by someone the repository is not for");
+            }
+        }
+        HostrixResult::Ok(told)
+    };
     Ok(match event {
         GitHubEvent::Push(push) => {
-            let apps = apps(push.repository.clone()).await?;
+            let apps = apps(push.repository.clone(), push.public).await?;
             let kind = |deploy: bool| EventKind::GitPushed {
                 repository: push.repository.clone(),
                 branch: push.branch.clone(),
@@ -110,7 +121,7 @@ async fn act(state: &ApiState, event: GitHubEvent) -> HostrixResult<usize> {
             publish_for(state, &apps, |app| kind(deploys(app)), kind(false))
         }
         GitHubEvent::PullRequest(pr) => {
-            let apps = apps(pr.repository.clone()).await?;
+            let apps = apps(pr.repository.clone(), pr.public).await?;
             audit_for(state, &apps, "github.pull_request", &pr.repository, |_| {
                 serde_json::json!({
                     "number": pr.number,
@@ -136,7 +147,7 @@ async fn act(state: &ApiState, event: GitHubEvent) -> HostrixResult<usize> {
         GitHubEvent::Release(release)
             if matches!(release.action.as_str(), "published" | "released") =>
         {
-            let apps = apps(release.repository.clone()).await?;
+            let apps = apps(release.repository.clone(), release.public).await?;
             audit_for(
                 state,
                 &apps,
@@ -191,6 +202,11 @@ async fn github(mut req: Request) -> Result<Response, ApiError> {
             "no GitHub App is connected to this HOSTRIX".into(),
         )));
     };
+    // Nobody makes this server read a large body without a signature.
+    if let Err(e) = hostrix_webhooks::signature(req.header(SIGNATURE_HEADER)) {
+        tracing::warn!(error = %e, ip = ?crate::client_ip(&req), "GitHub delivery refused");
+        return Err(e.into());
+    }
     req.set_body_limit(MAX_BODY_BYTES);
     let body = match req.bytes().await {
         Ok(body) => body,
@@ -202,11 +218,16 @@ async fn github(mut req: Request) -> Result<Response, ApiError> {
                 tracing::warn!(error = %e, ip = ?crate::client_ip(&req), "GitHub delivery refused");
             })?;
     let event = GitHubEvent::from_delivery(&delivery)?;
-    let first = state
-        .stores
-        .deliveries()
-        .record("github", &delivery.id, &delivery.event)
-        .await?;
+    // Known by its identifier, and by its body: the signature does not cover
+    // the first.
+    let deliveries = state.stores.deliveries();
+    let mut first = true;
+    for id in [
+        &delivery.id,
+        &format!("body:{}", hostrix_webhooks::fingerprint(&body)),
+    ] {
+        first &= deliveries.record("github", id, &delivery.event).await?;
+    }
     let answer = |code: u16, status, published| {
         (
             code,

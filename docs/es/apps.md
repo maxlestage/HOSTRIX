@@ -21,7 +21,8 @@
      como mucho `builds.max_parallel` construcciones a la vez, las demás
      esperan. Los mismos archivos (el mismo árbol git) con los mismos ajustes
      se construyen una sola vez: un nuevo despliegue, o una reversión,
-     reutiliza el artefacto, una vez comprobado;
+     reutiliza el artefacto, una vez comprobado. Lo que descargó se guarda para
+     la siguiente, solo para esta aplicación, y aparte para cada vista previa;
    - **arranca** la nueva versión junto a la anterior, espera a que esté sana,
      **cambia** el tráfico, y después detiene la anterior: no se pierde ninguna
      petición;
@@ -101,7 +102,8 @@ cpu_millis = 500
 volumes = { data = "/var/lib/data" }   # conservados entre despliegues (contenedores)
 
 [health]
-path = "/health"          # o command = "./healthcheck", o tcp = true
+path = "/health"          # o tcp = true, o command = "./healthcheck", lanzada donde corre
+                          # la aplicación (no con native_isolation = "systemd")
 interval_secs = 10
 timeout_secs = 3
 grace_secs = 30
@@ -445,7 +447,13 @@ esté en los secretos o en `[env]`. Un secreto nunca recibe un valor aquí.
 - Un dominio propio: añádalo (`POST /v1/apps/:id/domains`,
   `{"hostname": "tienda.example.com"}`), apúntelo al servidor, y verifíquelo
   (`POST /v1/apps/:id/domains/:hostname/verify`): solo debe resolver hacia las
-  direcciones de `domains.server_addresses`.
+  direcciones de `domains.server_addresses`. Para una aplicación de una
+  organización, hay que probar además, una vez, que es suyo: un registro
+  `TXT _hostrix.tienda.example.com` (o de un dominio superior,
+  `_hostrix.example.com`) con el valor que da la respuesta. Hasta entonces no
+  se sirve; después sigue servido, aunque sus visitantes pasen por una red
+  situada delante del servidor. Un dominio que nadie ha probado no bloquea a
+  nadie: quien lo prueba se lo queda.
 - Con `proxy.acme_email`, cada dominio recibe un certificado de Let's Encrypt
   (HTTP-01) una vez verificado, renovado solo; HTTP redirige a HTTPS.
 

@@ -25,22 +25,23 @@ curl -fsSL https://raw.githubusercontent.com/maxlestage/HOSTRIX/master/scripts/i
 It checks the system, installs what is missing (`curl`, `tar`, `nftables`,
 `bubblewrap`…) with the packages of the system, lets the web through its firewall
 (firewalld, ufw) when it has one, creates the system user `hostrix` (no login), downloads the latest
-release and checks it against its `SHA256SUMS`, installs it, writes the
+release and checks that HOSTRIX signed it (Ed25519) and that it is whole, installs it, writes the
 configuration if there is none, checks it, and starts the services.
 
 Settings, given as variables before `bash`:
 
 | Variable | Effect |
 | --- | --- |
-| `HOSTRIX_EMAIL=you@example.com` | Also creates the owner account; the password is asked for |
+| `HOSTRIX_EMAIL=you@example.com` | Also creates the owner account; the password is asked for (left empty: chosen in a browser, with the link given at the end) |
 | `HOSTRIX_DOMAIN=hostrix.example.com` | Publishes the dashboard at this name, in HTTPS (with `HOSTRIX_EMAIL`, given to Let's Encrypt; in a new configuration) |
-| `HOSTRIX_PASSWORD=…` | The password, when nobody can type it (12 characters or more) |
+| `HOSTRIX_PASSWORD=…` | The password, given at once (12 characters or more) |
 | `HOSTRIX_NAME="Your name"` | The name of the owner (`Owner` by default) |
 | `HOSTRIX_DOCKER=1` | Also installs Docker, for applications in containers |
 | `HOSTRIX_MACHINES=1` | Also installs QEMU and passt, for [virtual machines](servers.md#virtual-machines), and turns them on in a new configuration |
 | `HOSTRIX_FIREWALL=1` | Turns the firewall on in a new configuration, with the ports the SSH server listens on |
 | `HOSTRIX_ARCHIVE=/path.tar.gz` | Installs this archive (made by `scripts/package.sh`) instead of downloading |
-| `HOSTRIX_URL=https://…` | Where the archive and its `SHA256SUMS` are |
+| `HOSTRIX_URL=https://…` | Where the release is: its archive, `SHA256SUMS`, `RELEASE` and `RELEASE.sig` |
+| `HOSTRIX_KEY=…` | The public key it is signed with, for a release of yours; empty: the signature is not checked |
 | `HOSTRIX_START=0` | Installs without starting the services |
 | `HOSTRIX_MOVE_IN=/folder` | Brings here the server put in this folder by `hostrixd --move-out` ([moving](#moving-to-another-vps)) |
 | `HOSTRIX_MOVE_PASSPHRASE=…` | Its passphrase, when nobody can type it |
@@ -71,7 +72,7 @@ systemctl reload hostrix-agent       # applies the firewall again
 
 ## The owner account
 
-If `HOSTRIX_EMAIL` was not given, the installation ends with a link: open it in
+If no password was given, the installation ends with a link: open it in
 a browser, on a phone too, to make the first account. It works once, for a day,
 and only while the server has no account; whoever holds it owns the server, so
 keep it for yourself. For another one (the one before no longer works):

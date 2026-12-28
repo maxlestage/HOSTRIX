@@ -195,6 +195,21 @@ pub struct User {
     pub updated_at: DateTime<Utc>,
 }
 
+/// An account whose address nobody proved: it was made with an invitation,
+/// that who invites passes on themselves.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "addresses_to_prove")]
+pub struct AddressToProve {
+    /// The record.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// The account.
+    #[memoire(unique)]
+    pub user: UserId,
+    /// Since when.
+    pub since: DateTime<Utc>,
+}
+
 /// An application hosted by HOSTRIX.
 #[derive(Model, Debug, Clone, PartialEq)]
 #[memoire(table = "apps")]
@@ -405,6 +420,24 @@ pub struct Domain {
     pub tls_expires_at: Option<DateTime<Utc>>,
     /// When it was added.
     pub created_at: DateTime<Utc>,
+}
+
+/// A domain that its application may serve: its organisation proved that it is
+/// its own, once. That it points here is another thing, that comes and goes.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "proved_domains")]
+pub struct ProvedDomain {
+    /// The record.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// The domain.
+    #[memoire(unique)]
+    pub domain: DomainId,
+    /// Its application.
+    #[memoire(index)]
+    pub app: AppId,
+    /// Since when.
+    pub since: DateTime<Utc>,
 }
 
 /// A signed-in session of the dashboard. Only the SHA-256 of its token is
@@ -829,6 +862,25 @@ pub struct StrategyChoice {
     pub strategy: String,
     /// When it was chosen.
     pub updated_at: DateTime<Utc>,
+}
+
+/// The repository an application may be fetched from with the rights of the
+/// GitHub App, by who could decide it. Another one is fetched as anybody
+/// does: the App reaches repositories not everybody here may read.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "app_repositories")]
+pub struct AppRepository {
+    /// The record.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// The application.
+    #[memoire(unique)]
+    pub app: AppId,
+    /// The repository (`owner/name`).
+    #[memoire(index)]
+    pub repository: String,
+    /// Since when.
+    pub given_at: DateTime<Utc>,
 }
 
 /// Something that went wrong, from when it was seen to when it ended.

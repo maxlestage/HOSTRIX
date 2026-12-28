@@ -41,6 +41,9 @@ listen = "0.0.0.0:7443"
 open_tcp = [7443]
 ```
 
+The firewall the server had before HOSTRIX has to let it in too: `ufw allow 7443/tcp`, or
+`firewall-cmd --permanent --add-port 7443/tcp && firewall-cmd --reload`.
+
 1. Register the machine. What is answered is given **once** and holds its keys:
 
    ```sh

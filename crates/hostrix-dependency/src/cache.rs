@@ -17,8 +17,11 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
+use hostrix_core::id::AppId;
+use hostrix_core::tree;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -145,7 +148,7 @@ impl Ecosystem {
         }
     }
 
-    /// The variables pointing the tool at its shared download cache in
+    /// The variables pointing the tool at its download cache in
     /// `dir`.
     fn cache_variables(self, dir: &Path) -> Vec<(&'static str, PathBuf)> {
         match self {
@@ -245,29 +248,105 @@ pub struct CacheCleanup {
     pub remaining_bytes: u64,
 }
 
-/// The cache under one directory: `<root>/tools/<ecosystem>` for the
-/// download caches, `<root>/snapshots/<ecosystem>/<key>` for installed
-/// dependencies.
+/// Whose caches a build uses. What a build leaves there is run by the next
+/// one: an application never sees those of another, nor what ships those of
+/// its previews, whose code nobody has accepted yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CacheOwner {
+    app: AppId,
+    preview: Option<String>,
+}
+
+impl From<AppId> for CacheOwner {
+    fn from(app: AppId) -> Self {
+        CacheOwner { app, preview: None }
+    }
+}
+
+impl CacheOwner {
+    /// The preview `name` of `app`.
+    pub fn preview(app: AppId, name: impl Into<String>) -> Self {
+        CacheOwner {
+            app,
+            preview: Some(name.into()),
+        }
+    }
+
+    /// Its folder under `root`.
+    pub fn folder(&self, root: &Path) -> PathBuf {
+        let mut safe = String::from("main");
+        if let Some(name) = &self.preview {
+            safe = name
+                .chars()
+                .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+                .collect();
+            safe.insert_str(0, "of-");
+        }
+        root.join(self.app.to_string()).join(safe)
+    }
+
+    /// All that goes with it under `root`.
+    pub fn all_in(&self, root: &Path) -> PathBuf {
+        match self.preview {
+            Some(_) => self.folder(root),
+            None => root.join(self.app.to_string()),
+        }
+    }
+}
+
+/// The caches under one directory, those of each [`CacheOwner`] in a folder
+/// of its own: `tools/<ecosystem>` for the downloads,
+/// `snapshots/<ecosystem>/<key>` for installed dependencies.
 #[derive(Debug, Clone)]
 pub struct DependencyCache {
     root: PathBuf,
+    most: Option<u64>,
 }
 
-/// The marker of a complete snapshot; its date is the last use.
+/// The marker of a complete snapshot, and of the downloads of an owner; its
+/// date is the last use. Never where a build may write.
 const USED: &str = ".hostrix-used";
+
+/// For how long the downloads used last may be those of a build that runs.
+const STILL_BUILDING: Duration = Duration::from_secs(6 * 3600);
 
 impl DependencyCache {
     /// A cache under `root`.
     pub fn new(root: impl Into<PathBuf>) -> Self {
-        DependencyCache { root: root.into() }
+        DependencyCache {
+            root: root.into(),
+            most: None,
+        }
     }
 
-    /// The variables giving `ecosystems` their shared download caches
+    /// The same, the downloads of an owner starting again from nothing once
+    /// they hold more than `bytes`.
+    pub fn with_downloads(mut self, bytes: u64) -> Self {
+        self.most = Some(bytes);
+        self
+    }
+
+    /// Where the downloads of `owner` are.
+    pub fn downloads(&self, owner: &CacheOwner) -> PathBuf {
+        owner.folder(&self.root).join("tools")
+    }
+
+    /// The variables giving `ecosystems` the download caches of `owner`
     /// (created when missing).
-    pub fn env(&self, ecosystems: &[Ecosystem]) -> HostrixResult<BTreeMap<String, String>> {
+    pub fn env(
+        &self,
+        owner: &CacheOwner,
+        ecosystems: &[Ecosystem],
+    ) -> HostrixResult<BTreeMap<String, String>> {
+        let tools = self.downloads(owner);
+        if self.most.is_some_and(|most| tree::size(&tools) > most) {
+            tree::remove(&tools)?;
+        }
+        std::fs::create_dir_all(&tools)?;
+        std::fs::write(owner.folder(&self.root).join(USED), "")?;
         let mut env = BTreeMap::new();
         for ecosystem in ecosystems {
-            let dir = self.root.join("tools").join(ecosystem.name());
+            let dir = tree::place(&tools, ecosystem.name())?;
             std::fs::create_dir_all(&dir)?;
             for (name, value) in ecosystem.cache_variables(&dir) {
                 env.insert(name.to_owned(), value.display().to_string());
@@ -312,17 +391,24 @@ impl DependencyCache {
         Ok(Some(hex[..32].to_owned()))
     }
 
-    fn snapshot(&self, ecosystem: Ecosystem, key: &str) -> HostrixResult<PathBuf> {
+    fn snapshot(
+        &self,
+        owner: &CacheOwner,
+        ecosystem: Ecosystem,
+        key: &str,
+    ) -> HostrixResult<PathBuf> {
         if key.is_empty() || !key.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(HostrixError::invalid(format!("{key:?} is not a cache key")));
         }
-        Ok(self.root.join("snapshots").join(ecosystem.name()).join(key))
+        let snapshots = owner.folder(&self.root).join("snapshots");
+        Ok(snapshots.join(ecosystem.name()).join(key))
     }
 
     /// Puts the saved dependencies of `key` into the project at `dir`
     /// (replacing what is there); answers whether there were any.
     pub async fn restore(
         &self,
+        owner: &CacheOwner,
         ecosystem: Ecosystem,
         key: &str,
         dir: &Path,
@@ -330,16 +416,17 @@ impl DependencyCache {
         let Some(installed) = ecosystem.installed_dir() else {
             return Ok(false);
         };
-        let snapshot = self.snapshot(ecosystem, key)?;
-        let target = dir.join(installed);
+        let snapshot = self.snapshot(owner, ecosystem, key)?;
+        let dir = dir.to_path_buf();
         tokio::task::spawn_blocking(move || -> HostrixResult<bool> {
             if !snapshot.join(USED).is_file() {
                 return Ok(false);
             }
+            let target = tree::place(&dir, installed)?;
             if target.exists() {
-                std::fs::remove_dir_all(&target)?;
+                tree::remove(&target)?;
             }
-            copy_tree(&snapshot.join("files"), &target)?;
+            tree::copy(&snapshot.join("files"), &target)?;
             std::fs::write(snapshot.join(USED), "")?;
             Ok(true)
         })
@@ -350,16 +437,26 @@ impl DependencyCache {
     /// Saves the dependencies installed in the project at `dir` under
     /// `key`; answers whether anything was saved (not when the key is
     /// already there, nor when nothing was installed).
-    pub async fn save(&self, ecosystem: Ecosystem, key: &str, dir: &Path) -> HostrixResult<bool> {
+    pub async fn save(
+        &self,
+        owner: &CacheOwner,
+        ecosystem: Ecosystem,
+        key: &str,
+        dir: &Path,
+    ) -> HostrixResult<bool> {
         let Some(installed) = ecosystem.installed_dir() else {
             return Ok(false);
         };
-        let snapshot = self.snapshot(ecosystem, key)?;
-        let source = dir.join(installed);
+        let snapshot = self.snapshot(owner, ecosystem, key)?;
+        let dir = dir.to_path_buf();
         tokio::task::spawn_blocking(move || -> HostrixResult<bool> {
-            if snapshot.join(USED).is_file() || !source.is_dir() {
+            if snapshot.join(USED).is_file() {
                 return Ok(false);
             }
+            let source = tree::inside(&dir, installed)?;
+            let Some(source) = source.filter(|source| source.is_dir()) else {
+                return Ok(false);
+            };
             let parent = snapshot
                 .parent()
                 .ok_or_else(|| HostrixError::other("no parent"))?;
@@ -373,16 +470,17 @@ impl DependencyCache {
                 .unwrap_or_default();
             let partial = parent.join(format!(".{name}.{nanos}.partial"));
             if partial.exists() {
-                std::fs::remove_dir_all(&partial)?;
+                tree::remove(&partial)?;
             }
-            let written = copy_tree(&source, &partial.join("files"))
+            let written = tree::copy(&source, &partial.join("files"))
+                .map_err(HostrixError::from)
                 .and_then(|()| Ok(std::fs::write(partial.join(USED), "")?));
             if let Err(error) = written {
-                let _ = std::fs::remove_dir_all(&partial);
+                let _ = tree::remove(&partial);
                 return Err(error);
             }
             if snapshot.exists() {
-                std::fs::remove_dir_all(&snapshot)?;
+                tree::remove(&snapshot)?;
             }
             std::fs::rename(&partial, &snapshot)?;
             Ok(true)
@@ -391,38 +489,46 @@ impl DependencyCache {
         .map_err(|e| HostrixError::other(format!("the save failed: {e}")))?
     }
 
-    /// Removes the least recently used snapshots until they hold at most
-    /// `max_bytes`.
+    /// Removes what was used the longest ago, of every application, until the
+    /// caches hold at most `max_bytes`. The downloads of a build that may
+    /// still run stay.
     pub async fn cleanup(&self, max_bytes: u64) -> HostrixResult<CacheCleanup> {
-        let root = self.root.join("snapshots");
+        let root = self.root.clone();
         tokio::task::spawn_blocking(move || -> HostrixResult<CacheCleanup> {
-            let mut snapshots = Vec::new();
-            for ecosystem in std::fs::read_dir(&root)
-                .into_iter()
-                .flatten()
-                .filter_map(Result::ok)
-            {
-                for entry in std::fs::read_dir(ecosystem.path())?.filter_map(Result::ok) {
-                    let path = entry.path();
-                    let Ok(meta) = std::fs::metadata(path.join(USED)) else {
-                        continue;
+            let mut kept = Vec::new();
+            for app in folders(&root) {
+                for owner in folders(&app) {
+                    let used = |marker: &Path| std::fs::metadata(marker).and_then(|m| m.modified());
+                    let name = |path: &Path| {
+                        let path = path.strip_prefix(&root).unwrap_or(path);
+                        path.display().to_string()
                     };
-                    let name = format!(
-                        "{}/{}",
-                        ecosystem.file_name().to_string_lossy(),
-                        entry.file_name().to_string_lossy()
-                    );
-                    snapshots.push((meta.modified()?, name, size_of(&path)?, path));
+                    let tools = owner.join("tools");
+                    if let Ok(at) = used(&owner.join(USED)) {
+                        let busy = at.elapsed().is_ok_and(|age| age < STILL_BUILDING);
+                        kept.push((at, name(&tools), tree::size(&tools), tools, busy));
+                    }
+                    for ecosystem in folders(&owner.join("snapshots")) {
+                        for snapshot in folders(&ecosystem) {
+                            if let Ok(at) = used(&snapshot.join(USED)) {
+                                let size = tree::size(&snapshot);
+                                kept.push((at, name(&snapshot), size, snapshot, false));
+                            }
+                        }
+                    }
                 }
             }
-            snapshots.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
-            let mut total: u64 = snapshots.iter().map(|s| s.2).sum();
+            kept.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+            let mut total: u64 = kept.iter().map(|k| k.2).sum();
             let mut report = CacheCleanup::default();
-            for (_, name, bytes, path) in snapshots {
+            for (_, name, bytes, path, busy) in kept {
                 if total <= max_bytes {
                     break;
                 }
-                std::fs::remove_dir_all(&path)?;
+                if busy || bytes == 0 {
+                    continue;
+                }
+                tree::remove(&path)?;
                 total -= bytes;
                 report.freed_bytes += bytes;
                 report.removed.push(name);
@@ -433,43 +539,21 @@ impl DependencyCache {
         .await
         .map_err(|e| HostrixError::other(format!("the cleanup failed: {e}")))?
     }
+
+    /// Forgets the caches of `owner`; those of its previews too, when it is
+    /// the application itself.
+    pub fn forget(&self, owner: &CacheOwner) -> HostrixResult<()> {
+        Ok(tree::remove(&owner.all_in(&self.root))?)
+    }
 }
 
-/// Copies `from` into `to` (created), links kept as links.
-fn copy_tree(from: &Path, to: &Path) -> HostrixResult<()> {
-    std::fs::create_dir_all(to)?;
-    for entry in std::fs::read_dir(from)? {
-        let entry = entry?;
-        let kind = entry.file_type()?;
-        let target = to.join(entry.file_name());
-        if kind.is_dir() {
-            copy_tree(&entry.path(), &target)?;
-        } else if kind.is_symlink() {
-            let link = std::fs::read_link(entry.path())?;
-            #[cfg(unix)]
-            std::os::unix::fs::symlink(&link, &target)?;
-            #[cfg(not(unix))]
-            {
-                let _ = link;
-                std::fs::copy(entry.path(), &target)?;
-            }
-        } else {
-            std::fs::copy(entry.path(), &target)?;
-        }
-    }
-    Ok(())
-}
-
-fn size_of(dir: &Path) -> HostrixResult<u64> {
-    let mut total = 0;
-    for entry in std::fs::read_dir(dir)? {
-        let entry = entry?;
-        let kind = entry.file_type()?;
-        if kind.is_dir() {
-            total += size_of(&entry.path())?;
-        } else if kind.is_file() {
-            total += entry.metadata()?.len();
-        }
-    }
-    Ok(total)
+/// The folders in `dir`, links left out.
+fn folders(dir: &Path) -> Vec<PathBuf> {
+    std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+        .map(|entry| entry.path())
+        .collect()
 }

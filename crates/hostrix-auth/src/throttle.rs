@@ -4,6 +4,7 @@
 //! each new lock: 1 minute, then 2, 4… up to an hour.
 
 use std::collections::HashMap;
+use std::net::IpAddr;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -42,6 +43,8 @@ struct Counter {
     since: Option<DateTime<Utc>>,
     locked_until: Option<DateTime<Utc>>,
     locks: u32,
+    /// Those being tried now.
+    trying: u32,
     last_seen: Option<DateTime<Utc>>,
 }
 
@@ -59,6 +62,28 @@ impl Locked {
     pub fn retry_after(self) -> Duration {
         match self {
             Locked::Account(d) | Locked::Address(d) => d,
+        }
+    }
+}
+
+/// How long to wait when as many are tried at once as may fail.
+const BUSY: Duration = Duration::from_secs(1);
+
+/// A sign-in being tried.
+#[derive(Debug)]
+pub struct Trying(Throttle, Vec<String>);
+
+impl Drop for Trying {
+    fn drop(&mut self) {
+        let mut counters = self
+            .0
+            .counters
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        for key in &self.1 {
+            if let Some(counter) = counters.get_mut(key) {
+                counter.trying = counter.trying.saturating_sub(1);
+            }
         }
     }
 }
@@ -91,8 +116,58 @@ impl Throttle {
         format!("account:{}", email.trim().to_lowercase())
     }
 
+    /// One line of the Internet has 2^64 addresses in IPv6: it counts as one.
     fn address_key(ip: &str) -> String {
-        format!("address:{ip}")
+        match ip.parse::<IpAddr>().map(|ip| ip.to_canonical()) {
+            Ok(IpAddr::V6(ip)) => {
+                let [a, b, c, d, ..] = ip.segments();
+                format!("address:{a:x}:{b:x}:{c:x}:{d:x}::/64")
+            }
+            Ok(ip) => format!("address:{ip}"),
+            Err(_) => format!("address:{ip}"),
+        }
+    }
+
+    /// Begins to try `email` from `ip`, until what is given back goes; or how
+    /// long to wait. Those tried at once count as failures until they end:
+    /// sent together, there are no more of them than one after the other.
+    pub fn begin(
+        &self,
+        email: &str,
+        ip: Option<&str>,
+        now: DateTime<Utc>,
+    ) -> Result<Trying, Locked> {
+        if let Some(locked) = self.locked(email, ip, now) {
+            return Err(locked);
+        }
+        let mut counters = self.counters.lock().unwrap_or_else(PoisonError::into_inner);
+        let window = to_chrono(self.settings.window);
+        let account = (Self::account_key(email), self.settings.account_failures);
+        let address = ip.map(|ip| (Self::address_key(ip), self.settings.address_failures));
+        let full = |(key, limit): &(String, u32)| {
+            counters.get(key).is_some_and(|c| {
+                let recent = c.since.is_some_and(|since| now - since <= window);
+                let failures = if recent { c.failures } else { 0 };
+                c.trying > 0 && failures + c.trying >= *limit
+            })
+        };
+        if full(&account) {
+            return Err(Locked::Account(BUSY));
+        }
+        if address.as_ref().is_some_and(full) {
+            return Err(Locked::Address(BUSY));
+        }
+        let keys: Vec<String> = [Some(account), address]
+            .into_iter()
+            .flatten()
+            .map(|(key, _)| key)
+            .collect();
+        for key in &keys {
+            let counter = counters.entry(key.clone()).or_default();
+            counter.trying += 1;
+            counter.last_seen = Some(now);
+        }
+        Ok(Trying(self.clone(), keys))
     }
 
     /// Whether a sign-in of `email` from `ip` must wait, and how long.
@@ -118,7 +193,8 @@ impl Throttle {
         if counters.len() > 50_000 {
             let window = to_chrono(self.settings.window);
             counters.retain(|_, c| {
-                c.locked_until.is_some_and(|u| u > now)
+                c.trying > 0
+                    || c.locked_until.is_some_and(|u| u > now)
                     || c.last_seen.is_some_and(|s| now - s < window)
             });
         }

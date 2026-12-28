@@ -32,9 +32,8 @@ use hostrix_build::{CommandStep, Pipeline, Step, StepContext, StepOutcome};
 use hostrix_contracts::model::Stack;
 use hostrix_contracts::ports::LogSink;
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
-use hostrix_core::id::AppId;
 use hostrix_dependency::{
-    DependencyCache, Ecosystem, InstallRequest, RuntimeProvider, RuntimeRequest,
+    CacheOwner, DependencyCache, Ecosystem, InstallRequest, RuntimeProvider, RuntimeRequest,
 };
 use hostrix_manifest::Plan;
 
@@ -285,6 +284,7 @@ fn runtime_of(ctx: &StepContext, ecosystem: Ecosystem) -> String {
 /// Restores the dependencies and points the tools at their caches.
 struct RestoreStep {
     cache: Option<DependencyCache>,
+    owner: CacheOwner,
 }
 
 #[async_trait]
@@ -301,7 +301,8 @@ impl Step for RestoreStep {
         if ecosystems.is_empty() {
             return Ok(StepOutcome::Skipped("no package manager".into()));
         }
-        for (name, value) in cache.env(&ecosystems)? {
+        ctx.writable.push(cache.downloads(&self.owner));
+        for (name, value) in cache.env(&self.owner, &ecosystems)? {
             ctx.env.entry(name).or_insert(value);
         }
         for ecosystem in ecosystems {
@@ -315,7 +316,9 @@ impl Step for RestoreStep {
             };
             ctx.values
                 .insert(format!("cache.{}", ecosystem.name()), key.clone());
-            let restored = cache.restore(ecosystem, &key, &ctx.dir).await?;
+            let restored = cache
+                .restore(&self.owner, ecosystem, &key, &ctx.dir)
+                .await?;
             ctx.log.line(&format!(
                 "   {}: {}",
                 ecosystem.name(),
@@ -333,6 +336,7 @@ impl Step for RestoreStep {
 /// Saves the dependencies installed by the build.
 struct SaveStep {
     cache: Option<DependencyCache>,
+    owner: CacheOwner,
 }
 
 #[async_trait]
@@ -351,7 +355,7 @@ impl Step for SaveStep {
                 .values
                 .get(&format!("cache.{}", ecosystem.name()))
                 .cloned()
-                && cache.save(ecosystem, &key, &ctx.dir).await?
+                && cache.save(&self.owner, ecosystem, &key, &ctx.dir).await?
             {
                 saved += 1;
                 ctx.log.line(&format!("   {}: saved", ecosystem.name()));
@@ -418,28 +422,28 @@ fn copy(from: &Path, to: &Path, skip: &[PathBuf], root: &Path) -> HostrixResult<
     if skip.iter().any(|s| relative == s) {
         return Ok(());
     }
-    let meta = std::fs::symlink_metadata(from)?;
     if let Some(parent) = to.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    if meta.file_type().is_symlink() {
-        let target = std::fs::read_link(from)?;
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(target, to)?;
-        #[cfg(not(unix))]
-        {
-            let _ = target;
-        }
-    } else if meta.is_dir() {
+    if std::fs::symlink_metadata(from)?.is_dir() {
         std::fs::create_dir_all(to)?;
         for entry in std::fs::read_dir(from)? {
             let entry = entry?;
             copy(&entry.path(), &to.join(entry.file_name()), skip, root)?;
         }
     } else {
-        std::fs::copy(from, to)?;
+        hostrix_core::tree::copy_one(from, to)?;
     }
     Ok(())
+}
+
+/// Where the folder that holds `path` really is, inside `project`: a link left
+/// there by the build does not lead HOSTRIX, that copies, somewhere else.
+fn held(project: &Path, path: &str) -> HostrixResult<PathBuf> {
+    let (parent, name) = path.rsplit_once('/').unwrap_or(("", path));
+    let parent = hostrix_core::tree::inside(project, parent)?
+        .ok_or_else(|| HostrixError::not_found("folder of the build", parent))?;
+    Ok(parent.join(name))
 }
 
 pub use hostrix_artifacts::digest;
@@ -479,7 +483,7 @@ impl Step for PackageStep {
                             if path == "." {
                                 copy(&project, &target, &[PathBuf::from(".git")], &project)?;
                             } else {
-                                copy(&project.join(path), &target.join(path), &[], &project)?;
+                                copy(&held(&project, path)?, &target.join(path), &[], &project)?;
                             }
                         }
                         kept.join(", ")
@@ -532,9 +536,9 @@ pub fn build_env(plan: &Plan) -> BTreeMap<String, String> {
     env
 }
 
-/// The pipeline of the native build of `plan`, for `app`.
+/// The pipeline of the native build of `plan`, with the caches of `owner`.
 pub fn pipeline(
-    app: AppId,
+    owner: impl Into<CacheOwner>,
     plan: &Plan,
     requests: Vec<RuntimeRequest>,
     toolbox: &Toolbox,
@@ -544,6 +548,7 @@ pub fn pipeline(
             "an image is built from its Dockerfile, not by a buildpack",
         ));
     }
+    let owner = owner.into();
     let pack = buildpack(plan);
     let mut pipeline = Pipeline::new()
         .then(RuntimesStep {
@@ -552,11 +557,12 @@ pub fn pipeline(
         })
         .then(incremental::RestoreIncremental {
             cache: toolbox.build_cache.clone(),
-            app,
+            owner: owner.clone(),
             stack: plan.stack,
         })
         .then(RestoreStep {
             cache: toolbox.cache.clone(),
+            owner: owner.clone(),
         });
     pipeline = match &plan.build {
         Some(command) => pipeline.then(
@@ -568,10 +574,11 @@ pub fn pipeline(
     Ok(pipeline
         .then(SaveStep {
             cache: toolbox.cache.clone(),
+            owner: owner.clone(),
         })
         .then(incremental::SaveIncremental {
             cache: toolbox.build_cache.clone(),
-            app,
+            owner,
             stack: plan.stack,
         })
         .then(PackageStep {

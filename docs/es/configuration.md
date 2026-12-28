@@ -114,6 +114,7 @@ Aplicado por hostrix-agent. Vea [Operaciones](operations.md#cortafuegos).
 | `open_tcp`, `open_udp` | `[]` | Otros puertos abiertos a todos (los del proxy lo están de todos modos) |
 | `trusted` | `[]` | Direcciones o redes admitidas en todo y nunca bloqueadas |
 | `trusted_interfaces` | `["docker0"]` | Interfaces admitidas en todo (`br-*` para todas las `br-…`) |
+| `cloud_metadata` | `false` | Si las aplicaciones y las compilaciones pueden preguntar al proveedor por este servidor (`169.254.169.254`): en algunos, responde sus claves. Root siempre puede |
 | `ping` | `true` | Responder al ping (10 por segundo como máximo) |
 | `ssh_connections_per_minute` | `6` | Nuevas conexiones SSH por dirección y minuto |
 | `ban_after_failures`, `failure_window_secs` | `5`, `600` | Inicios de sesión fallidos que bloquean una dirección, y en cuánto tiempo |

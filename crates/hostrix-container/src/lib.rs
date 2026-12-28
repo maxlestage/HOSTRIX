@@ -33,7 +33,7 @@ use bollard::query_parameters::{
 };
 use futures_util::StreamExt as _;
 use hostrix_contracts::model::{InstanceSpec, InstanceState, InstanceStatus};
-use hostrix_contracts::ports::{LogSink, Runtime};
+use hostrix_contracts::ports::{CommandCheck, LogSink, Runtime};
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::clock::Clock;
 use hostrix_core::id::InstanceId;
@@ -275,9 +275,28 @@ pub struct DockerEngine {
     /// on first use: the newest both know (Debian's Docker is older than
     /// this client).
     agreed: std::sync::Arc<tokio::sync::OnceCell<Docker>>,
+    builds: BuildLimits,
+}
+
+/// What building an image may take, and for how long; nothing is said:
+/// whatever there is.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct BuildLimits {
+    /// Its processor, in thousandths of one.
+    pub cpu_millis: Option<u32>,
+    /// Its memory, in MiB.
+    pub memory_mib: Option<u32>,
+    /// Past this, it is stopped.
+    pub timeout: Option<std::time::Duration>,
 }
 
 impl DockerEngine {
+    /// The same engine, each image built within `limits`.
+    pub fn with_build_limits(mut self, limits: BuildLimits) -> Self {
+        self.builds = limits;
+        self
+    }
+
     /// Connects to the engine listening on the Unix socket `path`.
     pub fn connect(path: &str) -> HostrixResult<Self> {
         let docker =
@@ -289,6 +308,7 @@ impl DockerEngine {
         Ok(DockerEngine {
             docker,
             agreed: std::sync::Arc::default(),
+            builds: BuildLimits::default(),
         })
     }
 
@@ -841,19 +861,41 @@ impl ContainerEngine for DockerEngine {
         tag: &str,
         logs: &dyn LogSink,
     ) -> HostrixResult<()> {
-        let options = bollard::query_parameters::BuildImageOptionsBuilder::default()
+        let mut options = bollard::query_parameters::BuildImageOptionsBuilder::default()
             .dockerfile(dockerfile)
             .t(tag)
             .rm(true)
             .forcerm(true)
-            .pull("true")
-            .build();
+            .pull("true");
+        if let Some(mib) = self.builds.memory_mib {
+            // No swap besides.
+            let bytes = i64::from(mib) * 1024 * 1024;
+            options = options.memory(bytes).memswap(bytes);
+        }
+        if let Some(millis) = self.builds.cpu_millis {
+            options = options.cpuperiod(100_000).cpuquota(i64::from(millis) * 100);
+        }
+        let options = options.build();
         let mut progress = self.client().await.build_image(
             options,
             None,
             Some(bollard::body_full(context.into())),
         );
-        while let Some(step) = progress.next().await {
+        let timeout = self.builds.timeout.unwrap_or(std::time::Duration::MAX);
+        // Left there, its connection closes, and the engine stops the build.
+        let late = tokio::time::sleep(timeout);
+        tokio::pin!(late);
+        loop {
+            let step = tokio::select! {
+                step = progress.next() => step,
+                () = &mut late => {
+                    return Err(HostrixError::Timeout(format!(
+                        "the image was not built in {} s",
+                        timeout.as_secs()
+                    )));
+                }
+            };
+            let Some(step) = step else { break };
             let step = step.map_err(|e| docker_error(tag, e))?;
             if let Some(detail) = step.error_detail {
                 return Err(HostrixError::invalid(format!(
@@ -1283,6 +1325,8 @@ pub struct ContainerRuntime {
     secrets_dir: Option<std::path::PathBuf>,
     logs: Option<std::path::PathBuf>,
     apart: bool,
+    /// The instances whose health is being checked by a command.
+    checking: Arc<Mutex<std::collections::HashSet<InstanceId>>>,
 }
 
 /// The names of its variables, never their values: some are secrets.
@@ -1324,6 +1368,7 @@ impl ContainerRuntime {
             secrets_dir: None,
             logs: None,
             apart: false,
+            checking: Arc::default(),
         }
     }
 
@@ -1604,6 +1649,38 @@ impl Runtime for ContainerRuntime {
             },
             ..status
         })
+    }
+
+    async fn command_check(&self, instance: InstanceId, command: &str) -> CommandCheck {
+        // What it writes is not read: nobody would, and it may never end.
+        const QUIET: &str = "exec /bin/sh -c \"$1\" check >/dev/null 2>&1";
+        let words = ["/bin/sh", "-c", QUIET, "check", command].map(str::to_owned);
+        let name = container_name(instance);
+        // One at a time, followed to its end even when nobody waits for it any
+        // more: those that never end would add up in the container.
+        let held = move |checking: &Mutex<std::collections::HashSet<InstanceId>>, on: bool| {
+            let mut checking = checking.lock().unwrap_or_else(PoisonError::into_inner);
+            if on {
+                checking.insert(instance)
+            } else {
+                checking.remove(&instance)
+            }
+        };
+        if !held(&self.checking, true) {
+            return CommandCheck::Failed("the check before is not over".to_owned());
+        }
+        let (engine, checking) = (Arc::clone(&self.engine), Arc::clone(&self.checking));
+        let ran = tokio::spawn(async move {
+            let ran = engine.run_in(&name, &words, &[]).await;
+            held(&checking, false);
+            ran
+        });
+        match ran.await {
+            Ok(Ok(ran)) if ran.code == 0 => CommandCheck::Passed,
+            Ok(Ok(ran)) => CommandCheck::Failed(format!("the check exited with {}", ran.code)),
+            Ok(Err(error)) => CommandCheck::Failed(format!("cannot run the check: {error}")),
+            Err(error) => CommandCheck::Failed(format!("cannot run the check: {error}")),
+        }
     }
 
     async fn status(&self, instance: InstanceId) -> HostrixResult<InstanceStatus> {

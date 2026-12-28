@@ -194,11 +194,7 @@ impl Quorum {
             member.share(artifacts.clone());
         }
         let answering = member.clone();
-        tokio::spawn(async move {
-            if let Err(error) = serve(listener, answering, credentials).await {
-                tracing::error!(%error, "the other servers of the quorum are not answered any more");
-            }
-        });
+        tokio::spawn(serve(listener, answering, credentials));
         if kept.founder && !member.is_founded().await? {
             member.found(settings.me.clone()).await?;
             tracing::info!(name = %settings.me.name, "the quorum begins with this server");

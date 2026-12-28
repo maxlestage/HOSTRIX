@@ -28,6 +28,7 @@
 //! without the rights to use them, the build still runs and its report
 //! says that the limits did not apply.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -239,10 +240,10 @@ pub struct Confinement {
     exceeded: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
-/// The most a build may write in its folder.
+/// The most a build may write in its folders.
 #[derive(Debug, Clone)]
 struct DiskLimit {
-    dir: PathBuf,
+    dirs: Vec<PathBuf>,
     bytes: u64,
 }
 
@@ -367,6 +368,21 @@ pub fn give_files(command: &mut tokio::process::Command, files: &[&[u8]]) -> Hos
     }
 }
 
+/// The arguments of bubblewrap that give `env` to the command, for its
+/// `--args`. Bubblewrap itself is started with its `PATH` only: nothing is to
+/// be cleared (`--clearenv` is not known before 0.5, that older systems have).
+fn given_inside(env: &BTreeMap<String, String>) -> Vec<u8> {
+    let mut args = Vec::new();
+    for (name, value) in env {
+        // Neither can hold a zero: a process could not receive it.
+        for word in ["--setenv", name, value] {
+            args.extend(word.bytes().filter(|byte| *byte != 0));
+            args.push(0);
+        }
+    }
+    args
+}
+
 /// How often the folder of a build is measured.
 const DISK_EVERY: Duration = Duration::from_millis(500);
 
@@ -382,6 +398,9 @@ impl Isolation for Confinement {
         let (program, args) = match &self.jail {
             Some(jail) => {
                 let mut wrapped = jail.args(dir);
+                // The variables of the command, which follow the filter.
+                let descriptor = 3 + usize::from(jail.filters());
+                wrapped.extend(["--args".to_owned(), descriptor.to_string()]);
                 wrapped.push("--".to_owned());
                 wrapped.push(program.to_owned());
                 wrapped.extend(args);
@@ -441,14 +460,27 @@ impl Isolation for Confinement {
         None
     }
 
-    fn configure(&self, command: &mut tokio::process::Command) -> HostrixResult<()> {
+    fn configure(
+        &self,
+        command: &mut tokio::process::Command,
+        env: &BTreeMap<String, String>,
+    ) -> HostrixResult<()> {
         #[cfg(unix)]
         if let Some(user) = self.user {
             command.uid(user.uid).gid(user.gid);
         }
-        // The seccomp program, read by bubblewrap on its descriptor 3.
-        if let Some(filter) = self.jail.as_ref().and_then(Jail::filter) {
-            give_files(command, &[filter])?;
+        // Read by bubblewrap: the seccomp program on its descriptor 3, then the
+        // variables of the command. Neither bubblewrap nor the shell that
+        // joins the cgroup, both outside of the sandbox, has them itself, and
+        // they are in no list of processes.
+        if let Some(jail) = &self.jail {
+            let variables = given_inside(env);
+            let mut files: Vec<&[u8]> = jail.filter().into_iter().collect();
+            files.push(&variables);
+            give_files(command, &files)?;
+            command.env("PATH", hostrix_build::command::DEFAULT_PATH);
+        } else {
+            command.envs(env);
         }
         // Its own process group: a signal reaches the whole build.
         #[cfg(unix)]
@@ -470,10 +502,12 @@ impl Isolation for Confinement {
             let watchdog = runtime.spawn(async move {
                 loop {
                     tokio::time::sleep(DISK_EVERY).await;
-                    let dir = disk.dir.clone();
-                    let used = tokio::task::spawn_blocking(move || disk_usage(&dir))
-                        .await
-                        .unwrap_or(0);
+                    let dirs = disk.dirs.clone();
+                    let used = tokio::task::spawn_blocking(move || {
+                        dirs.iter().map(|dir| disk_usage(dir)).sum()
+                    })
+                    .await
+                    .unwrap_or(0);
                     if used > disk.bytes {
                         me.exceeded.store(true, std::sync::atomic::Ordering::SeqCst);
                         me.kill_all();
@@ -687,7 +721,12 @@ impl Jailer {
 }
 
 impl Confiner for Jailer {
-    fn confine(&self, build: BuildId, dir: &Path) -> HostrixResult<std::sync::Arc<dyn Isolation>> {
+    fn confine(
+        &self,
+        build: BuildId,
+        dir: &Path,
+        writable: &[PathBuf],
+    ) -> HostrixResult<std::sync::Arc<dyn Isolation>> {
         let mut notes = match &self.jail {
             Some(jail) => jail.notes(),
             None => vec!["sandbox: none (install the package bubblewrap)".to_owned()],
@@ -731,14 +770,20 @@ impl Confiner for Jailer {
         let disk = self.disk_mib.map(|mib| {
             notes.push(format!("at most {mib} MiB written in its folder"));
             DiskLimit {
-                dir: dir.to_path_buf(),
+                dirs: std::iter::once(dir)
+                    .chain(writable.iter().map(PathBuf::as_path))
+                    .map(Path::to_path_buf)
+                    .collect(),
                 bytes: mib * 1024 * 1024,
             }
         });
         Ok(std::sync::Arc::new(Confinement {
             user: None,
             cgroup,
-            jail: self.jail.clone(),
+            jail: self
+                .jail
+                .clone()
+                .map(|jail| writable.iter().fold(jail, |jail, dir| jail.writing(dir))),
             notes,
             group: std::sync::Arc::default(),
             disk,

@@ -734,3 +734,14 @@
 47 push_devices.created_at TimestampTz
 47 push_devices.sent_at TimestampTz, or nothing
 47 push_devices.trouble Text, or nothing
+48 app_repositories.id BigInt, key, counted
+48 app_repositories.app Uuid, unique
+48 app_repositories.repository Text, indexed
+48 app_repositories.given_at TimestampTz
+49 addresses_to_prove.id BigInt, key, counted
+49 addresses_to_prove.user Uuid, unique
+49 addresses_to_prove.since TimestampTz
+50 proved_domains.id BigInt, key, counted
+50 proved_domains.domain Uuid, unique
+50 proved_domains.app Uuid, indexed
+50 proved_domains.since TimestampTz

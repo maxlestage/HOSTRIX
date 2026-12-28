@@ -43,8 +43,10 @@ nuevo; si falta algo, hostrixd lo dice.
 Para cambiar de servidor, `--move-out` y `HOSTRIX_MOVE_IN` hacen todo esto en dos
 comandos: [Cambiar de VPS](install.md#cambiar-de-vps).
 
-Para restaurar todo el servidor, desde una carpeta de base vacía (un servidor
-nuevo):
+Para restaurar todo el servidor, en uno nuevo: recién instalado, incluso ya
+iniciado y con su primera cuenta. Lo que tenía se aparta (`db.before-<fecha>`,
+`secrets.before-<fecha>`); un servidor con aplicaciones, varias cuentas o nodos
+propios se rechaza.
 
 ```sh
 systemctl stop hostrixd
@@ -532,7 +534,11 @@ curl -X PUT …/v1/apps/blog/project -d '{"organization": "acme", "project": "we
   `POST /v1/invitations/accept`: con sesión iniciada con la dirección
   invitada, o con `name` y `password` para crear su cuenta (`guest` de la
   instalación, miembro de la organización). Vale siete días y sirve una vez;
-  invitar de nuevo la misma dirección lo sustituye, `DELETE` lo retira.
+  invitar de nuevo la misma dirección lo sustituye, `DELETE` lo retira; no vale
+  nada si quien lo hizo ya no puede dar ese rol. Una cuenta creada así no ha
+  probado su dirección: la primera vez que un proveedor de inicio de sesión
+  responde por ella, su dueño se queda con la cuenta, y su contraseña, sus
+  claves y sus sesiones terminan.
 - Una aplicación entra en un proyecto (`PUT /v1/apps/:id/project`) por quien
   gestiona su acceso y las aplicaciones del proyecto; `DELETE` la saca. Una
   organización o un proyecto con aplicaciones no se borra.
@@ -542,6 +548,11 @@ curl -X PUT …/v1/apps/blog/project -d '{"organization": "acme", "project": "we
 
 - Las contraseñas se guardan con Argon2id; los intentos de inicio de sesión
   están limitados.
+- Una aplicación solo se obtiene de un repositorio privado con los derechos de
+  la GitHub App una vez conectada por quien gestiona todas las aplicaciones
+  de la instalación, o en una organización que ya lo usa. Las demás
+  se obtienen como cualquiera podría; igual los submódulos de otros
+  repositorios.
 - Autenticación en dos pasos (TOTP), con diez códigos de recuperación:
   `POST /v1/me/totp/setup` y después `/v1/me/totp/enable`. Cambiar la
   contraseña, el segundo factor o los códigos de recuperación pide de nuevo la
@@ -967,7 +978,10 @@ y las suyas no se tocan):
 - una dirección que falla al iniciar sesión `ban_after_failures` veces en
   `failure_window_secs` (leído en el registro del servidor SSH) queda bloqueada
   `ban_secs`, el doble cada vez siguiente, hasta `max_ban_secs`; los bloqueos
-  sobreviven a los reinicios; las redes `trusted` nunca se bloquean.
+  sobreviven a los reinicios; las redes `trusted` nunca se bloquean;
+- las aplicaciones y las compilaciones no preguntan al proveedor por este
+  servidor (`169.254.169.254`, por HTTP): en algunos, responde claves.
+  `cloud_metadata = true` se lo permite.
 
 ```sh
 hostrix-agent --print-firewall          # las reglas que aplicaría; no aplica nada
@@ -1121,7 +1135,10 @@ RELEASE_KEY=$(cat release.key) hostrix-agent --describe-release dist
 
 La clave privada firma, y queda lejos de los servidores; ellos solo conocen la
 pública. `scripts/package.sh` escribe `RELEASE`, y lo firma cuando `RELEASE_KEY`
-contiene la clave; la CI lo hace con el secreto del repositorio de ese nombre.
+contiene la clave. La CI la tiene en el secreto del repositorio de ese nombre, y
+firma en una tarea que no inicia ningún programa recién compilado
+(`scripts/sign-release.sh`): el código de las dependencias nunca se ejecuta junto a
+la clave.
 Un solo `RELEASE` describe los archivos de las dos arquitecturas:
 `--describe-release` toma todos los de la carpeta.
 Para cambiar de clave, ponga las dos claves públicas en los servidores, firme
