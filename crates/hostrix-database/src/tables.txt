@@ -721,3 +721,16 @@
 46 incident_notes.kind Text
 46 incident_notes.text Text
 46 incident_notes.at TimestampTz
+47 push_devices.id BigInt, key, counted
+47 push_devices.user Uuid, indexed
+47 push_devices.session Uuid, indexed
+47 push_devices.endpoint_hash Text, unique
+47 push_devices.endpoint Text
+47 push_devices.public_key Text
+47 push_devices.auth Text
+47 push_devices.name Text
+47 push_devices.lang Text
+47 push_devices.level Text
+47 push_devices.created_at TimestampTz
+47 push_devices.sent_at TimestampTz, or nothing
+47 push_devices.trouble Text, or nothing

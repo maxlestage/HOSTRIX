@@ -1827,6 +1827,27 @@ fn alerter(
     )
 }
 
+/// What tells people on their own devices; `None` when it is off, or when
+/// the dashboard has no address of its own: browsers ask for one in HTTPS,
+/// and the push services who answers for the messages.
+async fn push(
+    config: &HostrixConfig,
+    secrets: &hostrix_secrets::Vault,
+) -> HostrixResult<Option<hostrix_api::push::Push>> {
+    use hostrix_alerts::push::{Key, WebPush};
+    let address = config.api.public_url.as_deref();
+    let Some(address) = address.filter(|a| config.alerts.push && a.starts_with("https://")) else {
+        return Ok(None);
+    };
+    let key = Key::from_seed(&secrets.data_key("notifications on the devices").await?)?;
+    let post = WebPush::new(key, address, &config.alerts.push_services)?;
+    Ok(Some(hostrix_api::push::Push::new(
+        Arc::new(post),
+        &config.alerts.server_name,
+        std::time::Duration::from_secs(u64::from(config.alerts.cooldown_minutes) * 60),
+    )))
+}
+
 /// The volumes of the applications, in `data_dir/volumes`.
 fn storage_of(config: &HostrixConfig) -> hostrix_storage::Storage {
     hostrix_storage::Storage::new(
@@ -3367,6 +3388,11 @@ async fn run(
     if let Some(url) = &api_state.public_url {
         let issuer = hostrix_api::keys::issuer(&secrets, url, clock.clone()).await?;
         api_state.issuer = Some(Arc::new(issuer));
+    }
+    // And each person, on their own devices, of what they may see.
+    api_state.push = push(&config, &secrets).await?;
+    if let Some(push) = api_state.push.clone() {
+        hostrix_api::push::follow(api_state.clone(), push, stopped.clone());
     }
     proxy.set_gate(Arc::new(hostrix_api::doors::Door::new(api_state.clone())));
     let server = hostrix_api::bind(hostrix_api::app(api_state), config.api.listen).await?;

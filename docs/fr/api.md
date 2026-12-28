@@ -174,6 +174,10 @@ existe ou non.
 | `DELETE /v1/me/sessions/:id` | connecté |
 | `GET /v1/me/devices` | connecté |
 | `DELETE /v1/me/devices/:id` | connecté |
+| `GET /v1/me/push` | connecté |
+| `POST /v1/me/push` | connecté |
+| `POST /v1/me/push/test` | connecté |
+| `DELETE /v1/me/push/:id` | connecté |
 | `GET /v1/tokens` | manage_own_tokens |
 | `POST /v1/tokens` | manage_own_tokens |
 | `DELETE /v1/tokens/:id` | manage_own_tokens |

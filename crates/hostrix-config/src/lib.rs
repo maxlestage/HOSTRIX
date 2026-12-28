@@ -410,6 +410,12 @@ pub struct AlertsSettings {
     pub server_name: String,
     /// The same notification is not sent again within these minutes.
     pub cooldown_minutes: u32,
+    /// Whether each person may be told on their own devices, from their
+    /// account in the dashboard.
+    pub push: bool,
+    /// Push services of browsers beside those HOSTRIX knows
+    /// (`push.example.com`, `*.example.com`).
+    pub push_services: Vec<String>,
     /// The SMTP server of the e-mail channels.
     pub smtp: Option<SmtpSettings>,
     /// The channels.
@@ -425,6 +431,8 @@ impl Default for AlertsSettings {
         Self {
             server_name: "hostrix".to_owned(),
             cooldown_minutes: 15,
+            push: true,
+            push_services: Vec::new(),
             smtp: None,
             channels: Vec::new(),
             rules: Vec::new(),
@@ -2022,6 +2030,20 @@ impl HostrixConfig {
             }
         }
         let a = &self.alerts;
+        for service in &a.push_services {
+            let host = service.strip_prefix("*.").unwrap_or(service);
+            let named = host.contains('.')
+                && host.split('.').all(|part| {
+                    !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                })
+                && host.bytes().any(|b| b.is_ascii_alphabetic());
+            if !named || *service != service.to_lowercase() {
+                out.push(format!(
+                    "alerts.push_services: `{service}` is not the name of a push service \
+                     (push.example.com, *.example.com)"
+                ));
+            }
+        }
         for channel in &a.channels {
             match channel.kind.as_str() {
                 "email" => {
@@ -3125,6 +3147,26 @@ mod tests {
         .unwrap_err()
         .to_string();
         assert!(err.contains("3 problem(s)"), "{err}");
+    }
+
+    #[test]
+    fn the_push_services_are_names() {
+        assert!(HostrixConfig::default().alerts.push);
+        let read = |services: &str| {
+            HostrixConfig::from_toml_str(&format!("[alerts]\npush_services = [{services}]"))
+        };
+        assert!(read("\"push.example.com\", \"*.example.com\"").is_ok());
+        for bad in [
+            "*",
+            "*.",
+            "10.0.0.1",
+            "localhost",
+            "https://push.example.com",
+            "Push.example.com",
+            "a..b",
+        ] {
+            assert!(read(&format!("\"{bad}\"")).is_err(), "{bad}");
+        }
     }
 
     #[test]

@@ -166,6 +166,10 @@ exists or not.
 | `DELETE /v1/me/sessions/:id` | signed in |
 | `GET /v1/me/devices` | signed in |
 | `DELETE /v1/me/devices/:id` | signed in |
+| `GET /v1/me/push` | signed in |
+| `POST /v1/me/push` | signed in |
+| `POST /v1/me/push/test` | signed in |
+| `DELETE /v1/me/push/:id` | signed in |
 | `GET /v1/tokens` | manage_own_tokens |
 | `POST /v1/tokens` | manage_own_tokens |
 | `DELETE /v1/tokens/:id` | manage_own_tokens |

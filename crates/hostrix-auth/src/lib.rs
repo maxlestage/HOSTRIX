@@ -977,6 +977,20 @@ impl Auth {
         self.meets(who, from).await
     }
 
+    /// What `user` could do from `session` if they signed in now, from no
+    /// known address: for what is told to a device of theirs, that asks for
+    /// nothing. The session itself may be over.
+    pub async fn away(&self, user: UserId, session: SessionId) -> HostrixResult<Principal> {
+        let who = Principal {
+            user: self.active_user(user).await?,
+            via: Credential::Session(session),
+            since: Some(self.now()),
+            service: false,
+            barriers: Vec::new(),
+        };
+        self.meets(who, None).await
+    }
+
     /// `who`, with what the rules of access refuse them.
     async fn meets(&self, mut who: Principal, from: Option<IpAddr>) -> HostrixResult<Principal> {
         let context = rules::Context {

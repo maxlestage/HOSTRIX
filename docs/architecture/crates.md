@@ -75,7 +75,7 @@ resources and the quotas of phase 34 are in `hostrix-contracts` (the rules),
 | Crate | What it does | Depends on | Used by |
 | --- | --- | --- | --- |
 | `hostrix-agent-protocol` | versioned messages between the Control Plane and its nodes, sequenced, authenticated, never replayed, over mutual TLS | `contracts`, `core` | `agent`, `api`, `fuzz`, `healing`, `node`, `nodes`, `quorum`, `hostrixd` |
-| `hostrix-alerts` | rules, notifications by e-mail (SMTP) and webhook (JSON signed, Slack, Discord), cooldown, retries, history | `contracts`, `core`, `database`, `events` | `api`, `plugins`, `hostrixd` |
+| `hostrix-alerts` | rules, notifications by e-mail (SMTP) and webhook (JSON signed, Slack, Discord) and on the devices of people (Web Push), cooldown, retries, history | `contracts`, `core`, `database`, `events` | `api`, `plugins`, `hostrixd` |
 | `hostrix-api` | Paquets server, uniform JSON errors, versioned routes | `agent-protocol`, `alerts`, `auth`, `backup`, `billing`, `compute`, `contracts`, `core`, `database`, `databases`, `dependency`, `domains`, `events`, `executions`, `github`, `healing`, `logs`, `manifest`, `marketplace`, `metrics`, `monitor`, `network`, `nodes`, `objects`, `oidc`, `permissions`, `plugins`, `quorum`, `release`, `rollback`, `secrets`, `security`, `storage`, `templates`, `traces`, `update`, `webhooks` | `fuzz`, `hostrixd` |
 | `hostrix-artifacts` | versioned per application, SHA-256 verified before deploying, kept as a retention says, shared between nodes | `contracts`, `core` | `buildpacks`, `deploy`, `monitor`, `node`, `nodes`, `quorum`, `hostrixd` |
 | `hostrix-auth` | Argon2id passwords, sessions, revocable API tokens | `contracts`, `core`, `database`, `permissions` | `api`, `fuzz`, `hostrixd` |

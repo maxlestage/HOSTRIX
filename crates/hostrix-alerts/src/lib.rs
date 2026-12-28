@@ -9,13 +9,16 @@
 //!   succeed ([`Notification::from_event`]);
 //! - **where** ([`Channel`]): by e-mail through an SMTP server
 //!   ([`EmailChannel`]), to a webhook ([`WebhookChannel`]) as JSON signed
-//!   with HMAC-SHA256, or as a Slack or Discord message;
+//!   with HMAC-SHA256, or as a Slack or Discord message; and on the
+//!   devices of people, to each what they may see ([`push`]);
 //! - **rules** ([`Rule`]): from which severity, for which applications,
 //!   to which channels; with no rule, every warning and critical goes to
 //!   every channel;
 //! - **not twice**: the same notification is not sent again within the
 //!   cooldown; a channel that fails is tried three times, and every
 //!   delivery is kept in the history ([`Alerter::history`]).
+
+pub mod push;
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};

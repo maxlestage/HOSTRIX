@@ -183,6 +183,8 @@ Vea [Operaciones](operations.md#copias-de-seguridad).
 | --- | --- | --- |
 | `server_name` | `hostrix` | Nombrado en cada alerta |
 | `cooldown_minutes` | `15` | La misma alerta no se vuelve a enviar dentro de este plazo |
+| `push` | `true` | Cada persona puede recibir avisos en sus propios dispositivos (*Mi cuenta → Notificaciones*); necesita `api.public_url` en `https://` |
+| `push_services` | ninguno | Servicios de notificación de navegadores además de los de Apple, Google, Mozilla y Microsoft (`push.example.com`, `*.example.com`) |
 | `smtp.host`, `smtp.port`, `smtp.security`, `smtp.username`, `smtp.password`, `smtp.from` | ninguno | El servidor de correo de los canales de e-mail (`starttls`, `tls` o `none`) |
 | `[[alerts.channels]]` | ninguno | `name`, `kind` (`email`, `slack`, `discord`, `webhook`, `plugin`), `to`, `url` o `plugin` (el nombre de un [plugin](#plugins) instalado), `secret` para los webhooks firmados |
 | `[[alerts.rules]]` | ninguna | `min_severity` y `channels`; sin reglas, avisos y alertas críticas van a todos |

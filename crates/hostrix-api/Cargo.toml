@@ -10,6 +10,7 @@ description = "HOSTRIX HTTP API: Paquets server, uniform JSON errors, versioned 
 
 [dependencies]
 async-trait = { workspace = true }
+futures-util = { workspace = true }
 getrandom = { workspace = true }
 sha2 = { workspace = true }
 hostrix-compute = { workspace = true }
@@ -66,7 +67,6 @@ hostrix-config = { workspace = true }
 hostrix-runtime = { workspace = true }
 hostrix-github = { workspace = true, features = ["testing"] }
 hostrix-proxy = { workspace = true }
-futures-util = { workspace = true }
 tempfile = { workspace = true }
 tokio-tungstenite = { workspace = true }
 

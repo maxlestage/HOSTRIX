@@ -388,6 +388,9 @@ impl Dashboard {
             | Key::FactorEnabled
             | Key::PasswordChanged
             | Key::Tokens) => self.me_data(&key, &answer),
+            key @ (Key::PushDevices | Key::PushOn | Key::PushChanged | Key::PushTested) => {
+                self.notify_data(&key, &answer);
+            }
             Key::Managed(screen) => self.managed(screen, &answer),
             key @ (Key::OrganizationList | Key::Organization(..)) => {
                 self.organizations_data(&key, &answer);

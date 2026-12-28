@@ -3655,6 +3655,8 @@ name = "hostrix-alerts"
 version = "0.2.0"
 dependencies = [
  "async-trait",
+ "aws-lc-rs",
+ "base64 0.23.1",
  "bytes",
  "chrono",
  "futures-util",

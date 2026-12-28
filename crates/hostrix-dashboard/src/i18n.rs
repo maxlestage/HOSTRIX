@@ -2292,6 +2292,73 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
         "Memoria de cada una, en MiB",
     ),
     ("My account", "Mon compte", "Mi cuenta"),
+    (
+        "Everything, successes too",
+        "Tout, même ce qui réussit",
+        "Todo, también lo que sale bien",
+    ),
+    (
+        "Only what is critical",
+        "Seulement ce qui est critique",
+        "Solo lo que es crítico",
+    ),
+    (
+        "What needs attention",
+        "Ce qui demande votre attention",
+        "Lo que requiere su atención",
+    ),
+    (
+        "Sent: it arrives in a few seconds",
+        "Envoyé : il arrive dans quelques secondes",
+        "Enviada: llega en unos segundos",
+    ),
+    (
+        "This server sends none: it needs an https:// address of its own (api.public_url in its configuration).",
+        "Ce serveur n'en envoie pas : il lui faut une adresse https:// à lui (api.public_url dans sa configuration).",
+        "Este servidor no envía ninguna: necesita una dirección https:// propia (api.public_url en su configuración).",
+    ),
+    ("last one {}", "la dernière {}", "la última {}"),
+    (
+        "This browser cannot show them.",
+        "Ce navigateur ne peut pas les afficher.",
+        "Este navegador no puede mostrarlas.",
+    ),
+    (
+        "On an iPhone or an iPad: Share, then Add to Home Screen. Open HOSTRIX from there, and come back here.",
+        "Sur un iPhone ou un iPad : Partager, puis Sur l'écran d'accueil. Ouvrez HOSTRIX depuis là, et revenez ici.",
+        "En un iPhone o un iPad: Compartir, luego Añadir a pantalla de inicio. Abra HOSTRIX desde ahí y vuelva aquí.",
+    ),
+    (
+        "This device refuses them: allow them for HOSTRIX in its settings, then open this page again.",
+        "Cet appareil les refuse : autorisez-les pour HOSTRIX dans ses réglages, puis rouvrez cette page.",
+        "Este dispositivo las rechaza: permítalas para HOSTRIX en sus ajustes y abra de nuevo esta página.",
+    ),
+    (
+        "On, on this device",
+        "Activées sur cet appareil",
+        "Activadas en este dispositivo",
+    ),
+    (
+        "Told here of what needs you, even when HOSTRIX is closed.",
+        "Soyez prévenu ici de ce qui a besoin de vous, même quand HOSTRIX est fermé.",
+        "Reciba aquí lo que le necesita, incluso con HOSTRIX cerrado.",
+    ),
+    (
+        "Show them on this device",
+        "Les afficher sur cet appareil",
+        "Mostrarlas en este dispositivo",
+    ),
+    ("Turn them off here", "Les couper ici", "Desactivarlas aquí"),
+    (
+        "the browser refused",
+        "le navigateur a refusé",
+        "el navegador lo rechazó",
+    ),
+    (
+        "Each one is encrypted for this device: Apple, Google or Mozilla carry it without reading it. Signing out stops them until you sign in again.",
+        "Chacune est chiffrée pour cet appareil : Apple, Google ou Mozilla la transportent sans la lire. Se déconnecter les arrête jusqu'à la prochaine connexion.",
+        "Cada una va cifrada para este dispositivo: Apple, Google o Mozilla la llevan sin leerla. Cerrar la sesión las detiene hasta que vuelva a entrar.",
+    ),
     ("Menu", "Menu", "Menú"),
     ("Name", "Nom", "Nombre"),
     (

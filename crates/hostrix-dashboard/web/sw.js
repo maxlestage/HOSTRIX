@@ -59,3 +59,41 @@ self.addEventListener("fetch", (event) => {
       ),
   );
 });
+
+// What the server tells this device, decrypted by the browser. It is always
+// shown: a browser takes the right back from who receives and shows nothing.
+self.addEventListener("push", (event) => {
+  let told = {};
+  try {
+    told = event.data.json();
+  } catch {
+    // Not understood: something happened all the same.
+  }
+  const page = String(told.open ?? "");
+  event.waitUntil(
+    self.registration.showNotification(told.title || "HOSTRIX", {
+      body: told.body || "",
+      tag: told.tag || "hostrix",
+      // One that takes the place of another is told again.
+      renotify: true,
+      icon: "icons/icon-192.png",
+      requireInteraction: told.severity === "critical",
+      data: { open: /^[a-z0-9/-]{1,60}$/.test(page) ? page : "alerts" },
+    }),
+  );
+});
+
+// Touched, it opens the page it is about: in the dashboard that is open, or
+// in a new one.
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const open = event.notification.data?.open ?? "alerts";
+  event.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((pages) => {
+      const page = pages[0];
+      if (!page) return self.clients.openWindow(`./#open=${open}`);
+      page.postMessage({ open });
+      return page.focus();
+    }),
+  );
+});

@@ -49,6 +49,7 @@ pub mod me;
 pub mod model;
 mod more;
 pub mod networks;
+pub mod notify;
 pub mod offline;
 pub mod organizations;
 mod pages;
@@ -211,6 +212,22 @@ pub trait Platform: Send + Sync {
     fn door_open(&self, _url: Option<&str>) {}
     /// The link the page was opened with, once: the address forgets it.
     fn link(&self) -> Option<welcome::Link> {
+        None
+    }
+    /// Tells `on` how this browser stands with notifications.
+    fn notices(&self, on: notify::OnHere) {
+        on(notify::Here::Cannot);
+    }
+    /// Asks the person, then the browser, to show those signed with `key`;
+    /// tells `on` how it stands then.
+    fn show_notices(&self, _key: &str, on: notify::OnHere) {
+        on(notify::Here::Cannot);
+    }
+    /// The browser shows none any more.
+    fn hide_notices(&self) {}
+    /// The page a notification that was touched asks for, once: the address
+    /// forgets it.
+    fn opened(&self) -> Option<String> {
         None
     }
     /// The page around the drawing follows: light or dark, in `lang`.
@@ -483,6 +500,11 @@ pub(crate) enum Key {
     FactorEnabled,
     PasswordChanged,
     Tokens,
+    /// The devices that show notifications.
+    PushDevices,
+    PushOn,
+    PushChanged,
+    PushTested,
     /// Something changed from that page.
     Managed(Screen),
     OrganizationList,
@@ -593,6 +615,8 @@ enum Arrived {
         Box<dyn FnOnce(Answer) -> Message + Send>,
     ),
     Live(Live),
+    /// How the browser stands with notifications.
+    Here(notify::Why, notify::Here),
 }
 
 /// The dashboard.
@@ -734,6 +758,8 @@ pub struct Dashboard {
     pub acting: deploy::Acting,
     /// One's own account.
     pub mine: me::Me,
+    /// The notifications of this device.
+    pub notify: notify::Notify,
     /// A change made from one of the pages below.
     pub managing: manage::Manage,
     /// The organisations.
@@ -839,6 +865,7 @@ impl Dashboard {
             cluster: cluster::Shown::default(),
             settings: settings::Settings::default(),
             offline: offline::Offline::kept(platform.as_ref()),
+            notify: notify::Notify::default(),
             welcome: None,
             alerts: Load::NotAsked,
             runtimes: Load::NotAsked,
@@ -912,6 +939,17 @@ impl Dashboard {
     /// Whether a session is open.
     pub fn signed_in(&self) -> bool {
         self.token.is_some()
+    }
+
+    /// Where the browser says how it stands with notifications.
+    fn on_here(&self, why: notify::Why) -> notify::OnHere {
+        let inbox = Arc::clone(&self.inbox);
+        Box::new(move |here| {
+            inbox
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(Arrived::Here(why, here));
+        })
     }
 
     fn send(
@@ -1140,6 +1178,7 @@ impl Dashboard {
         self.approvals = approvals::Approvals::default();
         self.acting = deploy::Acting::default();
         self.mine = me::Me::default();
+        self.notify = notify::Notify::default();
         self.managing = manage::Manage::default();
         self.organizations = organizations::Organizations::default();
         self.journal = journal::Journal::default();
@@ -1233,6 +1272,7 @@ impl Dashboard {
                 self.mine.factor = None;
                 self.ask_sessions();
                 self.ask_tokens();
+                self.ask_notify();
             }
             Screen::Organizations => {
                 self.said = None;
@@ -1337,6 +1377,7 @@ impl Dashboard {
                     self.take(wrap(answer));
                 }
                 Arrived::Live(live) => self.take(Message::Live(live)),
+                Arrived::Here(why, here) => self.stands(why, here),
             }
         }
     }
@@ -1408,12 +1449,14 @@ impl Dashboard {
                     }
                     self.token = Some(signed.token);
                     self.copies_of(&signed.user.id);
+                    let who = signed.user.id.clone();
                     self.me = Load::Loaded(signed.user);
                     self.form = SignInForm {
                         email: self.form.email.clone(),
                         ..SignInForm::default()
                     };
                     self.notice = None;
+                    self.notices_of(&who);
                     self.open(Screen::Overview);
                     if let Some(screen) = self.landing.take() {
                         self.open(screen);
@@ -1497,6 +1540,7 @@ impl Dashboard {
             self.ask_info();
         }
         self.try_again();
+        self.follow_notice();
         if self.token.is_some() {
             if self.me == Load::Loading && self.status == Load::NotAsked {
                 // A session kept by the tab: who is it, is it still valid?
@@ -1593,6 +1637,8 @@ impl Dashboard {
             || matches!(self.acting.releases, Load::Loading)
             || matches!(self.acting.estimate, Load::Loading)
             || self.mine.waiting()
+            || self.notify.sending
+            || matches!(self.notify.list, Load::Loading)
             || self.managing.sending
             || self.organizations.waiting()
             || matches!(self.journal.entries, Load::Loading)

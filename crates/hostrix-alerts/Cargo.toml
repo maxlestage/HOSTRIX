@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
-description = "HOSTRIX alerts: rules, notifications by e-mail (SMTP) and webhook (JSON signed, Slack, Discord), cooldown, retries, history"
+description = "HOSTRIX alerts: rules, notifications by e-mail (SMTP) and webhook (JSON signed, Slack, Discord) and on the devices of people (Web Push), cooldown, retries, history"
 
 [dependencies]
 hostrix-contracts = { workspace = true }
@@ -14,6 +14,8 @@ hostrix-core = { workspace = true }
 hostrix-database = { workspace = true }
 hostrix-events = { workspace = true }
 async-trait = { workspace = true }
+aws-lc-rs = { workspace = true }
+base64 = { workspace = true }
 chrono = { workspace = true }
 futures-util = { workspace = true }
 hmac = { workspace = true }

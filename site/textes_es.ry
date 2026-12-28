@@ -140,7 +140,7 @@ textes = {
   dash_pages: ["Overview" "Applications" "GitHub" "Deployments" "Builds" "Releases" "Runtimes" "Containers" "Dependencies" "Domains" "SSL" "Storage" "Databases" "Buckets" "Machines" "Services" "Regions" "Snapshots" "Backups" "Recovery" "Secrets" "Logs" "Monitoring" "Security" "Billing" "Approvals" "Users" "Permissions" "Settings"]
   dash_apps: [["tienda" "en línea"] ["api-clientes" "en línea"] ["blog" "build"] ["worker-correos" "en línea"]]
   roadmap_eyebrow: "Hoja de ruta"
-  roadmap_titre: "Cuarenta y ocho fases, cuarenta y una terminadas."
+  roadmap_titre: "Cuarenta y ocho fases, cuarenta y dos terminadas."
   roadmap_lead: "Todo está escrito y probado en cada cambio: 1564 pruebas, fuzzing, fallos simulados, el recorrido completo de principio a fin. Faltan las pruebas en máquinas reales, la auditoría externa y las aplicaciones móviles."
   jalons: [["0.1" "Cimientos, Core, nuage y paquets" true] ["0.2" "GitHub y repositorios" true] ["0.3" "Detección y dependencias" true] ["0.4" "Build Engine y aislamiento" true] ["0.5" "Native Runtime" true] ["0.6" "Docker Runtime" true] ["0.7" "Despliegue automático" true] ["0.8" "Proxy, dominios y HTTPS" true] ["0.9" "Dashboard, monitorización y copias" true] ["1.0" "Producción autónoma y segura" false] ["2.0" "Varios servidores" false] ["2.1" "Cimientos Cloud" true] ["3.0" "Máquinas, almacenamiento y bases" true] ["3.1" "Redes, funciones y servicios" true] ["3.2" "Edge e identidad" true] ["4.0" "Costes, consejos y móvil" false]]
   phases_titre: "Las 20 primeras fases"

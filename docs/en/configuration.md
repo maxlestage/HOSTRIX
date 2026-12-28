@@ -179,6 +179,8 @@ See [Operations](operations.md#backups).
 | --- | --- | --- |
 | `server_name` | `hostrix` | Named in every alert |
 | `cooldown_minutes` | `15` | The same alert is not sent again within this time |
+| `push` | `true` | Each person may be told on their own devices (*My account → Notifications*); needs `api.public_url` in `https://` |
+| `push_services` | none | Push services of browsers beside those of Apple, Google, Mozilla and Microsoft (`push.example.com`, `*.example.com`) |
 | `smtp.host`, `smtp.port`, `smtp.security`, `smtp.username`, `smtp.password`, `smtp.from` | none | The mail server for e-mail channels (`starttls`, `tls` or `none`) |
 | `[[alerts.channels]]` | none | `name`, `kind` (`email`, `slack`, `discord`, `webhook`, `plugin`), `to`, `url` or `plugin` (the name of an installed [plugin](#plugins)), `secret` for signed webhooks |
 | `[[alerts.rules]]` | none | `min_severity` and `channels`; without rules, warnings and critical alerts go everywhere |

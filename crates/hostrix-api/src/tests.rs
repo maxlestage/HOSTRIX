@@ -7411,6 +7411,7 @@ mod audited {
                 "/v1/setup/look",
                 "/v1/auth/oidc/start",
                 "/v1/me/totp/setup",
+                "/v1/me/push/test",
                 "/v1/invitations/look",
                 "/v1/capacity/simulate",
                 "/v1/apps/:id/executions",
@@ -7572,6 +7573,8 @@ mod audited {
 }
 
 mod tenants;
+
+mod push;
 
 mod between_apps {
     use std::collections::BTreeSet;
