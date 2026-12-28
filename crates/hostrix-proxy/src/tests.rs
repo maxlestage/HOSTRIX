@@ -1658,6 +1658,26 @@ async fn counted(
 }
 
 #[tokio::test]
+async fn a_request_waits_for_its_application_while_hostrix_starts() {
+    let site = instance("site").await;
+    let running = proxy(HttpProxy::with_limits(Limits::default())).await;
+    let (p, addr) = (&running.proxy, running.addr);
+    p.starting();
+    let early = tokio::spawn(async move { get(addr, "shop.example.com", "/").await.0 });
+    let unknown = tokio::spawn(async move { get(addr, "nowhere.example.com", "/").await.0 });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!early.is_finished(), "it waits");
+    p.set_route(route("shop.example.com", &[site]))
+        .await
+        .unwrap();
+    assert_eq!(early.await.unwrap(), 200);
+    // Nothing there: known once all of them are back.
+    assert!(!unknown.is_finished());
+    p.started();
+    assert_eq!(unknown.await.unwrap(), 404);
+}
+
+#[tokio::test]
 async fn requests_are_counted_for_their_application() {
     let site = instance("site").await;
     let api = instance("api").await;

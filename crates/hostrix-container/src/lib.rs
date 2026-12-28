@@ -32,8 +32,8 @@ use bollard::query_parameters::{
     ListNetworksOptionsBuilder, RemoveContainerOptionsBuilder, StopContainerOptionsBuilder,
 };
 use futures_util::StreamExt as _;
-use hostrix_contracts::model::{InstanceSpec, InstanceState, InstanceStatus};
-use hostrix_contracts::ports::{CommandCheck, LogSink, Runtime};
+use hostrix_contracts::model::{ExecutionMode, InstanceSpec, InstanceState, InstanceStatus};
+use hostrix_contracts::ports::{CommandCheck, Left, LogSink, Runtime};
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::clock::Clock;
 use hostrix_core::id::InstanceId;
@@ -58,6 +58,15 @@ pub const LABEL_APP: &str = "dev.hostrix.app";
 pub const LABEL_INSTANCE: &str = "dev.hostrix.instance";
 /// The label naming the release of a container.
 pub const LABEL_RELEASE: &str = "dev.hostrix.release";
+/// The label holding the port of the instance.
+pub const LABEL_PORT: &str = "dev.hostrix.port";
+/// The label holding how the container was made, its variables apart: the next
+/// hostrixd keeps those it would make the same.
+pub const LABEL_MADE: &str = "dev.hostrix.made";
+
+/// How [`DockerEngine`] makes what a [`ContainerSpec`] says: to raise when that
+/// changes, for the containers there to be made again.
+const MADE: u32 = 1;
 
 /// What the engine is.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -106,6 +115,29 @@ pub struct ContainerSpec {
     pub hardened: bool,
     /// Names added to its hosts file (`host.docker.internal:host-gateway`).
     pub extra_hosts: Vec<String>,
+}
+
+impl ContainerSpec {
+    /// How it is made, for [`LABEL_MADE`]: all of it but its variables, some
+    /// of which are secrets, and its labels.
+    fn made(&self) -> String {
+        let told = serde_json::json!([
+            MADE,
+            self.image,
+            self.command,
+            self.port,
+            self.network,
+            self.restart_on_failure,
+            self.user,
+            self.memory_mib,
+            self.cpu_millis,
+            self.pids,
+            self.volumes,
+            self.hardened,
+            self.extra_hosts,
+        ]);
+        told.to_string()
+    }
 }
 
 /// What the engine says about a container.
@@ -217,6 +249,8 @@ pub trait ContainerEngine: Send + Sync + std::fmt::Debug {
     async fn inspect(&self, id: &str) -> HostrixResult<ContainerInfo>;
     /// The containers carrying the label `key=value`.
     async fn list(&self, key: &str, value: &str) -> HostrixResult<Vec<ContainerInfo>>;
+    /// The containers carrying the label `key`, whatever its value.
+    async fn labelled(&self, key: &str) -> HostrixResult<Vec<ContainerInfo>>;
     /// The tags of the images of `repository` (`hostrix/<app>`).
     async fn images(&self, repository: &str) -> HostrixResult<Vec<String>>;
     /// Removes the image `reference`; whether it was there. An image a
@@ -291,6 +325,20 @@ pub struct BuildLimits {
 }
 
 impl DockerEngine {
+    /// The identifier of the network of this name, if there is one.
+    async fn network_named(&self, name: &str) -> HostrixResult<Option<String>> {
+        let filters = HashMap::from([("name", vec![name])]);
+        let options = ListNetworksOptionsBuilder::default().filters(&filters);
+        let found = self
+            .client()
+            .await
+            .list_networks(Some(options.build()))
+            .await
+            .map_err(|e| docker_error("networks", e))?;
+        let found = found.into_iter().find(|n| n.name.as_deref() == Some(name));
+        Ok(found.map(|network| network.id.unwrap_or_default()))
+    }
+
     /// The same engine, each image built within `limits`.
     pub fn with_build_limits(mut self, limits: BuildLimits) -> Self {
         self.builds = limits;
@@ -457,19 +505,8 @@ impl ContainerEngine for DockerEngine {
     }
 
     async fn ensure_network(&self, name: &str, apart: bool) -> HostrixResult<String> {
-        let filters = HashMap::from([("name", vec![name])]);
-        let found = self
-            .client()
-            .await
-            .list_networks(Some(
-                ListNetworksOptionsBuilder::default()
-                    .filters(&filters)
-                    .build(),
-            ))
-            .await
-            .map_err(|e| docker_error("networks", e))?;
-        if let Some(network) = found.into_iter().find(|n| n.name.as_deref() == Some(name)) {
-            return Ok(network.id.unwrap_or_default());
+        if let Some(id) = self.network_named(name).await? {
+            return Ok(id);
         }
         let created = self
             .client()
@@ -486,8 +523,13 @@ impl ContainerEngine for DockerEngine {
                 ..Default::default()
             })
             .await
-            .map_err(|e| docker_error(name, e))?;
-        Ok(created.id)
+            .map_err(|e| docker_error(name, e));
+        match created {
+            Ok(created) => Ok(created.id),
+            // Another container that starts made it meanwhile.
+            Err(error @ HostrixError::Conflict(_)) => self.network_named(name).await?.ok_or(error),
+            Err(error) => Err(error),
+        }
     }
 
     async fn create(&self, spec: &ContainerSpec) -> HostrixResult<String> {
@@ -814,7 +856,12 @@ impl ContainerEngine for DockerEngine {
     }
 
     async fn list(&self, key: &str, value: &str) -> HostrixResult<Vec<ContainerInfo>> {
-        let label = format!("{key}={value}");
+        self.labelled(&format!("{key}={value}")).await
+    }
+
+    async fn labelled(&self, key: &str) -> HostrixResult<Vec<ContainerInfo>> {
+        // For the engine, a label is `key` or `key=value`.
+        let label = key.to_owned();
         let filters = HashMap::from([("label", vec![label.as_str()])]);
         let options = ListContainersOptionsBuilder::default()
             .all(true)
@@ -933,6 +980,17 @@ struct MemoryState {
     stats: BTreeMap<String, ContainerStats>,
     said: BTreeMap<String, Vec<String>>,
     dangling: u64,
+}
+
+impl MemoryState {
+    /// The identifier of the container `id`, or named so.
+    fn named(&self, id: &str) -> String {
+        let named = self
+            .containers
+            .iter()
+            .find(|(_, (spec, _))| spec.name == id);
+        named.map_or(id, |(id, _)| id).to_owned()
+    }
 }
 
 impl MemoryEngine {
@@ -1141,6 +1199,7 @@ impl ContainerEngine for MemoryEngine {
 
     async fn start(&self, id: &str) -> HostrixResult<()> {
         let mut state = self.lock();
+        let id = &state.named(id);
         let (_, info) = state
             .containers
             .get_mut(id)
@@ -1195,6 +1254,7 @@ impl ContainerEngine for MemoryEngine {
 
     async fn stop(&self, id: &str, _grace_secs: u32) -> HostrixResult<()> {
         let mut state = self.lock();
+        let id = &state.named(id);
         let (_, info) = state
             .containers
             .get_mut(id)
@@ -1207,13 +1267,16 @@ impl ContainerEngine for MemoryEngine {
     }
 
     async fn remove(&self, id: &str) -> HostrixResult<bool> {
-        Ok(self.lock().containers.remove(id).is_some())
+        let mut state = self.lock();
+        let id = state.named(id);
+        Ok(state.containers.remove(&id).is_some())
     }
 
     async fn inspect(&self, id: &str) -> HostrixResult<ContainerInfo> {
-        self.lock()
+        let state = self.lock();
+        state
             .containers
-            .get(id)
+            .get(&state.named(id))
             .map(|(_, info)| info.clone())
             .ok_or_else(|| HostrixError::not_found("container", id))
     }
@@ -1244,6 +1307,16 @@ impl ContainerEngine for MemoryEngine {
         Ok(())
     }
 
+    async fn labelled(&self, key: &str) -> HostrixResult<Vec<ContainerInfo>> {
+        Ok(self
+            .lock()
+            .containers
+            .values()
+            .filter(|(_, info)| info.labels.contains_key(key))
+            .map(|(_, info)| info.clone())
+            .collect())
+    }
+
     async fn list(&self, key: &str, value: &str) -> HostrixResult<Vec<ContainerInfo>> {
         Ok(self
             .lock()
@@ -1253,6 +1326,15 @@ impl ContainerEngine for MemoryEngine {
             .map(|(_, info)| info.clone())
             .collect())
     }
+}
+
+/// When a file was last written, as the engine says the moment of a line.
+fn moment(at: std::io::Result<std::time::SystemTime>) -> Option<String> {
+    // The clock of the files is late, by a hundredth of a second at most: the
+    // last line would be taken for the next one.
+    let at = at.ok()? + std::time::Duration::from_millis(10);
+    let at = hostrix_core::clock::Timestamp::from(at);
+    Some(at.format("%Y-%m-%dT%H:%M:%S%.9fZ").to_string())
 }
 
 /// The name of the container of `instance`.
@@ -1402,7 +1484,7 @@ impl ContainerRuntime {
     }
 
     /// Writes down what the container `id` of `instance` says, until it is
-    /// gone.
+    /// gone; what it said until its file was last written is there already.
     fn follow(&self, instance: InstanceId, id: String) -> HostrixResult<()> {
         let Some(dir) = &self.logs else {
             return Ok(());
@@ -1412,9 +1494,12 @@ impl ContainerRuntime {
             .create(true)
             .append(true)
             .open(dir.join(format!("{instance}.log")))?;
+        let there = file.metadata()?;
+        let mut read = (there.len() > 0)
+            .then(|| moment(there.modified()))
+            .flatten();
         let engine = Arc::clone(&self.engine);
         tokio::spawn(async move {
-            let mut read = None;
             loop {
                 // Asked before: what it says as it ends is read still.
                 let ended = match engine.inspect(&id).await {
@@ -1434,16 +1519,78 @@ impl ContainerRuntime {
         Ok(())
     }
 
-    /// Writes the secrets of `spec` as files; the folder to mount.
-    fn write_secrets(&self, spec: &InstanceSpec) -> HostrixResult<Option<std::path::PathBuf>> {
-        let Some(root) = &self.secrets_dir else {
-            return Ok(None);
+    /// The container of `spec`, as it is to be made; its label
+    /// [`LABEL_MADE`] says so.
+    fn describe(&self, spec: &InstanceSpec) -> HostrixResult<ContainerSpec> {
+        let mut env = spec.env.clone();
+        env.insert("PORT".into(), spec.port.to_string());
+        env.entry("HOST".into())
+            .or_insert_with(|| "0.0.0.0".to_owned());
+        let volumes: Vec<(String, String)> = spec
+            .volumes
+            .iter()
+            .map(|v| {
+                let source = match &self.storage {
+                    Some(storage) => storage.ensure(spec.app, &v.name)?.display().to_string(),
+                    None => volume_name(spec.app, &v.name),
+                };
+                Ok((source, v.path.clone()))
+            })
+            .collect::<HostrixResult<_>>()?;
+        let mut container = ContainerSpec {
+            name: container_name(spec.instance),
+            image: spec.artifact.location.clone(),
+            command: spec
+                .artifact
+                .start_command
+                .as_ref()
+                .map(|command| vec!["/bin/sh".to_owned(), "-c".to_owned(), command.clone()]),
+            env,
+            port: Some(spec.port),
+            labels: BTreeMap::from([
+                (LABEL_APP.to_owned(), spec.app.to_string()),
+                (LABEL_INSTANCE.to_owned(), spec.instance.to_string()),
+                (LABEL_RELEASE.to_owned(), spec.release.to_string()),
+                (LABEL_PORT.to_owned(), spec.port.to_string()),
+            ]),
+            network: Some(self.network().to_owned()),
+            restart_on_failure: true,
+            user: self.user.clone(),
+            memory_mib: spec.limits.memory_mib,
+            cpu_millis: spec.limits.cpu_millis,
+            pids: Some(DEFAULT_PIDS),
+            volumes,
+            hardened: true,
+            // The server, for the service ports of the other applications.
+            extra_hosts: vec!["host.docker.internal:host-gateway".to_owned()],
         };
-        if spec.secrets.is_empty() {
-            return Ok(None);
+        if let (Some(_), Some(_), Some((folder, _))) =
+            (&self.user, &self.storage, container.volumes.first())
+        {
+            container.user = owner(folder)?.or(container.user);
         }
+        if let Some(dir) = self.secrets_of(spec) {
+            container
+                .volumes
+                .push((dir.display().to_string(), format!("{SECRETS_MOUNT}:ro")));
+        }
+        let made = container.made();
+        container.labels.insert(LABEL_MADE.to_owned(), made);
+        Ok(container)
+    }
+
+    /// The folder of the secrets of `spec`, when it has some.
+    fn secrets_of(&self, spec: &InstanceSpec) -> Option<std::path::PathBuf> {
+        let root = self.secrets_dir.as_ref()?;
+        (!spec.secrets.is_empty()).then(|| root.join(spec.instance.to_string()))
+    }
+
+    /// Writes the secrets of `spec` as files.
+    fn write_secrets(&self, spec: &InstanceSpec) -> HostrixResult<()> {
+        let (Some(root), Some(dir)) = (&self.secrets_dir, self.secrets_of(spec)) else {
+            return Ok(());
+        };
         std::fs::create_dir_all(root)?;
-        let dir = root.join(spec.instance.to_string());
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir)?;
         #[cfg(unix)]
@@ -1468,7 +1615,7 @@ impl ContainerRuntime {
                 std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o444))?;
             }
         }
-        Ok(Some(dir))
+        Ok(())
     }
 
     fn forget_secrets(&self, instance: InstanceId) {
@@ -1544,68 +1691,18 @@ impl Runtime for ContainerRuntime {
         spec: &InstanceSpec,
         logs: &dyn LogSink,
     ) -> HostrixResult<InstanceStatus> {
-        let image = spec.artifact.location.clone();
-        if !self.engine.has_image(&image).await? {
+        let image = &spec.artifact.location;
+        if !self.engine.has_image(image).await? {
             logs.line(&format!("pulling {image}"));
-            self.engine.pull(&image).await?;
+            self.engine.pull(image).await?;
         }
         self.engine
             .ensure_network(self.network(), self.apart)
             .await?;
-        let name = container_name(spec.instance);
+        let container = self.describe(spec)?;
         // A container left by a crash of HOSTRIX would hold the name.
-        self.engine.remove(&name).await?;
-        let mut env = spec.env.clone();
-        env.insert("PORT".into(), spec.port.to_string());
-        env.entry("HOST".into())
-            .or_insert_with(|| "0.0.0.0".to_owned());
-        let container = ContainerSpec {
-            name: name.clone(),
-            image,
-            command: spec
-                .artifact
-                .start_command
-                .as_ref()
-                .map(|command| vec!["/bin/sh".to_owned(), "-c".to_owned(), command.clone()]),
-            env,
-            port: Some(spec.port),
-            labels: BTreeMap::from([
-                (LABEL_APP.to_owned(), spec.app.to_string()),
-                (LABEL_INSTANCE.to_owned(), spec.instance.to_string()),
-                (LABEL_RELEASE.to_owned(), spec.release.to_string()),
-            ]),
-            network: Some(self.network().to_owned()),
-            restart_on_failure: true,
-            user: self.user.clone(),
-            memory_mib: spec.limits.memory_mib,
-            cpu_millis: spec.limits.cpu_millis,
-            pids: Some(DEFAULT_PIDS),
-            volumes: spec
-                .volumes
-                .iter()
-                .map(|v| {
-                    let source = match &self.storage {
-                        Some(storage) => storage.ensure(spec.app, &v.name)?.display().to_string(),
-                        None => volume_name(spec.app, &v.name),
-                    };
-                    Ok((source, v.path.clone()))
-                })
-                .collect::<HostrixResult<_>>()?,
-            hardened: true,
-            // The server, for the service ports of the other applications.
-            extra_hosts: vec!["host.docker.internal:host-gateway".to_owned()],
-        };
-        let mut container = container;
-        if let (Some(_), Some(_), Some((folder, _))) =
-            (&self.user, &self.storage, container.volumes.first())
-        {
-            container.user = owner(folder)?.or(container.user);
-        }
-        if let Some(dir) = self.write_secrets(spec)? {
-            container
-                .volumes
-                .push((dir.display().to_string(), format!("{SECRETS_MOUNT}:ro")));
-        }
+        self.engine.remove(&container.name).await?;
+        self.write_secrets(spec)?;
         let id = match self.engine.create(&container).await {
             Ok(id) => id,
             Err(error) => {
@@ -1625,8 +1722,8 @@ impl Runtime for ContainerRuntime {
             tracing::warn!(instance = %spec.instance, %error, "its logs are not kept");
         }
         logs.line(&format!(
-            "started the container {name} on port {}",
-            spec.port
+            "started the container {} on port {}",
+            container.name, spec.port
         ));
         self.status_of(spec.instance).await
     }
@@ -1685,6 +1782,39 @@ impl Runtime for ContainerRuntime {
 
     async fn status(&self, instance: InstanceId) -> HostrixResult<InstanceStatus> {
         self.status_of(instance).await
+    }
+
+    async fn left(&self) -> HostrixResult<Vec<Left>> {
+        let found = self.engine.labelled(LABEL_INSTANCE).await?;
+        Ok(found
+            .iter()
+            .filter_map(|container| {
+                let said = |key: &str| container.labels.get(key);
+                Some(Left {
+                    instance: said(LABEL_INSTANCE)?.parse().ok()?,
+                    mode: ExecutionMode::Container,
+                    app: said(LABEL_APP).and_then(|app| app.parse().ok()),
+                    release: said(LABEL_RELEASE).and_then(|release| release.parse().ok()),
+                    port: said(LABEL_PORT).and_then(|port| port.parse().ok()),
+                })
+            })
+            .collect())
+    }
+
+    async fn take_back(&self, spec: &InstanceSpec) -> HostrixResult<Option<InstanceStatus>> {
+        let made = self.describe(spec)?.made();
+        let found = self.engine.inspect(&container_name(spec.instance)).await?;
+        if !found.running || found.restarting || found.labels.get(LABEL_MADE) != Some(&made) {
+            return Ok(None);
+        }
+        self.ids
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(spec.instance, found.id.clone());
+        if let Err(error) = self.follow(spec.instance, found.id) {
+            tracing::warn!(instance = %spec.instance, %error, "its logs are not kept");
+        }
+        self.status_of(spec.instance).await.map(Some)
     }
 }
 

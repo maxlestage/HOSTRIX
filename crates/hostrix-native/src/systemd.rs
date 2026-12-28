@@ -22,11 +22,16 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
-use hostrix_contracts::model::{InstanceSpec, InstanceState, InstanceStatus};
-use hostrix_contracts::ports::{LogSink, Runtime};
+use hostrix_contracts::model::{ExecutionMode, InstanceSpec, InstanceState, InstanceStatus};
+use hostrix_contracts::ports::{Left, LogSink, Runtime};
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::clock::Clock;
 use hostrix_core::id::InstanceId;
+
+/// What a unit says of its instance, for [`UnitHost::left`].
+const UNIT_APP: &str = "X-HostrixApp=";
+const UNIT_RELEASE: &str = "X-HostrixRelease=";
+const UNIT_PORT: &str = "X-HostrixPort=";
 
 /// Where the units of HOSTRIX are written on the server.
 pub const UNIT_DIR: &str = "/etc/systemd/system";
@@ -92,6 +97,26 @@ pub fn user_of(prefix: &str, app: hostrix_core::id::AppId) -> String {
 /// The name of the service of `instance`.
 pub fn unit_name(instance: InstanceId) -> String {
     format!("hostrix-{instance}.service")
+}
+
+/// The instance whose service is `name`.
+pub fn instance_of(name: &str) -> Option<InstanceId> {
+    name.strip_prefix("hostrix-")?
+        .strip_suffix(".service")?
+        .parse()
+        .ok()
+}
+
+/// What `unit`, the service of `instance`, says of it.
+fn left_by(instance: InstanceId, unit: &str) -> Left {
+    let said = |key: &str| unit.lines().find_map(|line| line.strip_prefix(key));
+    Left {
+        instance,
+        mode: ExecutionMode::Native,
+        app: said(UNIT_APP).and_then(|app| app.parse().ok()),
+        release: said(UNIT_RELEASE).and_then(|release| release.parse().ok()),
+        port: said(UNIT_PORT).and_then(|port| port.parse().ok()),
+    }
 }
 
 /// `ExecStart` quoting: `$` and `%` are special to systemd.
@@ -169,6 +194,10 @@ pub fn unit(spec: &InstanceSpec, settings: &UnitSettings) -> HostrixResult<Strin
     let _ = writeln!(text, "After=network-online.target");
     let _ = writeln!(text, "Wants=network-online.target");
     let _ = writeln!(text, "PartOf={TARGET}");
+    // For the next hostrixd, that finds it running (systemd ignores `X-`).
+    let _ = writeln!(text, "{UNIT_APP}{}", spec.app);
+    let _ = writeln!(text, "{UNIT_RELEASE}{}", spec.release);
+    let _ = writeln!(text, "{UNIT_PORT}{}", spec.port);
     let _ = writeln!(text, "StartLimitIntervalSec=60");
     let _ = writeln!(text, "StartLimitBurst=5");
     let _ = writeln!(text);
@@ -376,6 +405,12 @@ pub trait UnitHost: Send + Sync + std::fmt::Debug {
     async fn stop(&self, instance: InstanceId) -> HostrixResult<()>;
     /// What `systemctl show` says of the service of `instance`.
     async fn show(&self, instance: InstanceId) -> HostrixResult<String>;
+    /// The instances that have a service here, running or not.
+    async fn left(&self) -> HostrixResult<Vec<Left>>;
+    /// Whether the service of the instance of `spec` runs, and is the one that
+    /// would be written now (its variables are not compared: they are those it
+    /// started with).
+    async fn runs(&self, spec: &InstanceSpec) -> HostrixResult<bool>;
 }
 
 /// The services written on this server, driven by `systemctl`.
@@ -500,6 +535,35 @@ impl UnitHost for LocalUnits {
             ])
             .await
     }
+
+    async fn left(&self) -> HostrixResult<Vec<Left>> {
+        let mut left = Vec::new();
+        let entries = match std::fs::read_dir(&self.unit_dir) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(left),
+            Err(error) => return Err(error.into()),
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let Some(instance) = name.to_str().and_then(instance_of) else {
+                continue;
+            };
+            let unit = std::fs::read_to_string(entry.path()).unwrap_or_default();
+            left.push(left_by(instance, &unit));
+        }
+        left.sort_by_key(|one| one.instance);
+        Ok(left)
+    }
+
+    async fn runs(&self, spec: &InstanceSpec) -> HostrixResult<bool> {
+        let written = std::fs::read_to_string(self.unit_dir.join(unit_name(spec.instance)));
+        if !written.is_ok_and(|written| unit(spec, &self.settings).is_ok_and(|now| now == written))
+        {
+            return Ok(false);
+        }
+        let show = self.show(spec.instance).await?;
+        Ok(show.lines().any(|line| line == "ActiveState=active"))
+    }
 }
 
 /// Runs instances as systemd services.
@@ -578,5 +642,17 @@ impl Runtime for SystemdRuntime {
 
     async fn status(&self, instance: InstanceId) -> HostrixResult<InstanceStatus> {
         self.status_of(instance).await
+    }
+
+    async fn left(&self) -> HostrixResult<Vec<Left>> {
+        self.host.left().await
+    }
+
+    async fn take_back(&self, spec: &InstanceSpec) -> HostrixResult<Option<InstanceStatus>> {
+        if self.host.runs(spec).await? {
+            self.status_of(spec.instance).await.map(Some)
+        } else {
+            Ok(None)
+        }
     }
 }

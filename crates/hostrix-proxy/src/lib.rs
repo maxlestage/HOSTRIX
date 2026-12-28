@@ -55,7 +55,7 @@ use std::convert::Infallible;
 use std::error::Error as StdError;
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -190,6 +190,8 @@ pub struct HttpProxy {
     behind_edge: bool,
     /// How long a connection that asks nothing is kept.
     idle: Duration,
+    /// Whether the applications are still coming back ([`HttpProxy::starting`]).
+    starting: Arc<AtomicBool>,
 }
 
 /// How the proxy traces the requests.
@@ -415,6 +417,7 @@ impl HttpProxy {
             limits: Arc::new(std::sync::RwLock::new(limits)),
             https: false,
             requests: Arc::default(),
+            starting: Arc::default(),
             challenges: None,
             seen: Arc::default(),
             traffic: traffic::Traffic::default(),
@@ -604,6 +607,19 @@ impl HttpProxy {
         tracing::info!(?limits, "proxy limits reloaded");
     }
 
+    /// From now until [`HttpProxy::started`], the applications are coming
+    /// back: a request for a domain without a route waits for it a moment, and
+    /// is then told to come again, never that there is nothing there.
+    pub fn starting(&self) {
+        self.starting.store(true, Ordering::Release);
+    }
+
+    /// Every application that could come back is there: a domain without a
+    /// route has none.
+    pub fn started(&self) {
+        self.starting.store(false, Ordering::Release);
+    }
+
     /// Asks `gate` who enters the applications that ask it; until then,
     /// nobody enters them.
     pub fn set_gate(&self, gate: Arc<dyn Gate>) {
@@ -614,6 +630,22 @@ impl HttpProxy {
     /// The routes.
     pub fn table(&self) -> &Routes {
         &self.routes
+    }
+
+    /// While HOSTRIX starts, waits a moment for what `host` names to be back.
+    /// `false`: it is not, and may still come.
+    async fn back(&self, host: &str) -> bool {
+        let patience = tokio::time::Instant::now() + STARTING_PATIENCE;
+        while self.starting.load(Ordering::Acquire) {
+            if self.home(host).is_some() || self.routes.find(host).is_some() {
+                return true;
+            }
+            if tokio::time::Instant::now() >= patience {
+                return false;
+            }
+            tokio::time::sleep(STARTING_LOOKS).await;
+        }
+        true
     }
 
     fn request_id(&self) -> String {
@@ -663,6 +695,16 @@ impl HttpProxy {
         } else {
             (peer, self.https)
         };
+        if !self.back(&host).await {
+            let mut response = page(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "the applications are starting: try again in a moment",
+            );
+            response
+                .headers_mut()
+                .insert(header::RETRY_AFTER, HeaderValue::from_static("5"));
+            return response;
+        }
         if !self.behind_edge
             && let Some(home) = self.home(&host)
         {
@@ -1564,6 +1606,11 @@ impl HttpProxy {
 /// How long a connection that asks nothing is kept. Each holds a slot: without
 /// an end, a few machines would take them all for nothing.
 const IDLE: Duration = Duration::from_secs(75);
+
+/// How long a request waits for its application while HOSTRIX starts, and how
+/// often it looks.
+const STARTING_PATIENCE: Duration = Duration::from_secs(10);
+const STARTING_LOOKS: Duration = Duration::from_millis(50);
 
 /// How often a client in HTTP/2 is asked whether it is still there, and how
 /// long it has to answer.

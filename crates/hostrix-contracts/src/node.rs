@@ -18,6 +18,7 @@ use hostrix_core::id::{AppId, InstanceId, ReleaseId};
 use serde::{Deserialize, Serialize};
 
 use crate::model::{HealthCheck, InstanceSpec, InstanceStatus};
+use crate::ports::Left;
 
 /// A machine that runs instances.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -93,6 +94,31 @@ pub trait DataPlane: Send + Sync {
 
     /// Starts an instance, on the port reserved for it.
     async fn start(&self, spec: &InstanceSpec) -> HostrixResult<()>;
+
+    /// Looks for the instances that a previous run of HOSTRIX left running
+    /// ([`crate::ports::Runtime::left`]) and nothing tracks, kept in
+    /// [`DataPlane::left`]. An error: some may be missing.
+    async fn look_for_left(&self) -> HostrixResult<()> {
+        Ok(())
+    }
+
+    /// Those found, neither taken back nor stopped yet.
+    fn left(&self) -> Vec<Left> {
+        Vec::new()
+    }
+
+    /// Takes back the instance of `spec`, one of [`DataPlane::left`], as if it
+    /// had just started, on its port: it never stops. `false` when it cannot.
+    async fn take_back(&self, spec: &InstanceSpec) -> HostrixResult<bool> {
+        let _ = spec;
+        Ok(false)
+    }
+
+    /// Stops these ones of [`DataPlane::left`] for good; how many.
+    async fn stop_left(&self, instances: &[InstanceId]) -> usize {
+        let _ = instances;
+        0
+    }
 
     /// Waits until the new `instance`, on `port`, passes its health check, then
     /// counts it healthy; an error once its grace is over.

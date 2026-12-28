@@ -1072,6 +1072,13 @@ server as it is:
    with its new version within `health_timeout_secs`, the previous version is
    put back.
 
+**The applications** in containers, and native ones with
+`native_isolation = "systemd"`, run on meanwhile: the new hostrixd takes them
+back as they are. Only those it would make otherwise now (their limits, their
+isolation) start again. With `"process"`, native applications stop and start
+again with hostrixd: a visitor waits up to ten seconds for them, then is asked
+to come again.
+
 **What does not go together is blocked before anything changes**: a node the
 new version would no longer speak with (away, or too old to update by itself)
 must be updated by hand or revoked first. One that is away but still spoken

@@ -185,8 +185,9 @@ impl Call {
         }
     }
 
-    /// The database it changes; none: it can be done beside the rest.
-    fn changes(&self) -> Option<ResourceId> {
+    /// The database it is done to, by one of its kind at a time; none: it can
+    /// be done beside all the rest.
+    fn alone(&self) -> Option<(ResourceId, Kind)> {
         match self {
             Self::Offers
             | Self::Databases
@@ -199,13 +200,21 @@ impl Call {
             | Self::Restore { plan, .. }
             | Self::Update { plan }
             | Self::Follow { plan, .. }
-            | Self::Promote { plan } => Some(plan.id),
-            Self::Stop { id, .. }
-            | Self::BackUp { id, .. }
-            | Self::Hold { id }
-            | Self::Remove { id } => Some(*id),
+            | Self::Promote { plan } => Some((plan.id, Kind::Changes)),
+            Self::Stop { id, .. } | Self::Hold { id } | Self::Remove { id } => {
+                Some((*id, Kind::Changes))
+            }
+            Self::BackUp { id, .. } => Some((*id, Kind::Copies)),
         }
     }
+}
+
+/// What a [`Call`] does to a database.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Kind {
+    Changes,
+    /// It may take hours: it is stopped, or removed, meanwhile.
+    Copies,
 }
 
 fn unread(error: &serde_json::Error) -> HostrixError {
@@ -426,8 +435,8 @@ pub struct Served {
     host: Arc<dyn DatabaseHost>,
     dial: Arc<dyn Dial>,
     inlets: tokio::sync::Mutex<HashMap<ResourceId, Inlet>>,
-    /// Those something is done to.
-    busy: Mutex<HashSet<ResourceId>>,
+    /// Those something is done to, and what.
+    busy: Mutex<HashSet<(ResourceId, Kind)>>,
 }
 
 impl std::fmt::Debug for Served {
@@ -439,7 +448,7 @@ impl std::fmt::Debug for Served {
 }
 
 /// What is done to one, until it is.
-struct Busy<'a>(&'a Mutex<HashSet<ResourceId>>, ResourceId);
+struct Busy<'a>(&'a Mutex<HashSet<(ResourceId, Kind)>>, (ResourceId, Kind));
 
 impl Drop for Busy<'_> {
     fn drop(&mut self) {
@@ -493,13 +502,13 @@ impl Served {
     /// Does what a [`Call`] asks.
     pub async fn call(&self, call: Value) -> HostrixResult<Value> {
         let call: Call = serde_json::from_value(call).map_err(|e| unread(&e))?;
-        let _busy = match call.changes() {
-            Some(id) if !lock(&self.busy).insert(id) => {
+        let _busy = match call.alone() {
+            Some(one) if !lock(&self.busy).insert(one) => {
                 return Err(HostrixError::Conflict(
                     "what was asked before is still being done".into(),
                 ));
             }
-            changes => changes.map(|id| Busy(&self.busy, id)),
+            one => one.map(|one| Busy(&self.busy, one)),
         };
         let host = &self.host;
         match call {

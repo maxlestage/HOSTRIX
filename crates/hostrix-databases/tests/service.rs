@@ -590,3 +590,39 @@ async fn the_databases_of_another_server_are_reached_from_here() {
     far.remove(plan.id).await.unwrap();
     assert!(far.databases().await.unwrap().is_empty());
 }
+
+/// A backup may take hours: what is asked of a database of another server
+/// meanwhile is done, as on this one.
+#[tokio::test]
+async fn one_of_another_server_is_backed_up_beside_the_rest() {
+    let there = server();
+    let far = Arc::new(common::far(Arc::new(there.clone())));
+    let plan = DatabasePlan {
+        id: ResourceId::new(ResourceKind::Database),
+        name: "shop-db".into(),
+        engine: Engine::Valkey,
+        version: "9.2.2".into(),
+        capacity: Capacity::default(),
+        password: Secret::new("hidden".to_owned()),
+    };
+    far.prepare(&plan).await.unwrap();
+    far.start(&plan).await.unwrap();
+    let copying = Arc::new(tokio::sync::Semaphore::new(0));
+    there.copies_until(Arc::clone(&copying));
+    let copy = {
+        let (far, id) = (Arc::clone(&far), plan.id);
+        tokio::spawn(async move { far.back_up(id, 7, true).await })
+    };
+    tokio::task::yield_now().await;
+    assert!(!copy.is_finished());
+    // Another backup waits for its turn, nothing else does.
+    let twice = far.back_up(plan.id, 7, true).await;
+    assert_eq!(twice.unwrap_err().kind(), ErrorKind::Conflict);
+    far.stop(plan.id, 1).await.unwrap();
+    far.start(&plan).await.unwrap();
+    far.remove(plan.id).await.unwrap();
+    assert!(there.has(plan.id).is_none());
+    copying.add_permits(1);
+    assert!(copy.await.unwrap().is_err());
+    assert!(far.databases().await.unwrap().is_empty());
+}

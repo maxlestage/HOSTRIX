@@ -24,6 +24,11 @@ impl Lines {
         }
     }
 
+    /// How many bytes are held: those of a line not ended yet.
+    pub fn held(&self) -> usize {
+        self.held.len()
+    }
+
     /// Gives what is held, ended or not: nothing more comes.
     pub fn finish(&mut self, mut each: impl FnMut(&str)) {
         if !self.held.is_empty() {

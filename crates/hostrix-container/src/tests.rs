@@ -1043,3 +1043,42 @@ async fn what_a_container_writes_is_kept_until_it_is_gone() {
     read("it starts\na visit\n").await;
     runtime.stop(spec.instance, 1).await.unwrap();
 }
+
+/// hostrixd restarts: a container that never stopped is tracked again, unless
+/// it would not be made the same now.
+#[tokio::test]
+async fn a_container_that_never_stopped_is_taken_back() {
+    let engine = MemoryEngine::new();
+    let runtime = || ContainerRuntime::new(engine.clone(), Arc::new(ManualClock::default()));
+    let spec = spec("ghcr.io/acme/shop:v3", 41063);
+    let first = runtime().start(&spec, &NullLogs).await.unwrap();
+
+    let next = runtime();
+    let left = Left {
+        instance: spec.instance,
+        mode: ExecutionMode::Container,
+        app: Some(spec.app),
+        release: Some(spec.release),
+        port: Some(41063),
+    };
+    assert_eq!(next.left().await.unwrap(), [left]);
+    // Its variables are those it started with, and none is in its labels.
+    let mut same = spec.clone();
+    same.env.insert("SINCE".into(), "then".into());
+    let status = next.take_back(&same).await.unwrap().unwrap();
+    assert_eq!(status.handle, first.handle);
+    let created = engine.spec_of(&first.handle.unwrap()).unwrap();
+    assert!(!created.labels.values().any(|said| said.contains("bonjour")));
+
+    let mut other = spec.clone();
+    other.limits.memory_mib = Some(7);
+    assert_eq!(next.take_back(&other).await.unwrap(), None);
+    assert_eq!(
+        next.kept_apart(true).take_back(&spec).await.unwrap(),
+        None,
+        "not on the network it would join now"
+    );
+    // Whoever does not track it stops it all the same.
+    runtime().stop(spec.instance, 1).await.unwrap();
+    assert!(runtime().left().await.unwrap().is_empty());
+}

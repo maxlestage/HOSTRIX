@@ -279,6 +279,23 @@ async fn the_output_of_instances_is_collected_whole_lines_only() {
     std::fs::write(&file, "fresh\n").unwrap();
     assert_eq!(collector.collect().unwrap(), 1);
 
+    // Another run of HOSTRIX, the instance never stopped: what was read is not
+    // read again, and a line half read is whole.
+    let append = |text: &str| {
+        let file = std::fs::OpenOptions::new().append(true).open(&file);
+        file.unwrap().write_all(text.as_bytes()).unwrap();
+    };
+    append("whole\nhalf ");
+    assert_eq!(collector.collect().unwrap(), 1);
+    let next = Collector::new(&files, collector.instances.clone(), store.clone());
+    append("then whole\n");
+    assert_eq!(next.collect().unwrap(), 1);
+    let last = store.search(app, &Query::default()).unwrap();
+    let last: Vec<&str> = last.iter().map(|l| l.line.as_str()).collect();
+    assert_eq!(last, ["fresh", "whole", "half then whole"]);
+    let elsewhere = Collector::new(dir.path(), collector.instances.clone(), store.clone());
+    assert_ne!(elsewhere.kept, next.kept);
+
     // The file of an instance no longer known goes.
     let stray = files.join(format!("{}.log", InstanceId::new()));
     std::fs::write(&stray, "old\n").unwrap();

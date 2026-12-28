@@ -4809,6 +4809,7 @@ dependencies = [
 name = "hostrix-recovery"
 version = "0.2.0"
 dependencies = [
+ "async-trait",
  "hostrix-artifacts",
  "hostrix-buildpacks",
  "hostrix-container",

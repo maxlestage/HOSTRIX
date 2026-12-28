@@ -27,19 +27,8 @@ fn wanted() -> Vec<Engine> {
         .collect()
 }
 
-/// Docker, with the network of the databases: the tests run together, and
-/// one alone makes it.
-async fn docker() -> Arc<DockerEngine> {
-    static NETWORK: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
-    let docker = Arc::new(DockerEngine::connect(DOCKER_SOCKET).unwrap());
-    let made = NETWORK.get_or_init(async || {
-        docker
-            .ensure_network(hostrix_databases::server::NETWORK, true)
-            .await
-            .unwrap();
-    });
-    made.await;
-    docker
+fn docker() -> Arc<DockerEngine> {
+    Arc::new(DockerEngine::connect(DOCKER_SOCKET).unwrap())
 }
 
 /// A server whose databases have the twenty ports from `port` on.
@@ -700,7 +689,7 @@ async fn a_copy_of_each_engine_takes_its_place() {
         println!("skipped: HOSTRIX_DATABASES says no engine");
         return;
     }
-    let docker = docker().await;
+    let docker = docker();
     for engine in wanted {
         stands_in(engine, &docker).await;
     }
@@ -713,7 +702,7 @@ async fn each_engine_lives_its_whole_life() {
         println!("skipped: HOSTRIX_DATABASES says no engine");
         return;
     }
-    let docker = docker().await;
+    let docker = docker();
     for engine in wanted {
         lives(engine, &docker).await;
     }
@@ -726,8 +715,40 @@ async fn each_engine_goes_to_a_later_version() {
         eprintln!("HOSTRIX_DATABASES is not set: no real engine is tried");
         return;
     }
-    let docker = docker().await;
+    let docker = docker();
     for engine in wanted {
         follows(engine, &docker).await;
+    }
+}
+
+/// Removed while it is backed up, nothing of it is left, then or later.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_removed_while_it_is_backed_up_leaves_nothing() {
+    let wanted = wanted();
+    if wanted.is_empty() {
+        println!("skipped: HOSTRIX_DATABASES says no engine");
+        return;
+    }
+    let docker = docker();
+    for engine in wanted {
+        for wait in [0, 20, 100, 300, 700] {
+            let dir = tempfile::tempdir().unwrap();
+            let server = named(dir.path(), &docker, "-r", 32_180);
+            let world = World::new(dir.path(), Arc::clone(&server) as _, None).await;
+            let id = world.make("my-shop", engine).await;
+            settled(&world, id).await;
+            // As one of another server is.
+            let server = Arc::new(common::far(server));
+            let copying = {
+                let server = Arc::clone(&server);
+                tokio::spawn(async move { server.back_up(id, 1, true).await })
+            };
+            tokio::time::sleep(Duration::from_millis(wait)).await;
+            let removed = server.remove(id).await;
+            let copied = copying.await.unwrap();
+            println!("{engine}, after {wait} ms: {removed:?}, copied: {copied:?}");
+            removed.unwrap();
+            assert!(!dir.path().join(format!("databases/{id}")).exists());
+        }
     }
 }

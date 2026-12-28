@@ -55,6 +55,19 @@ it publishes it as a GitHub release of this repository only when
     than the one there.
 - **A leading server that freezes is left** by its nodes: when its machine stopped without closing
   its connections, they went on waiting for it instead of going to the server that took over.
+- **Applications no longer stop when HOSTRIX restarts or is updated**: containers, and native
+  applications that are services of their own (`native_isolation = "systemd"`), are taken back as
+  they run. Before, containers were removed and made again, and services were started again
+  while **the old ones went on beside, never stopped**; so did those of a server that no longer
+  leads. The first start of this version stops what was left so, and starts each application once
+  more; from then on nothing is noticed. With `native_isolation = "process"` (the default),
+  native applications are processes of hostrixd: they stop and start again with it.
+- **While HOSTRIX starts**, a visitor waits a moment for the application instead of being told that
+  there is nothing at its address (404), then is asked to come again (503, `Retry-After`).
+- **A database of a node is stopped, resized or removed while it is backed up**: the node refused
+  until the backup, that may take hours, was over, and the database was said not to run.
+- **The first containers of a server can start together**: one of them could fail, "network
+  already exists".
 - **Demonstrated at each change**, on servers of Debian in virtual machines, with a visitor who
   never stops asking for the site: everything from a phone, a push online without a gap, a node
   lost, a new server from a backup, the whole cloud, and three servers of which the one that

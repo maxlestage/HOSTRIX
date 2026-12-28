@@ -363,6 +363,8 @@ pub struct Collector {
     store: LogStore,
     /// How far each file was read, and the line not finished yet.
     read: Mutex<HashMap<InstanceId, (u64, Lines)>>,
+    /// The same, for the next run of HOSTRIX: an instance may outlive this one.
+    kept: PathBuf,
     /// Read this far, a file starts again from nothing.
     largest: u64,
     forget_after: Duration,
@@ -380,11 +382,26 @@ impl Collector {
     /// Follows the `<instance>.log` files of `dir`, the instances known to
     /// `instances`, into `store`.
     pub fn new(dir: impl Into<PathBuf>, instances: Instances, store: LogStore) -> Self {
+        let dir = dir.into();
+        // One file for each folder followed.
+        let of: String = (dir.to_string_lossy().chars())
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+            .collect();
+        let kept = store.dir.join(format!("read{of}.json"));
+        let before: HashMap<InstanceId, u64> = std::fs::read(&kept)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
+        let read = (before.into_iter())
+            .filter(|(id, _)| dir.join(format!("{id}.log")).is_file())
+            .map(|(id, at)| (id, (at, Lines::default())))
+            .collect();
         Collector {
-            dir: dir.into(),
+            dir,
             instances,
             store,
-            read: Mutex::default(),
+            read: Mutex::new(read),
+            kept,
             forget_after: Duration::from_secs(3600),
             largest: LARGEST,
         }
@@ -429,10 +446,31 @@ impl Collector {
                 Err(_) => self.maybe_forget(instance, &path),
             }
         }
+        if total > 0 {
+            self.keep()?;
+        }
         match unread {
             Some(error) => Err(error),
             None => Ok(total),
         }
+    }
+
+    /// Writes how far each file was read: up to its last whole line.
+    fn keep(&self) -> HostrixResult<()> {
+        let read: HashMap<InstanceId, u64> = {
+            let read = self.read.lock().unwrap_or_else(PoisonError::into_inner);
+            read.iter()
+                .map(|(id, (at, partial))| (*id, at.saturating_sub(partial.held() as u64)))
+                .collect()
+        };
+        let bytes = serde_json::to_vec(&read).map_err(|e| HostrixError::other(e.to_string()))?;
+        if let Some(dir) = self.kept.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let partial = self.kept.with_extension("partial");
+        std::fs::write(&partial, bytes)?;
+        std::fs::rename(partial, &self.kept)?;
+        Ok(())
     }
 
     fn read_file(&self, app: AppId, instance: InstanceId, path: &Path) -> HostrixResult<usize> {

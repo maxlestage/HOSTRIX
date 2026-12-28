@@ -39,6 +39,8 @@ struct State {
     broken: Option<String>,
     /// How far behind those that follow are.
     behind: Option<u64>,
+    /// What a backup waits for.
+    copying: Option<Arc<tokio::sync::Semaphore>>,
 }
 
 /// The server. A clone is the same one.
@@ -83,6 +85,11 @@ impl SimulatedServer {
     /// This version does not start from now on.
     pub fn breaks(&self, version: &str) {
         self.lock().broken = Some(version.to_owned());
+    }
+
+    /// Its backups end once this one gives them a permit.
+    pub fn copies_until(&self, given: Arc<tokio::sync::Semaphore>) {
+        self.lock().copying = Some(given);
     }
 
     /// How far behind those that follow are from now on; none: cut.
@@ -206,6 +213,10 @@ impl DatabaseHost for SimulatedServer {
     }
 
     async fn back_up(&self, id: ResourceId, days: u32, now: bool) -> HostrixResult<()> {
+        let copying = self.lock().copying.clone();
+        if let Some(copying) = copying {
+            let _ = copying.acquire().await;
+        }
         let oldest = crate::archive::oldest(Utc::now(), days);
         self.at(id, |it| {
             if now || it.bases.is_empty() {

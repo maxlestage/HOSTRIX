@@ -6,10 +6,12 @@
 //! 1. the builds and deployments cut short are marked **failed**,
 //!    "interrupted by a restart", so that nothing stays running forever in
 //!    the dashboard (a push that was being deployed can be deployed again);
-//! 2. the containers left behind by the previous run of `hostrixd` (found
-//!    by their labels) are **removed**: they would hold ports and serve a
-//!    release no longer tracked;
-//! 3. every application whose production has a current release is
+//! 2. the containers and the services (`native_isolation = "systemd"`) of the
+//!    previous run of `hostrixd` that belong to no application any more are
+//!    **removed**: they would hold ports and serve what nothing tracks;
+//! 3. every application whose production has a current release is **taken
+//!    back** when all its instances still run, made as HOSTRIX would make them
+//!    now: nobody notices anything. What it has that is not so goes, and it is
 //!    **started again** from that release, exactly as it was frozen
 //!    (artifact checked, secrets of now, same number of instances, health
 //!    checked, routed), several applications at once.
@@ -20,10 +22,12 @@
 //! had nothing to do leaves no entry in the audit log.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use hostrix_contracts::events::{Event, EventKind};
+use hostrix_contracts::node::DataPlane;
 use hostrix_contracts::prelude::HostrixResult;
-use hostrix_core::id::AppId;
+use hostrix_core::id::{AppId, InstanceId};
 use hostrix_database::audit::{Actor, NewEntry};
 use hostrix_database::models::RunStatus;
 use hostrix_deploy::Deployer;
@@ -71,7 +75,8 @@ pub struct Report {
     pub interrupted_builds: usize,
     /// Deployments marked failed.
     pub interrupted_deployments: usize,
-    /// Containers of the previous run removed.
+    /// Containers and services of the previous run removed: nothing tracked
+    /// them any more.
     pub orphans_removed: usize,
     /// Applications started again.
     pub restored: Vec<Restored>,
@@ -94,6 +99,29 @@ impl Report {
     }
 }
 
+/// Updated, hostrixd starts before the agent does, that makes the services of
+/// the applications: the one there may not know yet how to say which are left.
+/// Once it does, nothing tracks them: they are stopped.
+async fn stop_left_later(node: Arc<dyn DataPlane>) {
+    for _ in 0..ASKED_AGAIN {
+        tokio::time::sleep(ASKED_EVERY).await;
+        if node.look_for_left().await.is_ok() {
+            let left: Vec<InstanceId> = node.left().iter().map(|one| one.instance).collect();
+            let stopped = node.stop_left(&left).await;
+            tracing::info!(stopped, "what the previous run left is known, and stopped");
+            return;
+        }
+    }
+    tracing::error!(
+        "what the previous run left is not known: applications may run twice \
+         (systemctl restart hostrix-agent hostrixd)"
+    );
+}
+
+/// How often, and how many times, what is left is asked again.
+const ASKED_EVERY: Duration = Duration::from_secs(10);
+const ASKED_AGAIN: u32 = 60;
+
 /// Recovers the state of every application with `deployer`.
 pub async fn recover(deployer: &Deployer) -> HostrixResult<Report> {
     let stores = &deployer.stores;
@@ -114,24 +142,28 @@ pub async fn recover(deployer: &Deployer) -> HostrixResult<Report> {
 
     let apps = stores.apps().list().await?;
 
-    // 2. The containers left behind.
+    // 2. What outlived the previous run. The containers and the services of an
+    // application are its own to look at ([`Deployer::restore`]).
+    let known = deployer.node.look_for_left().await;
+    let lost: Vec<InstanceId> = (deployer.node.left().iter())
+        .filter(|one| !apps.iter().any(|app| Some(app.id) == one.app))
+        .map(|one| one.instance)
+        .collect();
+    report.orphans_removed += deployer.node.stop_left(&lost).await;
+    // The containers that do not say which instance they are.
     if let Some(engine) = &deployer.engine {
-        for app in &apps {
-            let left = match engine
-                .list(hostrix_container::LABEL_APP, &app.id.to_string())
-                .await
-            {
-                Ok(left) => left,
-                Err(error) => {
-                    tracing::warn!(app = %app.name, %error, "containers not listed");
-                    continue;
-                }
-            };
-            for container in left {
-                let _ = engine.stop(&container.id, 10).await;
-                if engine.remove(&container.id).await.unwrap_or(false) {
-                    report.orphans_removed += 1;
-                }
+        let labelled = engine.labelled(hostrix_container::LABEL_APP).await;
+        for container in labelled.unwrap_or_else(|error| {
+            tracing::warn!(%error, "containers not listed");
+            Vec::new()
+        }) {
+            let instance = container.labels.get(hostrix_container::LABEL_INSTANCE);
+            if instance.is_some_and(|id| id.parse::<InstanceId>().is_ok()) {
+                continue;
+            }
+            let _ = engine.stop(&container.id, 10).await;
+            if engine.remove(&container.id).await.unwrap_or(false) {
+                report.orphans_removed += 1;
             }
         }
     }
@@ -184,6 +216,11 @@ pub async fn recover(deployer: &Deployer) -> HostrixResult<Report> {
                 });
             }
         }
+    }
+    // Only now: nothing is being taken back any more.
+    if let Err(error) = known {
+        tracing::warn!(%error, "what the previous run left is not all known: asked again");
+        tokio::spawn(stop_left_later(Arc::clone(&deployer.node)));
     }
     report.restored.sort_by(|a, b| a.name.cmp(&b.name));
     report.failed.sort_by(|a, b| a.name.cmp(&b.name));

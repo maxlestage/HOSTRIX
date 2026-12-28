@@ -44,7 +44,7 @@ use hostrix_contracts::model::{
     ExecutionMode, InstanceSpec, InstanceState, InstanceStatus, Placement,
 };
 use hostrix_contracts::node::HealthWatch;
-use hostrix_contracts::ports::{CommandCheck, LogSink, Runtime};
+use hostrix_contracts::ports::{CommandCheck, Left, LogSink, Runtime};
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::id::{AppId, InstanceId};
 use tokio::net::TcpListener;
@@ -773,6 +773,15 @@ impl Runtime for ClusterRuntime {
             },
             restarts: 0,
         })
+    }
+
+    // The nodes say theirs in their inventory.
+    async fn left(&self) -> HostrixResult<Vec<Left>> {
+        self.here.left().await
+    }
+
+    async fn take_back(&self, spec: &InstanceSpec) -> HostrixResult<Option<InstanceStatus>> {
+        self.here.take_back(spec).await
     }
 
     fn elsewhere(&self, instance: InstanceId) -> bool {

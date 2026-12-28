@@ -22,6 +22,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use hostrix_contracts::model::InstanceSpec;
+use hostrix_contracts::ports::Left;
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::id::{AppId, InstanceId};
 use serde::{Deserialize, Serialize};
@@ -38,6 +39,9 @@ pub const SOCKET: &str = "/run/hostrix/units.sock";
 /// The largest request.
 pub const MAX_REQUEST: u64 = 1024 * 1024;
 
+/// The largest answer: some 200 bytes for each service.
+const MAX_ANSWER: u64 = 16 * 1024 * 1024;
+
 /// What hostrixd asks.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
@@ -45,6 +49,8 @@ enum Request {
     Start { spec: Box<InstanceSpec> },
     Stop { instance: InstanceId },
     Show { instance: InstanceId },
+    Left,
+    Runs { spec: Box<InstanceSpec> },
     Network { apps: Vec<Reach> },
 }
 
@@ -79,6 +85,10 @@ pub trait Segmenter: Send + Sync + std::fmt::Debug {
 struct Answer {
     #[serde(default)]
     show: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    left: Vec<Left>,
+    #[serde(default)]
+    runs: bool,
     #[serde(default)]
     error: Option<String>,
 }
@@ -121,7 +131,7 @@ impl AgentUnits {
         stream.write_all(&line).await?;
         stream.shutdown().await?;
         let mut text = String::new();
-        stream.take(MAX_REQUEST).read_to_string(&mut text).await?;
+        stream.take(MAX_ANSWER).read_to_string(&mut text).await?;
         let answer: Answer = serde_json::from_str(&text)
             .map_err(|e| HostrixError::other(format!("hostrix-agent answered {text:?}: {e}")))?;
         match answer.error {
@@ -158,6 +168,15 @@ impl UnitHost for AgentUnits {
             .await?
             .show
             .unwrap_or_default())
+    }
+
+    async fn left(&self) -> HostrixResult<Vec<Left>> {
+        Ok(self.ask(&Request::Left).await?.left)
+    }
+
+    async fn runs(&self, spec: &InstanceSpec) -> HostrixResult<bool> {
+        let spec = Box::new(spec.clone());
+        Ok(self.ask(&Request::Runs { spec }).await?.runs)
     }
 }
 
@@ -217,6 +236,10 @@ pub async fn serve(
     }
 }
 
+fn done(outcome: HostrixResult<()>) -> HostrixResult<Answer> {
+    outcome.map(|()| Answer::default())
+}
+
 async fn answer(
     stream: tokio::net::UnixStream,
     host: &dyn UnitHost,
@@ -244,11 +267,22 @@ async fn answer(
             },
             Ok(request) => {
                 let outcome = match request {
-                    Request::Start { spec } => host.start(&spec).await.map(|()| None),
-                    Request::Stop { instance } => host.stop(instance).await.map(|()| None),
-                    Request::Show { instance } => host.show(instance).await.map(Some),
+                    Request::Start { spec } => done(host.start(&spec).await),
+                    Request::Stop { instance } => done(host.stop(instance).await),
+                    Request::Show { instance } => host.show(instance).await.map(|show| Answer {
+                        show: Some(show),
+                        ..Answer::default()
+                    }),
+                    Request::Left => host.left().await.map(|left| Answer {
+                        left,
+                        ..Answer::default()
+                    }),
+                    Request::Runs { spec } => host.runs(&spec).await.map(|runs| Answer {
+                        runs,
+                        ..Answer::default()
+                    }),
                     Request::Network { apps } => match segmenter {
-                        Some(segmenter) => segmenter.segment(&apps).await.map(|()| None),
+                        Some(segmenter) => done(segmenter.segment(&apps).await),
                         None => Err(HostrixError::Unavailable(
                             "the applications are not kept apart on this server ([network] \
                              between_apps and [firewall] enabled)"
@@ -256,13 +290,10 @@ async fn answer(
                         )),
                     },
                 };
-                match outcome {
-                    Ok(show) => Answer { show, error: None },
-                    Err(e) => Answer {
-                        error: Some(e.to_string()),
-                        ..Answer::default()
-                    },
-                }
+                outcome.unwrap_or_else(|e| Answer {
+                    error: Some(e.to_string()),
+                    ..Answer::default()
+                })
             }
         }
     };

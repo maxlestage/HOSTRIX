@@ -14,7 +14,9 @@
 # - vps: that archive on real servers, the cloud images of three systems in
 #   virtual machines: installed, published in HTTPS through their firewall, an
 #   application deployed with its variables, the machine restarted, everything
-#   moved from one to another (scripts/test-vps.py);
+#   moved from one to another (scripts/test-vps.py); and the last release
+#   published, with what its owner had, updated to this one
+#   (scripts/test-upgrade.py);
 # - demonstrations: the five of the roadmap, in virtual machines and measured:
 #   everything from a phone, from GitHub to HTTPS, a new version without an
 #   interruption, a node lost, a new server from a backup
@@ -265,6 +267,13 @@ jobs:
           sudo chmod 0666 /dev/kvm
       - name: Installed, published, deployed, restarted, moved
         run: python3 scripts/test-vps.py ${{ matrix.first }} ${{ matrix.second }}
+      - name: The last release published, updated to this one
+        if: matrix.second == 'debian-13'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download --repo "$GITHUB_REPOSITORY" --dir before -p hostrix-linux-x86_64.tar.gz -p SHA256SUMS
+          python3 scripts/test-upgrade.py before
 
   demonstrations:
     name: The demonstrations (a phone, no interruption, a node lost, a new server, the whole cloud, several servers)
