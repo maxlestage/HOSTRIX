@@ -462,6 +462,54 @@ pub struct Device {
     pub revoked_at: Option<DateTime<Utc>>,
 }
 
+/// A device that shows notifications to someone: their phone, or a browser.
+#[derive(Model, Clone, PartialEq)]
+#[memoire(table = "push_devices")]
+pub struct PushDevice {
+    /// The device.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// Whose it is.
+    #[memoire(index)]
+    pub user: UserId,
+    /// The session it was turned on in, or the last one there: once a person
+    /// ends it, the device is told nothing more.
+    #[memoire(index)]
+    pub session: SessionId,
+    /// The SHA-256 of its address, in hexadecimal.
+    #[memoire(unique)]
+    pub endpoint_hash: String,
+    /// Where its messages are left.
+    pub endpoint: String,
+    /// Its public key.
+    pub public_key: String,
+    /// What it shares with this server.
+    pub auth: String,
+    /// What it looks like (`Safari on iPhone`).
+    pub name: String,
+    /// The language it reads (`fr`).
+    pub lang: String,
+    /// From which severity it is told (`info`, `warning`, `critical`).
+    pub level: String,
+    /// When it was turned on.
+    pub created_at: DateTime<Utc>,
+    /// When a message was taken for it last.
+    pub sent_at: Option<DateTime<Utc>>,
+    /// Why the last one was not, if it was not.
+    pub trouble: Option<String>,
+}
+
+/// Never its address nor its keys.
+impl std::fmt::Debug for PushDevice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PushDevice")
+            .field("id", &self.id)
+            .field("user", &self.user)
+            .field("name", &self.name)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Who a user is at the provider people sign in with: once linked, it is
 /// this, not the e-mail address, that says whose account it is.
 #[derive(Model, Debug, Clone, PartialEq)]

@@ -345,6 +345,24 @@ región matados mientras los visitantes piden:
   por encima del 90 % de su cuota…) van a los canales de `[alerts]`: e-mail,
   Slack, Discord, un webhook firmado. `POST /v1/alerts/test` envía una prueba a
   cada canal.
+- **En su teléfono**: en el panel, *Mi cuenta → Notificaciones → Mostrarlas en
+  este dispositivo*. En un iPhone o un iPad, primero *Compartir → Añadir a
+  pantalla de inicio*, y abra HOSTRIX desde ahí; en Android y en un ordenador
+  basta el navegador. No hace falta cuenta de Apple o Google, ni aplicación. El
+  panel debe tener una dirección `https://` propia (`api.public_url`).
+  - Cada persona elige, para cada dispositivo: todo, lo que requiere su
+    atención, o solo lo que es crítico. Se le avisa de lo que puede ver, nada
+    más: las alertas y los despliegues de sus aplicaciones, los presupuestos a
+    quien ve las facturas, y lo que espera la respuesta de quien puede darla.
+  - Cada mensaje va cifrado para el dispositivo (Web Push, RFC 8291): Apple,
+    Google, Mozilla o Microsoft lo llevan sin leerlo. Un despliegue que falla
+    se anuncia sin el motivo: un teléfono lo mostraría a quien esté al lado.
+  - ¿Ha perdido un teléfono? Termine su sesión (*Mi cuenta*, desde otro
+    dispositivo): no recibe nada más. Cerrar la sesión hace lo mismo, hasta que
+    vuelva a entrar.
+  - `alerts.push = false` las desactiva para todos; `alerts.push_services`
+    añade el servicio de otro navegador. El servidor solo escribe a esos
+    servicios, en HTTPS.
 
 - **Sus propias alertas**, sobre una duración: `[[alerts.thresholds]]` dice
   una medida que no debe quedarse en un nivel durante un tiempo, en el

@@ -341,6 +341,23 @@ while the visitors ask:
   certificate expiring, a backup late, a disk nearly full, a volume over 90 %
   of its quota…) go to the channels of `[alerts]`: e-mail, Slack, Discord, a
   signed webhook. `POST /v1/alerts/test` sends a test to each channel.
+- **On your phone**: in the dashboard, *My account → Notifications → Show them
+  on this device*. On an iPhone or an iPad, first *Share → Add to Home Screen*,
+  and open HOSTRIX from there; on Android and on a computer, the browser is
+  enough. No Apple or Google account is needed, nor an application. It takes
+  the dashboard at an `https://` address of its own (`api.public_url`).
+  - Each person chooses, for each device: everything, what needs attention, or
+    only what is critical. They are told what they may see, no more: the alerts
+    and the deployments of their applications, the budgets of who sees the
+    bills, and what waits for the answer of who may give it.
+  - Each message is encrypted for the device (Web Push, RFC 8291): Apple,
+    Google, Mozilla or Microsoft carry it without reading it. A deployment that
+    fails is told without why: a phone shows it to whoever stands by.
+  - A phone is lost? End its session (*My account*, from another device): it is
+    told nothing more. Signing out does the same, until you sign in again.
+  - `alerts.push = false` turns them off for everybody;
+    `alerts.push_services` adds the push service of another browser. The server
+    writes to those services alone, over HTTPS.
 
 - **Alerts of your own**, over a duration: `[[alerts.thresholds]]` says a
   measure that must not stay at a level for a while, on the server

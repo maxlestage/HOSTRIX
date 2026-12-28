@@ -250,7 +250,7 @@ versions = [
       ["30.5" true false "`hostrix-mobile-core` : modèles, authentification et état partagés, en Rust"]
       ["30.6" false true "Clients iOS et iPadOS (signature et distribution Apple)"]
       ["30.7" false true "Clients Android, smartphones et tablettes"]
-      ["30.8" false true "Notifications push (APNs, FCM), sans secret dans les messages"]
+      ["30.8" false true "Notifications push des clients natifs (APNs, FCM), sans secret dans les messages : sans compte, celles du tableau de bord sont faites (47.6)"]
     ]]
     ["31" "Disaster Recovery et haute disponibilité" [
       ["31.1" true false "Politique de sauvegarde par application : fréquence, rétentions courte et longue, plusieurs destinations"]
@@ -258,7 +258,7 @@ versions = [
       ["31.3" true false "Restauration de contrôle périodique dans un espace isolé, sans toucher la production"]
       ["31.4" true false "RPO et RTO réglables, mesurés et rapportés"]
       ["31.5" true false "Mise à jour coordonnée : signatures vérifiées, sauvegarde d'abord, nœuds un par un puis Control Plane, versions incompatibles bloquées"]
-      ["31.6" false true "Réplication des données et redondance du Control Plane, selon les capacités réelles de NUAGE"]
+      ["31.6" true false "Réplication des données et redondance du Control Plane, selon les capacités réelles de NUAGE : faite par la phase 36 (état administratif, secrets, clés et builds sur trois serveurs) ; les volumes restent où ils sont et se retrouvent par les sauvegardes"]
     ]]
     ["32" "HOSTRIX 2.0 en production" [
       ["32.1" true false "Plugins : adaptateurs Rust intégrés, plugins externes isolés derrière un protocole contrôlé (permissions déclarées, signature, révocation, audit)"]
@@ -468,7 +468,7 @@ versions = [
       ["47.3" false true "Application Android"]
       ["47.4" false true "Application Android tablette"]
       ["47.5" true false "Authentification sécurisée ; premier compte créé dans le navigateur avec un lien à usage unique"]
-      ["47.6" false true "Notifications push"]
+      ["47.6" true false "Notifications push, sans compte Apple ni Google (Web Push) : sur Android et sur ordinateur dans le navigateur, sur iPhone une fois le tableau de bord sur l'écran d'accueil ; chacun choisit, par appareil, et n'est prévenu que de ce qu'il peut voir ; messages chiffrés pour l'appareil"]
       ["47.7" true false "Approbation des actions sensibles"]
       ["47.8" true false "Déploiement depuis un mobile"]
       ["47.9" true false "Gestion du cloud complet"]

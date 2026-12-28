@@ -250,7 +250,7 @@ pub(crate) async fn send(socket: &mut WebSocket, value: &impl Serialize) -> bool
 /// Whether `event` is shown: it is about an application they see, or, when
 /// it is about the server itself, they see all of it. A budget is for who
 /// may see the bills it is about, and for nobody else.
-fn shown(access: &Access, event: &Event) -> bool {
+pub(crate) fn shown(access: &Access, event: &Event) -> bool {
     if let EventKind::BudgetAlert { organization, .. } = &event.kind {
         return crate::billing::seen_whole(access, *organization);
     }

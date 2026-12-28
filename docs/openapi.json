@@ -8033,6 +8033,112 @@
           }
         ]
       },
+      "Push": {
+        "properties": {
+          "devices": {
+            "items": {
+              "$ref": "#/components/schemas/PushDevice"
+            },
+            "type": "array"
+          },
+          "key": {
+            "description": "What a browser is given to show them (`applicationServerKey`); none: this server sends none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "key",
+          "devices"
+        ],
+        "type": "object"
+      },
+      "PushDevice": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "current": {
+            "description": "Whether it was turned on in this session.",
+            "type": "boolean"
+          },
+          "id": {
+            "type": "integer"
+          },
+          "lang": {
+            "enum": [
+              "en",
+              "fr",
+              "es"
+            ],
+            "type": "string"
+          },
+          "level": {
+            "description": "From which severity it is told.",
+            "enum": [
+              "info",
+              "warning",
+              "critical"
+            ],
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "sent_at": {
+            "description": "When a message was taken for it last.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "trouble": {
+            "description": "Why the last one was not, if it was not.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "current",
+          "name",
+          "lang",
+          "level",
+          "created_at",
+          "sent_at",
+          "trouble"
+        ],
+        "type": "object"
+      },
+      "PushTested": {
+        "properties": {
+          "error": {
+            "description": "Why it did not go, if it did not.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "error"
+        ],
+        "type": "object"
+      },
       "Quantities": {
         "properties": {
           "cpu_hours": {
@@ -30041,6 +30147,285 @@
           }
         },
         "summary": "Changes one's password; the other sessions end",
+        "tags": [
+          "auth"
+        ],
+        "x-hostrix-audit": "always"
+      }
+    },
+    "/v1/me/push": {
+      "get": {
+        "operationId": "listPushDevices",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Push"
+                }
+              }
+            },
+            "description": "The key for a browser, and the devices, the first turned on first"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "One's devices that show notifications",
+        "tags": [
+          "auth"
+        ]
+      },
+      "post": {
+        "description": "What the browser answered to `PushManager.subscribe` (Web Push, RFC 8030). Its address must be at a push service known here. The device is told what its owner may see, until the session that asks is ended.",
+        "operationId": "addPushDevice",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "auth": {
+                    "type": "string"
+                  },
+                  "endpoint": {
+                    "format": "uri",
+                    "type": "string"
+                  },
+                  "lang": {
+                    "enum": [
+                      "en",
+                      "fr",
+                      "es"
+                    ],
+                    "type": "string"
+                  },
+                  "level": {
+                    "description": "From which severity it is told.",
+                    "enum": [
+                      "info",
+                      "warning",
+                      "critical"
+                    ],
+                    "type": "string"
+                  },
+                  "p256dh": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "endpoint",
+                  "p256dh",
+                  "auth"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PushDevice"
+                }
+              }
+            },
+            "description": "The device"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Shows notifications on this device",
+        "tags": [
+          "auth"
+        ],
+        "x-hostrix-audit": "always"
+      }
+    },
+    "/v1/me/push/test": {
+      "post": {
+        "operationId": "testPush",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PushTested"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "How each went"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Sends a test to one's devices",
+        "tags": [
+          "auth"
+        ],
+        "x-hostrix-audit": "never",
+        "x-hostrix-audit-note": "it shows a test on one's own devices"
+      }
+    },
+    "/v1/me/push/{id}": {
+      "delete": {
+        "operationId": "removePushDevice",
+        "parameters": [
+          {
+            "description": "The device",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Forgotten"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Shows no more notifications on a device",
         "tags": [
           "auth"
         ],

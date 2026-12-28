@@ -35,11 +35,12 @@ use crate::models::{
     GoneOrganization, GrantRecord, IncidentNote, IncidentRecord, Installation, InstancePeak,
     Invitation, InvoiceRecord, NeedDecision, NodeMachine, NodeRecord, NodeSettings, ObjectKey,
     OperationRecord, Organization, PartList, PlanRecord, Preview, Project, ProposalRecord,
-    Quarantine, RecommendationRecord, RecoveryCode, RecoveryObjective, RecoveryPoint, Release,
-    RepairRecord, ResourceRecord, ScaleBounds, SecretEvent, SecretGiven, SecretRecord, SecretUse,
-    SecurityIncident, ServiceAccount, ServiceTrust, Session, SessionDevice, StoredObject,
-    StrategyChoice, SubscriptionRecord, TariffRecord, TokenLimit, UsageDay, User, UserIdentity,
-    VolumeHome, VolumeRestore, VulnerabilitiesTold, VulnerabilityWaiver, WebhookDelivery,
+    PushDevice, Quarantine, RecommendationRecord, RecoveryCode, RecoveryObjective, RecoveryPoint,
+    Release, RepairRecord, ResourceRecord, ScaleBounds, SecretEvent, SecretGiven, SecretRecord,
+    SecretUse, SecurityIncident, ServiceAccount, ServiceTrust, Session, SessionDevice,
+    StoredObject, StrategyChoice, SubscriptionRecord, TariffRecord, TokenLimit, UsageDay, User,
+    UserIdentity, VolumeHome, VolumeRestore, VulnerabilitiesTold, VulnerabilityWaiver,
+    WebhookDelivery,
 };
 use crate::{Database, db_error};
 
@@ -265,6 +266,7 @@ pub fn changes() -> Vec<Change> {
             .create_table::<GoneOrganization>(),
         Change::expand(45, "recommendations").create_table::<RecommendationRecord>(),
         Change::expand(46, "incident_notes").create_table::<IncidentNote>(),
+        Change::expand(47, "push_devices").create_table::<PushDevice>(),
     ]
 }
 

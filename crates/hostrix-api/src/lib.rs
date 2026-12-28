@@ -108,6 +108,7 @@ pub mod oidc;
 pub mod openapi;
 pub mod organizations;
 pub mod plugins;
+pub mod push;
 pub mod quorum;
 pub mod recommendations;
 pub mod recovery;
@@ -261,6 +262,11 @@ pub const ROUTES: &[RouteSpec] = &[
     route("DELETE", "/v1/me/sessions/:id", Access::Signed),
     route("GET", "/v1/me/devices", Access::Signed),
     route("DELETE", "/v1/me/devices/:id", Access::Signed),
+    route("GET", "/v1/me/push", Access::Signed),
+    route("POST", "/v1/me/push", Access::Signed),
+    route("POST", "/v1/me/push/test", Access::Signed)
+        .unaudited("it shows a test on one's own devices"),
+    route("DELETE", "/v1/me/push/:id", Access::Signed),
     route(
         "GET",
         "/v1/tokens",
@@ -1766,6 +1772,8 @@ pub struct ApiState {
     pub first_account: Option<std::sync::Arc<hostrix_auth::setup::FirstAccount>>,
     /// Who is told what happens.
     pub alerts: Option<std::sync::Arc<hostrix_alerts::Alerter>>,
+    /// What tells people on their own devices.
+    pub push: Option<push::Push>,
     /// The folder of the dashboard, served at `/` when set.
     pub dashboard_dir: Option<std::path::PathBuf>,
 }
@@ -1841,6 +1849,7 @@ impl ApiState {
             incident_notes: Default::default(),
             first_account: None,
             alerts: None,
+            push: None,
             dashboard_dir: None,
         }
     }
@@ -2264,6 +2273,7 @@ pub fn app(state: ApiState) -> App {
     rules::routes(&mut app);
     status::routes(&mut app);
     alerts::routes(&mut app);
+    push::routes(&mut app);
     events::routes(&mut app);
     webhooks::routes(&mut app);
     github::routes(&mut app);

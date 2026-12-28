@@ -181,6 +181,11 @@ impl Stores {
         DeviceStore(self)
     }
 
+    /// The devices that show notifications.
+    pub fn push(&self) -> push::PushStore<'_> {
+        push::PushStore(self)
+    }
+
     /// Who the users are at the provider they sign in with.
     pub fn identities(&self) -> IdentityStore<'_> {
         IdentityStore(self)
@@ -2459,17 +2464,19 @@ impl SessionStore<'_> {
         Ok(session)
     }
 
-    /// Ends a session. Ending it twice is not an error.
+    /// Ends a session, and what its device was told. Ending it twice is not
+    /// an error.
     pub async fn revoke(&self, id: SessionId) -> HostrixResult<()> {
         let mut session = self.get(id).await?;
         if session.revoked_at.is_none() {
             session.revoked_at = Some(self.0.now());
             session.update(self.0.db()).await.map_err(db_error)?;
         }
-        Ok(())
+        self.0.push().session_ended(id).await
     }
 
-    /// Ends every open session of a user but `keep`; returns how many.
+    /// Ends every open session of a user but `keep`, and what the devices
+    /// of the others were told; returns how many.
     pub async fn revoke_all(&self, user: UserId, keep: Option<SessionId>) -> HostrixResult<u64> {
         let now = self.0.now();
         let mut ended = 0;
@@ -2480,6 +2487,7 @@ impl SessionStore<'_> {
                 ended += 1;
             }
         }
+        self.0.push().sessions_ended(user, keep).await?;
         Ok(ended)
     }
 
@@ -3305,6 +3313,7 @@ mod ledger;
 mod links;
 pub mod objects;
 mod organizations;
+pub mod push;
 mod recommendations;
 mod resources;
 pub mod security;

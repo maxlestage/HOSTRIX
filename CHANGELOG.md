@@ -11,6 +11,17 @@ it publishes it as a GitHub release of this repository only when
 `PUBLISH_RELEASES` is `true`, set by its owner on GitHub
 (`tools/release_notes.ry`, `scripts/publish-release.sh`).
 
+## Next
+
+- **Notifications on the phone** (Web Push): in the dashboard, *My account → Notifications*. An
+  alert, a deployment that fails, a budget passed or an approval awaited is shown even when the
+  dashboard is closed, and opens the page it is about. No Apple or Google account, nor
+  application, is needed: on an iPhone, the dashboard is added to the home screen first. Each
+  person chooses how much they are told, for each device, and is told only what they may see;
+  each message is encrypted for the device. It needs `api.public_url` in `https://`;
+  `alerts.push = false` turns it off. `GET`, `POST` and `DELETE /v1/me/push`,
+  `POST /v1/me/push/test`.
+
 ## 0.2.0 — 2026-12-27
 
 The first version one can run on several servers, with databases, virtual machines and

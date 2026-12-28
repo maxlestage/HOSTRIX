@@ -181,6 +181,8 @@ Voir [Exploitation](operations.md#sauvegardes).
 | --- | --- | --- |
 | `server_name` | `hostrix` | Nommé dans chaque alerte |
 | `cooldown_minutes` | `15` | La même alerte n'est pas renvoyée avant ce délai |
+| `push` | `true` | Chacun peut être prévenu sur ses propres appareils (*Mon compte → Notifications*) ; demande `api.public_url` en `https://` |
+| `push_services` | aucun | Services de notification de navigateurs en plus de ceux d'Apple, Google, Mozilla et Microsoft (`push.example.com`, `*.example.com`) |
 | `smtp.host`, `smtp.port`, `smtp.security`, `smtp.username`, `smtp.password`, `smtp.from` | aucune | Le serveur de courrier des canaux e-mail (`starttls`, `tls` ou `none`) |
 | `[[alerts.channels]]` | aucun | `name`, `kind` (`email`, `slack`, `discord`, `webhook`, `plugin`), `to`, `url` ou `plugin` (le nom d'un [plugin](#plugins) installé), `secret` pour les webhooks signés |
 | `[[alerts.rules]]` | aucune | `min_severity` et `channels` ; sans règle, avertissements et alertes critiques vont partout |

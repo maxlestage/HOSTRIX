@@ -171,6 +171,10 @@ Sin él, la respuesta es 403, exista o no la aplicación.
 | `DELETE /v1/me/sessions/:id` | con sesión |
 | `GET /v1/me/devices` | con sesión |
 | `DELETE /v1/me/devices/:id` | con sesión |
+| `GET /v1/me/push` | con sesión |
+| `POST /v1/me/push` | con sesión |
+| `POST /v1/me/push/test` | con sesión |
+| `DELETE /v1/me/push/:id` | con sesión |
 | `GET /v1/tokens` | manage_own_tokens |
 | `POST /v1/tokens` | manage_own_tokens |
 | `DELETE /v1/tokens/:id` | manage_own_tokens |

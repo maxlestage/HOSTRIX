@@ -231,6 +231,8 @@ pub(crate) fn page(d: &mut Dashboard, ui: &mut egui::Ui) {
     ui.add_space(8.0);
     password(d, ui, me.two_factor);
     ui.add_space(8.0);
+    crate::notify::choice(d, ui);
+    ui.add_space(8.0);
     sessions(d, ui);
     ui.add_space(8.0);
     tokens(d, ui);

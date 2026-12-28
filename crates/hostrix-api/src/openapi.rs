@@ -243,6 +243,43 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ),
     )
     .schema(
+        "PushDevice",
+        object(
+            &["id", "current", "name", "lang", "level", "created_at", "sent_at", "trouble"],
+            json!({
+                "id": { "type": "integer" },
+                "current": { "type": "boolean", "description": "Whether it was turned on in this session." },
+                "name": { "type": "string" },
+                "lang": { "type": "string", "enum": ["en", "fr", "es"] },
+                "level": { "type": "string", "enum": ["info", "warning", "critical"], "description": "From which severity it is told." },
+                "created_at": date(),
+                "sent_at": { "type": ["string", "null"], "format": "date-time", "description": "When a message was taken for it last." },
+                "trouble": { "type": ["string", "null"], "description": "Why the last one was not, if it was not." }
+            }),
+        ),
+    )
+    .schema(
+        "Push",
+        object(
+            &["key", "devices"],
+            json!({
+                "key": { "type": ["string", "null"], "description": "What a browser is given to show them (`applicationServerKey`); none: this server sends none." },
+                "devices": list_of("PushDevice")
+            }),
+        ),
+    )
+    .schema(
+        "PushTested",
+        object(
+            &["id", "name", "error"],
+            json!({
+                "id": { "type": "integer" },
+                "name": { "type": "string" },
+                "error": { "type": ["string", "null"], "description": "Why it did not go, if it did not." }
+            }),
+        ),
+    )
+    .schema(
         "SessionsEnded",
         object(&["sessions"], json!({ "sessions": { "type": "integer" } })),
     )
@@ -4202,6 +4239,46 @@ fn describe(method: &str, path: &str) -> Operation {
             "How many sessions ended",
             schema("SessionsEnded"),
         )),
+        ("GET", "/v1/me/push") => ok(
+            op.summary("One's devices that show notifications")
+                .tag("auth")
+                .operation_id("listPushDevices"),
+            "The key for a browser, and the devices, the first turned on first",
+            schema("Push"),
+        ),
+        ("POST", "/v1/me/push") => invalid(created(
+            op.summary("Shows notifications on this device")
+                .tag("auth")
+                .operation_id("addPushDevice")
+                .description(
+                    "What the browser answered to `PushManager.subscribe` (Web Push, RFC 8030). \
+                     Its address must be at a push service known here. The device is told what \
+                     its owner may see, until the session that asks is ended.",
+                )
+                .body(body(&["endpoint", "p256dh", "auth"], json!({
+                    "endpoint": { "type": "string", "format": "uri" },
+                    "p256dh": { "type": "string" },
+                    "auth": { "type": "string" },
+                    "level": { "type": "string", "enum": ["info", "warning", "critical"], "description": "From which severity it is told." },
+                    "lang": { "type": "string", "enum": ["en", "fr", "es"] }
+                }))),
+            "The device",
+            "PushDevice",
+        )),
+        ("POST", "/v1/me/push/test") => ok(
+            op.summary("Sends a test to one's devices")
+                .tag("auth")
+                .operation_id("testPush"),
+            "How each went",
+            list_of("PushTested"),
+        ),
+        ("DELETE", "/v1/me/push/:id") => missing(
+            op.summary("Shows no more notifications on a device")
+                .tag("auth")
+                .operation_id("removePushDevice")
+                .path_param("id", "The device", json!({ "type": "integer" }))
+                .response(204, "Forgotten"),
+        ),
         ("GET", "/v1/tokens") => ok(
             op.summary("One's API tokens").tag("auth").operation_id("listTokens"),
             "The tokens still valid, newest first",

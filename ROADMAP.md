@@ -287,7 +287,7 @@ derrière l'interface `RuntimeProvider` (22.1).
 - [x] 30.5 `hostrix-mobile-core` : modèles, authentification et état partagés, en Rust
 - [ ] 30.6 ⏸ Clients iOS et iPadOS (signature et distribution Apple)
 - [ ] 30.7 ⏸ Clients Android, smartphones et tablettes
-- [ ] 30.8 ⏸ Notifications push (APNs, FCM), sans secret dans les messages
+- [ ] 30.8 ⏸ Notifications push des clients natifs (APNs, FCM), sans secret dans les messages : sans compte, celles du tableau de bord sont faites (47.6)
 
 ### Phase 31 · Disaster Recovery et haute disponibilité
 - [x] 31.1 Politique de sauvegarde par application : fréquence, rétentions courte et longue, plusieurs destinations
@@ -295,7 +295,7 @@ derrière l'interface `RuntimeProvider` (22.1).
 - [x] 31.3 Restauration de contrôle périodique dans un espace isolé, sans toucher la production
 - [x] 31.4 RPO et RTO réglables, mesurés et rapportés
 - [x] 31.5 Mise à jour coordonnée : signatures vérifiées, sauvegarde d'abord, nœuds un par un puis Control Plane, versions incompatibles bloquées
-- [ ] 31.6 ⏸ Réplication des données et redondance du Control Plane, selon les capacités réelles de NUAGE
+- [x] 31.6 Réplication des données et redondance du Control Plane, selon les capacités réelles de NUAGE : faite par la phase 36 (état administratif, secrets, clés et builds sur trois serveurs) ; les volumes restent où ils sont et se retrouvent par les sauvegardes
 
 ### Phase 32 · HOSTRIX 2.0 en production
 - [x] 32.1 Plugins : adaptateurs Rust intégrés, plugins externes isolés derrière un protocole contrôlé (permissions déclarées, signature, révocation, audit)
@@ -545,7 +545,7 @@ Objectif : tout administrer depuis un téléphone ou une tablette.
 - [ ] 47.3 ⏸ Application Android
 - [ ] 47.4 ⏸ Application Android tablette
 - [x] 47.5 Authentification sécurisée ; premier compte créé dans le navigateur avec un lien à usage unique
-- [ ] 47.6 ⏸ Notifications push
+- [x] 47.6 Notifications push, sans compte Apple ni Google (Web Push) : sur Android et sur ordinateur dans le navigateur, sur iPhone une fois le tableau de bord sur l'écran d'accueil ; chacun choisit, par appareil, et n'est prévenu que de ce qu'il peut voir ; messages chiffrés pour l'appareil
 - [x] 47.7 Approbation des actions sensibles
 - [x] 47.8 Déploiement depuis un mobile
 - [x] 47.9 Gestion du cloud complet

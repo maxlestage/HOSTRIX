@@ -12,4 +12,8 @@ init().then(
 // network: sw.js keeps its files, not what the API answers.
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("sw.js").catch(() => {});
+  // A notification was touched: the page it asks for (src/notify.rs).
+  navigator.serviceWorker.addEventListener("message", (event) => {
+    if (typeof event.data?.open === "string") location.hash = `open=${event.data.open}`;
+  });
 }

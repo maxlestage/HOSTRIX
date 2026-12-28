@@ -7,6 +7,7 @@ use wasm_bindgen::JsCast as _;
 use wasm_bindgen::prelude::*;
 
 use crate::i18n::t;
+use crate::notify::{Here, OnHere};
 use crate::{Answer, Arrival, Call, Dashboard, Done, Failure, Live, OnLive, Platform};
 
 /// Where the session's token is kept for the tab (gone when it closes).
@@ -76,7 +77,168 @@ fn lasting() -> Option<web_sys::Storage> {
     web_sys::window()?.local_storage().ok()?
 }
 
+/// Whether `what` has `name`: an older browser, or a page that is not in
+/// HTTPS, does not.
+fn has(what: &JsValue, name: &str) -> bool {
+    web_sys::js_sys::Reflect::has(what, &name.into()).unwrap_or(false)
+}
+
+/// What a promise gives.
+async fn given(promise: Result<web_sys::js_sys::Promise, JsValue>) -> Result<JsValue, JsValue> {
+    wasm_bindgen_futures::JsFuture::from(promise?).await
+}
+
+/// Why something was refused, as the browser says it.
+fn why(error: &JsValue) -> String {
+    let said = error.dyn_ref::<web_sys::js_sys::Error>();
+    let said = said.map(|error| String::from(error.message()));
+    said.filter(|said| !said.is_empty())
+        .unwrap_or_else(|| t("the browser refused").to_owned())
+}
+
+/// The subscription, as the page reads it.
+fn read(subscription: &JsValue) -> Here {
+    web_sys::js_sys::JSON::stringify(subscription)
+        .ok()
+        .and_then(|text| serde_json::from_str(&String::from(text)).ok())
+        .map_or(Here::Off, Here::On)
+}
+
+/// The service worker that shows the notifications, or why there is none.
+fn worker() -> Result<web_sys::ServiceWorkerContainer, Here> {
+    let window = web_sys::window().ok_or(Here::Cannot)?;
+    let navigator = window.navigator();
+    let here: &JsValue = window.as_ref();
+    if has(here, "PushManager")
+        && has(here, "Notification")
+        && has(navigator.as_ref(), "serviceWorker")
+    {
+        return Ok(navigator.service_worker());
+    }
+    // Safari on an iPhone alone has this, and it is false in a tab.
+    let standalone = web_sys::js_sys::Reflect::get(navigator.as_ref(), &"standalone".into());
+    Err(match standalone.ok().and_then(|value| value.as_bool()) {
+        Some(false) => Here::ToInstall,
+        _ => Here::Cannot,
+    })
+}
+
+/// How the browser stands with notifications.
+async fn stands() -> Here {
+    let worker = match worker() {
+        Ok(worker) => worker,
+        Err(here) => return here,
+    };
+    if web_sys::Notification::permission() == web_sys::NotificationPermission::Denied {
+        return Here::Refused;
+    }
+    let look = async || {
+        let found = given(Ok(worker.get_registration())).await?;
+        let Ok(found) = found.dyn_into::<web_sys::ServiceWorkerRegistration>() else {
+            return Ok(Here::Off);
+        };
+        let kept = given(found.push_manager()?.get_subscription()).await?;
+        Ok::<_, JsValue>(if kept.is_null() || kept.is_undefined() {
+            Here::Off
+        } else {
+            read(&kept)
+        })
+    };
+    look().await.unwrap_or(Here::Off)
+}
+
+/// Asks the person, then the browser, to show those signed with `key`.
+async fn subscribe(key: &str) -> Here {
+    let worker = match worker() {
+        Ok(worker) => worker,
+        Err(here) => return here,
+    };
+    // Asked first, while the touch still counts as one.
+    match given(web_sys::Notification::request_permission()).await {
+        Ok(answer) if answer.as_string().as_deref() == Some("granted") => {}
+        Ok(answer) if answer.as_string().as_deref() == Some("denied") => return Here::Refused,
+        Ok(_) => return Here::Off,
+        Err(error) => return Here::Failed(why(&error)),
+    }
+    let ask = async || {
+        // Without one, nothing would ever be ready.
+        let found = given(Ok(worker.get_registration())).await?;
+        if found.is_undefined() {
+            return Ok(Here::Cannot);
+        }
+        let ready: web_sys::ServiceWorkerRegistration = given(worker.ready()).await?.dyn_into()?;
+        let manager = ready.push_manager()?;
+        let options = web_sys::PushSubscriptionOptionsInit::new();
+        options.set_user_visible_only(true);
+        options.set_application_server_key(&key.into());
+        let first = given(manager.subscribe_with_options(&options)).await;
+        let made = match first {
+            Ok(made) => made,
+            // It shows those of another key: of this server before, or of
+            // what was at this address.
+            Err(error) => {
+                let kept = given(manager.get_subscription()).await?;
+                let Ok(kept) = kept.dyn_into::<web_sys::PushSubscription>() else {
+                    return Err(error);
+                };
+                given(kept.unsubscribe()).await?;
+                given(manager.subscribe_with_options(&options)).await?
+            }
+        };
+        Ok::<_, JsValue>(read(&made))
+    };
+    ask()
+        .await
+        .unwrap_or_else(|error| Here::Failed(why(&error)))
+}
+
+async fn unsubscribe() -> Result<(), JsValue> {
+    let Ok(worker) = worker() else { return Ok(()) };
+    let found = given(Ok(worker.get_registration())).await?;
+    if let Ok(found) = found.dyn_into::<web_sys::ServiceWorkerRegistration>() {
+        let kept = given(found.push_manager()?.get_subscription()).await?;
+        if let Ok(kept) = kept.dyn_into::<web_sys::PushSubscription>() {
+            given(kept.unsubscribe()).await?;
+        }
+    }
+    Ok(())
+}
+
 impl Platform for Browser {
+    fn notices(&self, on: OnHere) {
+        let ctx = self.ctx.clone();
+        wasm_bindgen_futures::spawn_local(async move {
+            on(stands().await);
+            ctx.request_repaint();
+        });
+    }
+
+    fn show_notices(&self, key: &str, on: OnHere) {
+        let (ctx, key) = (self.ctx.clone(), key.to_owned());
+        wasm_bindgen_futures::spawn_local(async move {
+            on(subscribe(&key).await);
+            ctx.request_repaint();
+        });
+    }
+
+    fn hide_notices(&self) {
+        wasm_bindgen_futures::spawn_local(async {
+            // At worst it stays, and the server writes to it no more.
+            let _ = unsubscribe().await;
+        });
+    }
+
+    fn opened(&self) -> Option<String> {
+        let window = web_sys::window()?;
+        let location = window.location();
+        let hash = location.hash().ok()?;
+        let page = hash.strip_prefix("#open=")?.to_owned();
+        let path = location.pathname().ok()?;
+        let history = window.history().ok()?;
+        let _ = history.replace_state_with_url(&JsValue::NULL, "", Some(&path));
+        Some(page)
+    }
+
     fn call(&self, call: Call, done: Done) {
         let ctx = self.ctx.clone();
         wasm_bindgen_futures::spawn_local(async move {
@@ -312,6 +474,18 @@ impl Platform for Browser {
     }
 }
 
+/// A notification that is touched changes the address: the page follows.
+fn repaint_on_notice(ctx: &egui::Context) {
+    let ctx = ctx.clone();
+    let changed = Closure::<dyn FnMut()>::new(move || ctx.request_repaint());
+    if let Some(window) = web_sys::window() {
+        let on = changed.as_ref().unchecked_ref();
+        let _ = window.add_event_listener_with_callback("hashchange", on);
+    }
+    // It lives as long as the page.
+    changed.forget();
+}
+
 struct WebApp {
     dashboard: Dashboard,
 }
@@ -339,6 +513,7 @@ pub fn start() {
                 eframe::WebOptions::default(),
                 Box::new(|cc| {
                     Dashboard::style(&cc.egui_ctx);
+                    repaint_on_notice(&cc.egui_ctx);
                     let platform = Arc::new(Browser {
                         ctx: cc.egui_ctx.clone(),
                     });

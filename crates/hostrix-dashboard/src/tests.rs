@@ -1,3 +1,4 @@
+use crate::notify::Here;
 use std::collections::HashMap;
 
 use super::*;
@@ -27,6 +28,11 @@ struct Fake {
     clock: Mutex<i64>,
     /// Whether nothing reaches the server.
     cut: Mutex<bool>,
+    /// How the browser stands with notifications; none: it cannot.
+    here: Mutex<Option<Here>>,
+    /// What it answers once asked to show them, and the key it was given.
+    asked_to_show: Mutex<(Option<Here>, Option<String>)>,
+    opened: Mutex<Option<String>>,
 }
 
 impl Fake {
@@ -77,6 +83,8 @@ impl Fake {
             ("/v1/approvals", "Approval"),
             ("/v1/me/sessions", "Session"),
             ("/v1/tokens", "Token"),
+            ("/v1/me/push", "Push"),
+            ("/v1/me/push/test", "PushTested"),
             ("/v1/organizations/acme/members", "Member"),
             ("/v1/organizations/acme/invitations", "Invitation"),
             ("/v1/audit?limit=50", "AuditEntry"),
@@ -207,6 +215,26 @@ impl Platform for Fake {
     fn door_open(&self, url: Option<&str>) {
         *self.door.lock().unwrap() = None;
         *self.gone.lock().unwrap() = url.map(str::to_owned);
+    }
+
+    fn notices(&self, on: crate::notify::OnHere) {
+        on(self.here.lock().unwrap().clone().unwrap_or(Here::Cannot));
+    }
+
+    fn show_notices(&self, key: &str, on: crate::notify::OnHere) {
+        let mut asked = self.asked_to_show.lock().unwrap();
+        asked.1 = Some(key.to_owned());
+        let here = asked.0.clone().unwrap_or(Here::Cannot);
+        *self.here.lock().unwrap() = Some(here.clone());
+        on(here);
+    }
+
+    fn hide_notices(&self) {
+        *self.here.lock().unwrap() = Some(Here::Off);
+    }
+
+    fn opened(&self) -> Option<String> {
+        self.opened.lock().unwrap().take()
     }
 
     fn page(&self, light: bool, lang: Lang) {
@@ -1531,6 +1559,7 @@ fn every_text_has_its_french_and_its_spanish() {
         include_str!("journal.rs"),
         include_str!("manage.rs"),
         include_str!("me.rs"),
+        include_str!("notify.rs"),
         include_str!("offline.rs"),
         include_str!("organizations.rs"),
         include_str!("settings.rs"),
@@ -3981,4 +4010,183 @@ fn an_organisation_sees_its_months_its_budget_and_its_invoices() {
     assert_eq!(last_call(&fake, &invoice).method, "GET");
     frame(&ctx, &mut dashboard);
     assert!(dashboard.said.is_none());
+}
+
+fn this_phone() -> Here {
+    Here::On(crate::notify::Given {
+        endpoint: "https://web.push.apple.com/x".into(),
+        keys: crate::notify::GivenKeys {
+            p256dh: "BPub=".into(),
+            auth: "aut".into(),
+        },
+    })
+}
+
+fn one_device(level: &str) -> serde_json::Value {
+    serde_json::json!({
+        "id": 7, "current": true, "name": "Safari on iPhone", "lang": "en", "level": level,
+        "created_at": "2026-12-28T08:00:00Z", "sent_at": null, "trouble": null
+    })
+}
+
+/// Someone signed in, on their account.
+fn on_my_account(fake: &Arc<Fake>) -> (egui::Context, Dashboard) {
+    signed(fake);
+    let mut dashboard = Dashboard::new(fake.clone());
+    let ctx = egui::Context::default();
+    frame(&ctx, &mut dashboard);
+    dashboard.sign_in();
+    frame(&ctx, &mut dashboard);
+    fake.ok("/v1/me/sessions", serde_json::json!([]));
+    fake.ok("/v1/tokens", serde_json::json!([]));
+    dashboard.open(Screen::Me);
+    frame(&ctx, &mut dashboard);
+    (ctx, dashboard)
+}
+
+fn sent_to(fake: &Fake, method: &str, path: &str) -> Vec<serde_json::Value> {
+    let asked = fake.asked.lock().unwrap();
+    let calls = asked
+        .iter()
+        .filter(|c| c.method == method && c.path == path);
+    calls
+        .map(|c| serde_json::from_str(c.body.as_deref().unwrap_or("null")).unwrap())
+        .collect()
+}
+
+#[test]
+fn a_phone_shows_notifications_once_asked() {
+    let fake = server();
+    *fake.here.lock().unwrap() = Some(Here::Off);
+    let nobody = serde_json::json!({ "key": "the-key", "devices": [] });
+    let mine = |level| serde_json::json!({ "key": "the-key", "devices": [one_device(level)] });
+    fake.ok("/v1/me/push", nobody.clone());
+    let (ctx, mut dashboard) = on_my_account(&fake);
+    assert_eq!(dashboard.notify.here, Some(Here::Off));
+
+    // Refused by the person: nothing goes to the server.
+    fake.asked_to_show.lock().unwrap().0 = Some(Here::Refused);
+    dashboard.turn_notices_on();
+    frame(&ctx, &mut dashboard);
+    assert!(!dashboard.notify.sending);
+    assert!(sent_to(&fake, "POST", "/v1/me/push").is_empty());
+
+    fake.asked_to_show.lock().unwrap().0 = Some(this_phone());
+    dashboard.notify.level = "critical".into();
+    fake.answer("/v1/me/push", Ok(one_device("critical").to_string()));
+    fake.ok("/v1/me/push", mine("critical"));
+    dashboard.turn_notices_on();
+    for _ in 0..3 {
+        frame(&ctx, &mut dashboard);
+    }
+    assert_eq!(
+        fake.asked_to_show.lock().unwrap().1.as_deref(),
+        Some("the-key")
+    );
+    let sent = sent_to(&fake, "POST", "/v1/me/push");
+    assert_eq!(
+        sent,
+        [serde_json::json!({
+            "endpoint": "https://web.push.apple.com/x", "p256dh": "BPub", "auth": "aut",
+            "level": "critical", "lang": "en",
+        })]
+    );
+    let kept = fake.kept("hostrix.push").unwrap();
+    assert!(kept.contains("usr_1") && !kept.contains("apple"), "{kept}");
+
+    fake.ok(
+        "/v1/me/push/test",
+        serde_json::json!([{ "id": 7, "name": "Safari on iPhone", "error": null }]),
+    );
+    fake.ok("/v1/me/push", mine("critical"));
+    dashboard.test_notices();
+    frame(&ctx, &mut dashboard);
+    assert!(
+        matches!(&dashboard.said, Some((true, _))),
+        "{:?}",
+        dashboard.said
+    );
+    frame(&ctx, &mut dashboard);
+
+    fake.answer("/v1/me/push/7", Ok(String::new()));
+    fake.ok("/v1/me/push", nobody);
+    dashboard.turn_notices_off();
+    frame(&ctx, &mut dashboard);
+    assert_eq!(sent_to(&fake, "DELETE", "/v1/me/push/7").len(), 1);
+    assert_eq!(fake.kept("hostrix.push"), None);
+    assert_eq!(*fake.here.lock().unwrap(), Some(Here::Off));
+}
+
+#[test]
+fn a_phone_is_told_again_once_its_owner_is_back() {
+    let kept = r#"{"who":"usr_1","level":"critical","id":7}"#;
+    // The same person: the server is told where this phone is.
+    let fake = server();
+    fake.keep("hostrix.push", Some(kept));
+    *fake.here.lock().unwrap() = Some(this_phone());
+    fake.answer("/v1/me/push", Ok(one_device("critical").to_string()));
+    let _ = on_my_account(&fake);
+    let sent = sent_to(&fake, "POST", "/v1/me/push");
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["level"], "critical");
+
+    // Someone else: the phone shows them nothing of the one before.
+    let fake = server();
+    fake.keep("hostrix.push", Some(&kept.replace("usr_1", "usr_2")));
+    *fake.here.lock().unwrap() = Some(this_phone());
+    let _ = on_my_account(&fake);
+    assert!(sent_to(&fake, "POST", "/v1/me/push").is_empty());
+    assert_eq!(fake.kept("hostrix.push"), None);
+    assert_eq!(*fake.here.lock().unwrap(), Some(Here::Off));
+}
+
+#[test]
+fn a_notification_opens_the_page_it_is_about() {
+    let fake = server();
+    signed(&fake);
+    let mut dashboard = Dashboard::new(fake.clone());
+    let ctx = egui::Context::default();
+    // Touched before signing in: it waits.
+    *fake.opened.lock().unwrap() = Some("app/shop".into());
+    frame(&ctx, &mut dashboard);
+    assert_eq!(dashboard.screen, Screen::Overview);
+    dashboard.sign_in();
+    frame(&ctx, &mut dashboard);
+    assert_eq!(dashboard.screen, Screen::App("shop".into()));
+    // While it is open.
+    *fake.opened.lock().unwrap() = Some("approvals".into());
+    frame(&ctx, &mut dashboard);
+    assert_eq!(dashboard.screen, Screen::Approvals);
+    // What is not a page leaves where one is.
+    for odd in ["", "app/", "app/../x", "app/Shop", "https://example.com"] {
+        *fake.opened.lock().unwrap() = Some(odd.into());
+        frame(&ctx, &mut dashboard);
+        assert_eq!(dashboard.screen, Screen::Approvals, "{odd}");
+    }
+}
+
+/// Every state of the browser is drawn, in the three languages.
+#[test]
+fn how_the_browser_stands_is_said() {
+    for here in [
+        Here::Cannot,
+        Here::ToInstall,
+        Here::Refused,
+        Here::Off,
+        this_phone(),
+        Here::Failed("no".into()),
+    ] {
+        for lang in [Lang::En, Lang::Fr, Lang::Es] {
+            let fake = server();
+            *fake.here.lock().unwrap() = Some(here.clone());
+            fake.ok(
+                "/v1/me/push",
+                serde_json::json!({ "key": "the-key", "devices": [one_device("warning")] }),
+            );
+            let (ctx, mut dashboard) = on_my_account(&fake);
+            dashboard.lang = lang;
+            frame(&ctx, &mut dashboard);
+            assert_eq!(dashboard.notify.here, Some(here.clone()));
+        }
+    }
 }

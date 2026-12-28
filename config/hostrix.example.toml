@@ -232,6 +232,10 @@ rto_minutes = 0
 # critical go to all of them. The same is not sent again within the cooldown.
 server_name = "hostrix"
 cooldown_minutes = 15
+# Each person may also be told on their own phone or computer, of what they
+# may see: My account → Notifications, in the dashboard at api.public_url.
+push = true
+# push_services = ["push.example.com"]   # beside Apple, Google, Mozilla, Microsoft
 # [alerts.smtp]
 # host = "smtp.example.com"
 # port = 587
