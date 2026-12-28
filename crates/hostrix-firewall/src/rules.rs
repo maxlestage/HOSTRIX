@@ -40,7 +40,7 @@ pub struct Policy {
     /// every interface starting with `br-`.
     pub trusted_interfaces: Vec<String>,
     /// Whether what runs here, root apart, may ask the provider about this
-    /// server ([`METADATA`]).
+    /// server.
     pub metadata: bool,
 }
 
