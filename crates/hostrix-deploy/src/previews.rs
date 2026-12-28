@@ -15,6 +15,7 @@ use std::time::Duration;
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::id::AppId;
 use hostrix_database::models::{TlsStatus, Trigger};
+use hostrix_dependency::CacheOwner;
 
 use crate::{Deployed, Deployer};
 
@@ -58,6 +59,21 @@ pub enum PullRequestOutcome {
     Close,
     /// Nothing.
     Ignore,
+}
+
+/// Whether the environment `name` is a preview.
+pub fn is_preview(name: &str) -> bool {
+    name.strip_prefix("preview-")
+        .is_some_and(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Whose caches the builds of `app` for its environment `name` use.
+pub fn caches_of(app: AppId, name: &str) -> CacheOwner {
+    if is_preview(name) {
+        CacheOwner::preview(app, name)
+    } else {
+        app.into()
+    }
 }
 
 /// What `action` on a pull request means for its preview; a fork's is
@@ -151,8 +167,22 @@ impl Deployer {
         self.stores.environments().delete(environment.id).await?;
         let stopped = self.retire_environment(app, environment.id).await?;
         self.reroute(app).await?;
+        self.forget_caches(caches_of(app, &name));
         tracing::info!(%app, number, stopped, "preview deleted");
         Ok(true)
+    }
+
+    /// Forgets, aside, what the builds of `owner` kept.
+    pub(crate) fn forget_caches(&self, owner: CacheOwner) {
+        let (dependencies, builds) = (self.toolbox.cache.clone(), self.toolbox.build_cache.clone());
+        tokio::task::spawn_blocking(move || {
+            let gone = dependencies
+                .map_or(Ok(()), |cache| cache.forget(&owner))
+                .and_then(|()| builds.map_or(Ok(()), |cache| cache.forget_all(&owner)));
+            if let Err(error) = gone {
+                tracing::warn!(?owner, %error, "its caches stay");
+            }
+        });
     }
 
     /// Deletes the previews nothing was pushed to for their time; how many.

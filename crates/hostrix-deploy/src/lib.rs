@@ -65,7 +65,7 @@ use hostrix_contracts::ports::{LogSink, Proxy};
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::clock::Clock;
 use hostrix_core::id::{AppId, DeploymentId, EnvironmentId, InstanceId, ReleaseId};
-use hostrix_database::models::{AppEdition, RunStatus, Trigger};
+use hostrix_database::models::{App, AppEdition, RunStatus, Trigger};
 use hostrix_database::stores::Stores;
 use hostrix_dependency::Probe;
 use hostrix_events::{EventBus, Filter};
@@ -239,6 +239,17 @@ impl Queues {
         });
         self.0.insert(app, last);
     }
+}
+
+/// Says why `repository` may not be fetched, when it was not `given`.
+fn not_given(error: HostrixError, repository: &str, given: bool) -> HostrixError {
+    if given {
+        return error;
+    }
+    error.context(format!(
+        "{repository} is fetched as anybody does: if it is private, who administers this \
+         HOSTRIX connects it to the application"
+    ))
 }
 
 fn no_repository(app: &str) -> HostrixError {
@@ -650,9 +661,11 @@ impl Deployer {
             (Some(repository), _) => {
                 let request = FetchRequest::commit((self.url_of)(repository), commit)
                     .on_branch(record.branch.clone());
-                self.repositories
+                let (repositories, given) = self.fetching(&record).await?;
+                repositories
                     .checkout(repository, request, &workspace)
-                    .await?
+                    .await
+                    .map_err(|error| not_given(error, repository, given))?
             }
             (None, edition) => {
                 let edition = edition.ok_or_else(|| no_repository(&record.name))?;
@@ -718,10 +731,13 @@ impl Deployer {
             );
             plan.instances = within;
         }
+        // Where it really is: a link of the repository leads nowhere else.
         let project = if plan.root == "." {
             checkout.path.clone()
         } else {
-            checkout.path.join(&plan.root)
+            hostrix_core::tree::inside(&checkout.path, &plan.root)?.ok_or_else(|| {
+                HostrixError::invalid(format!("app.root {:?} is not there", plan.root))
+            })?
         };
         let requests = hostrix_dependency::requests(&project, plan.stack)?;
         // Read now: the build may write files, and moves the project.
@@ -808,7 +824,12 @@ impl Deployer {
                 &checkout.tree,
                 &plan,
                 selection.mode,
-                &runtimes.join("\n"),
+                // What a preview builds is not what ships: its caches are
+                // its own, and so is what it makes of them.
+                &match previews::is_preview(&place.name) {
+                    true => format!("{}\n{}", runtimes.join("\n"), place.name),
+                    false => runtimes.join("\n"),
+                },
                 &versions,
             )
         };
@@ -920,13 +941,19 @@ impl Deployer {
             log.line(&why);
             t.skip(why);
         } else if native {
-            let steps = pipeline(app, &plan, Vec::new(), &self.toolbox)?;
+            let steps = pipeline(
+                previews::caches_of(app, &place.name),
+                &plan,
+                Vec::new(),
+                &self.toolbox,
+            )?;
             let report = steps
                 .run(
                     StepContext {
                         build: build.id,
                         dir: project.clone(),
                         env: env.clone(),
+                        writable: Vec::new(),
                         values: Default::default(),
                         log: log.clone(),
                         cancel: Cancel::default(),
@@ -981,6 +1008,7 @@ impl Deployer {
                             build: build.id,
                             dir: project.clone(),
                             env: env.clone(),
+                            writable: Vec::new(),
                             values: Default::default(),
                             log: log.clone(),
                             cancel: Cancel::default(),
@@ -1128,7 +1156,8 @@ impl Deployer {
                 .await?;
         }
         drop(slot);
-        let _ = tokio::fs::remove_dir_all(&workspace).await;
+        let made = workspace.clone();
+        let _ = tokio::task::spawn_blocking(move || hostrix_core::tree::remove(&made)).await;
         t.done();
 
         // 11. Freeze the release.
@@ -1228,7 +1257,8 @@ impl Deployer {
         if let Some(cache) = &self.toolbox.build_cache {
             let _ = cache.forget(app, &cleaned.removed);
         }
-        let _ = tokio::fs::remove_dir_all(&workspace).await;
+        let made = workspace.clone();
+        let _ = tokio::task::spawn_blocking(move || hostrix_core::tree::remove(&made)).await;
         t.done();
 
         let url = format!("http://127.0.0.1:{}", started[0].1);
@@ -1408,6 +1438,18 @@ impl Deployer {
         found.ok_or_else(|| no_repository(&app.name))
     }
 
+    /// What fetches `app`: with the rights of the GitHub App when it was given
+    /// its repository, otherwise as anybody does; and which it is.
+    async fn fetching(&self, app: &App) -> HostrixResult<(RepositoryCache, bool)> {
+        let given = self.stores.apps().repository_given(app).await?;
+        let repositories = if given {
+            self.repositories.clone()
+        } else {
+            self.repositories.as_anybody()
+        };
+        Ok((repositories, given))
+    }
+
     /// Deploys the environment `environment` of `app` as a person asked:
     /// `commit`, or else the tip of the branch the environment follows.
     pub async fn deploy_requested(
@@ -1425,9 +1467,11 @@ impl Deployer {
                 let branch = settings.branch.unwrap_or_else(|| record.branch.clone());
                 match &record.repository {
                     Some(repository) => {
-                        self.repositories
+                        let (repositories, given) = self.fetching(&record).await?;
+                        repositories
                             .tip(repository, &(self.url_of)(repository), &branch)
-                            .await?
+                            .await
+                            .map_err(|error| not_given(error, repository, given))?
                     }
                     None => self.edition_of(&record, None).await?.commit,
                 }
@@ -1631,7 +1675,7 @@ impl Deployer {
             Some(health) => Policy::from(health),
             None => Policy::http_root(self.default_grace),
         };
-        let watch = HealthWatch {
+        let mut watch = HealthWatch {
             check: policy.check,
             interval: policy.interval,
             timeout: policy.timeout,
@@ -1647,10 +1691,39 @@ impl Deployer {
             },
         };
         for (instance, port) in &started {
-            if let Err(error) = self.node.wait_healthy(*instance, *port, &watch).await {
-                abandon(started).await;
-                return Err(error);
+            let Err(error) = self.node.wait_healthy(*instance, *port, &watch).await else {
+                continue;
+            };
+            // One that ran before is not kept out of service by a command that
+            // its instances cannot run, or that passed when it ran beside them.
+            let others: Vec<InstanceId> = started.iter().map(|(id, _)| *id).collect();
+            let port_only = HealthWatch {
+                check: hostrix_contracts::model::HealthCheck::Tcp,
+                ..watch.clone()
+            };
+            if kind == Placed::Known
+                && matches!(
+                    watch.check,
+                    hostrix_contracts::model::HealthCheck::Command { .. }
+                )
+                && (error.kind() == hostrix_core::ErrorKind::NotImplemented
+                    || (self.alive_in(app, environment, &others).await)
+                        .is_ok_and(|alive| alive.is_empty()))
+                && (self.node.wait_healthy(*instance, *port, &port_only).await).is_ok()
+            {
+                let message = format!(
+                    "v{}: its health check is a command that does not pass in its instances \
+                     ({error}): only their port is checked. Give `[health]` a path, or a command \
+                     that its instances have, and deploy again",
+                    release.version
+                );
+                tracing::warn!(%app, %message);
+                self.alert(app, Severity::Warning, message);
+                watch = port_only;
+                continue;
             }
+            abandon(started).await;
+            return Err(error);
         }
         // Blue-green: all of them checked once more, together, right before
         // the switch (the first may have been healthy long before the last).
@@ -1909,7 +1982,8 @@ impl Deployer {
         front: &Front,
     ) -> HostrixResult<Vec<Route>> {
         let mut routes = Vec::new();
-        for domain in self.stores.domains().of_app(app).await? {
+        // Those it may serve: a domain is not taken by asking for it.
+        for domain in self.stores.domains().served(app).await? {
             if domain.environment != environment {
                 continue;
             }
@@ -2008,7 +2082,7 @@ impl Deployer {
         let routed = self
             .stores
             .domains()
-            .of_app(app)
+            .served(app)
             .await?
             .iter()
             .any(|d| d.environment == environment);
@@ -2300,7 +2374,7 @@ impl Deployer {
         };
         // The domains gone first: nothing keeps them, not even an instance
         // that does not answer.
-        let domains = self.stores.domains().of_app(app).await?;
+        let domains = self.stores.domains().served(app).await?;
         let remove: Vec<String> = proxy
             .routes()
             .await?
@@ -2876,6 +2950,12 @@ impl Deployer {
                 if let (Some(app), EventKind::AppDeleted) = (event.app, &event.kind) {
                     let deployer = self.clone();
                     queues.push(app, async move {
+                        // Its data goes with it: only what is really deleted.
+                        if deployer.stores.apps().get(app).await.is_ok() {
+                            tracing::error!(%app, "said deleted, and still there: nothing is taken away");
+                            return;
+                        }
+                        deployer.forget_caches(app.into());
                         match deployer.retire_app(app).await {
                             Ok(stopped) => tracing::info!(%app, stopped, "application deleted"),
                             Err(error) => {

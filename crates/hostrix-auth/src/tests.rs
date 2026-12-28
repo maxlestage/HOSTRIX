@@ -927,6 +927,132 @@ async fn someone_without_an_account_joins_with_their_invitation() {
     assert!(auth.invitation(&token).await.is_ok(), "it still waits");
 }
 
+/// Who holds an invitation may make the account of an address that is not
+/// theirs: the one the provider vouches for takes it back.
+#[tokio::test]
+async fn an_address_goes_to_who_proves_it() {
+    let (_dir, _clock, auth) = auth().await;
+    let owner = auth
+        .bootstrap_owner("max@example.com", "Max", PASSWORD)
+        .await
+        .unwrap();
+    let organizations = auth.stores().organizations();
+    let acme = organizations.create("acme", "", None).await.unwrap();
+    let invited = auth.invite(acme.id, "cy@example.com", Role::Viewer, owner.id);
+    let (_, token) = invited.await.unwrap();
+    let (_, cy, _) = auth.join(&token, "Not Cy", PASSWORD).await.unwrap();
+    let open = auth.sign_in(SignIn::new("cy@example.com", PASSWORD)).await;
+    let open = open.unwrap();
+    let key = auth.make_token(cy.id, "mine", None, services::Limits::default());
+    let key = key.await.unwrap();
+
+    let proven = |subject: &str, email: &str| identities::ProvenIdentity {
+        issuer: "https://idp.example.com".into(),
+        subject: subject.into(),
+        email: Some(email.into()),
+    };
+    let real = proven("cy", "cy@example.com");
+    let session = auth.sign_in_as(&real, SignIn::new("", "")).await.unwrap();
+    assert_eq!(session.session.user, cy.id);
+    // Whoever made the account is out, by every way.
+    assert!(auth.authenticate(open.token.expose()).await.is_err());
+    assert!(auth.authenticate(key.token.expose()).await.is_err());
+    let again = auth.sign_in(SignIn::new("cy@example.com", PASSWORD)).await;
+    assert_eq!(again.unwrap_err().kind(), ErrorKind::Unauthenticated);
+    assert!(auth.authenticate(session.token.expose()).await.is_ok());
+    assert!(actions(&auth).await.contains(&"user.address_proved".into()));
+
+    // An account that an admin made keeps its password.
+    let kept = auth.sign_in(SignIn::new("max@example.com", PASSWORD)).await;
+    let max = proven("max", "max@example.com");
+    auth.sign_in_as(&max, SignIn::new("", "")).await.unwrap();
+    let kept = kept.unwrap().token;
+    assert!(auth.authenticate(kept.expose()).await.is_ok());
+}
+
+#[tokio::test]
+async fn an_invitation_is_worth_what_its_author_still_may_give() {
+    let (_dir, _clock, auth) = auth().await;
+    auth.bootstrap_owner("max@example.com", "Max", PASSWORD)
+        .await
+        .unwrap();
+    let ana = auth
+        .create_user("ana@example.com", "Ana", Role::Admin, PASSWORD)
+        .await
+        .unwrap();
+    let organizations = auth.stores().organizations();
+    let acme = organizations.create("acme", "", None).await.unwrap();
+    let invited = auth.invite(acme.id, "cy@example.com", Role::Admin, ana.id);
+    let (_, token) = invited.await.unwrap();
+    assert!(auth.invitation(&token).await.is_ok());
+    let mut ana = auth.stores().users().get(ana.id).await.unwrap();
+    ana.role = Role::Viewer;
+    auth.stores().users().update(ana).await.unwrap();
+    assert!(auth.invitation(&token).await.is_err());
+    assert!(auth.join(&token, "Cy", PASSWORD).await.is_err());
+}
+
+#[test]
+fn those_who_try_at_once_try_no_more_than_the_others() {
+    let throttle = throttle::Throttle::default();
+    let now = chrono::Utc::now();
+    let begin = |email: &str, ip: &str| throttle.begin(email, Some(ip), now);
+    let held: Vec<_> = (0..5)
+        .map(|n| begin("max@example.com", &format!("203.0.113.{n}")).unwrap())
+        .collect();
+    let busy = begin("max@example.com", "203.0.113.9").unwrap_err();
+    assert!(matches!(busy, Locked::Account(_)), "{busy:?}");
+    drop(held);
+    assert!(begin("max@example.com", "203.0.113.9").is_ok());
+
+    // One line in IPv6 is one address, however it writes it.
+    let mut held = Vec::new();
+    for n in 0..20 {
+        held.push(
+            begin(
+                &format!("u{n}@example.com"),
+                &format!("2001:db8:1:2::{n:x}"),
+            )
+            .unwrap(),
+        );
+    }
+    let busy = begin("max@example.com", "2001:db8:1:2:ffff::1").unwrap_err();
+    assert!(matches!(busy, Locked::Address(_)), "{busy:?}");
+    assert!(begin("max@example.com", "2001:db8:1:3::1").is_ok());
+    let v4: Vec<_> = (0..20)
+        .map(|n| begin(&format!("v{n}@example.com"), "198.51.100.4").unwrap())
+        .collect();
+    assert!(begin("max@example.com", "::ffff:198.51.100.4").is_err());
+    drop(v4);
+}
+
+/// Someone who fails on purpose does not lock out who signs in from a device
+/// that is known.
+#[tokio::test]
+async fn a_known_device_is_not_locked_with_the_account() {
+    let (_dir, _clock, auth) = auth().await;
+    auth.bootstrap_owner("max@example.com", "Max", PASSWORD)
+        .await
+        .unwrap();
+    let phone = auth.sign_in(from_phone(None)).await.unwrap();
+    let device = phone.device.unwrap().expose().clone();
+    for _ in 0..5 {
+        let wrong = SignIn::new("max@example.com", "a wrong guess!!");
+        assert!(auth.sign_in(wrong).await.is_err());
+    }
+    let locked = auth.sign_in(SignIn::new("max@example.com", PASSWORD)).await;
+    assert_eq!(locked.unwrap_err().kind(), ErrorKind::LimitExceeded);
+    auth.sign_in(from_phone(Some(&device))).await.unwrap();
+    // Its own failures count.
+    for _ in 0..5 {
+        let mut wrong = from_phone(Some(&device));
+        wrong.password = Secret::new("a wrong guess!!".to_owned());
+        assert!(auth.sign_in(wrong).await.is_err());
+    }
+    let locked = auth.sign_in(from_phone(Some(&device))).await;
+    assert_eq!(locked.unwrap_err().kind(), ErrorKind::LimitExceeded);
+}
+
 #[tokio::test]
 async fn a_service_account_signs_with_keys_that_end_and_signs_in_nowhere() {
     let (_dir, clock, auth) = auth().await;

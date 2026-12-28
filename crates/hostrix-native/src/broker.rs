@@ -198,7 +198,15 @@ pub async fn serve(
     allowed: Option<u32>,
 ) -> HostrixResult<()> {
     loop {
-        let (stream, _) = listener.accept().await?;
+        let stream = match listener.accept().await {
+            Ok((stream, _)) => stream,
+            Err(error) => {
+                // Out of files for a moment, most often.
+                tracing::warn!(%error, "a request for a service was not accepted");
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                continue;
+            }
+        };
         let host = Arc::clone(&host);
         let segmenter = segmenter.clone();
         tokio::spawn(async move {

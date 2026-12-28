@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use hostrix_contracts::model::{HealthCheck, HealthReport};
-use hostrix_contracts::ports::HealthChecker;
+use hostrix_contracts::ports::{CommandCheck, HealthChecker};
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::id::InstanceId;
 use hostrix_manifest::plan::HealthPlan;
@@ -75,9 +75,12 @@ impl Policy {
     }
 }
 
-/// Where a command check runs.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// Where a command check runs: in its instance, or beside it when the instance
+/// is a process of HOSTRIX itself.
+#[derive(Debug, Clone, Default)]
 pub struct CommandContext {
+    /// The instance checked. None: no command is run.
+    pub instance: Option<(Instances, InstanceId)>,
     /// Its folder (the artifact of a native instance).
     pub dir: Option<PathBuf>,
     /// Its variables (`PORT` is added).
@@ -131,7 +134,34 @@ async fn http(path: &str, port: u16) -> Result<(), String> {
     }
 }
 
-async fn command(command: &str, port: u16, context: &CommandContext) -> Result<(), String> {
+/// Why a check did not pass.
+enum Why {
+    /// This time.
+    Now(String),
+    /// Never: such an instance is not checked so.
+    Never(String),
+}
+
+impl From<String> for Why {
+    fn from(why: String) -> Self {
+        Why::Now(why)
+    }
+}
+
+async fn command(text: &str, port: u16, context: &CommandContext) -> Result<(), Why> {
+    let Some((instances, instance)) = &context.instance else {
+        return Err(Why::Never("a command is run for an instance only".into()));
+    };
+    match instances.command_check(*instance, text).await {
+        CommandCheck::Passed => Ok(()),
+        CommandCheck::Failed(why) => Err(Why::Now(why)),
+        CommandCheck::Impossible(why) => Err(Why::Never(why)),
+        CommandCheck::Beside => Ok(beside(text, port, context).await?),
+    }
+}
+
+/// Runs `command` with the rights of HOSTRIX.
+async fn beside(command: &str, port: u16, context: &CommandContext) -> Result<(), String> {
     let mut child = tokio::process::Command::new("sh");
     child
         .arg("-c")
@@ -177,25 +207,44 @@ pub async fn probe(
     timeout: Duration,
     context: &CommandContext,
 ) -> HealthReport {
+    tried(check, port, timeout, context).await.0
+}
+
+/// The same, and whether it could pass another time.
+async fn tried(
+    check: &HealthCheck,
+    port: u16,
+    timeout: Duration,
+    context: &CommandContext,
+) -> (HealthReport, bool) {
     let started = Instant::now();
     let attempt = async {
         match check {
-            HealthCheck::Http { path } => http(path, port).await,
+            HealthCheck::Http { path } => http(path, port).await.map_err(Why::Now),
             HealthCheck::Tcp => tokio::net::TcpStream::connect(("127.0.0.1", port))
                 .await
                 .map(|_| ())
-                .map_err(|e| format!("port {port} refuses connections: {e}")),
+                .map_err(|e| Why::Now(format!("port {port} refuses connections: {e}"))),
             HealthCheck::Command { command: text } => command(text, port, context).await,
         }
     };
     let result = tokio::time::timeout(timeout, attempt)
         .await
-        .unwrap_or_else(|_| Err(format!("no answer within {} ms", timeout.as_millis())));
-    HealthReport {
-        healthy: result.is_ok(),
+        .unwrap_or_else(|_| {
+            let why = format!("no answer within {} ms", timeout.as_millis());
+            Err(Why::Now(why))
+        });
+    let (healthy, detail, again) = match result {
+        Ok(()) => (true, None, true),
+        Err(Why::Now(why)) => (false, Some(why), true),
+        Err(Why::Never(why)) => (false, Some(why), false),
+    };
+    let report = HealthReport {
+        healthy,
         latency_ms: millis(started),
-        detail: result.err(),
-    }
+        detail,
+    };
+    (report, again)
 }
 
 /// Waits until the instance on `port` passes `policy.healthy_threshold`
@@ -209,7 +258,12 @@ pub async fn wait_until_healthy(
     let mut in_a_row = 0;
     let mut last = None;
     loop {
-        let report = probe(&policy.check, port, policy.timeout, context).await;
+        let (report, again) = tried(&policy.check, port, policy.timeout, context).await;
+        if !again {
+            return Err(HostrixError::NotImplemented(
+                report.detail.unwrap_or_default(),
+            ));
+        }
         if report.healthy {
             in_a_row += 1;
             if in_a_row >= policy.healthy_threshold {

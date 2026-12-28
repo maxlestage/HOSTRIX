@@ -390,6 +390,7 @@ fn node(dir: &Path, given: &Value, control: &str) -> Arc<dyn hostrix_contracts::
         })),
         clock: Arc::clone(&clock),
         heartbeat: Duration::from_secs(1),
+        quiet: hostrix_nodes::agent::QUIET,
         software: env!("CARGO_PKG_VERSION").to_owned(),
         journal,
         updates: None,

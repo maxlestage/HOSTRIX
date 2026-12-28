@@ -26,7 +26,7 @@ curl -fsSL https://raw.githubusercontent.com/maxlestage/HOSTRIX/master/scripts/i
 Il vérifie le système, installe ce qui manque (`curl`, `tar`, `nftables`,
 `bubblewrap`…) avec les paquets du système, ouvre le web dans son pare-feu
 (firewalld, ufw) s'il en a un, crée l'utilisateur système `hostrix` (sans connexion), télécharge la
-dernière version et la vérifie avec ses `SHA256SUMS`, l'installe, écrit la
+dernière version, vérifie qu'elle est signée par HOSTRIX (Ed25519) et entière, l'installe, écrit la
 configuration s'il n'y en a pas, la vérifie, et démarre les services.
 
 Réglages, donnés en variables avant `bash` :
@@ -41,7 +41,8 @@ Réglages, donnés en variables avant `bash` :
 | `HOSTRIX_MACHINES=1` | Installe aussi QEMU et passt, pour les [machines virtuelles](servers.md#machines-virtuelles), et les active dans une nouvelle configuration |
 | `HOSTRIX_FIREWALL=1` | Active le pare-feu dans une nouvelle configuration, avec les ports d'écoute du serveur SSH |
 | `HOSTRIX_ARCHIVE=/chemin.tar.gz` | Installe cette archive (faite par `scripts/package.sh`) au lieu de télécharger |
-| `HOSTRIX_URL=https://…` | Où se trouvent l'archive et ses `SHA256SUMS` |
+| `HOSTRIX_URL=https://…` | Où se trouve la version : son archive, `SHA256SUMS`, `RELEASE` et `RELEASE.sig` |
+| `HOSTRIX_KEY=…` | La clé publique qui la signe, pour une version à vous ; vide : la signature n'est pas vérifiée |
 | `HOSTRIX_START=0` | Installe sans démarrer les services |
 | `HOSTRIX_MOVE_IN=/dossier` | Ramène ici le serveur mis dans ce dossier par `hostrixd --move-out` ([déménager](#changer-de-vps)) |
 | `HOSTRIX_MOVE_PASSPHRASE=…` | Sa phrase, quand personne ne peut la taper |

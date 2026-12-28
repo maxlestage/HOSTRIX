@@ -25,7 +25,7 @@ curl -fsSL https://raw.githubusercontent.com/maxlestage/HOSTRIX/master/scripts/i
 It checks the system, installs what is missing (`curl`, `tar`, `nftables`,
 `bubblewrap`…) with the packages of the system, lets the web through its firewall
 (firewalld, ufw) when it has one, creates the system user `hostrix` (no login), downloads the latest
-release and checks it against its `SHA256SUMS`, installs it, writes the
+release and checks that HOSTRIX signed it (Ed25519) and that it is whole, installs it, writes the
 configuration if there is none, checks it, and starts the services.
 
 Settings, given as variables before `bash`:
@@ -40,7 +40,8 @@ Settings, given as variables before `bash`:
 | `HOSTRIX_MACHINES=1` | Also installs QEMU and passt, for [virtual machines](servers.md#virtual-machines), and turns them on in a new configuration |
 | `HOSTRIX_FIREWALL=1` | Turns the firewall on in a new configuration, with the ports the SSH server listens on |
 | `HOSTRIX_ARCHIVE=/path.tar.gz` | Installs this archive (made by `scripts/package.sh`) instead of downloading |
-| `HOSTRIX_URL=https://…` | Where the archive and its `SHA256SUMS` are |
+| `HOSTRIX_URL=https://…` | Where the release is: its archive, `SHA256SUMS`, `RELEASE` and `RELEASE.sig` |
+| `HOSTRIX_KEY=…` | The public key it is signed with, for a release of yours; empty: the signature is not checked |
 | `HOSTRIX_START=0` | Installs without starting the services |
 | `HOSTRIX_MOVE_IN=/folder` | Brings here the server put in this folder by `hostrixd --move-out` ([moving](#moving-to-another-vps)) |
 | `HOSTRIX_MOVE_PASSPHRASE=…` | Its passphrase, when nobody can type it |

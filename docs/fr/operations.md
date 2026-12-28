@@ -553,7 +553,11 @@ curl -X PUT …/v1/apps/blog/project -d '{"organization": "acme", "project": "we
   `POST /v1/invitations/accept` : connecté avec l'adresse invitée, ou avec
   `name` et `password` pour créer son compte (`guest` de l'installation, membre
   de l'organisation). Il vaut sept jours et sert une fois ; réinviter la même
-  adresse le remplace, `DELETE` le retire.
+  adresse le remplace, `DELETE` le retire ; il ne vaut plus rien si qui l'a fait
+  ne peut plus donner ce rôle. Un compte créé ainsi n'a pas prouvé son adresse :
+  la première fois qu'un fournisseur de connexion s'en porte garant, la personne
+  à qui elle appartient prend le compte, et son mot de passe, ses clés et ses
+  sessions prennent fin.
 - Une application entre dans un projet (`PUT /v1/apps/:id/project`) par qui gère
   son accès et les applications du projet ; `DELETE` l'en sort. Une organisation
   ou un projet qui a des applications n'est pas supprimé.
@@ -563,6 +567,10 @@ curl -X PUT …/v1/apps/blog/project -d '{"organization": "acme", "project": "we
 
 - Les mots de passe sont hachés avec Argon2id ; les tentatives de connexion
   sont limitées.
+- Une application n'est récupérée d'un dépôt privé avec les droits de la GitHub
+  App qu'une fois reliée par qui gère toutes les applications de
+  l'installation, ou dans une organisation qui l'utilise déjà. Les autres le sont comme par n'importe qui ; de même pour les sous-modules
+  d'autres dépôts.
 - Authentification à deux facteurs (TOTP), avec dix codes de secours :
   `POST /v1/me/totp/setup` puis `/v1/me/totp/enable`. Changer le mot de passe,
   le second facteur ou les codes de secours redemande le mot de passe, et un
@@ -997,7 +1005,10 @@ les vôtres ne sont pas touchées) :
   `failure_window_secs` (lu dans le journal du serveur SSH) est bannie
   `ban_secs`, deux fois plus longtemps à chaque récidive, jusqu'à
   `max_ban_secs` ; les bannissements survivent aux redémarrages ; les réseaux
-  `trusted` ne sont jamais bannis.
+  `trusted` ne sont jamais bannis ;
+- les applications et les constructions n'interrogent pas l'hébergeur sur ce
+  serveur (`169.254.169.254`, en HTTP) : chez certains, il répond des clés.
+  `cloud_metadata = true` les laisse faire.
 
 ```sh
 hostrix-agent --print-firewall          # les règles qu'il appliquerait ; rien n'est appliqué
@@ -1156,7 +1167,9 @@ RELEASE_KEY=$(cat release.key) hostrix-agent --describe-release dist
 
 La clé privée signe, et reste loin des serveurs ; ils ne connaissent que la
 publique. `scripts/package.sh` écrit `RELEASE`, et le signe quand `RELEASE_KEY`
-contient la clé ; la CI le fait avec le secret du dépôt de ce nom. Un seul
+contient la clé. La CI l'a dans le secret du dépôt de ce nom, et signe dans une tâche
+qui ne lance aucun programme tout juste construit (`scripts/sign-release.sh`) : le
+code des dépendances ne tourne jamais à côté de la clé. Un seul
 `RELEASE` décrit les archives des deux architectures : `--describe-release` prend
 toutes celles du dossier. Pour changer
 de clé, mettez les deux clés publiques sur les serveurs, signez avec la nouvelle,

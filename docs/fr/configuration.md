@@ -112,6 +112,7 @@ Appliqué par hostrix-agent. Voir [Exploitation](operations.md#pare-feu).
 | `open_tcp`, `open_udp` | `[]` | D'autres ports ouverts à tous (ceux du proxy le sont de toute façon) |
 | `trusted` | `[]` | Adresses ou réseaux admis partout et jamais bannis |
 | `trusted_interfaces` | `["docker0"]` | Interfaces admises partout (`br-*` pour toutes les `br-…`) |
+| `cloud_metadata` | `false` | Les applications et les constructions peuvent-elles interroger l'hébergeur sur ce serveur (`169.254.169.254`) : chez certains, il répond ses clés. Root le peut toujours |
 | `ping` | `true` | Répondre au ping (10 par seconde au plus) |
 | `ssh_connections_per_minute` | `6` | Nouvelles connexions SSH par adresse et par minute |
 | `ban_after_failures`, `failure_window_secs` | `5`, `600` | Échecs de connexion qui bannissent une adresse, et en combien de temps |

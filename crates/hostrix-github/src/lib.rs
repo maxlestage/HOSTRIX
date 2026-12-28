@@ -39,7 +39,7 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use hostrix_contracts::prelude::*;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 pub use checks::{CheckReporter, DeploymentTarget, Deployments};
 pub use jwt::{AppKey, Claims};
@@ -134,6 +134,8 @@ struct TokenAnswer {
 #[derive(Debug, Default)]
 struct Cache {
     tokens: HashMap<u64, InstallationToken>,
+    /// Those that read one repository.
+    reading: HashMap<String, InstallationToken>,
     /// One lock per installation being fetched: the others wait for it.
     fetching: HashMap<u64, Arc<tokio::sync::Mutex<()>>>,
 }
@@ -316,8 +318,61 @@ impl GitHubApp {
         if let Some(token) = self.cached(installation) {
             return Ok(token);
         }
+        let token = self.new_token(installation, None).await?;
+        self.cache().tokens.insert(installation, token.clone());
+        Ok(token)
+    }
+
+    /// A token of `installation` that reads the contents of `full_name`, and
+    /// does nothing else.
+    pub(crate) async fn reading_token(
+        &self,
+        installation: u64,
+        full_name: &str,
+    ) -> HostrixResult<InstallationToken> {
+        let now = self.clock.now();
+        let left = |t: &InstallationToken| (t.expires_at - now).num_seconds();
+        let kept = self.cache().reading.get(full_name).cloned();
+        if let Some(token) = kept
+            && token.installation == installation
+            && left(&token) > REFRESH_BEFORE_SECS
+        {
+            return Ok(token);
+        }
+        let name = full_name.rsplit('/').next().unwrap_or(full_name);
+        let only = json!({ "repositories": [name], "permissions": { "contents": "read" } });
+        let token = match self.new_token(installation, Some(only)).await {
+            // Renamed on GitHub, which still answers to the name it had:
+            // asked for by its number.
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    hostrix_core::ErrorKind::NotFound | hostrix_core::ErrorKind::InvalidInput
+                ) =>
+            {
+                let path = format!("/repos/{full_name}");
+                let answer = self.request(installation, Method::Get, &path, None).await?;
+                let Some(id) = answer.body["id"].as_u64().filter(|_| answer.status == 200) else {
+                    return Err(error);
+                };
+                let only = json!({ "repository_ids": [id], "permissions": { "contents": "read" } });
+                self.new_token(installation, Some(only)).await?
+            }
+            token => token?,
+        };
+        let mut cache = self.cache();
+        cache.reading.retain(|_, token| left(token) > 0);
+        cache.reading.insert(full_name.to_owned(), token.clone());
+        Ok(token)
+    }
+
+    async fn new_token(
+        &self,
+        installation: u64,
+        only: Option<Value>,
+    ) -> HostrixResult<InstallationToken> {
         let path = format!("/app/installations/{installation}/access_tokens");
-        let answer = self.as_app(Method::Post, path, None).await?;
+        let answer = self.as_app(Method::Post, path, only).await?;
         if answer.status != 201 {
             let error = api_error(&answer, &format!("installation {installation}"));
             if answer.status == 404 {
@@ -331,7 +386,6 @@ impl GitHubApp {
             token: Secret::new(answer.token),
             expires_at: answer.expires_at,
         };
-        self.cache().tokens.insert(installation, token.clone());
         tracing::debug!(installation, expires_at = %token.expires_at, "new GitHub installation token");
         Ok(token)
     }
@@ -339,7 +393,11 @@ impl GitHubApp {
     /// Drops the token kept for `installation` (revoked, or the App was
     /// uninstalled): the next request gets a new one.
     pub fn forget(&self, installation: u64) {
-        self.cache().tokens.remove(&installation);
+        let mut cache = self.cache();
+        cache.tokens.remove(&installation);
+        cache
+            .reading
+            .retain(|_, token| token.installation != installation);
     }
 
     /// How many installation tokens are kept.

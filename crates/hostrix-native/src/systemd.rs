@@ -426,24 +426,35 @@ impl LocalUnits {
         let mut options = std::fs::OpenOptions::new();
         options.create(true).append(true);
         #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o640);
-        options.open(&path)?;
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o660);
+        let file = options.open(&path)?;
+        // Whoever collects it empties it too, once read.
         #[cfg(unix)]
-        std::os::unix::fs::chown(&path, None, Some(group))?;
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::os::unix::fs::fchown(&file, None, Some(group))?;
+            file.set_permissions(std::fs::Permissions::from_mode(0o660))?;
+        }
         Ok(())
     }
 
     fn write_private(path: &Path, text: &str) -> HostrixResult<()> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt as _;
+                std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))?;
+            }
         }
         let partial = path.with_extension("partial");
-        std::fs::write(&partial, text)?;
+        let _ = std::fs::remove_file(&partial);
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        // Closed to the others from its first byte.
         #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            std::fs::set_permissions(&partial, std::fs::Permissions::from_mode(0o600))?;
-        }
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        std::io::Write::write_all(&mut options.open(&partial)?, text.as_bytes())?;
         std::fs::rename(partial, path)?;
         Ok(())
     }

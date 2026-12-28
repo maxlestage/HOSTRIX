@@ -14,7 +14,9 @@
 use hostrix_contracts::prelude::*;
 use hostrix_database::audit::{Actor, NewEntry};
 
-use crate::{Auth, NewSession, SignIn, unauthenticated};
+use hostrix_database::models::User;
+
+use crate::{Auth, NewSession, SESSION_PREFIX, SignIn, hash_password, new_token, unauthenticated};
 
 /// Who a provider recognised.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,6 +60,13 @@ impl Auth {
                 Err(e) => return Err(e),
             },
         };
+        // Who made this account held an invitation, not the address: whoever
+        // the address belongs to takes it, and they are out.
+        let user = if linked.is_none() && self.stores.users().is_to_prove(user.id).await? {
+            self.take_over(user).await?
+        } else {
+            user
+        };
         attempt.email.clone_from(&user.email);
         if user.disabled {
             let why = "this account is disabled";
@@ -73,9 +82,11 @@ impl Auth {
         }
         // Only its code can be guessed: without one, who fails with its
         // password keeps nobody out.
-        if user.totp_secret.is_some() {
-            self.check_lock(&attempt)?;
-        }
+        let _trying = if user.totp_secret.is_some() {
+            Some(self.check_lock(&attempt).await?)
+        } else {
+            None
+        };
         self.check_code(&user, &attempt).await?;
         if linked.is_none() {
             self.stores
@@ -90,6 +101,29 @@ impl Auth {
             .await;
         }
         self.open(&user, attempt, &who.issuer).await
+    }
+
+    /// Leaves nothing of `user` to who made the account: neither password, nor
+    /// second factor, nor session, nor token.
+    async fn take_over(&self, mut user: User) -> HostrixResult<User> {
+        user.password_hash = hash_password(&new_token(SESSION_PREFIX)?).await?;
+        user.totp_secret = None;
+        let user = self.stores.users().update(user).await?;
+        self.stores.recovery_codes().replace(user.id, &[]).await?;
+        self.stores.sessions().revoke_all(user.id, None).await?;
+        for token in self.stores.tokens().of_user(user.id).await? {
+            self.stores.tokens().revoke(user.id, token.id).await?;
+        }
+        for mut device in self.stores.devices().of_user(user.id).await? {
+            device.revoked_at = Some(self.now());
+            self.stores.devices().save(&device).await?;
+        }
+        self.stores.users().proved(user.id).await?;
+        self.audit(
+            NewEntry::new(Actor::User(user.id), "user.address_proved").target(user.email.clone()),
+        )
+        .await;
+        Ok(user)
     }
 
     /// Writes that nobody was signed in, and says why.

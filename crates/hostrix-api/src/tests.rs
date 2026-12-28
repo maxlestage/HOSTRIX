@@ -2042,9 +2042,12 @@ mod github_webhooks {
         assert_eq!((status, body["status"].as_str()), (202, Some("accepted")));
         assert_eq!(body["event"], "push");
 
-        // The same delivery, played again, is not handled twice.
-        let (status, body) = deliver(&client, "aaaa-2", "push", push, signed(push)).await;
-        assert_eq!((status, body["status"].as_str()), (200, Some("duplicate")));
+        // The same delivery, played again, is not handled twice, under another
+        // identifier either: the signature does not cover it.
+        for again in ["aaaa-2", "aaaa-3"] {
+            let (status, body) = deliver(&client, again, "push", push, signed(push)).await;
+            assert_eq!((status, body["status"].as_str()), (200, Some("duplicate")));
+        }
     }
 
     #[tokio::test]
@@ -2116,6 +2119,37 @@ mod github_webhooks {
     }
 
     #[tokio::test]
+    async fn a_push_to_what_everybody_reads_needs_nobody_s_leave() {
+        use hostrix_database::stores::NewApp;
+        let (_dir, client, stores, _bus) = setup(Some(SECRET)).await;
+        let shop = NewApp::new("shop").repository("max/shop");
+        stores.apps().create(shop).await.unwrap();
+        for (n, (private, told)) in [(Some(true), 0), (None, 0), (Some(false), 1)]
+            .into_iter()
+            .enumerate()
+        {
+            let mut repository = serde_json::json!({ "full_name": "max/shop" });
+            if let Some(private) = private {
+                repository["private"] = private.into();
+            }
+            let body = serde_json::to_vec(&serde_json::json!({
+                "ref": "refs/heads/main", "before": "0".repeat(40), "after": "1".repeat(40),
+                "repository": repository, "pusher": { "name": "max" }, "head_commit": null,
+            }))
+            .unwrap();
+            let (status, answer) =
+                deliver(&client, &format!("a-{n}"), "push", &body, signed(&body)).await;
+            assert_eq!(status, 202, "{answer}");
+            let pushes = hostrix_database::audit::AuditQuery {
+                action: Some("github.push".into()),
+                ..Default::default()
+            };
+            let pushes = stores.audit().list(&pushes).await.unwrap();
+            assert_eq!(pushes.len(), told, "{private:?}");
+        }
+    }
+
+    #[tokio::test]
     async fn what_github_says_becomes_hostrix_events() {
         use hostrix_database::stores::NewApp;
         let (_dir, client, stores, bus) = setup(Some(SECRET)).await;
@@ -2133,6 +2167,12 @@ mod github_webhooks {
             )
             .await
             .unwrap();
+        for app in [&shop, &staging] {
+            stores.apps().give_repository(app).await.unwrap();
+        }
+        // Whoever named it here was not let read it: they are told nothing.
+        let curious = NewApp::new("curious").repository("max/shop");
+        stores.apps().create(curious).await.unwrap();
         let mut sub = bus.subscribe(hostrix_events::Filter::all());
         let commit = "0123456789abcdef0123456789abcdef01234567";
         let push = |repo: &str, reference: &str| {
@@ -2291,6 +2331,11 @@ mod repositories {
                     answer(200, serde_json::json!({ "id": 1 }))
                 }
                 "/repos/max/shop" => answer(200, repo("max/shop", "trunk", false)),
+                "/repos/max/secret/installation" => answer(200, serde_json::json!({ "id": 1 })),
+                "/repos/max/secret" => answer(
+                    200,
+                    serde_json::json!({ "full_name": "max/secret", "default_branch": "main", "private": true, "archived": false }),
+                ),
                 "/repos/max/old" => answer(200, repo("max/old", "main", true)),
                 _ => answer(404, serde_json::json!({ "message": "Not Found" })),
             });
@@ -2382,6 +2427,72 @@ mod repositories {
             ["app.disconnect", "app.connect", "app.connect", "app.create"]
         );
         assert_eq!(log[2]["details"]["installation"], 1);
+    }
+
+    /// The GitHub App reaches repositories that not everybody here may read:
+    /// who has one application must not deploy them in it, to read them.
+    #[tokio::test]
+    async fn a_private_repository_is_not_for_who_has_one_application() {
+        let (_dir, client, owner) = client(true).await;
+        let call = async |method: &str, path: &str, token: &str, body: Value| {
+            let request = match method {
+                "PUT" => client.put(path),
+                _ => client.post(path),
+            };
+            let answer = request.header("authorization", token).json(&body).await;
+            (answer.status().as_u16(), answer.text())
+        };
+        for name in ["shop", "blog"] {
+            let new = serde_json::json!({ "name": name });
+            assert_eq!(call("POST", "/v1/apps", &owner, new).await.0, 201);
+        }
+        let ana = serde_json::json!({ "email": "ana@example.com", "name": "Ana", "role": "guest", "password": PASSWORD });
+        assert_eq!(call("POST", "/v1/users", &owner, ana).await.0, 201);
+        let role = serde_json::json!({ "role": "developer" });
+        let path = "/v1/apps/blog/access/ana@example.com";
+        let (status, said) = call("PUT", path, &owner, role).await;
+        assert!((200..300).contains(&status), "{said}");
+        let signing =
+            serde_json::json!({ "email": "ana@example.com", "password": PASSWORD }).to_string();
+        let signed = client
+            .post("/v1/auth/sign-in")
+            .header("content-type", "application/json")
+            .body(signing)
+            .await;
+        let signed: Value = signed.json();
+        let ana = format!("Bearer {}", signed["token"].as_str().unwrap());
+
+        let secret = || serde_json::json!({ "repository": "max/secret" });
+        let connect = "/v1/apps/blog/repository";
+        let (status, said) = call("PUT", connect, &ana, secret()).await;
+        assert_eq!(status, 400, "{said}");
+        assert!(said.contains("does not reach max/secret"), "{said}");
+        // As for one that is not there.
+        let none = serde_json::json!({ "repository": "max/nothing" });
+        let (_, other) = call("PUT", connect, &ana, none).await;
+        assert_eq!(said, other.replace("max/nothing", "max/secret"));
+        // One that everybody reads, and one that an owner connected.
+        let open = serde_json::json!({ "repository": "max/shop" });
+        assert_eq!(call("PUT", connect, &ana, open).await.0, 200);
+        assert_eq!(call("PUT", connect, &owner, secret()).await.0, 200);
+        // Refused for its branch, it keeps the one it had.
+        let bad = serde_json::json!({ "repository": "max/shop", "branch": " " });
+        assert_eq!(call("PUT", connect, &ana, bad).await.0, 400);
+        assert_eq!(call("PUT", connect, &ana, secret()).await.0, 200, "its own");
+
+        // Written in its settings, it is not given; nor by an owner who changes
+        // something else.
+        let patch = async |token: &str, body: Value| {
+            let request = client.patch("/v1/apps/blog").header("authorization", token);
+            assert_eq!(request.json(&body).await.status().as_u16(), 200, "{body}");
+        };
+        patch(&ana, serde_json::json!({ "repository": "max/shop" })).await;
+        patch(&ana, secret()).await;
+        patch(&owner, serde_json::json!({ "auto_deploy": false })).await;
+        let (status, said) = call("PUT", connect, &ana, secret()).await;
+        assert_eq!(status, 400, "{said}");
+        patch(&owner, secret()).await;
+        assert_eq!(call("PUT", connect, &ana, secret()).await.0, 200, "given");
     }
 
     #[tokio::test]

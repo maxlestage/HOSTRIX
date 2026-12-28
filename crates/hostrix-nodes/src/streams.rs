@@ -126,8 +126,12 @@ impl Registry {
         if let Some(to) = to {
             let mut here = TcpStream::connect(to).await?;
             let _ = here.set_nodelay(true);
+            let (registry, node) = (self.clone(), node.to_owned());
             tokio::spawn(async move {
-                let _ = tokio::io::copy_bidirectional(&mut stream, &mut here).await;
+                tokio::select! {
+                    _ = tokio::io::copy_bidirectional(&mut stream, &mut here) => {}
+                    () = registry.dismissed(&node) => {}
+                }
             });
             return Ok(());
         }

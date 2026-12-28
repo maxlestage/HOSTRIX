@@ -13,6 +13,8 @@ use crate::Delivery;
 pub struct Push {
     /// The repository (`owner/name`).
     pub repository: String,
+    /// Everybody may read it.
+    pub public: bool,
     /// The branch pushed to, when it is a branch.
     pub branch: Option<String>,
     /// The tag pushed, when it is a tag.
@@ -38,6 +40,8 @@ pub struct Push {
 pub struct PullRequest {
     /// The repository (`owner/name`).
     pub repository: String,
+    /// Everybody may read it.
+    pub public: bool,
     /// `opened`, `synchronize`, `reopened`, `closed`…
     pub action: String,
     /// Its number.
@@ -61,6 +65,8 @@ pub struct PullRequest {
 pub struct Release {
     /// The repository (`owner/name`).
     pub repository: String,
+    /// Everybody may read it.
+    pub public: bool,
     /// `published`, `released`, `deleted`…
     pub action: String,
     /// Its tag.
@@ -98,6 +104,7 @@ pub enum GitHubEvent {
 #[derive(Deserialize)]
 struct Repo {
     full_name: String,
+    private: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -203,6 +210,7 @@ impl GitHubEvent {
             "push" => {
                 let p: PushPayload = read(payload, "push")?;
                 GitHubEvent::Push(Push {
+                    public: p.repository.private == Some(false),
                     repository: p.repository.full_name,
                     branch: p.reference.strip_prefix("refs/heads/").map(str::to_string),
                     tag: p.reference.strip_prefix("refs/tags/").map(str::to_string),
@@ -225,6 +233,7 @@ impl GitHubEvent {
                     _ => true,
                 };
                 GitHubEvent::PullRequest(PullRequest {
+                    public: p.repository.private == Some(false),
                     repository: p.repository.full_name,
                     action: p.action,
                     number: p.pull_request.number,
@@ -239,6 +248,7 @@ impl GitHubEvent {
             "release" => {
                 let p: ReleasePayload = read(payload, "release")?;
                 GitHubEvent::Release(Release {
+                    public: p.repository.private == Some(false),
                     repository: p.repository.full_name,
                     action: p.action,
                     tag: p.release.tag_name,
@@ -360,6 +370,7 @@ mod tests {
         assert_eq!(
             GitHubEvent::from_delivery(&delivery("release", release)).unwrap(),
             GitHubEvent::Release(Release {
+                public: false,
                 repository: "max/shop".into(),
                 action: "published".into(),
                 tag: "v2.0.0".into(),

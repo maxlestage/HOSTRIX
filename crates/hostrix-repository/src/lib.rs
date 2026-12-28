@@ -120,6 +120,14 @@ impl RepositoryCache {
         }
     }
 
+    /// The same cache, fetching as anybody does: only what is public.
+    pub fn as_anybody(&self) -> Self {
+        RepositoryCache {
+            credentials: None,
+            ..self.clone()
+        }
+    }
+
     /// The same cache, fetching with the tokens of `credentials` when a
     /// request brings none.
     pub fn with_credentials(mut self, credentials: Arc<dyn Credentials>) -> Self {

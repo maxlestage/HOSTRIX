@@ -24,6 +24,7 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::id::{AppId, InstanceId};
+use hostrix_core::lines::Lines;
 use hostrix_core::secret::Masks;
 use hostrix_runtime::Instances;
 use serde::{Deserialize, Serialize};
@@ -348,6 +349,12 @@ impl LogStore {
     }
 }
 
+/// The most a file an instance writes to holds: what was read of it is in the
+/// logs of its application, that have limits of their own.
+const LARGEST: u64 = 32 * 1024 * 1024;
+/// The most read of a file at a time.
+const AT_ONCE: u64 = 4 * 1024 * 1024;
+
 /// Follows the files the instances write their output to, and keeps their
 /// lines in the logs of their applications.
 pub struct Collector {
@@ -355,7 +362,9 @@ pub struct Collector {
     instances: Instances,
     store: LogStore,
     /// How far each file was read, and the line not finished yet.
-    read: Mutex<HashMap<InstanceId, (u64, Vec<u8>)>>,
+    read: Mutex<HashMap<InstanceId, (u64, Lines)>>,
+    /// Read this far, a file starts again from nothing.
+    largest: u64,
     forget_after: Duration,
 }
 
@@ -377,7 +386,14 @@ impl Collector {
             store,
             read: Mutex::default(),
             forget_after: Duration::from_secs(3600),
+            largest: LARGEST,
         }
+    }
+
+    /// The same, a file starting again from nothing past `bytes`.
+    pub fn emptying_after(mut self, bytes: u64) -> Self {
+        self.largest = bytes;
+        self
     }
 
     /// The same, removing the file of an instance gone once read and
@@ -421,32 +437,51 @@ impl Collector {
 
     fn read_file(&self, app: AppId, instance: InstanceId, path: &Path) -> HostrixResult<usize> {
         let mut read = self.read.lock().unwrap_or_else(PoisonError::into_inner);
-        let (offset, partial) = read.entry(instance).or_insert((0, Vec::new()));
+        let (offset, partial) = read.entry(instance).or_default();
         let mut file = std::fs::File::open(path)?;
         let len = file.metadata()?.len();
         if len < *offset {
             // Truncated: from the start again.
             *offset = 0;
-            partial.clear();
+            *partial = Lines::default();
         }
-        if len == *offset {
-            return Ok(0);
+        let mut lines = Vec::new();
+        // An instance that writes faster than it is read does not fill the
+        // disk: what is too far behind is not kept.
+        let behind = (len - *offset).saturating_sub(self.largest);
+        if behind > 0 {
+            *offset += behind;
+            *partial = Lines::default();
+            lines.push(format!(
+                "[hostrix] {behind} bytes written too fast are not kept"
+            ));
         }
         file.seek(SeekFrom::Start(*offset))?;
         let mut bytes = Vec::new();
-        file.take(len - *offset).read_to_end(&mut bytes)?;
-        *offset = len;
-        partial.extend_from_slice(&bytes);
-        let Some(end) = partial.iter().rposition(|b| *b == b'\n') else {
-            return Ok(0);
-        };
-        let whole: Vec<u8> = partial.drain(..=end).collect();
-        let lines: Vec<String> = String::from_utf8_lossy(&whole)
-            .lines()
-            .map(str::to_owned)
-            .collect();
+        while *offset < len {
+            bytes.clear();
+            let mut part = Read::by_ref(&mut file).take(AT_ONCE.min(len - *offset));
+            let got = part.read_to_end(&mut bytes)?;
+            if got == 0 {
+                break;
+            }
+            *offset += got as u64;
+            partial.take(&bytes, |line| lines.push(line.to_owned()));
+        }
+        if *offset >= self.largest {
+            // Whoever writes it does so at its end, wherever it is.
+            match std::fs::OpenOptions::new().write(true).open(path) {
+                Ok(file) => {
+                    file.set_len(0)?;
+                    *offset = 0;
+                }
+                Err(error) => tracing::debug!(%instance, %error, "its file is not emptied"),
+            }
+        }
         drop(read);
-        self.store.append(app, Some(instance), &lines)?;
+        if !lines.is_empty() {
+            self.store.append(app, Some(instance), &lines)?;
+        }
         Ok(lines.len())
     }
 

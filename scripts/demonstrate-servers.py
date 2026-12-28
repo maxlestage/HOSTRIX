@@ -53,6 +53,7 @@ class Balancer(Machine):
             await asyncio.gather(*(self._check(server) for server in self.servers))
 
     async def _check(self, server):
+        missed = 0
         while True:
             leads = False
             with contextlib.suppress(Exception):
@@ -63,7 +64,9 @@ class Balancer(Machine):
                 # Those of the one before go nowhere.
                 for task in list(self.carried):
                     task.cancel()
-            elif not leads and self.leader is server:
+            missed = 0 if leads else missed + 1
+            # Once is a machine out of breath.
+            if missed == 2 and self.leader is server:
                 self.leader = None
             await asyncio.sleep(1)
 
@@ -208,7 +211,11 @@ def main():
             led = time.monotonic() - lost
             assert led > 1, "the server cut was not the one that led"
             shop(balancer, ca, {"version": 2})
-            eventually("the nodes found it", first.patience(90), online)
+            # What the one before wrote says nothing: heard by this one.
+            heard = {name: one["last_seen_at"] for name, one in nodes(owner).items()}
+            eventually("the nodes found it", first.patience(90), lambda: online() and all(
+                one["last_seen_at"] > heard[name] for name, one in nodes(owner).items()) or None)
+            found = time.monotonic() - lost
             time.sleep(first.patience(10))
         asked, failed, gap = visitor.tally(lost)
         late = visitor.since(time.monotonic() - first.patience(10))
@@ -218,7 +225,8 @@ def main():
                         instances=2, nodes=True)
         shop(balancer, ca, {"version": 3, "greeting": "kept"})
         report("6. The server that leads is lost",
-               f"cut without a word; another one leads after {led:.0f} s, found by the load balancer alone",
+               f"cut without a word; another one leads after {led:.0f} s, found by the load balancer alone, "
+               f"then by the two nodes, {found:.0f} s after the loss",
                f"the site, for a visitor who never stops: {gap:.1f} s without an answer ({failed} of {asked} requests)",
                "the change made just before the loss is there, and the session of the owner goes on",
                f"the next push is deployed by the new one: {time.monotonic() - began:.0f} s")

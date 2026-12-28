@@ -136,15 +136,13 @@ impl Server {
     }
 
     async fn app(&self, name: &str) -> AppId {
-        self.stores
-            .apps()
-            .create(NewApp {
-                auto_deploy: true,
-                ..NewApp::new(name).repository("acme/shop").branch("main")
-            })
-            .await
-            .unwrap()
-            .id
+        let new = NewApp {
+            auto_deploy: true,
+            ..NewApp::new(name).repository("acme/shop").branch("main")
+        };
+        let app = self.stores.apps().create(new).await.unwrap();
+        self.stores.apps().give_repository(&app).await.unwrap();
+        app.id
     }
 }
 

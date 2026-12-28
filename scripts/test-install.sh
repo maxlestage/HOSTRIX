@@ -169,7 +169,27 @@ if HOSTRIX_ARCHIVE=/tmp/bad/$archive HOSTRIX_EMAIL= bash /src/scripts/install.sh
   echo "an altered archive was installed" >&2; exit 1
 fi
 grep -q "does not match its SHA256SUMS" /tmp/bad.log
-echo "installed, running, firewall applied, upgraded, moved, tampering refused"
+
+# Downloaded, a release is installed only when it is signed with the key given,
+# and is the one described; on the systems whose openssl is too old for it too.
+release=/tmp/release && mkdir $release && cp /src/dist/SHA256SUMS "/src/dist/$archive" $release/
+download() { env -u HOSTRIX_ARCHIVE HOSTRIX_URL=file://$release "$@" HOSTRIX_EMAIL= bash /src/scripts/install.sh; }
+refused() {
+  if download HOSTRIX_KEY="$2" > /tmp/signed.log 2>&1; then echo "installed: $1" >&2; exit 1; fi
+  grep -q "$1" /tmp/signed.log || { cat /tmp/signed.log >&2; exit 1; }
+}
+key=$(cat /signed/key)
+cp /signed/true/* $release/
+download HOSTRIX_KEY="$key" > /tmp/signed.log 2>&1 || { cat /tmp/signed.log >&2; exit 1; }
+grep -q "release checked" /tmp/signed.log
+refused "not signed with the key" "$(printf '0%.0s' $(seq 64))"
+cp /signed/another/RELEASE $release/
+refused "not signed with the key" "$key"
+cp /signed/another/RELEASE.sig $release/
+refused "not the one the release describes" "$key"
+rm $release/RELEASE.sig
+refused "RELEASE.sig cannot be downloaded" "$key"
+echo "installed, running, firewall applied, upgraded, moved, tampering refused, signature checked"
 EOF
 }
 
@@ -181,6 +201,21 @@ SYSTEMS=(debian:bookworm debian:trixie ubuntu:22.04 ubuntu:24.04 ubuntu:26.04
 logs=$(mktemp -d)
 trap 'rm -rf "$logs"' EXIT
 
+# A release signed with a key of this test, and another that describes another
+# archive.
+signed="$logs/signed" && mkdir "$signed" "$signed/true" "$signed/another"
+openssl genpkey -algorithm ed25519 -out "$logs/release.pem"
+openssl pkey -in "$logs/release.pem" -pubout -outform DER | tail -c 32 | od -An -tx1 | tr -d ' \n' > "$signed/key"
+for one in true another; do
+  sum=$(sha256sum "dist/$archive" | cut -d' ' -f1)
+  [ "$one" = true ] || sum=$(printf 'f%.0s' $(seq 64))
+  printf '{ "archive_sha256": "%s" }' "$sum" > "$signed/$one/RELEASE"
+  { printf 'hostrix release\n'; cat "$signed/$one/RELEASE"; } > "$logs/message"
+  openssl pkeyutl -sign -rawin -inkey "$logs/release.pem" -in "$logs/message" |
+    od -An -tx1 | tr -d ' \n' > "$signed/$one/RELEASE.sig"
+done
+chmod -R a+rX "$logs"
+
 try() {
   local image="$1" port="$2" first=""
   case "$image" in
@@ -190,7 +225,7 @@ try() {
   # NET_ADMIN and SYS_ADMIN: for nft, in a namespace of its own (unshare -n).
   docker run --rm --network host --cap-add NET_ADMIN --cap-add SYS_ADMIN \
     --security-opt apparmor=unconfined "${proxies[@]}" -e PORT="$port" \
-    -v "$PWD:/src:ro" "$image" bash -c "$first$(inside)"
+    -v "$PWD:/src:ro" -v "$signed:/signed:ro" "$image" bash -c "$first$(inside)"
 }
 
 # Four at a time: each compiles nothing, but installs and hashes.

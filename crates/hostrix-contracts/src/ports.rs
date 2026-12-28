@@ -79,12 +79,38 @@ pub trait Runtime: Send + Sync {
         let _ = (spec, watch);
     }
 
+    /// Runs `command`, a health check of its application, where the instance
+    /// runs and with its rights: what a project asks for never runs with
+    /// those of HOSTRIX. A runtime that cannot says so (this default).
+    async fn command_check(&self, instance: InstanceId, command: &str) -> CommandCheck {
+        let _ = (instance, command);
+        CommandCheck::Impossible(
+            "a command cannot be run inside this instance: give the health check a path, or \
+             tcp = true"
+                .to_owned(),
+        )
+    }
+
     /// What an instance on another machine uses: its CPU in percent of one,
     /// its memory in bytes.
     fn usage(&self, instance: InstanceId) -> Option<(f64, u64)> {
         let _ = instance;
         None
     }
+}
+
+/// What a health check that is a command gave ([`Runtime::command_check`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CommandCheck {
+    /// It ended well.
+    Passed,
+    /// It did not; why.
+    Failed(String),
+    /// No command is run in such an instance, now or later; why.
+    Impossible(String),
+    /// The instance is a process of HOSTRIX, with the same rights: the command
+    /// may be run beside it.
+    Beside,
 }
 
 /// Checks that an instance answers.

@@ -15,6 +15,10 @@ use crate::cidr::Cidr;
 /// touches no other table: Docker's, or those of the administrator, stay.
 pub const TABLE: &str = "hostrix";
 
+/// Where a provider answers, to whoever asks from the server, what it was
+/// made with: at some, its keys.
+pub const METADATA: [&str; 2] = ["ip daddr 169.254.169.254", "ip6 daddr fd00:ec2::254"];
+
 /// What comes in. Everything else is dropped.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Policy {
@@ -35,6 +39,9 @@ pub struct Policy {
     /// for them to reach the service ports of the server. `br-*` names
     /// every interface starting with `br-`.
     pub trusted_interfaces: Vec<String>,
+    /// Whether what runs here, root apart, may ask the provider about this
+    /// server ([`METADATA`]).
+    pub metadata: bool,
 }
 
 impl Default for Policy {
@@ -47,6 +54,7 @@ impl Default for Policy {
             ping: true,
             trusted: Vec::new(),
             trusted_interfaces: vec!["docker0".to_owned()],
+            metadata: false,
         }
     }
 }
@@ -289,6 +297,24 @@ impl Policy {
             );
         }
         let _ = writeln!(s, "\t}}");
+        if !self.metadata {
+            // By HTTP only: some providers answer the names there too. What
+            // root runs (cloud-init) still asks.
+            for (chain, who) in [("output", "meta skuid != 0 "), ("forward", "")] {
+                let _ = writeln!(s, "\n\tchain {chain} {{");
+                let _ = writeln!(
+                    s,
+                    "\t\ttype filter hook {chain} priority filter; policy accept;"
+                );
+                for to in METADATA {
+                    let _ = writeln!(
+                        s,
+                        "\t\t{to} tcp dport {{ 80, 443 }} {who}reject with tcp reset"
+                    );
+                }
+                let _ = writeln!(s, "\t}}");
+            }
+        }
         let _ = writeln!(s, "}}");
         s
     }
@@ -326,6 +352,14 @@ mod tests {
         assert!(script.contains("icmp type echo-request limit rate 10/second accept"));
         assert!(script.contains("nd-neighbor-solicit"));
         assert!(script.contains("udp sport 67 udp dport 68 accept"));
+        let asks = "ip daddr 169.254.169.254 tcp dport { 80, 443 }";
+        assert!(script.contains(&format!("{asks} meta skuid != 0 reject")));
+        assert!(script.contains(&format!("{asks} reject")), "containers");
+        let told = Policy {
+            metadata: true,
+            ..Policy::default()
+        };
+        assert!(!told.ruleset(&[], now()).contains("169.254"));
         assert!(!script.contains("udp dport {"));
         assert!(!script.contains("elements"));
         // The rate limit comes before the port is let in.
@@ -348,6 +382,7 @@ mod tests {
                 "2001:db8::/32".parse().unwrap(),
             ],
             trusted_interfaces: vec!["br-*".to_owned()],
+            metadata: true,
         };
         let bans = [
             ban("203.0.113.5", 60),

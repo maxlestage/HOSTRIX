@@ -481,7 +481,7 @@ versions = [
       ["48.1" true false "Tests de charge globaux"]
       ["48.2" true false "Tests de panne multi-régions"]
       ["48.3" true false "Tests de restauration totale"]
-      ["48.4" false true "Audit de sécurité externe"]
+      ["48.4" false true "Audit de sécurité externe (la relecture interne est faite et ses corrections testées ; reste le regard d'un tiers)"]
       ["48.5" true false "Vérification des permissions multi-tenant"]
       ["48.6" true false "Tests de migrations de versions"]
       ["48.7" true false "Tests de haute disponibilité"]

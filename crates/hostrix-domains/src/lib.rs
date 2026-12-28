@@ -11,6 +11,9 @@
 //!   resolves to must be one of the server's ([`Domains::verify`]), so that
 //!   all its traffic comes here and Let's Encrypt can validate it; the
 //!   answer says what to change when it does not ([`Verification`]);
+//! - an application of an **organisation** proves too that the domain is of
+//!   its organisation, with a TXT record ([`OWNER_NAME`]): addresses alone do
+//!   not say whose it is, when several share a server;
 //! - a name under the base domain belongs to the application it names:
 //!   `shop.apps.example.com` cannot be added to another application.
 //!
@@ -24,7 +27,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
-use hostrix_core::id::AppId;
+use hostrix_core::id::{AppId, OrganizationId};
 use hostrix_database::models::{Domain, TlsStatus};
 use hostrix_database::stores::{Stores, normalize_hostname};
 use serde::{Deserialize, Serialize};
@@ -34,6 +37,9 @@ use serde::{Deserialize, Serialize};
 pub trait Resolve: Send + Sync {
     /// The addresses (A and AAAA) of `host`; none when it does not exist.
     async fn addresses(&self, host: &str) -> HostrixResult<Vec<IpAddr>>;
+
+    /// The texts (TXT) of `host`; none when it does not exist.
+    async fn texts(&self, host: &str) -> HostrixResult<Vec<String>>;
 }
 
 /// The resolver of the system.
@@ -57,11 +63,38 @@ impl Resolve for SystemResolver {
             }
         }
     }
+
+    async fn texts(&self, host: &str) -> HostrixResult<Vec<String>> {
+        let failed = |e| HostrixError::Unavailable(format!("the DNS cannot be asked: {e}"));
+        let resolver = hickory_resolver::TokioResolver::builder_tokio()
+            .and_then(|builder| builder.build())
+            .map_err(failed)?;
+        // From the root: never a domain the server searches in.
+        let found = match resolver.txt_lookup(format!("{host}.")).await {
+            Ok(found) => found,
+            // Whether there is none is said; that nobody answered is not that.
+            Err(error) if error.is_no_records_found() || error.is_nx_domain() => {
+                return Ok(Vec::new());
+            }
+            Err(error) => return Err(failed(error)),
+        };
+        let texts = found
+            .answers()
+            .iter()
+            .filter_map(|record| match &record.data {
+                hickory_resolver::proto::rr::RData::TXT(text) => Some(text.to_string()),
+                _ => None,
+            });
+        Ok(texts.collect())
+    }
 }
 
 /// A resolver that answers what it is told.
 #[derive(Debug, Default)]
-pub struct MemoryResolver(Mutex<HashMap<String, Vec<IpAddr>>>);
+pub struct MemoryResolver(
+    Mutex<HashMap<String, Vec<IpAddr>>>,
+    Mutex<HashMap<String, String>>,
+);
 
 impl MemoryResolver {
     /// A resolver knowing no name.
@@ -77,6 +110,14 @@ impl MemoryResolver {
             .unwrap_or_else(PoisonError::into_inner)
             .insert(host.to_ascii_lowercase(), addresses);
     }
+
+    /// `host` has the text `text`.
+    pub fn say(&self, host: &str, text: &str) {
+        self.1
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(host.to_ascii_lowercase(), text.to_owned());
+    }
 }
 
 #[async_trait]
@@ -91,6 +132,20 @@ impl Resolve for MemoryResolver {
         });
         Ok(found.unwrap_or_default())
     }
+
+    async fn texts(&self, host: &str) -> HostrixResult<Vec<String>> {
+        let texts = self.1.lock().unwrap_or_else(PoisonError::into_inner);
+        Ok(texts.get(host).cloned().into_iter().collect())
+    }
+}
+
+/// The name under a domain where its owner says which organisation of this
+/// HOSTRIX may use it.
+pub const OWNER_NAME: &str = "_hostrix";
+
+/// What it says there.
+fn owner_text(organization: OrganizationId) -> String {
+    format!("hostrix-organization={organization}")
 }
 
 /// What the DNS says of a domain.
@@ -225,6 +280,40 @@ impl Domains {
         })
     }
 
+    /// Checks that the domain `said` is about may be used by `app`, and says
+    /// it: of an organisation, the domain itself says so, or one above it.
+    /// Whether it points here is another thing: its visitors may come through
+    /// a network in front of this server.
+    async fn owned(
+        &self,
+        app: AppId,
+        mut said: Verification,
+    ) -> HostrixResult<(Verification, bool)> {
+        let Some(home) = self.stores.organizations().home_of(app).await? else {
+            return Ok((said, true));
+        };
+        let wanted = owner_text(home.organization);
+        let mut name = said.hostname.as_str();
+        while name.contains('.') {
+            let texts = self.resolver.texts(&format!("{OWNER_NAME}.{name}")).await?;
+            if texts.iter().any(|text| text.trim() == wanted) {
+                return Ok((said, true));
+            }
+            name = name.split_once('.').map_or("", |(_, above)| above);
+        }
+        said.verified = false;
+        let points = match said.hint.take() {
+            Some(hint) => hint,
+            None => format!("{} points here", said.hostname),
+        };
+        said.hint = Some(format!(
+            "{points}; that it is of your organisation is still to prove: add the record \
+             TXT {OWNER_NAME}.{0} (or of a domain above it) with the value {wanted}",
+            said.hostname
+        ));
+        Ok((said, false))
+    }
+
     /// Whether `hostname` is under the base domain but names another
     /// application than `app_name`.
     fn reserved(&self, hostname: &str, app_name: &str) -> bool {
@@ -268,11 +357,31 @@ impl Domains {
             )));
         }
         let environment = self.stores.environments().named(app, environment).await?;
+        // One that another application asked for and never proved does not
+        // keep out who does.
+        if let Ok(other) = self.stores.domains().by_hostname(&hostname).await
+            && other.app != app
+            && !other.verified
+            && let Ok(said) = self.check(&hostname).await
+            && let Ok((said, _)) = self.owned(app, said).await
+            && said.verified
+        {
+            tracing::info!(%hostname, from = %other.app, to = %app, "an unverified domain changes hands");
+            self.stores.domains().remove(other.id).await?;
+        }
         let domain = self.stores.domains().add(environment.id, &hostname).await?;
         match self.verify(app, &hostname).await {
             Ok((domain, verification)) => Ok((domain, Some(verification))),
-            // Kept, to be verified once the addresses are known.
-            Err(error) if error.kind() == hostrix_core::ErrorKind::Config => Ok((domain, None)),
+            // Kept, to be verified once the addresses are known, or the DNS
+            // answers.
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    hostrix_core::ErrorKind::Config | hostrix_core::ErrorKind::Unavailable
+                ) =>
+            {
+                Ok((domain, None))
+            }
             Err(error) => Err(error),
         }
     }
@@ -320,7 +429,20 @@ impl Domains {
                 hint: None,
             }
         } else {
-            self.check(&domain.hostname).await?
+            let said = self.check(&domain.hostname).await?;
+            // Proved already: asked once.
+            let served = self.stores.domains().served(app).await?;
+            let served = domain.verified || served.iter().any(|one| one.id == domain.id);
+            let (said, owned) = match served {
+                true => (said, true),
+                false => self.owned(app, said).await?,
+            };
+            // Kept, for when its application joins an organisation, or its
+            // addresses change.
+            if owned {
+                self.stores.domains().proved(&domain).await?;
+            }
+            said
         };
         let tls = if verification.verified {
             domain.tls

@@ -20,7 +20,9 @@
      plus `builds.max_parallel` constructions à la fois, les autres attendent.
      Les mêmes fichiers (le même arbre git) avec les mêmes réglages ne sont
      construits qu'une fois : un redéploiement, ou un retour en arrière,
-     réutilise l'artefact, une fois vérifié ;
+     réutilise l'artefact, une fois vérifié. Ce qu'elle a téléchargé est gardé
+     pour la suivante, pour cette application seulement, et à part pour chaque
+     aperçu ;
    - **démarre** la nouvelle version à côté de l'ancienne, attend qu'elle soit
      en bonne santé, **bascule** le trafic, puis arrête l'ancienne : aucune
      requête n'est perdue ;
@@ -102,7 +104,8 @@ cpu_millis = 500
 volumes = { data = "/var/lib/data" }   # gardés d'un déploiement à l'autre (conteneurs)
 
 [health]
-path = "/health"          # ou command = "./healthcheck", ou tcp = true
+path = "/health"          # ou tcp = true, ou command = "./healthcheck", lancée là où tourne
+                          # l'application (pas avec native_isolation = "systemd")
 interval_secs = 10
 timeout_secs = 3
 grace_secs = 30
@@ -458,7 +461,13 @@ reçoit jamais de valeur ici.
 - Un domaine personnalisé : ajoutez-le (`POST /v1/apps/:id/domains`,
   `{"hostname": "boutique.example.com"}`), faites-le pointer vers le serveur,
   puis vérifiez-le (`POST /v1/apps/:id/domains/:hostname/verify`) : il ne doit
-  résoudre que vers les adresses de `domains.server_addresses`.
+  résoudre que vers les adresses de `domains.server_addresses`. Pour une
+  application d'une organisation, il faut aussi prouver, une fois, qu'il est à
+  elle : un enregistrement `TXT _hostrix.boutique.example.com` (ou d'un domaine
+  au-dessus, `_hostrix.example.com`) avec la valeur que donne la réponse.
+  Jusque-là il n'est pas servi ; ensuite il le reste, même quand ses visiteurs
+  passent par un réseau placé devant le serveur. Un domaine que personne n'a
+  prouvé ne bloque personne : qui le prouve le prend.
 - Avec `proxy.acme_email`, chaque domaine reçoit un certificat Let's Encrypt
   (HTTP-01) une fois vérifié, renouvelé tout seul ; HTTP redirige vers HTTPS.
 

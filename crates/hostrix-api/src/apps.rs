@@ -153,6 +153,53 @@ pub(crate) async fn caller_and_app(
     Ok((caller, app))
 }
 
+/// Says whether `app` is fetched from the repository it has now with the
+/// rights of the GitHub App. It is when `caller` manages the whole
+/// installation, when another application of its organisation is, or when
+/// everybody may read it: the App reaches repositories that are not for every
+/// person here.
+pub(crate) async fn settle_repository(
+    req: &Request,
+    caller: &Caller,
+    app: &AppModel,
+) -> Result<bool, ApiError> {
+    let given = may_have_repository(req, caller, app).await?;
+    if given {
+        state(req).stores.apps().give_repository(app).await?;
+    }
+    Ok(given)
+}
+
+/// Whether it may be: nothing is written.
+pub(crate) async fn may_have_repository(
+    req: &Request,
+    caller: &Caller,
+    app: &AppModel,
+) -> Result<bool, ApiError> {
+    let Some(repository) = &app.repository else {
+        return Ok(false);
+    };
+    let state = state(req);
+    let apps = state.stores.apps();
+    if apps.repository_given(app).await? {
+        return Ok(true);
+    }
+    let all = caller
+        .access
+        .check(Permission::ManageApps, &Place::INSTALLATION);
+    let mut given = all.is_ok();
+    if !given && let Some(home) = state.stores.organizations().home_of(app.id).await? {
+        given = apps
+            .repository_known_in(home.organization, repository)
+            .await?;
+    }
+    if !given && let Some(github) = &state.github {
+        let reached = github.reachable(repository).await;
+        given = reached.is_ok_and(|reached| !reached.repository.private);
+    }
+    Ok(given)
+}
+
 /// The application of the path, for a `caller` already known (one who
 /// signed with a ticket, say) and something that takes `permission`.
 pub(crate) async fn app_within(
@@ -331,7 +378,7 @@ async fn create_app(req: Request) -> Result<Response, ApiError> {
         ))
         .into());
     }
-    let who = caller.who;
+    let who = caller.who.clone();
     let mut new = NewApp::new(input.name.trim());
     new.repository = input.repository.map(|r| r.trim().to_string());
     if let Some(branch) = input.branch {
@@ -349,6 +396,7 @@ async fn create_app(req: Request) -> Result<Response, ApiError> {
         state(&req).stores.apps().delete(app.id).await?;
         return Err(refused.into());
     }
+    settle_repository(&req, &caller, &app).await?;
     // Its sub-domain under the base domain, routed from its first release.
     if let Some(domains) = &state(&req).domains
         && let Err(error) = domains.add_automatic(app.id).await
@@ -434,12 +482,17 @@ struct ChangeAppBody {
 }
 
 async fn change_app(req: Request) -> Result<Json<AppView>, ApiError> {
-    let (who, mut app) = on_app(&req, Permission::ManageApps).await?;
+    let (caller, mut app) = caller_and_app(&req, Permission::ManageApps).await?;
+    caller
+        .access
+        .check(Permission::ManageApps, &Place::app(app.id))?;
+    let who = caller.who.clone();
     let input: ChangeAppBody = body(&req).await?;
     let before = AppView::from(&app);
     if let Some(name) = input.name {
         app.name = name.trim().to_string();
     }
+    let input_repository = input.repository.is_some();
     if let Some(repository) = input.repository {
         app.repository = repository.map(|r| r.trim().to_string());
     }
@@ -456,6 +509,10 @@ async fn change_app(req: Request) -> Result<Json<AppView>, ApiError> {
         app.mode = mode;
     }
     let app = state(&req).stores.apps().update(app).await?;
+    // Only by who chose it: another change says nothing of it.
+    if input_repository {
+        settle_repository(&req, &caller, &app).await?;
+    }
     let after = AppView::from(&app);
     let mut changes = serde_json::Map::new();
     let (before, after) = (

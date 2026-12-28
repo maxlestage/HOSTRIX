@@ -17,7 +17,7 @@ use hostrix_contracts::model::Stack;
 use hostrix_contracts::ports::LogSink;
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::id::{AppId, BuildId};
-use hostrix_dependency::RuntimeRequest;
+use hostrix_dependency::{CacheOwner, RuntimeRequest};
 use hostrix_manifest::Plan;
 use sha2::{Digest, Sha256};
 
@@ -75,33 +75,15 @@ pub struct BuildCache {
     root: PathBuf,
 }
 
-fn copy_tree(from: &Path, to: &Path) -> HostrixResult<()> {
-    std::fs::create_dir_all(to)?;
-    for entry in std::fs::read_dir(from)? {
-        let entry = entry?;
-        let kind = entry.file_type()?;
-        let target = to.join(entry.file_name());
-        if kind.is_dir() {
-            copy_tree(&entry.path(), &target)?;
-        } else if kind.is_symlink() {
-            #[cfg(unix)]
-            std::os::unix::fs::symlink(std::fs::read_link(entry.path())?, &target)?;
-        } else {
-            std::fs::copy(entry.path(), &target)?;
-        }
-    }
-    Ok(())
-}
-
 impl BuildCache {
     /// A cache under `root`.
     pub fn new(root: impl Into<PathBuf>) -> Self {
         BuildCache { root: root.into() }
     }
 
-    fn scope(&self, app: AppId, stack: Stack) -> PathBuf {
-        self.root
-            .join(app.to_string())
+    fn scope(&self, owner: &CacheOwner, stack: Stack) -> PathBuf {
+        owner
+            .folder(&self.root)
             .join(format!("{stack:?}").to_ascii_lowercase())
     }
 
@@ -153,50 +135,59 @@ impl BuildCache {
         Ok(forgotten)
     }
 
-    /// Puts the saved compiler caches of `app` into `project`, where it
+    /// Forgets all that is kept for `owner`; for its previews too, when it is
+    /// the application itself.
+    pub fn forget_all(&self, owner: &CacheOwner) -> HostrixResult<()> {
+        Ok(hostrix_core::tree::remove(&owner.all_in(&self.root))?)
+    }
+
+    /// Puts the saved compiler caches of `owner` into `project`, where it
     /// has none; answers the folders restored.
     pub fn restore(
         &self,
-        app: AppId,
+        owner: &CacheOwner,
         stack: Stack,
         project: &Path,
     ) -> HostrixResult<Vec<&'static str>> {
-        let scope = self.scope(app, stack);
+        let scope = self.scope(owner, stack);
         let mut restored = Vec::new();
         for dir in incremental_dirs(stack) {
             let saved = scope.join(dir);
-            let target = project.join(dir);
-            if saved.is_dir() && !target.exists() {
-                copy_tree(&saved, &target)?;
+            if !saved.is_dir() {
+                continue;
+            }
+            let target = hostrix_core::tree::place(project, dir)?;
+            if !target.exists() {
+                hostrix_core::tree::copy(&saved, &target)?;
                 restored.push(*dir);
             }
         }
         Ok(restored)
     }
 
-    /// Saves the compiler caches of `project` for the next build of `app`,
+    /// Saves the compiler caches of `project` for the next build of `owner`,
     /// each replacing the one before; answers the folders saved.
     pub fn save(
         &self,
-        app: AppId,
+        owner: &CacheOwner,
         stack: Stack,
         project: &Path,
     ) -> HostrixResult<Vec<&'static str>> {
-        let scope = self.scope(app, stack);
+        let scope = self.scope(owner, stack);
         let mut saved = Vec::new();
         for dir in incremental_dirs(stack) {
-            let source = project.join(dir);
-            if !source.is_dir() {
+            let source = hostrix_core::tree::inside(project, dir)?;
+            let Some(source) = source.filter(|source| source.is_dir()) else {
                 continue;
-            }
+            };
             let target = scope.join(dir);
             let partial = scope.join(format!(".{}.partial", dir.replace('/', "_")));
             if partial.exists() {
-                std::fs::remove_dir_all(&partial)?;
+                hostrix_core::tree::remove(&partial)?;
             }
-            copy_tree(&source, &partial)?;
+            hostrix_core::tree::copy(&source, &partial)?;
             if target.exists() {
-                std::fs::remove_dir_all(&target)?;
+                hostrix_core::tree::remove(&target)?;
             }
             if let Some(parent) = target.parent() {
                 std::fs::create_dir_all(parent)?;
@@ -211,7 +202,7 @@ impl BuildCache {
 /// Restores the compiler caches before the build.
 pub(crate) struct RestoreIncremental {
     pub(crate) cache: Option<BuildCache>,
-    pub(crate) app: AppId,
+    pub(crate) owner: CacheOwner,
     pub(crate) stack: Stack,
 }
 
@@ -230,8 +221,8 @@ impl Step for RestoreIncremental {
                 "nothing to keep for this language".into(),
             ));
         }
-        let (app, stack, dir) = (self.app, self.stack, ctx.dir.clone());
-        let restored = tokio::task::spawn_blocking(move || cache.restore(app, stack, &dir))
+        let (owner, stack, dir) = (self.owner.clone(), self.stack, ctx.dir.clone());
+        let restored = tokio::task::spawn_blocking(move || cache.restore(&owner, stack, &dir))
             .await
             .map_err(|e| HostrixError::other(e.to_string()))??;
         if restored.is_empty() {
@@ -246,7 +237,7 @@ impl Step for RestoreIncremental {
 /// Saves the compiler caches after the build.
 pub(crate) struct SaveIncremental {
     pub(crate) cache: Option<BuildCache>,
-    pub(crate) app: AppId,
+    pub(crate) owner: CacheOwner,
     pub(crate) stack: Stack,
 }
 
@@ -260,8 +251,8 @@ impl Step for SaveIncremental {
         let Some(cache) = self.cache.clone() else {
             return Ok(StepOutcome::Skipped("no build cache".into()));
         };
-        let (app, stack, dir) = (self.app, self.stack, ctx.dir.clone());
-        let saved = tokio::task::spawn_blocking(move || cache.save(app, stack, &dir))
+        let (owner, stack, dir) = (self.owner.clone(), self.stack, ctx.dir.clone());
+        let saved = tokio::task::spawn_blocking(move || cache.save(&owner, stack, &dir))
             .await
             .map_err(|e| HostrixError::other(e.to_string()))??;
         if saved.is_empty() {

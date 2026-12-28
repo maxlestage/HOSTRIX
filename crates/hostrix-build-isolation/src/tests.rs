@@ -204,6 +204,7 @@ async fn run(
         build,
         dir: prepared.workspace.clone(),
         env: BTreeMap::new(),
+        writable: Vec::new(),
         values: BTreeMap::new(),
         log,
         cancel: Cancel::default(),
@@ -393,6 +394,7 @@ async fn jailed(
         build,
         dir: dir.to_path_buf(),
         env: BTreeMap::from([("GREETING".to_owned(), "hello".to_owned())]),
+        writable: Vec::new(),
         values: BTreeMap::new(),
         log,
         cancel,
@@ -530,6 +532,65 @@ echo uid=$(id -u)",
     assert!(!Path::new("/etc/hostrix-was-here").exists());
 }
 
+/// Bubblewrap itself is started outside of the walls: what a build says it
+/// wants in its environment must reach what is inside only.
+#[tokio::test]
+async fn the_variables_of_a_build_never_reach_what_makes_its_walls() {
+    let Some(bwrap) = bubblewrap() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("project");
+    std::fs::create_dir(&project).unwrap();
+    // Says the environment it was started with, then starts the true one.
+    let seen = dir.path().join("seen");
+    let spy = dir.path().join("bwrap");
+    let script = format!(
+        "#!/bin/sh\nenv > {}\nprintf '%s\\n' \"$@\" >> {0}\nexec {} \"$@\"\n",
+        seen.display(),
+        bwrap.display()
+    );
+    std::fs::write(&spy, script).unwrap();
+    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+    std::fs::set_permissions(&spy, mode).unwrap();
+
+    let jail = Jail::of(spy, Network::None, true).unwrap();
+    let jailer = Jailer::new(Some(jail));
+    let events = Arc::new(Lines::default());
+    let clock = ManualClock::default();
+    let build = BuildId::new();
+    let log = BuildLog::new(build, None, None, events.clone(), Arc::new(clock.clone())).unwrap();
+    let ctx = StepContext {
+        build,
+        dir: project,
+        env: BTreeMap::from([
+            ("LD_PRELOAD".to_owned(), "/nowhere/evil.so".to_owned()),
+            ("GREETING".to_owned(), "hello $HOME\nsecond".to_owned()),
+        ]),
+        writable: Vec::new(),
+        values: BTreeMap::new(),
+        log,
+        cancel: Cancel::default(),
+    };
+    let step = CommandStep::new(
+        "build",
+        "echo \"preload=$LD_PRELOAD\"; echo \"$GREETING\"",
+        Duration::from_secs(60),
+    )
+    .confined(Some(Arc::new(jailer)));
+    let report = Pipeline::new()
+        .then(step)
+        .run(ctx, None, events.as_ref(), &clock)
+        .await;
+    let inside = events.0.lock().unwrap().join("\n");
+    assert_eq!(report.status, BuildStatus::Succeeded, "{inside}");
+    assert!(inside.contains("preload=/nowhere/evil.so"), "{inside}");
+    assert!(inside.contains("hello $HOME\nsecond"), "{inside}");
+    let outside = std::fs::read_to_string(seen).unwrap();
+    assert!(!outside.contains("evil.so"), "{outside}");
+    assert!(!outside.contains("GREETING="), "{outside}");
+}
+
 #[tokio::test]
 async fn a_cancelled_jailed_build_leaves_nothing_running() {
     let Some(bwrap) = bubblewrap() else {
@@ -661,7 +722,7 @@ async fn a_build_out_of_memory_is_told_so() {
     };
     let jailer = Jailer::new(None).with_cgroups(root.path(), limits);
     let build = BuildId::new();
-    let isolation = jailer.confine(build, dir.path()).unwrap();
+    let isolation = jailer.confine(build, dir.path(), &[]).unwrap();
     assert!(
         isolation
             .notes()

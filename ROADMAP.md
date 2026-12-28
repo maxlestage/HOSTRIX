@@ -560,7 +560,7 @@ Objectif : prouver, puis publier.
 - [x] 48.1 Tests de charge globaux
 - [x] 48.2 Tests de panne multi-régions
 - [x] 48.3 Tests de restauration totale
-- [ ] 48.4 ⏸ Audit de sécurité externe
+- [ ] 48.4 ⏸ Audit de sécurité externe (la relecture interne est faite et ses corrections testées ; reste le regard d'un tiers)
 - [x] 48.5 Vérification des permissions multi-tenant
 - [x] 48.6 Tests de migrations de versions
 - [x] 48.7 Tests de haute disponibilité

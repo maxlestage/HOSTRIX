@@ -29,7 +29,7 @@ pub use github::{GitHubEvent, PullRequest, Push, Release};
 use hmac::{Hmac, KeyInit, Mac};
 use hostrix_contracts::prelude::*;
 use serde_json::Value;
-use sha2::Sha256;
+use sha2::{Digest, Sha256};
 
 /// The header of the signature.
 pub const SIGNATURE_HEADER: &str = "x-hub-signature-256";
@@ -67,9 +67,10 @@ fn unhex(text: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
-/// Checks the signature of `body`, in constant time.
-pub fn verify(secret: &[u8], body: &[u8], signature: Option<&str>) -> HostrixResult<()> {
-    let signature = signature
+/// What the header of a signature holds, when it is one: to know, before the
+/// body is read, that it is worth reading.
+pub fn signature(header: Option<&str>) -> HostrixResult<Vec<u8>> {
+    let signature = header
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .ok_or_else(|| {
@@ -77,13 +78,18 @@ pub fn verify(secret: &[u8], body: &[u8], signature: Option<&str>) -> HostrixRes
                 "the delivery is not signed: set a secret on the webhook ({SIGNATURE_HEADER})"
             ))
         })?;
-    let expected = signature
+    signature
         .strip_prefix("sha256=")
         .and_then(unhex)
         .filter(|bytes| bytes.len() == 32)
         .ok_or_else(|| {
             HostrixError::Unauthenticated(format!("{SIGNATURE_HEADER} is not `sha256=<hex>`"))
-        })?;
+        })
+}
+
+/// Checks the signature of `body`, in constant time.
+pub fn verify(secret: &[u8], body: &[u8], header: Option<&str>) -> HostrixResult<()> {
+    let expected = signature(header)?;
     let mut mac = mac(secret);
     mac.update(body);
     mac.verify_slice(&expected).map_err(|_| {
@@ -110,6 +116,13 @@ fn valid_id(id: &str) -> bool {
 
 fn valid_event(event: &str) -> bool {
     (1..=64).contains(&event.len()) && event.chars().all(|c| c.is_ascii_lowercase() || c == '_')
+}
+
+/// What tells `body` from any other. The signature covers the body only: a
+/// delivery played again under another identifier is known by this.
+pub fn fingerprint(body: &[u8]) -> String {
+    let digest = Sha256::digest(body);
+    digest.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 impl Delivery {

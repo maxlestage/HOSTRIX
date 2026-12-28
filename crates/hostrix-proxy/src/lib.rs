@@ -77,7 +77,7 @@ use hostrix_ssl::{Challenges, Resolver};
 use http::header::{self, HeaderMap, HeaderName, HeaderValue};
 use http::{Method, Request, Response, StatusCode, Uri};
 use http_body_util::combinators::BoxBody;
-use http_body_util::{BodyExt, Full, Limited, StreamBody};
+use http_body_util::{BodyExt, Limited, StreamBody};
 use hyper::body::{Body as _, Frame, Incoming};
 use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
@@ -188,6 +188,8 @@ pub struct HttpProxy {
     gate: Arc<std::sync::OnceLock<Arc<dyn Gate>>>,
     /// Whether it answers an edge, whose word is taken for the visitor.
     behind_edge: bool,
+    /// How long a connection that asks nothing is kept.
+    idle: Duration,
 }
 
 /// How the proxy traces the requests.
@@ -226,9 +228,37 @@ impl Default for HttpProxy {
 }
 
 fn full(bytes: impl Into<Bytes>) -> Body {
-    Full::new(bytes.into())
-        .map_err(|never| match never {})
+    Slices(bytes.into())
+        .map_err(|never: Infallible| match never {})
         .boxed()
+}
+
+/// Bytes given piece by piece, as fast as the client takes them: given whole,
+/// they would be over for this proxy long before a slow client has them, and
+/// its connection idle.
+struct Slices(Bytes);
+
+impl hyper::body::Body for Slices {
+    type Data = Bytes;
+    type Error = Infallible;
+
+    fn poll_frame(
+        mut self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Result<hyper::body::Frame<Bytes>, Infallible>>> {
+        const SLICE: usize = 64 * 1024;
+        let next = self.0.len().min(SLICE);
+        let slice = (next > 0).then(|| Ok(hyper::body::Frame::data(self.0.split_to(next))));
+        std::task::Poll::Ready(slice)
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    fn size_hint(&self) -> hyper::body::SizeHint {
+        hyper::body::SizeHint::with_exact(self.0.len() as u64)
+    }
 }
 
 /// Marks an answer the proxy made itself, not an instance.
@@ -257,8 +287,9 @@ fn page(status: StatusCode, text: &str) -> Response<Body> {
     response
 }
 
-/// Whether the headers ask to switch protocols (a WebSocket), and to
-/// which.
+/// Whether the headers ask to become a WebSocket. No other protocol is
+/// switched to: over HTTP/2 without TLS (`h2c`), a client would then speak to
+/// the application out of sight of the proxy, past its gate.
 fn upgrade_of(headers: &HeaderMap) -> Option<HeaderValue> {
     let asks = headers
         .get_all(header::CONNECTION)
@@ -266,8 +297,10 @@ fn upgrade_of(headers: &HeaderMap) -> Option<HeaderValue> {
         .filter_map(|v| v.to_str().ok())
         .flat_map(|v| v.split(','))
         .any(|token| token.trim().eq_ignore_ascii_case("upgrade"));
-    asks.then(|| headers.get(header::UPGRADE).cloned())
+    asks.then(|| headers.get(header::UPGRADE))
         .flatten()
+        .filter(|to| to.as_bytes().eq_ignore_ascii_case(b"websocket"))
+        .cloned()
 }
 
 fn strip_hop_by_hop(headers: &mut HeaderMap) {
@@ -395,6 +428,7 @@ impl HttpProxy {
             holding: abuse::Holding::default(),
             gate: Arc::default(),
             behind_edge: false,
+            idle: IDLE,
         }
     }
 
@@ -1399,7 +1433,7 @@ impl HttpProxy {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .insert(address.port());
         }
-        let graceful = hyper_util::server::graceful::GracefulShutdown::new();
+        let (ending, _) = tokio::sync::watch::channel(false);
         let slots = Arc::clone(&self.slots.semaphore);
         loop {
             // A free slot first: past the limit, clients wait to connect.
@@ -1437,19 +1471,23 @@ impl HttpProxy {
                 .http1()
                 .timer(TokioTimer::new())
                 .header_read_timeout(header_timeout);
-            builder.http2().timer(TokioTimer::new());
-            let watcher = graceful.watcher();
+            builder
+                .http2()
+                .timer(TokioTimer::new())
+                .keep_alive_interval(KEEP_ALIVE)
+                .keep_alive_timeout(KEEP_ALIVE);
+            let ending = ending.subscribe();
             let tls = tls.clone();
             tokio::spawn(async move {
                 match tls {
-                    None => proxy.connection(&builder, watcher, stream, peer).await,
+                    None => proxy.connection(&builder, ending, stream, peer).await,
                     Some(acceptor) => {
                         // The handshake within the time given to headers.
                         let handshake =
                             tokio::time::timeout(header_timeout, acceptor.accept(stream)).await;
                         match handshake {
                             Ok(Ok(stream)) => {
-                                proxy.connection(&builder, watcher, stream, peer).await
+                                proxy.connection(&builder, ending, stream, peer).await
                             }
                             Ok(Err(error)) => {
                                 tracing::debug!(%peer, %error, "TLS handshake failed")
@@ -1467,32 +1505,116 @@ impl HttpProxy {
         // for them, then the idle ones are closed and the requests under
         // way finish.
         drop(listener);
-        if graceful.count() > 0 {
+        if ending.receiver_count() > 0 {
             tokio::time::sleep(LINGER.min(grace)).await;
         }
-        let _ = tokio::time::timeout(grace, graceful.shutdown()).await;
+        ending.send_replace(true);
+        let _ = tokio::time::timeout(grace, ending.closed()).await;
     }
 
-    /// Serves one client connection.
+    /// Serves one client connection, until one of the two ends it, `ending`
+    /// says so, or it asked nothing for a while.
     async fn connection<I>(
         self,
         builder: &hyper_util::server::conn::auto::Builder<TokioExecutor>,
-        watcher: hyper_util::server::graceful::Watcher,
+        mut ending: tokio::sync::watch::Receiver<bool>,
         io: I,
         peer: SocketAddr,
     ) where
         I: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
     {
+        let idle = self.idle;
+        let busy = Busy::default();
+        let asked = busy.clone();
         let service = hyper::service::service_fn(move |request: Request<Incoming>| {
             let proxy = self.clone();
-            async move { Ok::<_, Infallible>(proxy.handle(request, peer).await) }
+            let busy = asked.one();
+            async move {
+                let response = proxy.handle(request, peer).await;
+                Ok::<_, Infallible>(response.map(|body| Guarded { body, _guard: busy }.boxed()))
+            }
         });
         let connection = builder
             .serve_connection_with_upgrades(TokioIo::new(io), service)
             .into_owned();
-        if let Err(error) = watcher.watch(connection).await {
+        let mut connection = std::pin::pin!(connection);
+        // Told once to end; idle again after that, it is cut.
+        let mut told = false;
+        let ended = loop {
+            tokio::select! {
+                ended = &mut connection => break ended,
+                _ = ending.wait_for(|now| *now), if !told => {}
+                () = busy.idle_for(idle) => {
+                    if told {
+                        tracing::debug!(%peer, "an idle connection is cut");
+                        return;
+                    }
+                }
+            }
+            told = true;
+            busy.again();
+            connection.as_mut().graceful_shutdown();
+        };
+        if let Err(error) = ended {
             tracing::debug!(%error, "connection ended");
         }
+    }
+}
+
+/// How long a connection that asks nothing is kept. Each holds a slot: without
+/// an end, a few machines would take them all for nothing.
+const IDLE: Duration = Duration::from_secs(75);
+
+/// How often a client in HTTP/2 is asked whether it is still there, and how
+/// long it has to answer.
+const KEEP_ALIVE: Duration = Duration::from_secs(20);
+
+/// The requests under way on a connection, and since when it had none.
+#[derive(Clone)]
+struct Busy(Arc<tokio::sync::watch::Sender<(usize, tokio::time::Instant)>>);
+
+impl Default for Busy {
+    fn default() -> Self {
+        let (now, _) = tokio::sync::watch::channel((0, tokio::time::Instant::now()));
+        Busy(Arc::new(now))
+    }
+}
+
+impl Busy {
+    /// One more, until what is given back goes.
+    fn one(&self) -> BusyWith {
+        self.0.send_modify(|now| now.0 += 1);
+        BusyWith(self.clone())
+    }
+
+    /// Counts from now.
+    fn again(&self) {
+        self.0
+            .send_modify(|now| now.1 = tokio::time::Instant::now());
+    }
+
+    /// Ends once there was nothing under way for `long`.
+    async fn idle_for(&self, long: Duration) {
+        let mut seen = self.0.subscribe();
+        loop {
+            let (under_way, since) = *seen.borrow_and_update();
+            tokio::select! {
+                () = tokio::time::sleep_until(since + long), if under_way == 0 => return,
+                changed = seen.changed() => if changed.is_err() { return },
+            }
+        }
+    }
+}
+
+/// A request under way.
+struct BusyWith(Busy);
+
+impl Drop for BusyWith {
+    fn drop(&mut self) {
+        self.0.0.send_modify(|now| {
+            now.0 -= 1;
+            now.1 = tokio::time::Instant::now();
+        });
     }
 }
 
@@ -1565,7 +1687,17 @@ pub fn listen(addr: SocketAddr) -> std::io::Result<TcpListener> {
 /// Tells an application who came in, as `said`, in place of what the
 /// visitor says of it; the key and the cookies they came in with stay here.
 fn introduce(headers: &mut HeaderMap, said: &[(&'static str, String)]) {
-    for name in SAID_HEADERS.into_iter().chain([KEY_HEADER]) {
+    // Many languages give `x-hostrix-user` and `x_hostrix_user` to their
+    // applications under the same name.
+    let same = |name: &HeaderName| {
+        let name = name.as_str().replace('_', "-");
+        SAID_HEADERS
+            .into_iter()
+            .chain([KEY_HEADER])
+            .any(|ours| name == ours)
+    };
+    let theirs: Vec<HeaderName> = headers.keys().filter(|name| same(name)).cloned().collect();
+    for name in theirs {
         headers.remove(name);
     }
     for (name, value) in said {

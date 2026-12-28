@@ -98,6 +98,44 @@ async fn a_custom_domain_is_verified_once_it_points_here() {
 }
 
 #[tokio::test]
+async fn an_organisation_proves_that_a_domain_is_its_own() {
+    let (_dir, domains, dns, shop, blog) = world(&[SERVER], None).await;
+    let organizations = domains.stores.organizations();
+    let mut homes = Vec::new();
+    for (name, app) in [("acme", shop), ("globex", blog)] {
+        let organization = organizations.create(name, "", None).await.unwrap();
+        let project = organizations.create_project(organization.id, "web", None);
+        let project = project.await.unwrap();
+        organizations.put(app, Some(project.id)).await.unwrap();
+        homes.push(organization.id);
+    }
+
+    // It points here: whoever writes its name first does not have it for that.
+    dns.set("www.acme.com", &[SERVER]);
+    let (domain, said) = domains.add(blog, "www.acme.com").await.unwrap();
+    assert!(!domain.verified);
+    let hint = said.unwrap().hint.unwrap();
+    let wanted = format!("hostrix-organization={}", homes[1]);
+    assert!(hint.contains("TXT _hostrix.www.acme.com"), "{hint}");
+    assert!(hint.contains(&wanted), "{hint}");
+    // Nor does the one it belongs to lose it: neither proved it yet.
+    let taken = domains.add(shop, "www.acme.com").await.unwrap_err();
+    assert_eq!(taken.kind(), ErrorKind::Conflict);
+
+    // Proved, on the domain above: it changes hands.
+    let own = format!("hostrix-organization={}", homes[0]);
+    dns.say("_hostrix.acme.com", &own);
+    let (domain, _) = domains.add(shop, "www.acme.com").await.unwrap();
+    assert!(domain.verified && domain.app == shop);
+    let gone = domains.verify(blog, "www.acme.com").await.unwrap_err();
+    assert_eq!(gone.kind(), ErrorKind::NotFound);
+    // Once verified, nobody takes it, whatever the DNS says later.
+    dns.say("_hostrix.www.acme.com", &wanted);
+    let taken = domains.add(blog, "www.acme.com").await.unwrap_err();
+    assert_eq!(taken.kind(), ErrorKind::Conflict);
+}
+
+#[tokio::test]
 async fn applications_get_their_sub_domain() {
     let (_dir, domains, dns, shop, blog) = world(&[], Some("Apps.Example.com")).await;
     assert_eq!(
@@ -197,4 +235,70 @@ async fn the_address_of_hostrix_is_no_application_s() {
     // Nor given by itself; the others have theirs.
     assert!(domains.add_automatic(shop).await.unwrap().is_none());
     assert!(domains.add_automatic(blog).await.unwrap().is_some());
+}
+
+#[tokio::test]
+async fn a_domain_is_served_once_proved_whether_it_points_here_or_not() {
+    let (_dir, domains, dns, shop, _) = world(&[SERVER], None).await;
+    let served = async || {
+        let served = domains.stores.domains().served(shop).await.unwrap();
+        served.into_iter().map(|d| d.hostname).collect::<Vec<_>>()
+    };
+    // Of no organisation: this server is of one person.
+    domains.add(shop, "alone.com").await.unwrap();
+    assert_eq!(served().await, ["alone.com"]);
+
+    let organizations = domains.stores.organizations();
+    let acme = organizations.create("acme", "", None).await.unwrap().id;
+    let web = organizations.create_project(acme, "web", None).await;
+    organizations
+        .put(shop, Some(web.unwrap().id))
+        .await
+        .unwrap();
+    assert_eq!(served().await, ["alone.com"], "as it was");
+
+    // Behind another network: its addresses are not those of this server.
+    dns.set("www.acme.com", &["198.51.100.7"]);
+    let (_, said) = domains.add(shop, "www.acme.com").await.unwrap();
+    let hint = said.unwrap().hint.unwrap();
+    assert!(
+        hint.contains("198.51.100.7") && hint.contains("TXT"),
+        "{hint}"
+    );
+    assert_eq!(served().await, ["alone.com"]);
+    dns.say("_hostrix.acme.com", &format!("hostrix-organization={acme}"));
+    let (domain, _) = domains.verify(shop, "www.acme.com").await.unwrap();
+    assert!(!domain.verified);
+    assert_eq!(served().await, ["alone.com", "www.acme.com"]);
+
+    // Proved once: that its text is gone, or its addresses for a moment,
+    // changes nothing.
+    dns.say("_hostrix.acme.com", "");
+    dns.set("www.acme.com", &[SERVER]);
+    let (domain, _) = domains.verify(shop, "www.acme.com").await.unwrap();
+    assert!(domain.verified);
+    dns.set("www.acme.com", &[]);
+    assert!(
+        !domains
+            .verify(shop, "www.acme.com")
+            .await
+            .unwrap()
+            .0
+            .verified
+    );
+    dns.set("www.acme.com", &[SERVER]);
+    assert!(
+        domains
+            .verify(shop, "www.acme.com")
+            .await
+            .unwrap()
+            .0
+            .verified
+    );
+
+    // Removed, then asked again: to be proved again.
+    domains.remove(shop, "www.acme.com").await.unwrap();
+    let (domain, _) = domains.add(shop, "www.acme.com").await.unwrap();
+    assert!(!domain.verified);
+    assert_eq!(served().await, ["alone.com"]);
 }

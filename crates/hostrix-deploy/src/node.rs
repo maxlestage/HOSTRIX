@@ -66,7 +66,11 @@ impl LocalNode {
 }
 
 /// What `hostrix-health` checks, from a [`HealthWatch`].
-fn policy(watch: &HealthWatch) -> (Policy, CommandContext) {
+fn policy(
+    watch: &HealthWatch,
+    instances: &Instances,
+    instance: InstanceId,
+) -> (Policy, CommandContext) {
     (
         Policy {
             check: watch.check.clone(),
@@ -77,6 +81,7 @@ fn policy(watch: &HealthWatch) -> (Policy, CommandContext) {
             unhealthy_threshold: watch.unhealthy_threshold,
         },
         CommandContext {
+            instance: Some((instances.clone(), instance)),
             dir: watch.dir.clone(),
             env: watch.env.clone(),
         },
@@ -121,7 +126,7 @@ impl DataPlane for LocalNode {
         port: u16,
         watch: &HealthWatch,
     ) -> HostrixResult<()> {
-        let (policy, context) = policy(watch);
+        let (policy, context) = policy(watch, &self.instances, instance);
         // One that stops at its start will not become healthy: said at once,
         // rather than at the end of its grace.
         let stopped = async {
@@ -171,7 +176,7 @@ impl DataPlane for LocalNode {
     }
 
     fn watch(&self, instance: InstanceId, port: u16, watch: HealthWatch) {
-        let (policy, context) = policy(&watch);
+        let (policy, context) = policy(&watch, &self.instances, instance);
         hostrix_health::watch(self.instances.clone(), instance, port, policy, context);
     }
 
@@ -247,6 +252,8 @@ pub struct ContainerSettings {
     /// Whether they are kept from reaching each other directly
     /// (applications are kept apart).
     pub apart: bool,
+    /// What building their images may take.
+    pub builds: hostrix_container::BuildLimits,
 }
 
 /// The node of this machine, as hostrixd and hostrix-node run it: native
@@ -263,7 +270,11 @@ pub fn this_machine(
     native: Option<Arc<dyn hostrix_contracts::ports::Runtime>>,
     containers: ContainerSettings,
 ) -> HostrixResult<ThisMachine> {
-    let ContainerSettings { secrets_dir, apart } = containers;
+    let ContainerSettings {
+        secrets_dir,
+        apart,
+        builds,
+    } = containers;
     let native = native.unwrap_or_else(|| {
         Arc::new(hostrix_native::NativeRuntime::new(
             logs.to_path_buf(),
@@ -278,7 +289,7 @@ pub fn this_machine(
     }
     let engine: Option<Arc<dyn hostrix_container::ContainerEngine>> =
         match hostrix_container::DockerEngine::connect(hostrix_container::DOCKER_SOCKET) {
-            Ok(engine) => Some(Arc::new(engine)),
+            Ok(engine) => Some(Arc::new(engine.with_build_limits(builds))),
             Err(error) => {
                 tracing::info!(%error, "no container engine: applications run natively");
                 None

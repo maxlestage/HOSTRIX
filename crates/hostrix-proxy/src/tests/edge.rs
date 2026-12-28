@@ -627,3 +627,35 @@ async fn an_edge_falls_back_on_the_server_when_its_own_instance_is_gone() {
     let (status, _, body) = ask(&edge, "/", &[]).await;
     assert_eq!((status, body.starts_with("server")), (200, true));
 }
+
+#[tokio::test]
+async fn what_the_cache_has_reaches_a_slow_client_whole() {
+    const SIZE: usize = 6 * 1024 * 1024;
+    let (one, asked) = application(|_, _| {
+        let long = ("cache-control", "max-age=60".to_owned());
+        (200, vec![long], "x".repeat(SIZE))
+    })
+    .await;
+    let mut slow = HttpProxy::new();
+    slow.idle = Duration::from_millis(200);
+    let running = proxy(slow).await;
+    let mut route = route("shop.example.com", &[one]);
+    route.edge = caching();
+    running.proxy.table().set(route).unwrap();
+    assert_eq!(ask(&running, "/big", &[]).await.2.len(), SIZE);
+
+    // It takes far longer than an idle connection has.
+    let mut stream = tokio::net::TcpStream::connect(running.addr).await.unwrap();
+    let request = b"GET /big HTTP/1.1\r\nHost: shop.example.com\r\nConnection: close\r\n\r\n";
+    stream.write_all(request).await.unwrap();
+    let (mut read, mut piece) = (0, vec![0; 512 * 1024]);
+    loop {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        match stream.read(&mut piece).await.unwrap() {
+            0 => break,
+            some => read += some,
+        }
+    }
+    assert!(read > SIZE, "cut after {read}");
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
+}

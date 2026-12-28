@@ -44,7 +44,7 @@ use hostrix_contracts::model::{
     ExecutionMode, InstanceSpec, InstanceState, InstanceStatus, Placement,
 };
 use hostrix_contracts::node::HealthWatch;
-use hostrix_contracts::ports::{LogSink, Runtime};
+use hostrix_contracts::ports::{CommandCheck, LogSink, Runtime};
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::id::{AppId, InstanceId};
 use tokio::net::TcpListener;
@@ -98,6 +98,27 @@ struct Remote {
     relay: Option<tokio::task::JoinHandle<()>>,
 }
 
+/// The instances that left their nodes, the last ones only: what these say of
+/// them may come later.
+#[derive(Debug, Default)]
+struct Departed(std::collections::VecDeque<(InstanceId, (String, AppId))>);
+
+impl Departed {
+    const MOST: usize = 4096;
+
+    fn one_more(&mut self, instance: InstanceId, was: (String, AppId)) {
+        if self.0.len() == Self::MOST {
+            self.0.pop_front();
+        }
+        self.0.push_back((instance, was));
+    }
+
+    fn of(&self, instance: InstanceId) -> Option<(String, AppId)> {
+        let found = self.0.iter().rev().find(|(id, _)| *id == instance);
+        found.map(|(_, was)| was.clone())
+    }
+}
+
 /// Where the parts of a release are on this server.
 #[derive(Debug, Clone)]
 pub struct Sources {
@@ -118,6 +139,8 @@ pub struct ClusterRuntime {
     registry: Registry,
     sources: Sources,
     remotes: Arc<Mutex<HashMap<InstanceId, Remote>>>,
+    /// Those that left it: their nodes may still say what they did.
+    gone: Arc<Mutex<Departed>>,
     /// One artifact at a time to one node.
     sending: Arc<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>,
     opened: Instant,
@@ -177,11 +200,25 @@ impl ClusterRuntime {
     /// The instances on this server with `here`, those of the nodes with
     /// `registry`; what they run is in `sources`.
     pub fn new(here: Arc<dyn Runtime>, registry: Registry, sources: Sources) -> Self {
+        let remotes: Arc<Mutex<HashMap<InstanceId, Remote>>> = Arc::default();
+        let known = Arc::clone(&remotes);
+        let gone: Arc<Mutex<Departed>> = Arc::default();
+        let departed = Arc::clone(&gone);
+        registry.places(Box::new(move |instance| {
+            let known = known.lock().unwrap_or_else(PoisonError::into_inner);
+            let here = known.get(&instance).map(|r| (r.node.clone(), r.app));
+            drop(known);
+            here.or_else(|| {
+                let departed = departed.lock().unwrap_or_else(PoisonError::into_inner);
+                departed.of(instance)
+            })
+        }));
         ClusterRuntime {
             here,
             registry,
             sources,
-            remotes: Arc::default(),
+            remotes,
+            gone,
             sending: Arc::default(),
             opened: Instant::now(),
         }
@@ -461,7 +498,12 @@ impl ClusterRuntime {
                 }
             }
         }
-        let relay = self.lock().remove(&instance).and_then(|r| r.relay);
+        let left = self.lock().remove(&instance);
+        if let Some(left) = &left {
+            let mut gone = self.gone.lock().unwrap_or_else(PoisonError::into_inner);
+            gone.one_more(instance, (left.node.clone(), left.app));
+        }
+        let relay = left.and_then(|r| r.relay);
         if let Some(relay) = relay {
             relay.abort();
             // Its port is free once it is over.
@@ -489,6 +531,10 @@ impl ClusterRuntime {
                 return Ok(false);
             };
             if data.is_empty() {
+                // Its file starts again from nothing.
+                if let Some(remote) = self.lock().get_mut(&instance).filter(|_| next < offset) {
+                    remote.read = next;
+                }
                 return Ok(false);
             }
             let bytes = base64::engine::general_purpose::STANDARD
@@ -671,6 +717,11 @@ impl Runtime for ClusterRuntime {
         self.here.start(spec, logs).await
     }
 
+    // Those of the nodes are checked there ([`Command::WaitHealthy`]).
+    async fn command_check(&self, instance: InstanceId, command: &str) -> CommandCheck {
+        self.here.command_check(instance, command).await
+    }
+
     async fn stop(&self, instance: InstanceId, grace_secs: u32) -> HostrixResult<InstanceStatus> {
         if self
             .leave(instance, Duration::from_secs(grace_secs.into()))
@@ -764,6 +815,20 @@ impl Runtime for ClusterRuntime {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_last_instances_gone_are_remembered() {
+        let mut gone = Departed::default();
+        let app = AppId::new();
+        let first = InstanceId::new();
+        gone.one_more(first, ("paris-1".into(), app));
+        assert_eq!(gone.of(first), Some(("paris-1".into(), app)));
+        for _ in 0..Departed::MOST {
+            gone.one_more(InstanceId::new(), ("lyon-1".into(), app));
+        }
+        assert_eq!((gone.of(first), gone.0.len()), (None, Departed::MOST));
+    }
+
     use hostrix_agent_protocol::Capacity;
 
     fn node(name: &str, memory_mib: u64, zone: &str) -> Candidate {

@@ -19,7 +19,9 @@
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::RecvTimeoutError;
+use std::time::{Duration, Instant};
 
 use gix::remote::Direction;
 use gix::remote::fetch::{Shallow, Tags};
@@ -290,9 +292,11 @@ pub fn fetch(
     if let Some(depth) = request.depth {
         fetch = fetch.with_shallow(Shallow::DepthAtRemote(depth));
     }
-    fetch
-        .receive(gix::progress::Discard, interrupt)
-        .map_err(|e| failed("the fetch failed", e))?;
+    within(repo_dir, interrupt, |interrupt| {
+        fetch
+            .receive(gix::progress::Discard, interrupt)
+            .map_err(|e| failed("the fetch failed", e))
+    })?;
 
     let commit = match (&request.commit, &request.branch) {
         (Some(commit), _) => commit.clone(),
@@ -318,6 +322,105 @@ pub fn fetch(
     })
 }
 
+/// The most one fetch may bring, in bytes, and for how long.
+const FETCHED: u64 = 4 << 30;
+const FETCH_WITHIN: Duration = Duration::from_secs(30 * 60);
+
+/// Does `fetching` into `repo_dir`, interrupted when `interrupt` says so, or
+/// when what it brings passes any reason.
+fn within<T>(
+    repo_dir: &Path,
+    interrupt: &AtomicBool,
+    fetching: impl FnOnce(&AtomicBool) -> HostrixResult<T>,
+) -> HostrixResult<T> {
+    let stop = AtomicBool::new(false);
+    let (done, over) = std::sync::mpsc::channel::<()>();
+    let before = hostrix_core::tree::size(repo_dir);
+    let began = Instant::now();
+    std::thread::scope(|scope| {
+        let stop = &stop;
+        let watching = scope.spawn(move || {
+            let mut looks = 0u32;
+            loop {
+                match over.recv_timeout(Duration::from_millis(200)) {
+                    Err(RecvTimeoutError::Timeout) => {}
+                    _ => return None,
+                }
+                looks += 1;
+                let why = if interrupt.load(Ordering::Relaxed) {
+                    "it was interrupted".to_owned()
+                } else if began.elapsed() > FETCH_WITHIN {
+                    format!("it takes more than {} minutes", FETCH_WITHIN.as_secs() / 60)
+                } else if looks.is_multiple_of(5)
+                    && hostrix_core::tree::size(repo_dir).saturating_sub(before) > FETCHED
+                {
+                    format!("it brings more than {} GiB", FETCHED >> 30)
+                } else {
+                    continue;
+                };
+                stop.store(true, Ordering::Relaxed);
+                return Some(why);
+            }
+        });
+        let fetched = fetching(stop);
+        drop(done);
+        match (fetched, watching.join().ok().flatten()) {
+            (Err(_), Some(why)) => Err(HostrixError::invalid(format!(
+                "the repository is not fetched: {why}"
+            ))),
+            (fetched, _) => fetched,
+        }
+    })
+}
+
+/// What a checkout may still write, its submodules included: a few kilobytes
+/// of a repository can say billions of files.
+#[derive(Debug, Clone)]
+pub struct Budget {
+    files: u64,
+    bytes: u64,
+}
+
+impl Default for Budget {
+    fn default() -> Self {
+        Budget::of(500_000, 8 << 30)
+    }
+}
+
+impl Budget {
+    /// So many files and folders, and so many bytes.
+    pub fn of(files: u64, bytes: u64) -> Self {
+        Budget { files, bytes }
+    }
+
+    /// Counts the folder `tree` of `repo`, before any of it is written.
+    fn count(&mut self, repo: &gix::Repository, tree: gix::ObjectId) -> HostrixResult<()> {
+        fn unreadable(e: impl std::fmt::Display) -> HostrixError {
+            HostrixError::invalid(format!("cannot read the tree: {e}"))
+        }
+        let mut folders = vec![tree];
+        while let Some(folder) = folders.pop() {
+            let folder = repo.find_tree(folder).map_err(unreadable)?;
+            for entry in folder.iter() {
+                let entry = entry.map_err(unreadable)?;
+                self.files = self.files.checked_sub(1).ok_or_else(|| {
+                    HostrixError::invalid("the repository has too many files to be deployed")
+                })?;
+                let mode = entry.mode();
+                if mode.is_tree() {
+                    folders.push(entry.object_id());
+                } else if !mode.is_commit() {
+                    let header = repo.find_header(entry.object_id()).map_err(unreadable)?;
+                    self.bytes = self.bytes.checked_sub(header.size()).ok_or_else(|| {
+                        HostrixError::invalid("the files of the repository are too large")
+                    })?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Writes the files of `commit`, already in the repository at
 /// `repo_dir`, into `dest`, which must be missing or empty. No `.git` is
 /// written. Answers how many files were written.
@@ -326,6 +429,18 @@ pub fn checkout(
     commit: &str,
     dest: &Path,
     interrupt: &AtomicBool,
+) -> HostrixResult<usize> {
+    checkout_within(repo_dir, commit, dest, interrupt, &mut Budget::default())
+}
+
+/// The same as [`checkout`], refused before anything is written when it does
+/// not fit in `budget`.
+pub fn checkout_within(
+    repo_dir: &Path,
+    commit: &str,
+    dest: &Path,
+    interrupt: &AtomicBool,
+    budget: &mut Budget,
 ) -> HostrixResult<usize> {
     check_commit(commit)?;
     if dest.exists() && std::fs::read_dir(dest)?.next().is_some() {
@@ -344,6 +459,7 @@ pub fn checkout(
         .map_err(|_| HostrixError::not_found("commit", commit))?
         .tree_id()
         .map_err(|e| failed("cannot read the commit", e))?;
+    budget.count(&repo, tree.detach())?;
     let mut index = repo
         .index_from_tree(&tree)
         .map_err(|e| failed("cannot read the tree", e))?;
@@ -366,7 +482,7 @@ pub fn checkout(
         options,
     )
     .map_err(|e| failed("the checkout failed", e))?;
-    if interrupt.load(std::sync::atomic::Ordering::Relaxed) {
+    if interrupt.load(Ordering::Relaxed) {
         return Err(HostrixError::Cancelled(
             "the checkout was interrupted".into(),
         ));
@@ -434,6 +550,8 @@ const AT_ONCE: usize = 16;
 pub struct Git {
     repos: PathBuf,
     turns: Arc<Semaphore>,
+    /// How long one may take, all of it.
+    most: Duration,
 }
 
 impl Git {
@@ -442,6 +560,7 @@ impl Git {
         Git {
             repos: repos.into(),
             turns: Arc::new(Semaphore::new(AT_ONCE)),
+            most: 2 * FETCH_WITHIN,
         }
     }
 
@@ -482,21 +601,35 @@ impl Git {
             .acquire_owned()
             .await
             .map_err(|e| HostrixError::other(e.to_string()))?;
+        // Held to its end, even when nobody waits for it any more; but not for
+        // ever: a server that gives its references one by one is not
+        // interrupted, and would keep every other checkout waiting.
+        let turn = Arc::new(std::sync::Mutex::new(Some(turn)));
+        let interrupt = Arc::new(AtomicBool::new(false));
+        let (held, stopped) = (Arc::downgrade(&turn), Arc::clone(&interrupt));
+        let most = self.most;
+        tokio::spawn(async move {
+            tokio::time::sleep(most).await;
+            if let Some(turn) = held.upgrade() {
+                stopped.store(true, std::sync::atomic::Ordering::Relaxed);
+                let mut turn = turn.lock().unwrap_or_else(|held| held.into_inner());
+                drop(turn.take());
+            }
+        });
         let checkout = tokio::task::spawn_blocking(move || {
-            // Held to its end, even when nobody waits for it any more.
             let _turn = turn;
-            let interrupt = AtomicBool::new(false);
-            let fetched = fetch(&repo_dir, &request, &interrupt)?;
+            let interrupt = interrupt.as_ref();
+            let fetched = fetch(&repo_dir, &request, interrupt)?;
             let files = if request.submodules {
                 submodules::checkout_recursive(
                     &repo_dir,
                     &request,
                     &fetched.commit,
                     &dest,
-                    &interrupt,
+                    interrupt,
                 )?
             } else {
-                checkout(&repo_dir, &fetched.commit, &dest, &interrupt)?
+                checkout(&repo_dir, &fetched.commit, &dest, interrupt)?
             };
             let tree = tree_of(&repo_dir, &fetched.commit)?;
             tracing::info!(%repository, commit = %fetched.commit, files, "checked out");

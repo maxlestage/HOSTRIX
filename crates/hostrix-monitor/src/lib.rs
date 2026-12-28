@@ -675,7 +675,7 @@ impl Monitor {
                 .filter(|i| is_alive(i.status.state))
                 .map(|i| format!("127.0.0.1:{}", i.port))
                 .collect();
-            for domain in self.stores.domains().of_app(app.id).await? {
+            for domain in self.stores.domains().served(app.id).await? {
                 if domain.environment != production.id {
                     continue;
                 }

@@ -23,7 +23,7 @@
 use chrono::{DateTime, Utc};
 use hostrix_contracts::prelude::*;
 use hostrix_database::audit::{Actor, NewEntry};
-use hostrix_database::models::{GrantRecord, Invitation, Organization, Project, Role};
+use hostrix_database::models::{AppProject, GrantRecord, Invitation, Organization, Project, Role};
 use hostrix_database::stores::Usage;
 use hostrix_permissions::{Permission, Place};
 use paquets::vitesse::{App, IntoResponse, Json, Request, Response};
@@ -903,6 +903,9 @@ async fn put_app(req: Request) -> Result<Json<Placed>, ApiError> {
     .await?;
     let organizations = state(&req).stores.organizations();
     let before = organizations.home_of(app.id).await?;
+    if let Some(home) = &before {
+        may_leave(&caller, home)?;
+    }
     crate::billing::leaves(&req, app.id).await;
     organizations.put(app.id, Some(project.id)).await?;
     if before.is_some_and(|home| home.organization != organization.id) {
@@ -923,6 +926,14 @@ async fn put_app(req: Request) -> Result<Json<Placed>, ApiError> {
     }))
 }
 
+/// Whether `caller` may take an application out of `home`: who manages the
+/// access to it alone does not take it away from its organisation, from its
+/// limits and from its people.
+fn may_leave(caller: &Caller, home: &AppProject) -> HostrixResult<()> {
+    let place = Place::project(home.organization, home.project);
+    caller.access.check(Permission::ManageAccess, &place)
+}
+
 /// Takes an application out of its project: it is of the installation
 /// alone again.
 async fn take_app(req: Request) -> Result<Response, ApiError> {
@@ -931,9 +942,10 @@ async fn take_app(req: Request) -> Result<Response, ApiError> {
         .access
         .check(Permission::ManageAccess, &Place::app(app.id))?;
     let organizations = state(&req).stores.organizations();
-    if organizations.home_of(app.id).await?.is_none() {
+    let Some(home) = organizations.home_of(app.id).await? else {
         return Err(HostrixError::not_found("project of", app.name.clone()).into());
-    }
+    };
+    may_leave(&caller, &home)?;
     crate::billing::leaves(&req, app.id).await;
     organizations.put(app.id, None).await?;
     crate::databases::left(&req, caller.who.user.id, app.id).await;

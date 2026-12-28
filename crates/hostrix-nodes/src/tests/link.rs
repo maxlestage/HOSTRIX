@@ -31,7 +31,7 @@ const SECOND: &str = "2222222222222222222222222222222222222222";
 struct Global {
     world: World,
     address: String,
-    accepting: tokio::task::JoinHandle<HostrixResult<()>>,
+    accepting: tokio::task::JoinHandle<()>,
 }
 
 impl Drop for Global {
@@ -804,6 +804,7 @@ impl Joined {
             capacity: Arc::new(FixedCapacity(Capacity::default())),
             clock: Arc::new(global.world.clock.clone()),
             heartbeat: Duration::from_millis(50),
+            quiet: crate::agent::QUIET,
             software: "test".into(),
             journal,
             updates: None,

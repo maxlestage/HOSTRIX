@@ -178,8 +178,9 @@ async fn journey_on(ports: u16, healing: &str, on_a_node: bool) -> Journey {
         .apps()
         .create(hostrix_database::stores::NewApp::new("shop").repository("acme/shop"))
         .await
-        .unwrap()
-        .id;
+        .unwrap();
+    stores.apps().give_repository(&app).await.unwrap();
+    let app = app.id;
     let production = stores.environments().production(app).await.unwrap();
     stores
         .domains()
@@ -271,6 +272,7 @@ async fn cluster(
         })),
         clock: Arc::clone(clock),
         heartbeat: Duration::from_secs(1),
+        quiet: hostrix_nodes::agent::QUIET,
         software: env!("CARGO_PKG_VERSION").to_owned(),
         journal,
         updates: None,

@@ -22,7 +22,7 @@ use hostrix_contracts::events::{Event, EventKind, EventSink};
 use hostrix_contracts::function::HOST_VARIABLE;
 use hostrix_contracts::model::{ExecutionMode, InstanceSpec, InstanceState, InstanceStatus};
 use hostrix_contracts::node::HealthWatch;
-use hostrix_contracts::ports::{LogSink, Runtime};
+use hostrix_contracts::ports::{CommandCheck, LogSink, Runtime};
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::clock::Clock;
 use hostrix_core::id::{AppId, InstanceId, ReleaseId};
@@ -300,6 +300,16 @@ impl Instances {
         self.record(id, status)
     }
 
+    /// Runs `command`, a health check, as the instance `id`
+    /// ([`Runtime::command_check`]).
+    pub async fn command_check(&self, id: InstanceId, command: &str) -> CommandCheck {
+        let runtime = self.get(id).and_then(|i| self.runtime(i.mode).cloned());
+        match runtime {
+            Ok(runtime) => runtime.command_check(id, command).await,
+            Err(error) => CommandCheck::Failed(error.to_string()),
+        }
+    }
+
     /// Whether the instance `id` runs on another machine.
     pub fn elsewhere(&self, id: InstanceId) -> bool {
         self.get(id)
@@ -506,6 +516,11 @@ impl Runtime for MemoryRuntime {
             .unwrap_or_else(PoisonError::into_inner)
             .insert(spec.instance, status.clone());
         Ok(status)
+    }
+
+    // Nothing runs here that has rights of its own.
+    async fn command_check(&self, _instance: InstanceId, _command: &str) -> CommandCheck {
+        CommandCheck::Beside
     }
 
     async fn stop(&self, instance: InstanceId, _grace_secs: u32) -> HostrixResult<InstanceStatus> {

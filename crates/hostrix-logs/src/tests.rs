@@ -261,6 +261,20 @@ async fn the_output_of_instances_is_collected_whole_lines_only() {
             .all(|l| l.instance == Some(spec.instance))
     );
 
+    // Without an end of line, or without an end: kept in pieces, and the file
+    // starts again from nothing.
+    let small = Collector::new(&files, collector.instances.clone(), store.clone());
+    let small = small.emptying_after(100_000);
+    std::fs::write(&file, vec![b'x'; 200_000]).unwrap();
+    assert!(small.collect().unwrap() >= 2);
+    assert_eq!(std::fs::metadata(&file).unwrap().len(), 0);
+    let longest = store.search(app, &Query::default()).unwrap();
+    let longest = longest.iter().map(|l| l.line.len()).max().unwrap();
+    assert!(longest <= hostrix_core::lines::LONGEST, "{longest}");
+    std::fs::write(&file, "after\n").unwrap();
+    assert!(small.collect().unwrap() >= 1);
+    store.remove_app(app).unwrap();
+
     // Truncated: read again from its start.
     std::fs::write(&file, "fresh\n").unwrap();
     assert_eq!(collector.collect().unwrap(), 1);

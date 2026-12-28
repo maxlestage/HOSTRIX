@@ -18,7 +18,9 @@
      tests if the manifest asks for it (a failure stops the deployment); at
      most `builds.max_parallel` builds at once, the others wait. The same
      files (the same git tree) with the same settings are built once: a
-     redeployment, or a revert, reuses the artifact, once checked;
+     redeployment, or a revert, reuses the artifact, once checked. What it
+     downloaded is kept for the next one, for this application only, and apart
+     for each preview;
    - **starts** the new release next to the old one, waits for it to be
      healthy, **switches** the traffic, then stops the old one: no request is
      lost;
@@ -97,7 +99,8 @@ cpu_millis = 500
 volumes = { data = "/var/lib/data" }   # kept across deployments (containers)
 
 [health]
-path = "/health"          # or command = "./healthcheck", or tcp = true
+path = "/health"          # or tcp = true, or command = "./healthcheck", run where the
+                          # application runs (not with native_isolation = "systemd")
 interval_secs = 10
 timeout_secs = 3
 grace_secs = 30
@@ -432,7 +435,12 @@ secrets or in `[env]`. A secret is never given a value here.
 - A custom domain: add it (`POST /v1/apps/:id/domains`, `{"hostname":
   "shop.example.com"}`), point it to the server, then verify it
   (`POST /v1/apps/:id/domains/:hostname/verify`): it must resolve only to the
-  addresses of `domains.server_addresses`.
+  addresses of `domains.server_addresses`. For an application of an
+  organisation, it is also proved to be the organisation's, once: a record
+  `TXT _hostrix.shop.example.com` (or of a domain above, `_hostrix.example.com`)
+  with the value that the answer gives. Until then it is not served; once it
+  is, it stays so, even when its visitors come through a network in front of
+  the server. A domain nobody proved keeps out nobody: who proves it takes it.
 - With `proxy.acme_email`, each domain gets a Let's Encrypt certificate (HTTP-01)
   once verified, renewed by itself; HTTP redirects to HTTPS.
 

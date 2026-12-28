@@ -92,6 +92,9 @@ impl Dialer {
     }
 }
 
+/// The most the file of an instance holds on its node, once read.
+const LOGS_LARGEST: u64 = 32 * 1024 * 1024;
+
 /// What a node runs the instances of the deployments with.
 #[derive(Debug, Clone)]
 pub struct Outpost {
@@ -307,6 +310,21 @@ impl Outpost {
             Err(e) => return Err(e.into()),
         };
         let length = file.metadata()?.len();
+        // Emptied since (the whole of it is asked to forget it).
+        let offset = if offset > length && !last { 0 } else { offset };
+        // Read whole, or written too fast to be: it starts again from
+        // nothing, rather than fill the disk.
+        let behind = length.saturating_sub(offset);
+        if !last && length >= LOGS_LARGEST && (behind == 0 || behind > LOGS_LARGEST * 4) {
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open(&path)?
+                .set_len(0)?;
+            return Ok(Outcome::Logs {
+                data: String::new(),
+                next: 0,
+            });
+        }
         let mut bytes = Vec::new();
         if offset < length {
             file.seek(SeekFrom::Start(offset))?;

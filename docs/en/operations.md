@@ -528,7 +528,10 @@ curl -X PUT …/v1/apps/blog/project -d '{"organization": "acme", "project": "we
   signed in with the address invited, or with `name` and `password` to make
   their account (a `guest` of the installation, a member of the
   organisation). It is good for seven days and used once; inviting the same
-  address again replaces it, `DELETE` withdraws it.
+  address again replaces it, `DELETE` withdraws it; it is worth nothing once
+  who made it may no longer give that role. An account made so has not proved
+  its address: the first time a sign-in provider vouches for it, whoever it
+  belongs to takes the account, and its password, keys and sessions end.
 - An application comes into a project (`PUT /v1/apps/:id/project`) by who
   manages its access and the applications of the project; `DELETE` takes it
   out. An organisation or a project that has applications is not deleted.
@@ -551,6 +554,11 @@ curl -X PUT …/v1/apps/blog/project -d '{"organization": "acme", "project": "we
   `DELETE` ends one session, or forgets a device and ends its sessions;
   `POST /v1/me/sessions/end-others` ends all but this one. A sign-in from
   another device is written in the audit log (`new_device`).
+- An application is fetched from a private repository with the rights of the
+  GitHub App only once it was connected by who manages every
+  application of the installation, or in an organisation that already uses it.
+  The others
+  are fetched as anybody could; so are the submodules in other repositories.
 - API tokens (`POST /v1/tokens`), each with its expiry, revocable, and
   [limited](#programs-limited-tokens-rules-of-access) if you say so.
 - Every change is written in an **audit log** chained by hashes and copied
@@ -945,7 +953,10 @@ yours are left alone):
 - an address failing to log in `ban_after_failures` times within
   `failure_window_secs` (read in the journal of the SSH server) is banned for
   `ban_secs`, twice as long each next time, up to `max_ban_secs`; the bans
-  outlive restarts; `trusted` networks are never banned.
+  outlive restarts; `trusted` networks are never banned;
+- the applications and the builds do not ask the provider about this server
+  (`169.254.169.254`, by HTTP): at some, it answers keys. `cloud_metadata =
+  true` lets them.
 
 ```sh
 hostrix-agent --print-firewall          # the rules it would apply; nothing applied
@@ -1095,7 +1106,9 @@ RELEASE_KEY=$(cat release.key) hostrix-agent --describe-release dist
 
 The private key signs, and stays away from the servers; they only know the
 public one. `scripts/package.sh` writes `RELEASE`, and signs it when `RELEASE_KEY`
-holds the key; the CI does with the repository secret of that name. One
+holds the key. The CI has it in the repository secret of that name, and signs in a
+job that starts no program just built (`scripts/sign-release.sh`): the code of the
+dependencies never runs next to the key. One
 `RELEASE` describes the archives of both architectures: `--describe-release`
 takes all those of the folder. To change
 the key, put both public keys on the servers, sign with the new one, then

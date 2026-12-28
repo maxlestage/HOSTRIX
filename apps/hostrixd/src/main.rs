@@ -685,6 +685,10 @@ impl Deployments for DbDeployments {
     async fn target(&self, id: DeploymentId) -> HostrixResult<Option<DeploymentTarget>> {
         let deployment = self.stores.deployments().get(id).await?;
         let app = self.stores.apps().get(deployment.app).await?;
+        // The App writes where it was asked to, not where anybody may ask.
+        if !self.stores.apps().repository_given(&app).await? {
+            return Ok(None);
+        }
         let Some(repository) = app.repository else {
             return Ok(None);
         };
@@ -755,6 +759,8 @@ struct Cleanup {
     stores: Stores,
     repositories: RepositoryCache,
     policy: CachePolicy,
+    dependencies: hostrix_dependency::DependencyCache,
+    dependencies_most: u64,
 }
 
 /// The cache policy the configuration asks for.
@@ -806,6 +812,7 @@ impl hostrix_scheduler::Job for Cleanup {
             .await?;
         let operations = self.stores.resources().forget_operations().await?;
         let repositories = self.repositories.cleanup(self.policy).await?;
+        let dependencies = self.dependencies.cleanup(self.dependencies_most).await?;
         tracing::info!(
             deliveries,
             sessions,
@@ -815,6 +822,7 @@ impl hostrix_scheduler::Job for Cleanup {
             invitations,
             operations,
             repositories = repositories.removed.len(),
+            dependencies = dependencies.removed.len(),
             "cleanup done"
         );
         Ok(())
@@ -1180,17 +1188,23 @@ fn deployer(
         hostrix_deploy::node::ContainerSettings {
             secrets_dir: Some(paths.data_dir.join("run/secrets")),
             apart: config.network.between_apps == "restricted",
+            builds: hostrix_container::BuildLimits {
+                cpu_millis: config.builds.cpu_millis,
+                memory_mib: Some(config.builds.memory_mib),
+                timeout: Some(std::time::Duration::from_secs(u64::from(
+                    config.builds.timeout_secs,
+                ))),
+            },
         },
     )?;
+    forget_shared_caches(config);
     let toolbox = hostrix_buildpacks::Toolbox {
         installer: installer(config)?,
-        cache: Some(hostrix_dependency::DependencyCache::new(
-            paths.builds().join("dependencies"),
-        )),
+        cache: Some(dependencies(config)),
         artifacts: paths.builds().join("packaged"),
         build_timeout: std::time::Duration::from_secs(u64::from(config.builds.timeout_secs)),
         build_cache: Some(hostrix_buildpacks::BuildCache::new(
-            paths.builds().join("incremental"),
+            paths.builds().join("compiled"),
         )),
         confiner: confiner(config, cgroups)?,
     };
@@ -1437,6 +1451,26 @@ fn cgroups() -> Option<PathBuf> {
     }
 }
 
+/// The dependencies kept from one build to the next, each application having
+/// its own; its downloads take at most half of what a build may write, as
+/// they count in it.
+fn dependencies(config: &HostrixConfig) -> hostrix_dependency::DependencyCache {
+    hostrix_dependency::DependencyCache::new(config.paths.builds().join("downloads"))
+        .with_downloads(u64::from(config.builds.disk_mib) * 1024 * 1024 / 2)
+}
+
+/// Takes away the caches of 0.2.0, that every application shared.
+fn forget_shared_caches(config: &HostrixConfig) {
+    let builds = config.paths.builds();
+    tokio::task::spawn_blocking(move || {
+        for shared in ["dependencies", "incremental"] {
+            if let Err(error) = hostrix_core::tree::remove(&builds.join(shared)) {
+                tracing::warn!(shared, %error, "an old cache stays");
+            }
+        }
+    });
+}
+
 fn confiner(
     config: &HostrixConfig,
     cgroups: Option<PathBuf>,
@@ -1455,13 +1489,9 @@ fn confiner(
     let jail = match found {
         Some(bwrap) => {
             let paths = &config.paths;
-            // Bound into every build: it must exist before the first one.
-            let tools = paths.builds().join("dependencies").join("tools");
-            std::fs::create_dir_all(&tools)?;
             let mut jail = hostrix_build_isolation::Jail::new(bwrap, network)?
                 .hiding(&paths.data_dir)
-                .reading(paths.runtimes())
-                .writing(tools);
+                .reading(paths.runtimes());
             if std::path::Path::new(DEFAULT_CONFIG_DIR).is_dir() {
                 jail = jail.hiding(DEFAULT_CONFIG_DIR);
             }
@@ -2659,6 +2689,9 @@ async fn run(
             stores: stores.clone(),
             repositories: repositories.clone(),
             policy: cache_policy(&config),
+            dependencies: dependencies(&config),
+            // Of all the applications together.
+            dependencies_most: u64::from(config.builds.disk_mib) * 1024 * 1024 * 2,
         },
     )?;
     let (stop, stopped) = watch::channel(false);
@@ -3706,11 +3739,7 @@ async fn start_cluster(
     let listener = tokio::net::TcpListener::bind(listen).await?;
     tracing::info!(%listen, "the nodes of the cluster connect here (mutual TLS)");
     let accepting = registry.clone();
-    tokio::spawn(async move {
-        if let Err(error) = accepting.accept(listener).await {
-            tracing::error!(%error, "the nodes can no longer connect");
-        }
-    });
+    tokio::spawn(async move { accepting.accept(listener).await });
     let sweeping = registry.clone();
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(std::time::Duration::from_secs(10));
@@ -3920,7 +3949,10 @@ mod tests {
             stores: stores.clone(),
             public_url: Some("https://hostrix.example.com/".into()),
         };
+        // Nothing is told of a repository that was not given to it.
         let shown = deploy(shop.id).await;
+        assert_eq!(source.target(shown.id).await.unwrap(), None);
+        stores.apps().give_repository(&shop).await.unwrap();
         let target = source.target(shown.id).await.unwrap().unwrap();
         assert_eq!(target.repository, "max/shop");
         assert_eq!(target.commit, commit);
