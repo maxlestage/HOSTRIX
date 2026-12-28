@@ -43,8 +43,10 @@ nuevo; si falta algo, hostrixd lo dice.
 Para cambiar de servidor, `--move-out` y `HOSTRIX_MOVE_IN` hacen todo esto en dos
 comandos: [Cambiar de VPS](install.md#cambiar-de-vps).
 
-Para restaurar todo el servidor, desde una carpeta de base vacía (un servidor
-nuevo):
+Para restaurar todo el servidor, en uno nuevo: recién instalado, incluso ya
+iniciado y con su primera cuenta. Lo que tenía se aparta (`db.before-<fecha>`,
+`secrets.before-<fecha>`); un servidor con aplicaciones, varias cuentas o nodos
+propios se rechaza.
 
 ```sh
 systemctl stop hostrixd

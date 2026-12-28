@@ -1883,28 +1883,23 @@ fn backup_command(
     let done = runtime.block_on(async {
         let mut new_here = false;
         // A new server: the keys come from beside the backup, opened with the
-        // passphrase, before anything makes new ones.
-        if let (Some(name), Some(passphrase)) = (restore, &config.backups.passphrase)
-            && !config.paths.database_key().exists()
-        {
+        // passphrase, in place of those of a first start.
+        if let (Some(name), Some(passphrase)) = (restore, &config.backups.passphrase) {
             let keys = hostrix_backup::Backups::fetch_keys(
                 &backup_targets(config)?,
                 &config.paths.data_dir.join("backups/work"),
                 name,
                 passphrase.expose(),
             )
-            .await?;
-            let secrets = config.paths.secrets();
-            std::fs::create_dir_all(&secrets)?;
-            for (file, content) in &keys {
-                if hostrix_backup::is_key_file(file)
-                    && !secrets.join(file).exists()
-                {
-                    write_private(&secrets.join(file), content)?;
+            .await;
+            match keys {
+                Ok(keys) => new_here = take_keys(config, &keys).await?,
+                // Those of this server may be the right ones.
+                Err(error) if config.paths.database_key().exists() => {
+                    tracing::warn!(%error, "the keys beside the backup were not read: those of this server are kept");
                 }
+                Err(error) => return Err(error),
             }
-            new_here = true;
-            tracing::info!(keys = keys.len(), dir = %secrets.display(), "the keys of the backup restored");
         }
         // Without the key of the database, a restore cannot go on: refused
         // before anything is made (a new backup key would be in the way).
@@ -2040,6 +2035,97 @@ fn backup_command(
             ExitCode::FAILURE
         }
     }
+}
+
+/// Puts the keys that go with a backup where this server reads its own.
+/// Those of a first start, and the database made with them, are set aside; a
+/// server that is used is left as it is. Whether this server is a new one.
+async fn take_keys(
+    config: &HostrixConfig,
+    keys: &std::collections::BTreeMap<String, Vec<u8>>,
+) -> HostrixResult<bool> {
+    let secrets = config.paths.secrets();
+    let keys: Vec<_> = keys
+        .iter()
+        .filter(|(file, _)| hostrix_backup::is_key_file(file))
+        .collect();
+    let mut missing = false;
+    let mut others = false;
+    for (file, content) in &keys {
+        match std::fs::read(secrets.join(file)) {
+            Ok(kept) => others |= kept != **content,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => missing = true,
+            Err(e) => return Err(e.into()),
+        }
+    }
+    if !others && !missing {
+        return Ok(false);
+    }
+    let theirs = |file: &&(&String, &Vec<u8>)| file.0 == "database.key";
+    let new_here = match (
+        keys.iter().find(theirs),
+        std::fs::read(config.paths.database_key()),
+    ) {
+        (Some((_, content)), Ok(kept)) => kept != **content,
+        (None, Ok(_)) => false,
+        (_, Err(_)) => true,
+    };
+    let database = config.paths.database();
+    let started = std::fs::read_dir(&database).is_ok_and(|mut files| files.next().is_some());
+    if started {
+        if !never_used(config).await? {
+            return Err(HostrixError::Conflict(
+                "this server has applications, accounts or nodes of its own: a backup of the \
+                 whole server is restored on one that has none"
+                    .into(),
+            ));
+        }
+        set_aside(&database)?;
+        for file in [
+            audit_head_file(config),
+            config.paths.backups().join("audit"),
+        ] {
+            if file.exists() {
+                set_aside(&file)?;
+            }
+        }
+    }
+    if others {
+        set_aside(&secrets)?;
+    }
+    std::fs::create_dir_all(&secrets)?;
+    #[cfg(unix)]
+    std::fs::set_permissions(
+        &secrets,
+        std::os::unix::fs::PermissionsExt::from_mode(0o700),
+    )?;
+    for (file, content) in &keys {
+        if !secrets.join(file).exists() {
+            write_private(&secrets.join(file), content)?;
+        }
+    }
+    tracing::info!(keys = keys.len(), dir = %secrets.display(), "the keys of the backup restored");
+    Ok(new_here)
+}
+
+/// Whether nothing was done with this server but starting it: no application,
+/// no node, no region, and the first account at most.
+async fn never_used(config: &HostrixConfig) -> HostrixResult<bool> {
+    use hostrix_contracts::cloud::{Filter, ResourceKind, ResourceStore as _};
+    let mut options = database_options(config);
+    options.backup = None;
+    let database = Arc::new(Database::open(options)?);
+    hostrix_database::migrations::migrate(&database).await?;
+    let stores = Stores::new(Arc::clone(&database), Arc::new(SystemClock));
+    let resources = stores.resources().list(&Filter::default()).await?;
+    let placed = |kind| matches!(kind, ResourceKind::Region | ResourceKind::AvailabilityZone);
+    let unused = stores.apps().list().await?.is_empty()
+        && stores.users().list().await?.len() <= 1
+        && stores.nodes().list().await?.is_empty()
+        && stores.clusters().list().await?.is_empty()
+        && resources.iter().all(|r| placed(r.kind()));
+    database.close()?;
+    Ok(unused)
 }
 
 /// Renames `what`, of a first start of this server, beside itself.

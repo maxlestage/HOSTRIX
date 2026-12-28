@@ -493,7 +493,45 @@ struct WebApp {
 impl eframe::App for WebApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.dashboard.show(ui);
+        say_what_is_drawn(ui.ctx());
     }
+}
+
+/// The page is one drawing: a trial in a browser cannot find a button in it.
+/// When it sets `hostrixSay`, each frame leaves in `hostrixDrawn` the texts on
+/// the screen and the middle of each, in points
+/// (`scripts/demonstrate-phone.cjs`). Nothing is there otherwise.
+fn say_what_is_drawn(ctx: &egui::Context) {
+    use web_sys::js_sys::Reflect;
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    let asked = Reflect::get(&window, &"hostrixSay".into());
+    if !asked.is_ok_and(|asked| asked.is_truthy()) {
+        return;
+    }
+    let layers: Vec<egui::LayerId> = ctx.memory(|memory| memory.layer_ids().collect());
+    let mut drawn = Vec::new();
+    ctx.graphics(|graphics| {
+        for shape in layers
+            .iter()
+            .filter_map(|layer| graphics.get(*layer))
+            .flat_map(|list| list.all_entries())
+        {
+            let egui::Shape::Text(text) = &shape.shape else {
+                continue;
+            };
+            let place = text.visual_bounding_rect();
+            let middle = place.center();
+            if place.is_positive() && shape.clip_rect.contains(middle) {
+                drawn.push(serde_json::json!({
+                    "text": text.galley.text(), "x": middle.x, "y": middle.y,
+                }));
+            }
+        }
+    });
+    let drawn = serde_json::Value::Array(drawn).to_string();
+    let _ = Reflect::set(&window, &"hostrixDrawn".into(), &drawn.into());
 }
 
 /// Starts the dashboard on the canvas `#hostrix` of the page.

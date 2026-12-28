@@ -18,7 +18,8 @@
 # Settings, by variables (sudo -E, or before bash: `... | sudo VAR=x bash`):
 #   HOSTRIX_EMAIL=you@example.com   also creates the owner account (the
 #                                   password is asked, or read from
-#                                   HOSTRIX_PASSWORD)
+#                                   HOSTRIX_PASSWORD; without one, a link
+#                                   makes it in a browser, on a phone too)
 #   HOSTRIX_DOMAIN=hostrix.you.com  publishes the dashboard there, in HTTPS
 #                                   (its DNS points to this server; needs
 #                                   HOSTRIX_EMAIL, given to Let's Encrypt):
@@ -59,6 +60,8 @@ WITH_FIREWALL="${HOSTRIX_FIREWALL:-0}"
 START="${HOSTRIX_START:-1}"
 # Whether this run made the configuration.
 NEW_CONFIG=0
+# Whether the owner chooses the password in a browser.
+BY_LINK=0
 MOVE_IN="${HOSTRIX_MOVE_IN:-}"
 MOVE_PASSPHRASE="${HOSTRIX_MOVE_PASSPHRASE:-}"
 unset HOSTRIX_ROOT HOSTRIX_URL HOSTRIX_ARCHIVE HOSTRIX_EMAIL HOSTRIX_NAME HOSTRIX_DOMAIN \
@@ -513,9 +516,15 @@ make_owner() {
   [ -n "$EMAIL" ] || return 0
   local password="$PASSWORD"
   if [ -z "$password" ]; then
-    [ -r /dev/tty ] || die "HOSTRIX_EMAIL needs HOSTRIX_PASSWORD when nobody can type it"
-    read -r -s -p "Password of $EMAIL (12 characters or more): " password </dev/tty
-    echo
+    # Nobody to type it, or a phone where it is easier in the browser.
+    if { : </dev/tty; } 2>/dev/null; then
+      read -r -s -p "Password of $EMAIL (12 characters or more; none: a link to choose it in a browser): " password </dev/tty || true
+      echo
+    fi
+    if [ -z "$password" ]; then
+      BY_LINK=1
+      return 0
+    fi
   fi
   if printf '%s\n' "$password" | as_hostrix --create-owner "$EMAIL" --name "$OWNER_NAME" >/dev/null; then
     say "owner account: $EMAIL"
@@ -619,7 +628,7 @@ HOSTRIX is installed.
 EOF
   # A server that had its configuration has its account.
   local link=""
-  if [ -z "$EMAIL" ] && [ -z "$MOVE_IN" ] && [ "$NEW_CONFIG" = 1 ]; then
+  if [ "$BY_LINK" = 1 ] || { [ -z "$EMAIL" ] && [ -z "$MOVE_IN" ] && [ "$NEW_CONFIG" = 1 ]; }; then
     link=$(as_hostrix --setup-link) || warn "no link for the first account: ask again with hostrixd --setup-link"
   fi
   if [ -n "$link" ]; then

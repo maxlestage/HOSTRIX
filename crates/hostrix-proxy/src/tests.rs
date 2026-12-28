@@ -344,6 +344,52 @@ async fn http2_clients_are_served_too() {
     running.served.await.unwrap();
 }
 
+/// Instances that take the request, then go without a word: what only reads
+/// is asked of another one, once; nothing else is asked twice.
+#[tokio::test]
+async fn a_reading_goes_to_another_instance_when_the_first_one_goes() {
+    use tokio::io::AsyncReadExt as _;
+
+    let up = instance("up").await;
+    let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let mut gone = Vec::new();
+    for _ in 0..2 {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        gone.push(listener.local_addr().unwrap());
+        let asked = Arc::clone(&asked);
+        tokio::spawn(async move {
+            loop {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut request = [0; 1024];
+                let _ = stream.read(&mut request).await;
+                asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+        });
+    }
+    let running = proxy(HttpProxy::with_limits(Limits::default())).await;
+    let p = &running.proxy;
+    p.set_route(route("shop.example.com", &[gone[0], up]))
+        .await
+        .unwrap();
+    p.set_route(route("gone.example.com", &gone)).await.unwrap();
+    for _ in 0..4 {
+        let (status, _, body) = get(running.addr, "shop.example.com", "/").await;
+        assert_eq!(status, 200, "{body}");
+    }
+    assert!(asked.swap(0, std::sync::atomic::Ordering::SeqCst) >= 1);
+    // One more, not all of them.
+    let (status, ..) = get(running.addr, "gone.example.com", "/").await;
+    assert_eq!(status, 502);
+    assert_eq!(asked.swap(0, std::sync::atomic::Ordering::SeqCst), 2);
+    // A purchase is never made twice.
+    let body = Bytes::from("one");
+    let (status, ..) = send(running.addr, "gone.example.com", "/", body, &[]).await;
+    assert_eq!(status, 502);
+    assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1);
+    running.stop.send_replace(true);
+    running.served.await.unwrap();
+}
+
 #[tokio::test]
 async fn instances_that_are_down_or_slow() {
     let up = instance("up").await;

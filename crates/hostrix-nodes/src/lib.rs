@@ -149,9 +149,16 @@ pub struct Registry {
     renew_before: chrono::Duration,
     /// Counts the changes of the authorities trusted.
     turned: Arc<tokio::sync::watch::Sender<u64>>,
+    /// The nodes that no longer answer, long before they are said lost.
+    silent: Arc<tokio::sync::watch::Sender<std::collections::HashSet<String>>>,
+    silent_after: Duration,
     /// The number this Control Plane gives to those it welcomes.
     fence: u64,
 }
+
+/// A node that answers nothing for this long has its visitors sent to the
+/// other instances: well before it is said lost, and started elsewhere.
+const SILENT: Duration = Duration::from_secs(5);
 
 /// What a node said last, on any of its connections.
 #[derive(Debug, Clone)]
@@ -160,6 +167,8 @@ struct Seen {
     version: u16,
     /// When it was last heard.
     heard: tokio::time::Instant,
+    /// When it last said anything at all, an answer to a command included.
+    spoke: tokio::time::Instant,
     /// It is updated, and expected back by then.
     expected: Option<tokio::time::Instant>,
     /// What it runs, and when it said it.
@@ -275,6 +284,8 @@ impl Registry {
             clusters: Arc::default(),
             renew_before: clusters::RENEW_BEFORE,
             turned: Arc::default(),
+            silent: Arc::default(),
+            silent_after: SILENT,
             fence: 0,
         })
     }
@@ -321,6 +332,49 @@ impl Registry {
             seen.heard = tokio::time::Instant::now();
             change(seen);
         }
+    }
+
+    /// `node` just said something: it is there.
+    fn spoke(&self, node: &str) {
+        if let Some(seen) = self.seen().get_mut(node) {
+            seen.spoke = tokio::time::Instant::now();
+        }
+        self.silent.send_if_modified(|silent| silent.remove(node));
+    }
+
+    /// Waits for what `node` was asked and answers at once: when it says
+    /// nothing at all for a while, it is silent, and the visitors are not
+    /// sent there until it speaks again.
+    pub(crate) async fn expecting<T>(&self, node: &str, asked: impl Future<Output = T>) -> T {
+        let mut since = tokio::time::Instant::now();
+        let mut asked = std::pin::pin!(asked);
+        loop {
+            let until = since + self.silent_after;
+            if let Ok(said) = tokio::time::timeout_at(until, &mut asked).await {
+                return said;
+            }
+            // A last word may have come after the question.
+            match self.seen().get(node).map(|s| s.spoke) {
+                Some(spoke) if spoke > since => since = spoke,
+                _ => break,
+            }
+        }
+        self.silenced(node);
+        asked.await
+    }
+
+    fn silenced(&self, node: &str) {
+        let new = self
+            .silent
+            .send_if_modified(|silent| silent.insert(node.to_owned()));
+        if new {
+            tracing::warn!(node, "a node no longer answers: its visitors go elsewhere");
+        }
+    }
+
+    /// The nodes that no longer answer, as it changes.
+    pub(crate) fn silent(&self) -> tokio::sync::watch::Receiver<std::collections::HashSet<String>> {
+        self.silent.subscribe()
     }
 
     /// Whether `node` is connected and takes the instances of the
@@ -704,7 +758,11 @@ impl Registry {
                         Some(Ok(None)) | None => break Ok(()),
                     };
                     tls::bound(&envelope, node)?;
-                    match receiver.open(&envelope, self.now_ms())? {
+                    let message = receiver.open(&envelope, self.now_ms())?;
+                    if welcomed {
+                        self.spoke(node);
+                    }
+                    match message {
                         Message::Hello {
                             versions,
                             software,
@@ -818,6 +876,7 @@ impl Registry {
         let known = seen.entry(node.to_owned()).or_insert_with(|| Seen {
             version,
             heard: now,
+            spoke: now,
             expected: None,
             inventory: Vec::new(),
             inventory_at: self.opened.1,
@@ -826,6 +885,8 @@ impl Registry {
         known.version = version;
         known.heard = now;
         known.expected = None;
+        drop(seen);
+        self.spoke(node);
     }
 
     /// Whether the node `name` is connected now.

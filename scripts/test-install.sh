@@ -150,6 +150,9 @@ grep -q "nothing is brought over it" /tmp/over.log
 # which only the hash is kept, and the account is made with it.
 rm -rf /var/lib/hostrix /etc/hostrix
 HOSTRIX_EMAIL= HOSTRIX_PASSWORD= bash /src/scripts/install.sh > /tmp/link.log
+grep -q '#setup=hxf_' /tmp/link.log || { cat /tmp/link.log >&2; exit 1; }
+# An address and nobody to type a password: a link too, the only one that works now.
+HOSTRIX_PASSWORD= bash /src/scripts/install.sh > /tmp/link.log
 token=$(sed -n 's/.*#setup=\(hxf_[A-Za-z0-9_-]*\)$/\1/p' /tmp/link.log)
 [ -n "$token" ] || { cat /tmp/link.log >&2; exit 1; }
 if grep -rq "$token" /var/lib/hostrix /etc/hostrix; then

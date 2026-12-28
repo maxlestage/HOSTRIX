@@ -32,9 +32,9 @@ Ajustes, dados como variables antes de `bash`:
 
 | Variable | Efecto |
 | --- | --- |
-| `HOSTRIX_EMAIL=usted@example.com` | Crea también la cuenta propietaria; se pide la contraseña |
+| `HOSTRIX_EMAIL=usted@example.com` | Crea también la cuenta propietaria; se pide la contraseña (vacía: elegida en un navegador, con el enlace dado al final) |
 | `HOSTRIX_DOMAIN=hostrix.example.com` | Publica el panel en este nombre, en HTTPS (con `HOSTRIX_EMAIL`, dada a Let's Encrypt; en una configuración nueva) |
-| `HOSTRIX_PASSWORD=…` | La contraseña, cuando nadie puede escribirla (12 caracteres o más) |
+| `HOSTRIX_PASSWORD=…` | La contraseña, dada de antemano (12 caracteres o más) |
 | `HOSTRIX_NAME="Su nombre"` | El nombre del propietario (`Owner` por defecto) |
 | `HOSTRIX_DOCKER=1` | Instala también Docker, para aplicaciones en contenedores |
 | `HOSTRIX_MACHINES=1` | Instala también QEMU y passt, para las [máquinas virtuales](servers.md#máquinas-virtuales), y las activa en una configuración nueva |
@@ -71,7 +71,7 @@ systemctl reload hostrix-agent       # vuelve a aplicar el cortafuegos
 
 ## La cuenta propietaria
 
-Si no se dio `HOSTRIX_EMAIL`, la instalación termina con un enlace: ábralo en un
+Si no se dio ninguna contraseña, la instalación termina con un enlace: ábralo en un
 navegador, también desde un teléfono, para crear la primera cuenta. Sirve una
 vez, durante un día, y solo mientras el servidor no tenga ninguna cuenta; quien
 lo tenga es dueño del servidor, así que guárdelo para usted. Para tener otro (el

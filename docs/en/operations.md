@@ -42,7 +42,10 @@ hostrixd says what is missing otherwise.
 To move to another server, `--move-out` and `HOSTRIX_MOVE_IN` do all of this in
 two commands: [Moving to another VPS](install.md#moving-to-another-vps).
 
-To restore the whole server, from an empty database directory (a new server):
+To restore the whole server, on a new one: just installed, even started and with
+its first account made. What it had is set aside (`db.before-<date>`,
+`secrets.before-<date>`); a server with applications, several accounts or nodes
+of its own is refused.
 
 ```sh
 systemctl stop hostrixd

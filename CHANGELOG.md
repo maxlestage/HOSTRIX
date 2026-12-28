@@ -21,6 +21,18 @@ it publishes it as a GitHub release of this repository only when
   each message is encrypted for the device. It needs `api.public_url` in `https://`;
   `alerts.push = false` turns it off. `GET`, `POST` and `DELETE /v1/me/push`,
   `POST /v1/me/push/test`.
+- **Installing without typing a password**: with `HOSTRIX_EMAIL` and no password, the installer
+  ends with the link that makes the first account in a browser, on a phone too.
+- **A backup is restored on a server just installed**, even started once: `--restore-backup`
+  refused it, or found the wrong key after `--list-backups`. What the new server had is set
+  aside; one that is used is refused, and says why.
+- **A node that stops answering no longer keeps the visitors waiting**: after five seconds, they
+  go to the other instances, long before the node is said lost. A request that only reads
+  (`GET`, `HEAD`, `OPTIONS`) goes once to another instance when the first one ends without a word.
+- **Demonstrated at each change**, on servers of Debian in virtual machines, with a visitor who
+  never stops asking for the site: everything from a phone, a push online without a gap, a node
+  lost, a new server from a backup, the whole cloud, and three servers of which the one that
+  leads is lost (`scripts/demonstrate*.py`; what was measured is in the summary of each run).
 
 ## 0.2.0 — 2026-12-27
 

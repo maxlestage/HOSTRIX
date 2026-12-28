@@ -32,9 +32,9 @@ Settings, given as variables before `bash`:
 
 | Variable | Effect |
 | --- | --- |
-| `HOSTRIX_EMAIL=you@example.com` | Also creates the owner account; the password is asked for |
+| `HOSTRIX_EMAIL=you@example.com` | Also creates the owner account; the password is asked for (left empty: chosen in a browser, with the link given at the end) |
 | `HOSTRIX_DOMAIN=hostrix.example.com` | Publishes the dashboard at this name, in HTTPS (with `HOSTRIX_EMAIL`, given to Let's Encrypt; in a new configuration) |
-| `HOSTRIX_PASSWORD=…` | The password, when nobody can type it (12 characters or more) |
+| `HOSTRIX_PASSWORD=…` | The password, given at once (12 characters or more) |
 | `HOSTRIX_NAME="Your name"` | The name of the owner (`Owner` by default) |
 | `HOSTRIX_DOCKER=1` | Also installs Docker, for applications in containers |
 | `HOSTRIX_MACHINES=1` | Also installs QEMU and passt, for [virtual machines](servers.md#virtual-machines), and turns them on in a new configuration |
@@ -71,7 +71,7 @@ systemctl reload hostrix-agent       # applies the firewall again
 
 ## The owner account
 
-If `HOSTRIX_EMAIL` was not given, the installation ends with a link: open it in
+If no password was given, the installation ends with a link: open it in
 a browser, on a phone too, to make the first account. It works once, for a day,
 and only while the server has no account; whoever holds it owns the server, so
 keep it for yourself. For another one (the one before no longer works):

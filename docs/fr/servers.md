@@ -42,6 +42,10 @@ listen = "0.0.0.0:7443"
 open_tcp = [7443]
 ```
 
+Le pare-feu que le serveur avait avant HOSTRIX doit aussi la laisser entrer :
+`ufw allow 7443/tcp`, ou
+`firewall-cmd --permanent --add-port 7443/tcp && firewall-cmd --reload`.
+
 1. Enregistrez la machine. La réponse n'est donnée qu'**une fois** et contient
    ses clés :
 

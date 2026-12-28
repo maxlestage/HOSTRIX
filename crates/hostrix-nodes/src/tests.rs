@@ -401,6 +401,102 @@ async fn a_stream_goes_only_to_who_asked_from_the_node_asked() {
     accepting.abort();
 }
 
+/// A node that stops answering, its connection still open: whoever was
+/// carried there is let go, and so is whoever comes, until it speaks again.
+#[tokio::test]
+async fn the_visitors_of_a_silent_node_are_let_go() {
+    use hostrix_agent_protocol::Command;
+    use tokio::io::AsyncReadExt as _;
+
+    let mut world = world().await;
+    world.registry.silent_after = Duration::from_millis(200);
+    world.registry.register("paris-1", None).await.unwrap();
+    let (mut node, _served) = connect(&world, "paris-1");
+    node.say(&hello("paris-1", vec![1, 2, 3])).await;
+    assert!(matches!(node.hear().await, Some(Message::Welcome { .. })));
+    node.sender.speak(3);
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let instance = hostrix_core::id::InstanceId::new();
+    let registry = world.registry.clone();
+    let _relay = crate::agent::AbortOnDrop(tokio::spawn(cluster::relay(
+        listener,
+        registry.clone(),
+        "paris-1".into(),
+        instance,
+    )));
+    // Whether a visitor is let go at once.
+    let let_go = async |visitor: &mut tokio::net::TcpStream| {
+        tokio::time::timeout(Duration::from_millis(500), visitor.read(&mut [0; 1]))
+            .await
+            .is_ok()
+    };
+    let mut before = tokio::net::TcpStream::connect(address).await.unwrap();
+    let opened = |message| {
+        matches!(
+            message,
+            Some(Message::Command {
+                command: Command::Open { .. },
+                ..
+            })
+        )
+    };
+    assert!(opened(node.hear().await));
+    assert!(!let_go(&mut before).await, "it waits for the node");
+
+    // Slow at one thing, and heard meanwhile: it is there.
+    let ask = || {
+        let logs = Command::Logs {
+            instance,
+            offset: 0,
+            last: false,
+        };
+        let asked = registry.command("paris-1", logs, Duration::from_millis(600));
+        registry.expecting("paris-1", asked)
+    };
+    let speaks = async {
+        for _ in 0..10 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            node.say(&heartbeat(4000)).await;
+        }
+    };
+    let (outcome, ()) = tokio::join!(ask(), speaks);
+    assert!(outcome.is_err());
+    assert!(registry.silent().borrow().is_empty());
+
+    // A last word just after the question, then nothing: its visitors do not
+    // wait for the end of the question.
+    let last_word = async {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        node.say(&heartbeat(4000)).await;
+        tokio::time::sleep(Duration::from_millis(350)).await;
+        registry.silent().borrow().contains("paris-1")
+    };
+    let (outcome, silent) = tokio::join!(ask(), last_word);
+    assert!(outcome.is_err());
+    assert!(silent);
+    assert!(let_go(&mut before).await);
+    node.say(&heartbeat(4000)).await;
+    let mut silent = registry.silent();
+    silent.wait_for(|s| s.is_empty()).await.unwrap();
+    let mut before = tokio::net::TcpStream::connect(address).await.unwrap();
+    // After the questions it left.
+    while !opened(node.hear().await) {}
+
+    assert!(ask().await.is_err());
+    assert!(registry.silent().borrow().contains("paris-1"));
+    assert!(let_go(&mut before).await);
+    let mut meanwhile = tokio::net::TcpStream::connect(address).await.unwrap();
+    assert!(let_go(&mut meanwhile).await);
+
+    node.say(&heartbeat(4000)).await;
+    let mut silent = registry.silent();
+    silent.wait_for(|s| s.is_empty()).await.unwrap();
+    let mut after = tokio::net::TcpStream::connect(address).await.unwrap();
+    assert!(!let_go(&mut after).await, "carried there again");
+}
+
 /// A node that is connected and answers nothing more (its network cut, its
 /// machine frozen): a deployment does not wait for it longer than for a node
 /// lost, and the application runs here.

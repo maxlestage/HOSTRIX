@@ -333,6 +333,30 @@ fn too_large(error: &(dyn StdError + 'static)) -> bool {
     false
 }
 
+/// Whether an instance ended the connection before a word of its answer.
+fn unanswered(error: &(dyn StdError + 'static)) -> bool {
+    let mut cause: Option<&(dyn StdError + 'static)> = Some(error);
+    while let Some(e) = cause {
+        if let Some(e) = e.downcast_ref::<hyper::Error>()
+            && (e.is_incomplete_message() || e.is_canceled() || e.is_closed())
+        {
+            return true;
+        }
+        if let Some(e) = e.downcast_ref::<std::io::Error>()
+            && matches!(
+                e.kind(),
+                std::io::ErrorKind::ConnectionReset
+                    | std::io::ErrorKind::BrokenPipe
+                    | std::io::ErrorKind::ConnectionAborted
+            )
+        {
+            return true;
+        }
+        cause = e.source();
+    }
+    false
+}
+
 /// What asks the instances, and the origin of an edge.
 fn client(origin: Option<Arc<dyn Origin>>) -> Client<origin::Connector, Body> {
     let mut http = HttpConnector::new();
@@ -1152,6 +1176,14 @@ impl HttpProxy {
             );
         }
         let retryable = request.body().is_end_stream();
+        // What only reads may be asked twice: once more, to another instance,
+        // when the first one went without a word of an answer.
+        let mut reads = retryable
+            && upgrade.is_none()
+            && matches!(
+                *request.method(),
+                Method::GET | Method::HEAD | Method::OPTIONS
+            );
         let (parts, body) = request.into_parts();
         let max_body = usize::try_from(limits.max_body).unwrap_or(usize::MAX);
         let mut body = Some(Limited::new(body, max_body).boxed());
@@ -1226,7 +1258,12 @@ impl HttpProxy {
                     }
                     last = page(StatusCode::BAD_GATEWAY, "the application cannot be reached");
                     // Only a request without a body can go to another one.
-                    if !(retryable && error.is_connect()) {
+                    let never_there = retryable && error.is_connect();
+                    let went = !never_there && reads && unanswered(&error);
+                    if went {
+                        reads = false;
+                    }
+                    if !(never_there || went) {
                         return with_request_id(last, request_id);
                     }
                 }

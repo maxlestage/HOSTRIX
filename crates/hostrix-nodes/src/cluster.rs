@@ -482,7 +482,10 @@ impl ClusterRuntime {
             last,
         };
         let outcome = async {
-            let Outcome::Logs { data, next } = self.ask(&node, command, SOON).await? else {
+            // Every node is asked this each second, and answers at once.
+            let asked = self.ask(&node, command, SOON);
+            let said = self.registry.expecting(&node, asked).await?;
+            let Outcome::Logs { data, next } = said else {
                 return Ok(false);
             };
             if data.is_empty() {
@@ -535,7 +538,6 @@ impl ClusterRuntime {
                 .collect()
         };
         for instance in left {
-            tracing::info!(%instance, node, "left on the node: stopped");
             let retire = Command::Retire {
                 instance,
                 grace: SOON,
@@ -546,6 +548,7 @@ impl ClusterRuntime {
                 last: true,
             };
             if self.ask(node, retire, SOON * 2).await.is_ok() {
+                tracing::info!(%instance, node, "left on the node: stopped");
                 let _ = self.ask(node, forget, SOON).await;
             }
         }
@@ -605,17 +608,32 @@ impl ClusterRuntime {
 }
 
 /// Carries each connection of `listener` to `instance`, on `node`, until it
-/// is stopped; its connections end with it.
-async fn relay(listener: TcpListener, registry: Registry, node: String, instance: InstanceId) {
+/// is stopped; its connections end with it, and when the node is silent: the
+/// proxy then asks another instance.
+pub(crate) async fn relay(
+    listener: TcpListener,
+    registry: Registry,
+    node: String,
+    instance: InstanceId,
+) {
     let mut carried = tokio::task::JoinSet::new();
+    let mut silent = registry.silent();
     loop {
         tokio::select! {
+            Ok(()) = silent.changed() => {
+                if silent.borrow_and_update().contains(&node) {
+                    carried.abort_all();
+                }
+            }
             accepted = listener.accept() => {
                 let Ok((mut client, _)) = accepted else {
                     // Out of files for a moment, most often.
                     tokio::time::sleep(Duration::from_millis(100)).await;
                     continue;
                 };
+                if silent.borrow().contains(&node) {
+                    continue;
+                }
                 let _ = client.set_nodelay(true);
                 let (registry, node) = (registry.clone(), node.clone());
                 carried.spawn(async move {

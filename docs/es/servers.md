@@ -42,6 +42,9 @@ listen = "0.0.0.0:7443"
 open_tcp = [7443]
 ```
 
+El cortafuegos que el servidor tenía antes de HOSTRIX también tiene que dejarla entrar:
+`ufw allow 7443/tcp`, o `firewall-cmd --permanent --add-port 7443/tcp && firewall-cmd --reload`.
+
 1. Registre la máquina. La respuesta se da **una sola vez** y contiene sus
    claves:
 

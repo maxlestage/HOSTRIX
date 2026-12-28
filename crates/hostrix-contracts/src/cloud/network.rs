@@ -877,6 +877,11 @@ impl NetworkSpec {
         {
             return Err(HostrixError::not_found("subnet", name));
         }
+        if subnets.peek().is_none() {
+            return Err(HostrixError::Conflict(
+                "the network has no subnet: make one first".into(),
+            ));
+        }
         subnets
             .flat_map(|s| s.range.hosts().filter(|address| s.gives(*address)))
             .find(|address| !taken.contains(address))

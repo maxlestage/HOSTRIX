@@ -470,7 +470,9 @@ fn app(d: &mut Dashboard, ui: &mut egui::Ui, name: &str) {
 
     ui.label(RichText::new(t("Deployments")).strong());
     let app_id = detail.app.id.clone();
-    for live in running_for(d, &app_id) {
+    let running: Vec<_> = running_for(d, &app_id).collect();
+    let none_runs = running.is_empty();
+    for live in running {
         egui::Frame::group(ui.style()).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.label(
@@ -486,7 +488,10 @@ fn app(d: &mut Dashboard, ui: &mut egui::Ui, name: &str) {
     }
     match &d.deployments {
         Load::Loaded(list) if list.is_empty() => {
-            ui.label(RichText::new(t("None yet: push to its branch.")).color(muted()));
+            // The first one is on its way: it is shown above.
+            if none_runs {
+                ui.label(RichText::new(t("None yet: push to its branch.")).color(muted()));
+            }
         }
         Load::Loaded(list) => {
             for deployment in list {
