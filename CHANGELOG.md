@@ -64,6 +64,10 @@ it publishes it as a GitHub release of this repository only when
   native applications are processes of hostrixd: they stop and start again with it.
 - **While HOSTRIX starts**, a visitor waits a moment for the application instead of being told that
   there is nothing at its address (404), then is asked to come again (503, `Retry-After`).
+- **A database of a node is stopped, resized or removed while it is backed up**: the node refused
+  until the backup, that may take hours, was over, and the database was said not to run.
+- **The first containers of a server can start together**: one of them could fail, "network
+  already exists".
 - **Demonstrated at each change**, on servers of Debian in virtual machines, with a visitor who
   never stops asking for the site: everything from a phone, a push online without a gap, a node
   lost, a new server from a backup, the whole cloud, and three servers of which the one that

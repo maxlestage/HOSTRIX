@@ -325,6 +325,20 @@ pub struct BuildLimits {
 }
 
 impl DockerEngine {
+    /// The identifier of the network of this name, if there is one.
+    async fn network_named(&self, name: &str) -> HostrixResult<Option<String>> {
+        let filters = HashMap::from([("name", vec![name])]);
+        let options = ListNetworksOptionsBuilder::default().filters(&filters);
+        let found = self
+            .client()
+            .await
+            .list_networks(Some(options.build()))
+            .await
+            .map_err(|e| docker_error("networks", e))?;
+        let found = found.into_iter().find(|n| n.name.as_deref() == Some(name));
+        Ok(found.map(|network| network.id.unwrap_or_default()))
+    }
+
     /// The same engine, each image built within `limits`.
     pub fn with_build_limits(mut self, limits: BuildLimits) -> Self {
         self.builds = limits;
@@ -491,19 +505,8 @@ impl ContainerEngine for DockerEngine {
     }
 
     async fn ensure_network(&self, name: &str, apart: bool) -> HostrixResult<String> {
-        let filters = HashMap::from([("name", vec![name])]);
-        let found = self
-            .client()
-            .await
-            .list_networks(Some(
-                ListNetworksOptionsBuilder::default()
-                    .filters(&filters)
-                    .build(),
-            ))
-            .await
-            .map_err(|e| docker_error("networks", e))?;
-        if let Some(network) = found.into_iter().find(|n| n.name.as_deref() == Some(name)) {
-            return Ok(network.id.unwrap_or_default());
+        if let Some(id) = self.network_named(name).await? {
+            return Ok(id);
         }
         let created = self
             .client()
@@ -520,8 +523,13 @@ impl ContainerEngine for DockerEngine {
                 ..Default::default()
             })
             .await
-            .map_err(|e| docker_error(name, e))?;
-        Ok(created.id)
+            .map_err(|e| docker_error(name, e));
+        match created {
+            Ok(created) => Ok(created.id),
+            // Another container that starts made it meanwhile.
+            Err(error @ HostrixError::Conflict(_)) => self.network_named(name).await?.ok_or(error),
+            Err(error) => Err(error),
+        }
     }
 
     async fn create(&self, spec: &ContainerSpec) -> HostrixResult<String> {

@@ -6,7 +6,7 @@ use std::os::unix::fs::{MetadataExt as _, chown};
 use std::sync::Arc;
 use std::time::Duration;
 
-use hostrix_container::{ContainerRuntime, DOCKER_SOCKET, DockerEngine};
+use hostrix_container::{ContainerEngine as _, ContainerRuntime, DOCKER_SOCKET, DockerEngine};
 use hostrix_contracts::model::{
     Artifact, ExecutionMode, InstanceSpec, ResourceLimits, VolumeMount,
 };
@@ -143,4 +143,32 @@ async fn a_container_outlives_what_started_it() {
             .iter()
             .all(|one| one.instance != spec.instance)
     );
+}
+
+/// On a new server, the first applications start together: one of them makes
+/// the network, the others find it made.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn those_that_start_together_share_one_network() {
+    if std::env::var("HOSTRIX_DOCKER").as_deref() != Ok("1") {
+        return;
+    }
+    let engine = Arc::new(DockerEngine::connect(DOCKER_SOCKET).unwrap());
+    let name = format!("hostrix-test-{}", InstanceId::new());
+    let asked = (0..8).map(|_| {
+        let (engine, name) = (Arc::clone(&engine), name.clone());
+        tokio::spawn(async move { engine.ensure_network(&name, true).await })
+    });
+    let asked: Vec<_> = asked.collect();
+    let mut answers = Vec::new();
+    for one in asked {
+        answers.push(one.await.unwrap());
+    }
+    let removed = std::process::Command::new("docker")
+        .args(["network", "rm", &name])
+        .output();
+    assert!(removed.unwrap().status.success());
+    let first = answers[0].as_ref().unwrap();
+    for one in &answers {
+        assert_eq!(one.as_ref().unwrap(), first);
+    }
 }
