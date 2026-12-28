@@ -68,6 +68,9 @@ it publishes it as a GitHub release of this repository only when
   until the backup, that may take hours, was over, and the database was said not to run.
 - **The first containers of a server can start together**: one of them could fail, "network
   already exists".
+- **Deleting an application frees the disk**: what was built of it and its images stayed there for
+  ever, on the server and on its nodes. Those left by the deletions before go with the next
+  cleaning of the server, but the images. Volumes are never deleted: they are data.
 - **Demonstrated at each change**, on servers of Debian in virtual machines, with a visitor who
   never stops asking for the site: everything from a phone, a push online without a gap, a node
   lost, a new server from a backup, the whole cloud, and three servers of which the one that

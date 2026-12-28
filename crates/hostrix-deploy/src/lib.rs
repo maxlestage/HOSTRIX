@@ -1511,8 +1511,8 @@ impl Deployer {
         Ok(stopped)
     }
 
-    /// Stops the instances of `app`, deleted, and routes nothing to it any
-    /// more: how many were stopped.
+    /// Stops the instances of `app`, deleted, routes nothing to it any more
+    /// and removes what was built of it: how many were stopped.
     pub async fn retire_app(&self, app: AppId) -> HostrixResult<usize> {
         let turn = self.turn_of(app);
         let _turn = turn.lock().await;
@@ -1535,7 +1535,18 @@ impl Deployer {
         if let Some(network) = &self.network {
             network.forget(app)?;
         }
+        self.forget_builds(app).await?;
         Ok(stopped)
+    }
+
+    /// Removes the artifacts and the images of `app`, deleted. Its volumes
+    /// stay: they are data.
+    pub(crate) async fn forget_builds(&self, app: AppId) -> HostrixResult<()> {
+        self.artifacts.forget(app).await?;
+        if let Some(engine) = &self.engine {
+            hostrix_container::clean_images(engine.as_ref(), app, &[]).await?;
+        }
+        Ok(())
     }
 
     /// Steps 12 to 17: the instances of `release` started from its frozen

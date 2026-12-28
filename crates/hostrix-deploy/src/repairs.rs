@@ -210,6 +210,21 @@ impl Deployer {
                 let _ = cache.forget(app.id, &cleaned.removed);
             }
         }
+        // Of an application deleted while hostrixd could not follow.
+        for artifact in self.artifacts.every().await? {
+            let app = artifact.app;
+            if !matches!(
+                self.stores.apps().get(app).await,
+                Err(HostrixError::NotFound { .. })
+            ) {
+                continue;
+            }
+            report.artifacts += 1;
+            report.freed_bytes += artifact.bytes;
+            if let Err(error) = self.forget_builds(app).await {
+                tracing::warn!(%app, %error, "what was built of a deleted application stays");
+            }
+        }
         Ok(report)
     }
 }

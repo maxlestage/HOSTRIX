@@ -838,6 +838,10 @@ entre sus versiones, en `data_dir`, dentro de `storage.volume_quota_mib`.
 `GET /v1/apps/:id/volumes` los lista; `DELETE /v1/apps/:id/volumes/:name` borra
 uno (y su contenido), reservado a los roles que pueden borrar aplicaciones.
 
+Borrar una aplicación quita lo que se construyó de ella y sus imágenes, nunca sus
+volúmenes: se quedan en `data_dir/volumes/<id de la aplicación>`, para borrarlos a
+mano cuando nadie los necesite.
+
 Un contenedor con un volumen se ejecuta como el usuario dueño del volumen, nunca
 root: el de hostrixd, que así puede medirlo, copiarlo y quitarlo. Una imagen que
 necesita un usuario concreto no puede guardar datos aquí.

@@ -444,13 +444,14 @@ impl ContainerEngine for DockerEngine {
         let options = bollard::query_parameters::PruneImagesOptionsBuilder::default()
             .filters(&filters)
             .build();
-        let pruned = self
-            .client()
-            .await
-            .prune_images(Some(options))
-            .await
-            .map_err(|e| docker_error("the unused images", e))?;
-        Ok(u64::try_from(pruned.space_reclaimed.unwrap_or(0)).unwrap_or(0))
+        match self.client().await.prune_images(Some(options)).await {
+            Ok(pruned) => Ok(u64::try_from(pruned.space_reclaimed.unwrap_or(0)).unwrap_or(0)),
+            // Another application's deployment is doing it.
+            Err(bollard::errors::Error::DockerResponseServerError {
+                status_code: 409, ..
+            }) => Ok(0),
+            Err(e) => Err(docker_error("the unused images", e)),
+        }
     }
 
     async fn has_image(&self, image: &str) -> HostrixResult<bool> {
