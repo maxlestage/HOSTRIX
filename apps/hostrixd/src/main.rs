@@ -1114,6 +1114,11 @@ async fn keep_apps_apart(
     Ok(())
 }
 
+/// Where the containers find their secrets, while they run.
+fn instance_secrets(config: &HostrixConfig) -> PathBuf {
+    config.paths.data_dir.join("run/secrets")
+}
+
 /// What deploys pushes (the Control Plane), and this machine as the node that
 /// runs the instances (the Data Plane, [`hostrix_deploy::node::LocalNode`]):
 /// the deployment engine reaches the node only through
@@ -1186,7 +1191,7 @@ fn deployer(
         Arc::clone(&clock),
         native,
         hostrix_deploy::node::ContainerSettings {
-            secrets_dir: Some(paths.data_dir.join("run/secrets")),
+            secrets_dir: Some(instance_secrets(config)),
             apart: config.network.between_apps == "restricted",
             builds: hostrix_container::BuildLimits {
                 cpu_millis: config.builds.cpu_millis,
@@ -2886,6 +2891,8 @@ async fn run(
             Err(error) => tracing::warn!(%error, "certificates not loaded"),
         }
     }
+    // Until the recovery is over, below.
+    proxy.starting();
     match listener_for(config.proxy.http_port, &mut inherited).await {
         Ok(listener) => {
             tracing::info!(port = config.proxy.http_port, "reverse proxy listening");
@@ -3353,6 +3360,7 @@ async fn run(
     });
     // What ran before the restart runs again; the API answers meanwhile.
     let recovering = deployer.clone();
+    let answering = proxy.clone();
     tokio::spawn(async move {
         match hostrix_recovery::recover(&recovering).await {
             Ok(report) => tracing::info!(
@@ -3364,6 +3372,7 @@ async fn run(
             ),
             Err(error) => tracing::error!(%error, "the recovery failed"),
         }
+        answering.started();
         // The routes are what they were: the edges kept theirs until now.
         if let Some(edges) = edges {
             edges.ready();

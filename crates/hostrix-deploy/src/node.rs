@@ -2,17 +2,17 @@
 //! runs, behind [`DataPlane`]. The deployment engine asks it to reserve ports,
 //! start, check, keep and stop instances, and touches them in no other way.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
 use hostrix_contracts::model::InstanceSpec;
 use hostrix_contracts::node::{DataPlane, HealthWatch, NodeInfo, NodeInstance};
-use hostrix_contracts::ports::NullLogs;
+use hostrix_contracts::ports::{Left, NullLogs};
 use hostrix_core::error::{HostrixError, HostrixResult};
 use hostrix_core::id::{AppId, InstanceId};
 use hostrix_health::{CommandContext, Policy, wait_until_healthy};
-use hostrix_process::Ports;
+use hostrix_process::{Lease, Ports};
 use hostrix_runtime::{Instance, Instances};
 use hostrix_supervisor::Supervisor;
 
@@ -24,6 +24,8 @@ pub struct LocalNode {
     instances: Instances,
     ports: Ports,
     supervisor: Option<Supervisor>,
+    /// Those of the run before, neither taken back nor stopped yet.
+    left: Arc<Mutex<Vec<Left>>>,
 }
 
 impl std::fmt::Debug for LocalNode {
@@ -44,7 +46,12 @@ impl LocalNode {
             instances,
             ports,
             supervisor: None,
+            left: Arc::default(),
         }
+    }
+
+    fn lock_left(&self) -> std::sync::MutexGuard<'_, Vec<Left>> {
+        self.left.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The same node, what it keeps restarted by `supervisor` when it crashes.
@@ -64,6 +71,9 @@ impl LocalNode {
         self.supervisor.as_ref()
     }
 }
+
+/// How long what the run before left has to stop.
+const LEFT_GRACE: Duration = Duration::from_secs(10);
 
 /// What `hostrix-health` checks, from a [`HealthWatch`].
 fn policy(
@@ -118,6 +128,63 @@ impl DataPlane for LocalNode {
 
     async fn start(&self, spec: &InstanceSpec) -> HostrixResult<()> {
         self.instances.start(spec, &NullLogs).await.map(drop)
+    }
+
+    async fn look_for_left(&self) -> HostrixResult<()> {
+        let (found, all) = self.instances.left().await;
+        *self.lock_left() = found;
+        all
+    }
+
+    fn left(&self) -> Vec<Left> {
+        self.lock_left().clone()
+    }
+
+    async fn take_back(&self, spec: &InstanceSpec) -> HostrixResult<bool> {
+        let lease = Lease {
+            port: spec.port,
+            app: spec.app,
+            instance: spec.instance,
+        };
+        if self.ports.restore(lease).is_err() {
+            return Ok(false);
+        }
+        let taken = self.instances.take_back(spec).await;
+        if matches!(taken, Ok(true)) {
+            self.lock_left().retain(|one| one.instance != spec.instance);
+        } else {
+            self.ports.release(spec.instance);
+        }
+        taken
+    }
+
+    async fn stop_left(&self, instances: &[InstanceId]) -> usize {
+        let going: Vec<Left> = {
+            let mut left = self.lock_left();
+            left.extract_if(.., |one| instances.contains(&one.instance))
+                .collect()
+        };
+        let mut stopping = tokio::task::JoinSet::new();
+        for one in going {
+            let instances = self.instances.clone();
+            stopping.spawn(async move {
+                let stopped = instances.stop_left(&one, LEFT_GRACE).await;
+                if let Err(error) = &stopped {
+                    tracing::warn!(
+                        instance = %one.instance,
+                        %error,
+                        "left by the run before, and not stopped"
+                    );
+                }
+                stopped.is_ok()
+            });
+        }
+        stopping
+            .join_all()
+            .await
+            .into_iter()
+            .filter(|ok| *ok)
+            .count()
     }
 
     async fn wait_healthy(

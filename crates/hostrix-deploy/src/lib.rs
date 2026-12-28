@@ -58,7 +58,8 @@ use hostrix_contracts::cloud::{
 use hostrix_contracts::edge::{EdgePolicy, Purge};
 use hostrix_contracts::events::{Event, EventKind, EventSink, Severity, StepStatus};
 use hostrix_contracts::model::{
-    Artifact, ExecutionMode, KeptIn, Placement, Route, RouteChange, Routing,
+    Artifact, ExecutionMode, HealthCheck, InstanceSpec, KeptIn, Placement, Route, RouteChange,
+    Routing,
 };
 use hostrix_contracts::node::{DataPlane, HealthWatch, NodeInstance};
 use hostrix_contracts::ports::{LogSink, Proxy};
@@ -297,6 +298,9 @@ struct Switch {
     /// Those kept ready instead (blue-green).
     standby: Option<bluegreen::Standby>,
 }
+
+/// How long an instance that never stopped has to answer when HOSTRIX is back.
+const TAKEN_BACK_WITHIN: Duration = Duration::from_secs(10);
 
 /// What is put in service.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1605,11 +1609,64 @@ impl Deployer {
             0
         };
 
-        // 12. Reserve a port for each instance.
+        // What tells its instances that HOSTRIX calls.
+        let token = match &self.secrets {
+            Some(vault) => Some(vault.call_token(app).await?),
+            None => None,
+        };
+        // An instance exactly as the release describes it.
+        let spec_of = |instance: InstanceId, port: u16| -> HostrixResult<InstanceSpec> {
+            let mut spec =
+                frozen.spec(app, release.id, release.version, instance, port, secrets)?;
+            // Where the other applications are: all of them, or only what it
+            // was given when they are kept apart.
+            if let Some(network) = &self.network {
+                for (name, value) in network.env_for(app, frozen.mode == ExecutionMode::Container) {
+                    spec.env.entry(name).or_insert(value);
+                }
+            }
+            if let Some(token) = &token {
+                let name = hostrix_contracts::execution::TOKEN_VARIABLE;
+                spec.env
+                    .entry(name.to_owned())
+                    .or_insert_with(|| token.expose().clone());
+                spec.secrets.insert(name.to_owned());
+            }
+            Ok(spec)
+        };
+        let policy = match &frozen.health {
+            Some(health) => Policy::from(health),
+            None => Policy::http_root(self.default_grace),
+        };
+        let mut watch = HealthWatch {
+            check: policy.check,
+            interval: policy.interval,
+            timeout: policy.timeout,
+            grace: policy.grace,
+            healthy_threshold: policy.healthy_threshold,
+            unhealthy_threshold: policy.unhealthy_threshold,
+            dir: (frozen.mode == ExecutionMode::Native)
+                .then(|| PathBuf::from(&frozen.artifact.location)),
+            env: {
+                let mut env = frozen.env.clone();
+                env.extend(secrets.iter().map(|(k, v)| (k.clone(), v.clone())));
+                env
+            },
+        };
+
+        // 12. Reserve a port for each instance: those that never stopped, in
+        // a restart of HOSTRIX, have theirs.
         t.begin().await?;
         let count = usize::from(frozen.instances.max(1));
-        let mut started: Vec<(InstanceId, u16)> = Vec::with_capacity(count);
-        for _ in 0..count {
+        let mut started: Vec<(InstanceId, u16)> = match kind {
+            Placed::Known => {
+                self.taken_back(app, release.id, count, &watch, spec_of)
+                    .await
+            }
+            Placed::New => Vec::new(),
+        };
+        let never_stopped = !started.is_empty();
+        while started.len() < count {
             let instance = InstanceId::new();
             match self.node.reserve(app, instance) {
                 Ok(port) => started.push((instance, port)),
@@ -1631,65 +1688,31 @@ impl Deployer {
             }
         };
 
-        // 13. Start the instances, exactly as the release describes them.
+        // 13. Start the instances.
         t.begin().await?;
         let mut specs = Vec::with_capacity(started.len());
         for (instance, port) in &started {
-            let mut spec =
-                frozen.spec(app, release.id, release.version, *instance, *port, secrets)?;
-            // Where the other applications are.
-            if let Some(network) = &self.network {
-                // Where the applications it reaches are: all of them, or
-                // only what it was given when they are kept apart.
-                for (name, value) in network.env_for(app, frozen.mode == ExecutionMode::Container) {
-                    spec.env.entry(name).or_insert(value);
+            let begun = match spec_of(*instance, *port) {
+                Ok(spec) if never_stopped => Ok(spec),
+                Ok(spec) => self.node.start(&spec).await.map(|()| spec),
+                Err(error) => Err(error),
+            };
+            match begun {
+                Ok(spec) => specs.push(spec),
+                Err(error) => {
+                    abandon(started).await;
+                    return Err(error);
                 }
             }
-            // What tells it that HOSTRIX calls.
-            if let Some(vault) = &self.secrets {
-                match vault.call_token(app).await {
-                    Ok(token) => {
-                        let name = hostrix_contracts::execution::TOKEN_VARIABLE;
-                        spec.env
-                            .entry(name.to_owned())
-                            .or_insert_with(|| token.expose().clone());
-                        spec.secrets.insert(name.to_owned());
-                    }
-                    Err(error) => {
-                        abandon(started).await;
-                        return Err(error);
-                    }
-                }
-            }
-            if let Err(error) = self.node.start(&spec).await {
-                abandon(started).await;
-                return Err(error);
-            }
-            specs.push(spec);
         }
-        t.done();
+        if never_stopped {
+            t.skip("they never stopped: taken back as they run");
+        } else {
+            t.done();
+        }
 
         // 14. Check the health of every new instance.
         t.begin().await?;
-        let policy = match &frozen.health {
-            Some(health) => Policy::from(health),
-            None => Policy::http_root(self.default_grace),
-        };
-        let mut watch = HealthWatch {
-            check: policy.check,
-            interval: policy.interval,
-            timeout: policy.timeout,
-            grace: policy.grace,
-            healthy_threshold: policy.healthy_threshold,
-            unhealthy_threshold: policy.unhealthy_threshold,
-            dir: (frozen.mode == ExecutionMode::Native)
-                .then(|| PathBuf::from(&frozen.artifact.location)),
-            env: {
-                let mut env = frozen.env.clone();
-                env.extend(secrets.iter().map(|(k, v)| (k.clone(), v.clone())));
-                env
-            },
-        };
         for (instance, port) in &started {
             let Err(error) = self.node.wait_healthy(*instance, *port, &watch).await else {
                 continue;
@@ -1817,7 +1840,9 @@ impl Deployer {
         }
         // What the instances of this environment hold from now on: said
         // when one of these versions is revoked.
-        if let Some(vault) = &self.secrets
+        // (Those that never stopped hold what they held.)
+        if !never_stopped
+            && let Some(vault) = &self.secrets
             && let Err(error) = vault.remember_given(app, &place.name, &held).await
         {
             tracing::warn!(%app, %error, "what the instances hold was not recorded");
@@ -2683,7 +2708,16 @@ impl Deployer {
     /// production.
     pub async fn restore(&self, app: AppId) -> HostrixResult<Option<Deployed>> {
         let mut production = None;
-        for environment in self.stores.environments().of_app(app).await? {
+        let environments = self.stores.environments().of_app(app).await?;
+        // What the run before left running (services outlive hostrixd): what is
+        // no longer current goes first, the rest is taken back.
+        self.stop_left_of(app, |release| {
+            !environments
+                .iter()
+                .any(|place| place.current_release == release)
+        })
+        .await;
+        for environment in environments {
             let name = environment.name.clone();
             let outcome = self.restore_in(app, environment).await;
             if name == "production" {
@@ -2692,7 +2726,81 @@ impl Deployer {
                 tracing::warn!(%app, environment = %name, %error, "not restored");
             }
         }
+        // Nothing tracks them: one in quarantine, or that could not start.
+        self.stop_left_of(app, |_| true).await;
         production.unwrap_or(Ok(None))
+    }
+
+    /// Stops what the run before left of `app`, where `going` says so of its
+    /// release (`None`: not known).
+    async fn stop_left_of(&self, app: AppId, going: impl Fn(Option<ReleaseId>) -> bool) {
+        let left: Vec<InstanceId> = (self.node.left().iter())
+            .filter(|one| one.app == Some(app) && (one.release.is_none() || going(one.release)))
+            .map(|one| one.instance)
+            .collect();
+        if !left.is_empty() {
+            let stopped = self.node.stop_left(&left).await;
+            tracing::info!(%app, stopped, "what the run before left running, not taken back");
+        }
+    }
+
+    /// Takes back the instances of `release` that never stopped, `count` of
+    /// them and healthy; none when one is missing: they start again together,
+    /// what they hold the same.
+    async fn taken_back(
+        &self,
+        app: AppId,
+        release: ReleaseId,
+        count: usize,
+        watch: &HealthWatch,
+        spec: impl Fn(InstanceId, u16) -> HostrixResult<InstanceSpec>,
+    ) -> Vec<(InstanceId, u16)> {
+        let of_release = |found: Option<ReleaseId>| found == Some(release);
+        let left: Vec<(InstanceId, u16)> = (self.node.left().iter())
+            .filter(|one| one.app == Some(app) && of_release(one.release))
+            .filter_map(|one| Some((one.instance, one.port?)))
+            .collect();
+        // A command that cannot run in them says nothing against them.
+        let watch = HealthWatch {
+            check: match &watch.check {
+                HealthCheck::Command { .. } => HealthCheck::Tcp,
+                other => other.clone(),
+            },
+            grace: watch.grace.min(TAKEN_BACK_WITHIN),
+            ..watch.clone()
+        };
+        let mut taken = Vec::new();
+        for (instance, port) in left {
+            if taken.len() == count {
+                break;
+            }
+            let back = match spec(instance, port) {
+                Ok(spec) => self.node.take_back(&spec).await,
+                Err(error) => Err(error),
+            };
+            match back {
+                Ok(true) => {}
+                Ok(false) => continue,
+                Err(error) => {
+                    tracing::warn!(%app, %instance, %error, "not taken back");
+                    continue;
+                }
+            }
+            match self.node.wait_healthy(instance, port, &watch).await {
+                Ok(()) => taken.push((instance, port)),
+                Err(error) => {
+                    tracing::warn!(%app, %instance, %error, "still there, and not healthy");
+                    self.node.retire(instance, Duration::from_secs(10)).await;
+                }
+            }
+        }
+        if taken.len() < count {
+            for (instance, _) in taken.drain(..) {
+                self.node.retire(instance, Duration::from_secs(10)).await;
+            }
+        }
+        self.stop_left_of(app, of_release).await;
+        taken
     }
 
     async fn restore_in(

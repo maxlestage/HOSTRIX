@@ -8,9 +8,12 @@ use std::time::Duration;
 
 use hostrix_artifacts::ArtifactStore;
 use hostrix_config::HostrixConfig;
+use hostrix_contracts::ports::Runtime;
 use hostrix_contracts::prelude::*;
-use hostrix_core::clock::SystemClock;
+use hostrix_core::clock::{Clock, SystemClock};
 use hostrix_database::{Database, DatabaseOptions};
+use hostrix_native::broker::{AgentUnits, SOCKET};
+use hostrix_native::systemd::SystemdRuntime;
 use hostrix_quorum::kinds::Peer;
 use hostrix_quorum::member::{Lead, Rhythm};
 use hostrix_quorum::quorum::{Leading, Quorum, Settings, check};
@@ -118,6 +121,8 @@ pub async fn wait(
             }
         });
     }
+    // Another may lead, and run the applications: what this one ran before goes.
+    let stopping = tokio::spawn(stop_instances(config.clone()));
     let lead = tokio::select! {
         lead = quorum.lead() => Some(lead?),
         signal = shutdown.asked() => {
@@ -125,6 +130,9 @@ pub async fn wait(
             None
         }
     };
+    if let Err(error) = stopping.await {
+        tracing::warn!(%error, "the applications left here were not all looked at");
+    }
     // The artifacts are those of this server from now on.
     copying.abort();
     let _ = copying.await;
@@ -151,6 +159,45 @@ pub async fn wait(
         fence,
         rebuilt,
     })))
+}
+
+/// Stops the instances of this server that outlived hostrixd: containers, and
+/// services (`native_isolation = "systemd"`).
+async fn stop_instances(config: HostrixConfig) {
+    let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+    let mut runtimes: Vec<Arc<dyn Runtime>> = Vec::new();
+    if config.deployments.native_isolation == "systemd" {
+        let agent = Arc::new(AgentUnits::new(SOCKET));
+        runtimes.push(Arc::new(SystemdRuntime::new(agent, Arc::clone(&clock))));
+    }
+    if let Ok(engine) = hostrix_container::DockerEngine::connect(hostrix_container::DOCKER_SOCKET) {
+        let containers = hostrix_container::ContainerRuntime::new(Arc::new(engine), clock);
+        runtimes.push(Arc::new(
+            containers.with_secrets_dir(crate::instance_secrets(&config)),
+        ));
+    }
+    let mut stopping = tokio::task::JoinSet::new();
+    for runtime in runtimes {
+        let left = match runtime.left().await {
+            Ok(left) => left,
+            Err(error) => {
+                tracing::warn!(%error, "the applications left here are not known");
+                continue;
+            }
+        };
+        for one in left {
+            let runtime = Arc::clone(&runtime);
+            stopping.spawn(async move {
+                match runtime.stop(one.instance, 10).await {
+                    Ok(_) => tracing::info!(instance = %one.instance, "stopped: this server waits"),
+                    Err(error) => {
+                        tracing::warn!(instance = %one.instance, %error, "not stopped");
+                    }
+                }
+            });
+        }
+    }
+    stopping.join_all().await;
 }
 
 /// What this server wrote by itself the last time it led may hold what no

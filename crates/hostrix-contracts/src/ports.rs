@@ -12,11 +12,13 @@ use std::path::Path;
 use async_trait::async_trait;
 
 use crate::model::{
-    Detection, HealthCheck, HealthReport, InstanceSpec, InstanceStatus, Route, RouteChange,
+    Detection, ExecutionMode, HealthCheck, HealthReport, InstanceSpec, InstanceStatus, Route,
+    RouteChange,
 };
 use crate::node::HealthWatch;
 use hostrix_core::error::{HostrixError, HostrixResult};
-use hostrix_core::id::InstanceId;
+use hostrix_core::id::{AppId, InstanceId, ReleaseId};
+use serde::{Deserialize, Serialize};
 
 /// Where the output of a build or of an instance goes, line by line.
 pub trait LogSink: Send + Sync {
@@ -50,6 +52,21 @@ pub trait Runtime: Send + Sync {
 
     /// The current status of an instance.
     async fn status(&self, instance: InstanceId) -> HostrixResult<InstanceStatus>;
+
+    /// The instances that a previous run of HOSTRIX started and that are still
+    /// here: nothing tracks them, nothing would ever stop them. None (this
+    /// default) when what the runtime starts ends with HOSTRIX.
+    async fn left(&self) -> HostrixResult<Vec<Left>> {
+        Ok(Vec::new())
+    }
+
+    /// Tracks again the instance of `spec`, one of [`Runtime::left`], without
+    /// touching it: `None` when it does not run, or not as `spec` would be
+    /// started now.
+    async fn take_back(&self, spec: &InstanceSpec) -> HostrixResult<Option<InstanceStatus>> {
+        let _ = spec;
+        Ok(None)
+    }
 
     /// Whether an instance runs on another machine. Its health is then
     /// checked there ([`Runtime::wait_healthy`], [`Runtime::keep`]), and
@@ -97,6 +114,25 @@ pub trait Runtime: Send + Sync {
         let _ = instance;
         None
     }
+}
+
+/// An instance that outlived the run of HOSTRIX that started it
+/// ([`Runtime::left`]). What is not known was not written by this version.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Left {
+    /// The instance.
+    pub instance: InstanceId,
+    /// How it runs.
+    pub mode: ExecutionMode,
+    /// Its application.
+    #[serde(default)]
+    pub app: Option<AppId>,
+    /// The release it runs.
+    #[serde(default)]
+    pub release: Option<ReleaseId>,
+    /// The port it listens on.
+    #[serde(default)]
+    pub port: Option<u16>,
 }
 
 /// What a health check that is a command gave ([`Runtime::command_check`]).

@@ -23,6 +23,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use hostrix_config::HostrixConfig;
 use hostrix_contracts::model::InstanceSpec;
+use hostrix_contracts::ports::Left;
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::id::{AppId, InstanceId};
 use hostrix_firewall::Nft;
@@ -31,7 +32,7 @@ use hostrix_firewall::apps::{
 };
 use hostrix_firewall::safe::{self, All, Dialer, InPlace, Outcome, Proof, StillReached};
 use hostrix_native::broker::{Reach, Segmenter};
-use hostrix_native::systemd::{UnitHost, key_of, uid_of};
+use hostrix_native::systemd::{UnitHost, instance_of, key_of, uid_of};
 
 /// The file keeping what was last asked, in the state of the agent.
 pub const STATE_FILE: &str = "apps-network.json";
@@ -126,11 +127,7 @@ impl Apps {
         };
         for entry in entries.flatten() {
             let name = entry.file_name();
-            let Some(instance) = name
-                .to_str()
-                .and_then(|n| n.strip_prefix("hostrix-")?.strip_suffix(".service"))
-                .and_then(|id| id.parse::<InstanceId>().ok())
-            else {
+            let Some(instance) = name.to_str().and_then(instance_of) else {
                 continue;
             };
             let Ok(unit) = std::fs::read_to_string(entry.path()) else {
@@ -329,6 +326,15 @@ impl UnitHost for KeptApart {
 
     async fn show(&self, instance: InstanceId) -> HostrixResult<String> {
         self.inner.show(instance).await
+    }
+
+    async fn left(&self) -> HostrixResult<Vec<Left>> {
+        self.inner.left().await
+    }
+
+    // Its user is still in its set: nothing here empties one.
+    async fn runs(&self, spec: &InstanceSpec) -> HostrixResult<bool> {
+        self.inner.runs(spec).await
     }
 }
 

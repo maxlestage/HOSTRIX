@@ -1101,6 +1101,13 @@ servidor como está:
    rechazado. Si el nuevo hostrixd no responde con su nueva versión en
    `health_timeout_secs`, se vuelve a poner la versión anterior.
 
+**Las aplicaciones** en contenedor, y las nativas con
+`native_isolation = "systemd"`, siguen mientras tanto: el nuevo hostrixd las
+retoma tal como están. Solo arrancan de nuevo las que haría de otro modo ahora
+(sus límites, su aislamiento). Con `"process"`, las aplicaciones nativas se
+paran y arrancan de nuevo con hostrixd: un visitante las espera hasta diez
+segundos y después se le pide que vuelva.
+
 **Lo que no va junto se bloquea antes de cambiar nada**: un nodo con el que la
 nueva versión ya no hablaría (ausente, o demasiado antiguo para actualizarse
 solo) debe actualizarse a mano o revocarse antes. Uno ausente con el que aún

@@ -11,6 +11,7 @@
 //! - [`MemoryRuntime`] is a runtime that only pretends: for tests, and for
 //!   the simulated platform until the server is there.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -22,7 +23,7 @@ use hostrix_contracts::events::{Event, EventKind, EventSink};
 use hostrix_contracts::function::HOST_VARIABLE;
 use hostrix_contracts::model::{ExecutionMode, InstanceSpec, InstanceState, InstanceStatus};
 use hostrix_contracts::node::HealthWatch;
-use hostrix_contracts::ports::{CommandCheck, LogSink, Runtime};
+use hostrix_contracts::ports::{CommandCheck, Left, LogSink, Runtime};
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::clock::Clock;
 use hostrix_core::id::{AppId, InstanceId, ReleaseId};
@@ -169,6 +170,83 @@ impl Instances {
         Ok(instance)
     }
 
+    /// `spec` with the host of its function, when it is one: a program of this
+    /// machine, only it knows where.
+    fn hosted<'a>(&self, spec: &'a InstanceSpec) -> Cow<'a, InstanceSpec> {
+        match (&self.functions, &spec.artifact.start_command) {
+            (Some(program), Some(command)) if command.contains(HOST_VARIABLE) => {
+                let mut spec = spec.clone();
+                spec.env
+                    .insert(HOST_VARIABLE.to_owned(), program.display().to_string());
+                Cow::Owned(spec)
+            }
+            _ => Cow::Borrowed(spec),
+        }
+    }
+
+    /// The instances a previous run of HOSTRIX left running
+    /// ([`Runtime::left`]), those tracked apart; and why some may be missing.
+    pub async fn left(&self) -> (Vec<Left>, HostrixResult<()>) {
+        let (mut left, mut all) = (Vec::new(), Ok(()));
+        for runtime in std::iter::once(&self.native).chain(&self.container) {
+            match runtime.left().await {
+                Ok(found) => left.extend(found),
+                Err(error) => all = Err(error),
+            }
+        }
+        left.retain(|one| self.get(one.instance).is_err());
+        (left, all)
+    }
+
+    /// Tracks again the instance of `spec`, left running, as one that starts:
+    /// its health is still to be checked. `false` when it cannot
+    /// ([`Runtime::take_back`]).
+    pub async fn take_back(&self, spec: &InstanceSpec) -> HostrixResult<bool> {
+        let runtime = self.runtime(spec.artifact.mode)?;
+        let Some(status) = runtime.take_back(&self.hosted(spec)).await? else {
+            return Ok(false);
+        };
+        let instance = Instance {
+            id: spec.instance,
+            app: spec.app,
+            release: spec.release,
+            mode: spec.artifact.mode,
+            port: spec.port,
+            status: InstanceStatus {
+                state: InstanceState::Starting,
+                ..status
+            },
+        };
+        {
+            let mut tracked = self.lock();
+            let taken = tracked.contains_key(&spec.instance)
+                || tracked
+                    .values()
+                    .any(|t| t.instance.port == spec.port && is_alive(t.instance.status.state));
+            if taken {
+                return Ok(false);
+            }
+            let (tx, _) = watch::channel(InstanceState::Starting);
+            tracked.insert(spec.instance, Tracked { instance, tx });
+        }
+        self.events.publish(Event::new(
+            self.clock.as_ref(),
+            Some(spec.app),
+            EventKind::InstanceChanged {
+                instance: spec.instance,
+                state: InstanceState::Starting,
+            },
+        ));
+        Ok(true)
+    }
+
+    /// Stops one of [`Instances::left`], that nothing tracks.
+    pub async fn stop_left(&self, left: &Left, grace: Duration) -> HostrixResult<()> {
+        let grace = u32::try_from(grace.as_secs()).unwrap_or(u32::MAX);
+        self.runtime(left.mode)?.stop(left.instance, grace).await?;
+        Ok(())
+    }
+
     /// Starts the instance of `spec`.
     pub async fn start(&self, spec: &InstanceSpec, logs: &dyn LogSink) -> HostrixResult<Instance> {
         let mode = spec.artifact.mode;
@@ -222,18 +300,7 @@ impl Instances {
                 state: InstanceState::Starting,
             },
         ));
-        // Its host is a program of this machine: only it knows where.
-        let mut hosted = None;
-        if let Some(program) = &self.functions
-            && let Some(command) = &spec.artifact.start_command
-            && command.contains(HOST_VARIABLE)
-        {
-            let mut spec = spec.clone();
-            spec.env
-                .insert(HOST_VARIABLE.to_owned(), program.display().to_string());
-            hosted = Some(spec);
-        }
-        match runtime.start(hosted.as_ref().unwrap_or(spec), logs).await {
+        match runtime.start(&self.hosted(spec), logs).await {
             Ok(status) => self.record(spec.instance, status),
             Err(error) => {
                 let crashed = InstanceStatus {

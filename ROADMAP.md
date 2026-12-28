@@ -568,3 +568,4 @@ Objectif : prouver, puis publier.
 - [x] 48.9 Documentation complète FR/EN/ES
 - [x] 48.10 Démonstration du cloud complet : organisation, bases, fichiers, machines et réseau privé, région, facture, sur une machine (`scripts/demonstrate-cloud.py`) ; sur plusieurs vrais serveurs avec 32.6
 - [ ] 48.11 ⏸ Publication de HOSTRIX Ultimate Cloud
+- [x] 48.12 Les applications ne s'arrêtent plus quand HOSTRIX redémarre ou se met à jour (conteneurs et services `systemd` repris tels quels) ; la dernière version publiée, avec ses données, mise à jour vers la nouvelle à chaque envoi (`scripts/test-upgrade.py`)

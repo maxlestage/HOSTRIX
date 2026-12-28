@@ -1,10 +1,12 @@
 use std::collections::BTreeMap;
+use std::sync::Mutex;
 use std::time::Duration;
 
 use hostrix_artifacts::ArtifactStore;
 use hostrix_buildpacks::Toolbox;
 use hostrix_container::{ContainerEngine, ContainerSpec, MemoryEngine};
-use hostrix_contracts::model::InstanceState;
+use hostrix_contracts::model::{InstanceSpec, InstanceState};
+use hostrix_contracts::ports::{Left, NullLogs, Runtime};
 use hostrix_core::clock::{Clock, SystemClock};
 use hostrix_database::models::Trigger;
 use hostrix_database::stores::{NewApp, Stores};
@@ -12,6 +14,7 @@ use hostrix_database::{Database, DatabaseOptions, migrations};
 use hostrix_events::{EventBus, Filter};
 use hostrix_git::testing::{Origin, origin};
 use hostrix_native::NativeRuntime;
+use hostrix_native::systemd::{SystemdRuntime, UnitHost};
 use hostrix_process::Ports;
 use hostrix_repository::RepositoryCache;
 use hostrix_runtime::Instances;
@@ -53,7 +56,7 @@ struct Server {
     engine: Arc<MemoryEngine>,
     origin: Origin,
     /// What each run of `hostrixd` started.
-    started: std::sync::Mutex<Vec<Instances>>,
+    started: Mutex<Vec<Instances>>,
 }
 
 /// Nothing outlives the test: left behind, its processes would hold the
@@ -92,11 +95,22 @@ impl Server {
 
     /// One run of `hostrixd`: a fresh table of instances and ports.
     fn boot(&self, ports: std::ops::RangeInclusive<u16>) -> (Deployer, Arc<EventBus>, Instances) {
+        self.boot_with(ports, Arc::new(self.processes()))
+    }
+
+    fn processes(&self) -> NativeRuntime {
+        NativeRuntime::new(self.dir.path().join("instance-logs"), Arc::new(SystemClock))
+    }
+
+    fn boot_with(
+        &self,
+        ports: std::ops::RangeInclusive<u16>,
+        native: Arc<dyn Runtime>,
+    ) -> (Deployer, Arc<EventBus>, Instances) {
         let root = self.dir.path();
         let clock: Arc<dyn Clock> = Arc::new(SystemClock);
         let bus = EventBus::new(256, 1000);
-        let native = NativeRuntime::new(root.join("instance-logs"), Arc::clone(&clock));
-        let instances = Instances::new(Arc::new(native), bus.clone(), Arc::clone(&clock));
+        let instances = Instances::new(native, bus.clone(), Arc::clone(&clock));
         self.started.lock().unwrap().push(instances.clone());
         let url = self.origin.url.clone();
         let deployer = Deployer {
@@ -318,4 +332,163 @@ async fn a_new_installation_has_nothing_to_recover() {
         .await
         .unwrap();
     assert!(log.iter().all(|e| e.action != "system.recovery"));
+}
+
+/// The systemd of the server: what it runs outlives hostrixd.
+#[derive(Debug)]
+struct Services {
+    processes: NativeRuntime,
+    units: Mutex<BTreeMap<InstanceId, InstanceSpec>>,
+    /// Those of a version that said nothing of them in their unit.
+    silent: Mutex<Vec<InstanceId>>,
+    /// Whether what makes them is of a version that cannot say which are left.
+    old: std::sync::atomic::AtomicBool,
+}
+
+impl Services {
+    fn running(&self) -> Vec<InstanceId> {
+        self.units.lock().unwrap().keys().copied().collect()
+    }
+}
+
+#[async_trait::async_trait]
+impl UnitHost for Services {
+    async fn start(&self, spec: &InstanceSpec) -> HostrixResult<()> {
+        self.processes.start(spec, &NullLogs).await?;
+        (self.units.lock().unwrap()).insert(spec.instance, spec.clone());
+        Ok(())
+    }
+
+    async fn stop(&self, instance: InstanceId) -> HostrixResult<()> {
+        if self.units.lock().unwrap().remove(&instance).is_some() {
+            self.processes.stop(instance, 5).await?;
+        }
+        Ok(())
+    }
+
+    async fn show(&self, instance: InstanceId) -> HostrixResult<String> {
+        let known = self.units.lock().unwrap().contains_key(&instance);
+        let alive = known && self.processes.status(instance).await?.state.is_alive();
+        Ok(format!(
+            "ActiveState={}\nMainPID=0\n",
+            if alive { "active" } else { "inactive" }
+        ))
+    }
+
+    async fn left(&self) -> HostrixResult<Vec<Left>> {
+        if self.old.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(hostrix_core::HostrixError::invalid("not a request"));
+        }
+        let silent = self.silent.lock().unwrap().clone();
+        let said = |spec: &InstanceSpec| !silent.contains(&spec.instance);
+        Ok((self.units.lock().unwrap().values())
+            .map(|spec| Left {
+                instance: spec.instance,
+                mode: spec.artifact.mode,
+                app: said(spec).then_some(spec.app),
+                release: said(spec).then_some(spec.release),
+                port: said(spec).then_some(spec.port),
+            })
+            .collect())
+    }
+
+    async fn runs(&self, spec: &InstanceSpec) -> HostrixResult<bool> {
+        let written = self.units.lock().unwrap().get(&spec.instance).cloned();
+        let same = written.is_some_and(|w| (w.release, w.port) == (spec.release, spec.port));
+        Ok(same
+            && self
+                .show(spec.instance)
+                .await?
+                .contains("ActiveState=active"))
+    }
+}
+
+/// hostrixd restarts, or is updated: the applications that are services of
+/// their own never stop, and none runs twice.
+#[tokio::test]
+async fn services_that_never_stopped_are_taken_back() {
+    let server = Server::new().await;
+    let commit = server.origin.commits.last().unwrap().clone();
+    let services = Arc::new(Services {
+        processes: server.processes(),
+        units: Mutex::default(),
+        silent: Mutex::default(),
+        old: false.into(),
+    });
+    let systemd = || {
+        Arc::new(SystemdRuntime::new(services.clone(), Arc::new(SystemClock))) as Arc<dyn Runtime>
+    };
+    let (before, _, _) = server.boot_with(32_250..=32_269, systemd());
+    let mut apps = Vec::new();
+    for name in ["shop", "blog", "stuck", "older", "gone"] {
+        let app = server.app(name).await;
+        before.deploy(app, &commit, Trigger::Manual).await.unwrap();
+        apps.push((app, before.node.instances_of(app)[0].clone()));
+    }
+    let [shop, blog, stuck, older, gone] = <[_; 5]>::try_from(apps).unwrap();
+    // While hostrixd is away: one dies; one is to stay stopped; one was
+    // written by a version before; the last is deleted.
+    services.processes.stop(blog.1.id, 5).await.unwrap();
+    (server.stores.apps())
+        .quarantine(stuck.0, "it crashes")
+        .await
+        .unwrap();
+    services.silent.lock().unwrap().push(older.1.id);
+    server.stores.apps().delete(gone.0).await.unwrap();
+    drop(before);
+
+    let (after, _, _) = server.boot_with(32_250..=32_269, systemd());
+    let report = recover(&after).await.unwrap();
+    assert!(report.failed.is_empty(), "{:?}", report.failed);
+    assert_eq!((report.restored.len(), report.idle), (3, 1));
+    assert_eq!(
+        report.orphans_removed, 2,
+        "the deleted one, and the unknown"
+    );
+
+    let now = |app| after.node.instances_of(app);
+    // The same one, where it was, healthy; and stopped as any other.
+    let kept = &now(shop.0)[0];
+    assert_eq!((kept.id, kept.port), (shop.1.id, shop.1.port));
+    assert_eq!(kept.status.state, InstanceState::Running);
+    assert!(get(kept.port, "/built.txt").await.contains("built from 1"));
+    for (app, before) in [&blog, &older] {
+        assert_ne!(now(*app)[0].id, before.id);
+        assert_eq!(now(*app)[0].status.state, InstanceState::Running);
+    }
+    assert!(now(stuck.0).is_empty());
+    // None twice, none that nothing knows.
+    let mut known: Vec<InstanceId> = after.node.all_instances().iter().map(|i| i.id).collect();
+    known.sort();
+    assert_eq!((services.running(), known.len()), (known.clone(), 3));
+    assert!(after.node.left().is_empty());
+
+    // Updated, hostrixd is there before the agent: started again beside, those
+    // before are stopped as soon as they are known.
+    drop(after);
+    let asked = &services.old;
+    asked.store(true, std::sync::atomic::Ordering::Relaxed);
+    let (last, _, _) = server.boot_with(32_250..=32_269, systemd());
+    let report = recover(&last).await.unwrap();
+    assert_eq!((report.restored.len(), report.orphans_removed), (3, 0));
+    assert_eq!(services.running().len(), 6);
+    asked.store(false, std::sync::atomic::Ordering::Relaxed);
+    tokio::time::pause();
+    tokio::time::sleep(ASKED_EVERY * 2).await;
+    tokio::time::resume();
+    for _ in 0..100 {
+        if services.running().len() == 3 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let known: Vec<InstanceId> = last.node.all_instances().iter().map(|i| i.id).collect();
+    let running = services.running();
+    assert_eq!(running.len(), 3);
+    assert!(running.iter().all(|one| known.contains(one)));
+
+    for instance in known {
+        last.node.retire(instance, Duration::from_secs(5)).await;
+    }
+    assert!(services.running().is_empty());
 }

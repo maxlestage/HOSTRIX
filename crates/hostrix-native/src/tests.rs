@@ -523,7 +523,37 @@ mod systemd {
                 .unwrap()
                 .contains("ActiveState=active")
         );
+        // The next hostrixd finds it, and knows it for its own: not one that
+        // would be written otherwise, nor one that does not run.
+        let left = hostrix_contracts::ports::Left {
+            instance: spec.instance,
+            mode: hostrix_contracts::model::ExecutionMode::Native,
+            app: Some(spec.app),
+            release: Some(spec.release),
+            port: Some(spec.port),
+        };
+        assert_eq!(agent.left().await.unwrap(), [left]);
+        let mut same = spec.clone();
+        same.env.insert("SINCE".into(), "then".into());
+        assert!(
+            agent.runs(&same).await.unwrap(),
+            "its variables are its own"
+        );
+        let mut other = spec.clone();
+        other.limits.memory_mib = Some(7);
+        assert!(!agent.runs(&other).await.unwrap());
+        systemctl.crash(&name);
+        assert!(!agent.runs(&spec).await.unwrap());
+        // One written by a version that said nothing of it.
+        let old = hostrix_core::id::InstanceId::new();
+        std::fs::write(root.path().join("units").join(unit_name(old)), "[Unit]\n").unwrap();
+        std::fs::write(root.path().join("units/hostrix-agent.service"), "").unwrap();
+        let found = agent.left().await.unwrap();
+        let unknown = found.iter().find(|one| one.instance == old).unwrap();
+        assert_eq!((found.len(), unknown.app, unknown.port), (2, None, None));
+        agent.stop(old).await.unwrap();
         agent.stop(spec.instance).await.unwrap();
+        assert!(agent.left().await.unwrap().is_empty());
         assert!(
             agent
                 .show(spec.instance)

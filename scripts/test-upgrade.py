@@ -13,6 +13,8 @@ had goes on, on a real server (a cloud image in a virtual machine).
    asking for the site: how long it did not answer is said.
 3. All of it answers as before; the next push is deployed; a domain asked for
    from then on is not served before it is proved.
+4. hostrixd restarts, then is killed: its application never stops, the same
+   process answers every request, and none runs twice.
 
 Needs dist/ (scripts/package.sh), qemu-system-x86_64, qemu-img, ssh and git.
 """
@@ -105,6 +107,25 @@ def main():
         owner.call("POST", f"/v1/apps/{app}/domains", {"hostname": LATER})
         time.sleep(3)
         assert served(FRONT) and not served(LATER), "a domain nobody proved is served"
+
+        running = "systemctl list-units --no-legend --plain --state=running 'hostrix-ins_*'"
+        pid = ("systemctl show -p MainPID --value $(" + running + " | cut -d ' ' -f 1)")
+        before = machine.sh(pid).split()
+        assert len(before) == 1, f"it runs more than once: {machine.sh(running)}"
+        with Visitor(machine, ca) as visitor:
+            for how in ("systemctl restart hostrixd", "kill -9 $(systemctl show -p MainPID --value hostrixd)"):
+                time.sleep(3)
+                began = time.monotonic()
+                machine.sh(how)
+                eventually("hostrixd again", machine.patience(60),
+                           lambda: machine.sh("curl -fsS http://127.0.0.1:7070/health"))
+                shop(machine, ca, had)
+                time.sleep(3)
+                asked, failed, gap = visitor.tally(began)
+                assert not failed, f"{how}: {failed} of {asked} requests without an answer"
+                assert machine.sh(pid).split() == before, machine.sh(running)
+                say(f"{how.split('$')[0].strip()}: the same process answered {asked} requests, all of them, "
+                    f"the longest wait {gap:.1f} s")
         with contextlib.suppress(Exception):
             print(machine.sh("journalctl -u hostrixd -p warning --no-pager | tail -n 15"))
         say("a push deployed since; a domain that nobody proved is not served")
