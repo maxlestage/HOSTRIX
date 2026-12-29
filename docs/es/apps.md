@@ -183,6 +183,11 @@ carpeta. La aplicación es la que lanza el script `start` de la raíz, si no la 
 los demás no utilizan; cuando hay varias, `app.root` dice cuál. Un
 `build.command` suyo se ejecuta en esa carpeta, y entonces lo decide todo.
 
+Un repositorio Nx se lee igual: sus aplicaciones son las de `project.json` (o del
+`nx` de su `package.json`), Nx las construye desde la raíz, y lo que producen
+(`dist/apps/tienda`…) se lee en su configuración: Angular con o sin servidor,
+Next.js, Vite, NestJS, Express, Fastify.
+
 Un proyecto de simples archivos, escritos tal cual o producidos por una
 construcción (Vite, Astro, Hugo…), lo sirve el propio HOSTRIX, de forma nativa:
 

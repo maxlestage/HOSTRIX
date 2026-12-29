@@ -201,6 +201,11 @@ it publishes it as a GitHub release of this repository only when
 - Java is read in `jvmToolchain(17)` and `JavaVersion.VERSION_1_8`.
 - **A Java project that does not say its version** is built in a container: the image asked for
   did not exist; nor did that of an exact version of Java (`21.0.5`), of Deno `2.5` or of .NET `10`.
+- **Nx repositories**: an application described by its `project.json`, or by the `nx` of its
+  `package.json`, is built by Nx from the root and started from what it makes, though it has no
+  script: Angular with or without a server, Next.js, Vite, NestJS, Express, Fastify.
+- **A recent Next.js in a workspace** (npm, pnpm, Turborepo, Nx) is built natively again: it took
+  the root of the project for the home folder of the server, and did not find itself there.
 - **Workspaces of Node.js** (npm, pnpm, Yarn, Bun, Turborepo): an application of the repository is
   built from the root, after the packages it uses, and starts in its folder. The packages used by
   others, the documentation and the tests are no longer taken for the application, which the

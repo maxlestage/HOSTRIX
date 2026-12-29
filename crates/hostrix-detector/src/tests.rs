@@ -1910,6 +1910,11 @@ mod analysis {
         let chosen = analysis.chosen.as_ref().unwrap();
         assert_eq!(chosen.root, "apps/web");
         assert_eq!(chosen.finding.detection.framework.as_deref(), Some("next"));
+        // On a server, Next.js would take the root for the home of who builds.
+        let build = chosen.workspace.as_ref().unwrap().build.as_deref().unwrap();
+        let (install, rest) = build.split_once(" && ").unwrap();
+        assert_eq!(install, "npm install");
+        assert!(rest.contains("export HOME="), "{build}");
         assert!(!analysis.ambiguous, "the docs are much less likely");
         assert!(
             analysis.alternatives.iter().all(|c| c.root != "."),

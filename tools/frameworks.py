@@ -35,6 +35,9 @@ from load import EMAIL, PASSWORD, Load, say
 
 BOTH = ("native", "container")
 NPX = "npx --yes"
+# Made beside, as it wants a new folder, and without what it installs.
+NX = (NPX + " create-nx-workspace@latest nx {} --unitTestRunner=none --e2eTestRunner=none --nxCloud=skip "
+      "--no-interactive --skipGit --pm=npm > /dev/null && rm -rf nx/node_modules nx/.nx && mv nx/* nx/.[a-z]* . && rmdir nx")
 
 
 @dataclasses.dataclass
@@ -96,6 +99,14 @@ PROJECTS = {
         says="Hello https production"),
     "next": Project(make=f"{NPX} create-next-app@latest . --yes --skip-install --disable-git", says="<html"),
     "vite": Project(make=f"{NPX} create-vite@latest . --template react --no-interactive", path="/deep/link", says='id="root"'),
+    # Nx: what is built is not in the folder of the application, which has no script.
+    "nx-angular": Project(make=NX.format("--preset=angular-monorepo --appName=shop"),
+                          files={"hostrix.toml": '[app]\nroot = "apps/shop"\n'}, path="/products", says="<app-root"),
+    "nx-nest": Project(make=NX.format("--preset=nest --appName=api --docker=false --workspaces=false"), path="/api", says="Hello API"),
+    "nx-next": Project(make=NX.format("--preset=next --appName=web --style=css --workspaces=false"), says="<html"),
+    "nx-react": Project(make=NX.format("--preset=react-monorepo --appName=shop --bundler=vite"),
+                        files={"hostrix.toml": '[app]\nroot = "apps/shop"\n'}, path="/deep/link", says='id="root"'),
+    "nx-express": Project(make=NX.format("--preset=node-monorepo --appName=api --framework=express --docker=false"), says="Hello API"),
     "astro": Project(make=f"{NPX} create-astro@latest . --template minimal --no-install --no-git --yes", says="<html"),
     "angular": Project(
         make=f"{NPX} @angular/cli@latest new app --directory . --defaults --skip-git --skip-install --ssr",
@@ -124,6 +135,10 @@ PROJECTS = {
                                      'app.get("/", (_, answer) => answer.send(require("@shop/words")));\n'
                                      "app.listen(process.env.PORT);\n"},
         says="Hello workspace"),
+    "workspace-next": Project(
+        make=f"mkdir apps && {NPX} create-next-app@latest apps/web --yes --skip-install --disable-git",
+        files={"package.json": '{"private":true,"workspaces":["apps/*"]}'},
+        says="<html"),
     "turborepo": Project(
         files={"package.json": '{"private":true,"packageManager":"pnpm@10.18.0","devDependencies":{"turbo":"^2"}}',
                "pnpm-workspace.yaml": 'packages:\n  - "apps/*"\n  - "packages/*"\n',

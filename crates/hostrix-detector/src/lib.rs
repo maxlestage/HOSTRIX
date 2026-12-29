@@ -49,6 +49,7 @@ pub mod java;
 pub mod migrations;
 pub mod needs;
 pub mod node;
+pub(crate) mod nx;
 pub mod packages;
 pub mod php;
 pub mod python;
