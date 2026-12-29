@@ -5,8 +5,8 @@
 //!   leaving out `.git` and what `.dockerignore` lists;
 //! - [`generate`] writes a Dockerfile from the plan: the official image of
 //!   the runtime at the version the project asks for, the build command,
-//!   the start command; plain files are served by a tiny web server, and PHP
-//!   by FrankenPHP;
+//!   the start command; plain files are served by Caddy, and PHP by
+//!   FrankenPHP;
 //! - [`build`] chooses the Dockerfile, sends the context to the engine
 //!   and follows the build in the log; the image is tagged
 //!   `hostrix/<app>:<build>`.
@@ -24,6 +24,7 @@ use hostrix_dependency::choice::{FRANKENPHP, image_of};
 use hostrix_dependency::{Runtime, RuntimeRequest};
 use hostrix_manifest::Plan;
 
+use crate::buildkit::{text_of, with_text};
 use crate::{ContainerEngine, DEFAULT_USER};
 
 /// The name the generated Dockerfile takes in the context.
@@ -109,13 +110,18 @@ fn ignored(rules: &[Rule], path: &str) -> bool {
         .is_some_and(|rule| !rule.negated)
 }
 
-/// The build context of the project in `dir`, as a tar; `extra` adds a
-/// file (the generated Dockerfile).
-pub fn context(dir: &Path, extra: Option<(&str, &str)>) -> HostrixResult<Vec<u8>> {
+/// The build context of the project in `dir`, as a tar, with its Dockerfile
+/// `own`; `extra` adds a file (the generated Dockerfile).
+pub fn context(
+    dir: &Path,
+    own: Option<&str>,
+    extra: Option<(&str, &str)>,
+) -> HostrixResult<Vec<u8>> {
     let rules = rules(dir);
     // The engine needs them even when they are ignored, and then leaves them
     // out itself.
-    let needed = [Some(".dockerignore"), own_dockerfile(dir)];
+    let needed = [Some(".dockerignore"), own];
+    let mut lacks = own;
     let mut tar = tar::Builder::new(Vec::new());
     tar.follow_symlinks(false);
     let mut pending = vec![dir.to_path_buf()];
@@ -132,6 +138,7 @@ pub fn context(dir: &Path, extra: Option<(&str, &str)>) -> HostrixResult<Vec<u8>
             if ignored(&rules, &relative) && !needed.contains(&Some(relative.as_str())) {
                 continue;
             }
+            lacks = lacks.filter(|own| *own != relative);
             let kind = entry.file_type()?;
             if kind.is_dir() {
                 tar.append_dir(&relative, &path)?;
@@ -140,6 +147,10 @@ pub fn context(dir: &Path, extra: Option<(&str, &str)>) -> HostrixResult<Vec<u8>
                 tar.append_path_with_name(&path, &relative)?;
             }
         }
+    }
+    // In a folder that is left out.
+    if let Some(own) = lacks {
+        tar.append_path_with_name(dir.join(own), own)?;
     }
     if let Some((name, content)) = extra {
         add(&mut tar, name, content)?;
@@ -251,20 +262,9 @@ fn beside(build: &str, requests: &[RuntimeRequest]) -> String {
     text
 }
 
-/// Of a site: without what the project keeps for itself, and with the page
-/// shown for what is not found: its `404.html`, else the only page of an
-/// application that reads the address itself. As the program of HOSTRIX
-/// does natively ([`hostrix_contracts::site`]), but for the status.
-const SITE: &str = "RUN find /www -mindepth 1 -name '.*' ! -name .well-known -prune \
-    -exec rm -rf {} + && rm -f /www/hostrix.toml && \
-    if [ -f /www/404.html ]; then echo E404:/www/404.html; \
-    elif [ \"$(find /www -name '*.html')\" = /www/index.html ]; then echo E404:/www/index.html; \
-    fi > /etc/httpd.conf\n";
-
-/// How FrankenPHP serves a folder of the application (`FOLDER`): the pages of
-/// PHP, else the files, else its `index.php`; never a hidden file, nor those
-/// that say how the project is built.
-const PHP_SERVER: &str = r#"{
+/// The options of Caddy, that serves the sites and, within FrankenPHP, PHP:
+/// it is behind the proxy of HOSTRIX, which has the names and certificates.
+const CADDY: &str = "{
 	admin off
 	auto_https off
 	persist_config off
@@ -274,7 +274,86 @@ const PHP_SERVER: &str = r#"{
 	servers {
 		protocols h1
 	}
-	frankenphp {
+";
+
+/// How a site is served: as the program of HOSTRIX does natively
+/// ([`hostrix_contracts::site`]).
+const SITE_SERVER: &str = r#"}
+
+:{$PORT} {
+	root /www
+	header X-Content-Type-Options nosniff
+	header ?Cache-Control "public, max-age=0, must-revalidate"
+	@kept {
+		path_regexp ^/(_next/static|_astro|_app/immutable|_nuxt)/|^/assets/.*-[A-Za-z0-9_-]{8}\.(js|mjs|css)$|-[A-Z2-7]{8}\.(js|mjs|css)$
+		not path_regexp ^/assets/.*-[a-z]{8}\.(js|mjs|css)$
+		file
+	}
+	header @kept Cache-Control "public, max-age=31536000, immutable"
+	try_files {path} {path}/ {path}.html
+	import /etc/caddy/missing
+	file_server
+}"#;
+
+/// What is shown for what is not found: the `404.html` of the site, else the
+/// only page of an application that reads the address itself.
+const MISSING: [(&str, &str); 3] = [
+    (
+        "[ -f /www/404.html ]",
+        "handle_errors 404 {
+	rewrite * /404.html
+	file_server {
+		status 404
+	}
+}",
+    ),
+    (
+        "[ \"$(find /www -name '*.html')\" = /www/index.html ]",
+        "@page {
+	header Accept *text/html*
+	not path */.* */hostrix.toml
+	not file {path} {path}/index.html
+}
+rewrite @page /index.html",
+    ),
+    (
+        "true",
+        "handle_errors 404 {
+	respond \"Not Found\" 404
+}",
+    ),
+];
+
+/// The command writing `lines` in a file, for a shell.
+fn written(lines: &str, file: &str) -> String {
+    let lines: Vec<String> = lines.lines().map(|line| format!("'{line}'")).collect();
+    format!("printf '%s\\n' {} > {file}", lines.join(" "))
+}
+
+/// What makes the image of a site, once its files are in `/www`: without what
+/// the project keeps for itself.
+fn site() -> String {
+    let missing: Vec<String> = MISSING
+        .iter()
+        .map(|(when, what)| format!("if {when}; then {}; ", written(what, "/etc/caddy/missing")))
+        .collect();
+    format!(
+        // Let to listen under the port 1024, it would not start in a
+        // container without that right.
+        "RUN setcap -r /usr/bin/caddy && {}\n\
+         RUN find /www -mindepth 1 -name '.*' ! -name .well-known -prune -exec rm -rf {{}} + && \
+         rm -f /www/hostrix.toml && {}{}\n\
+         ENV XDG_CONFIG_HOME=/tmp XDG_DATA_HOME=/tmp\n",
+        written(&format!("{CADDY}{SITE_SERVER}"), "/etc/caddy/Caddyfile"),
+        missing.join("el").trim_end(),
+        " fi"
+    )
+}
+
+/// How FrankenPHP serves a folder of the application (`FOLDER`): the pages of
+/// PHP, else the files, else its `index.php`; never a hidden file, nor those
+/// that say how the project is built.
+const PHP_SERVER: &str = r#"	frankenphp {
 		num_threads 4
 		max_threads 16
 	}
@@ -327,15 +406,11 @@ fn php(frankenphp: bool, folder: Option<&str>) -> String {
             "." => "/app".to_owned(),
             folder => format!("/app/{folder}"),
         };
-        let lines: Vec<String> = PHP_SERVER
-            .replace("FOLDER", &root)
-            .lines()
-            .map(|line| format!("'{line}'"))
-            .collect();
+        let server = format!("{CADDY}{}", PHP_SERVER.replace("FOLDER", &root));
         let _ = writeln!(
             text,
-            "RUN printf '%s\\n' {} > /etc/frankenphp/Caddyfile",
-            lines.join(" ")
+            "RUN {}",
+            written(&server, "/etc/frankenphp/Caddyfile")
         );
     }
     text
@@ -362,22 +437,22 @@ pub fn generate(plan: &Plan, requests: &[RuntimeRequest]) -> HostrixResult<Strin
                 );
                 let _ = writeln!(
                     text,
-                    "FROM docker.io/library/busybox:stable\nCOPY --from=build /app/{output} /www"
+                    "FROM docker.io/library/caddy:2-alpine\nCOPY --from=build /app/{output} /www"
                 );
             }
             None => {
                 let _ = writeln!(
                     text,
-                    "FROM docker.io/library/busybox:stable\nCOPY {output} /www"
+                    "FROM docker.io/library/caddy:2-alpine\nCOPY {output} /www"
                 );
             }
         }
-        text.push_str(SITE);
+        text.push_str(&site());
         let _ = writeln!(text, "ENV PORT={port}\nEXPOSE {port}");
         let _ = writeln!(
             text,
             "CMD {}",
-            exec_form("exec httpd -f -p \"$PORT\" -h /www")
+            exec_form("exec caddy run --config /etc/caddy/Caddyfile")
         );
         return Ok(text);
     }
@@ -459,6 +534,22 @@ pub fn generate(plan: &Plan, requests: &[RuntimeRequest]) -> HostrixResult<Strin
     Ok(text)
 }
 
+/// The build context of the project in `dir`, made by its own Dockerfile
+/// `file`, at its stage `target`.
+pub(crate) fn own_context(dir: &Path, file: &str, target: Option<&str>) -> HostrixResult<Vec<u8>> {
+    let tar = context(dir, Some(file), None)?;
+    let Some(stage) = target else {
+        return Ok(tar);
+    };
+    let text = text_of(&tar, file)?.ok_or_else(|| {
+        HostrixError::invalid(format!(
+            "build.target: {file} cannot be read, to build its stage {stage}"
+        ))
+    })?;
+    // The last stage is the one built, by every engine.
+    with_text(tar, file, &format!("{}\n\nFROM {stage}\n", text.trim_end()))
+}
+
 /// The Dockerfile of the project in `dir`, when it has one.
 pub fn own_dockerfile(dir: &Path) -> Option<&'static str> {
     ["Dockerfile", "Containerfile"]
@@ -476,9 +567,29 @@ pub async fn build(
     image: &str,
     logs: &dyn LogSink,
 ) -> HostrixResult<()> {
-    let (dockerfile, generated) = match own_dockerfile(dir) {
+    let own = match &plan.dockerfile {
         Some(name) => {
-            logs.line(&format!("building from the project's {name}"));
+            // As it is said, or it would be read from elsewhere.
+            let file = dir.join(name);
+            let place = file.canonicalize().ok().filter(|place| place.is_file());
+            if !place.is_some_and(|place| place.starts_with(dir.canonicalize().unwrap_or_default()))
+            {
+                return Err(HostrixError::invalid(format!(
+                    "build.dockerfile: there is no file {name} in the project"
+                )));
+            }
+            Some(name.as_str())
+        }
+        None => own_dockerfile(dir),
+    };
+    let target = plan.target.clone().filter(|_| own.is_some());
+    let (dockerfile, generated) = match own {
+        Some(name) => {
+            let stage = target.as_ref().map(|t| format!(", stage {t}"));
+            logs.line(&format!(
+                "building from the project's {name}{}",
+                stage.unwrap_or_default()
+            ));
             (name.to_owned(), None)
         }
         None => {
@@ -492,8 +603,10 @@ pub async fn build(
     };
     let own = generated.is_none();
     let dir = dir.to_path_buf();
-    let tar = tokio::task::spawn_blocking(move || {
-        context(&dir, generated.as_deref().map(|text| (GENERATED, text)))
+    let file = dockerfile.clone();
+    let tar = tokio::task::spawn_blocking(move || match generated {
+        Some(text) => context(&dir, None, Some((GENERATED, &text))),
+        None => own_context(&dir, &file, target.as_deref()),
     })
     .await
     .map_err(|e| HostrixError::other(e.to_string()))??;

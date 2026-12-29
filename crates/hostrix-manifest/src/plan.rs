@@ -106,6 +106,13 @@ pub struct Plan {
     /// The tests, run after the build.
     #[serde(default)]
     pub test: Option<String>,
+    /// The Dockerfile that makes the image, when it is not at the root of the
+    /// project under its usual name.
+    #[serde(default)]
+    pub dockerfile: Option<String>,
+    /// The stage of the Dockerfile that makes it, when it is not the last.
+    #[serde(default)]
+    pub target: Option<String>,
     /// What the build produces.
     pub output: Option<String>,
     /// The command that starts the application; `None` for static files.
@@ -207,6 +214,7 @@ pub fn plan(manifest: Option<&Manifest>, analysis: &Analysis) -> HostrixResult<P
         (Some(stack), _) => stack,
         // The component it names says enough.
         (None, None) if m.function.file.is_some() => Stack::Wasm,
+        (None, None) if m.build.dockerfile.is_some() => Stack::Docker,
         (None, Some(c)) => c.finding.detection.stack,
         (None, None) => {
             return Err(HostrixError::invalid(
@@ -229,7 +237,9 @@ pub fn plan(manifest: Option<&Manifest>, analysis: &Analysis) -> HostrixResult<P
 
     let (mode, mode_origin) = match m.app.mode {
         Some(mode) => (mode, Origin::Manifest),
-        None if stack == Stack::Docker => (ExecutionMode::Container, Origin::Detected),
+        None if stack == Stack::Docker || m.build.dockerfile.is_some() => {
+            (ExecutionMode::Container, Origin::Detected)
+        }
         None => (ExecutionMode::Native, Origin::Default),
     };
     origins.insert("mode".to_owned(), mode_origin);
@@ -373,6 +383,11 @@ pub fn plan(manifest: Option<&Manifest>, analysis: &Analysis) -> HostrixResult<P
         root,
         build,
         test: m.build.test.clone(),
+        dockerfile: m.build.dockerfile.clone().or(hints.dockerfile.clone()),
+        target: match m.build.dockerfile {
+            Some(_) => m.build.target.clone(),
+            None => m.build.target.clone().or(hints.target.clone()),
+        },
         output,
         run,
         function,
@@ -507,7 +522,15 @@ impl Plan {
     /// listens on (`EXPOSE`) and the page that says it is well
     /// (`HEALTHCHECK`), unless `hostrix.toml` says them.
     pub fn take_from_image(&mut self, dir: &Path) -> HostrixResult<()> {
-        let Some(found) = hostrix_detector::docker::detect(dir)? else {
+        let target = self.target.as_deref();
+        let own = |file: &str| hostrix_detector::docker::detect_in(dir, file, target);
+        let found = match &self.dockerfile {
+            Some(file) => Some(own(file)?.ok_or_else(|| {
+                HostrixError::invalid(format!("build.dockerfile: there is no file {file} here"))
+            })?),
+            None => own("Dockerfile")?.map_or_else(|| own("Containerfile"), |f| Ok(Some(f)))?,
+        };
+        let Some(found) = found else {
             return Ok(());
         };
         let said = |origins: &BTreeMap<String, Origin>, field: &str| {
@@ -547,6 +570,9 @@ impl Plan {
         }
         if let Some(build) = &self.build {
             let _ = writeln!(text, "Build: {build} ({}).", self.origin("build"));
+        }
+        if let Some(file) = &self.dockerfile {
+            let _ = writeln!(text, "Image: made by {file}.");
         }
         if let Some(function) = &self.function {
             let _ = writeln!(

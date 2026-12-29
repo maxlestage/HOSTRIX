@@ -181,6 +181,11 @@ pub struct BuildSection {
     pub command: Option<String>,
     /// The tests, run after the build; a failure stops the deployment.
     pub test: Option<String>,
+    /// The Dockerfile that makes the image, relative to the project, when it is
+    /// not at its root under its usual name.
+    pub dockerfile: Option<String>,
+    /// The stage of the Dockerfile that makes it, when it is not the last.
+    pub target: Option<String>,
     /// What the build produces (a file or a directory), relative to the project.
     pub output: Option<String>,
     /// The memory of the build, in mebibytes.
@@ -351,6 +356,18 @@ impl Manifest {
         }
         if let Some(output) = &self.build.output {
             check_relative("build.output", output, &mut out);
+        }
+        if let Some(dockerfile) = &self.build.dockerfile {
+            check_relative("build.dockerfile", dockerfile, &mut out);
+        }
+        // Written in the Dockerfile.
+        let named = |c: char| c.is_ascii_alphanumeric() || "-_.".contains(c);
+        if let Some(target) = &self.build.target
+            && (target.is_empty() || !target.chars().all(named))
+        {
+            out.push(format!(
+                "build.target: {target:?} is not the name of a stage"
+            ));
         }
         if self.function != FunctionSection::default() {
             let file = self.function.file.as_deref().unwrap_or("app.wasm");

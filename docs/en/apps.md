@@ -50,7 +50,9 @@ limits) or in a Docker container (`HOSTRIX_DOCKER=1` at installation). The
 detection chooses; `[app] mode` in the manifest or `POST /v1/apps/:id/mode`
 decides.
 
-A Dockerfile is built as it is, within the limits of `[builds]`. When it needs
+A Dockerfile is looked for at the root of the project, then where its
+`compose.yaml` says when nothing else is recognized; `build.dockerfile` names
+another. It is built as it is, within the limits of `[builds]`. When it needs
 BuildKit (`RUN --mount`, `COPY --chmod`, `<<EOF`, `TARGETARCH`…), the client of
 Docker and its `buildx` plugin are needed too: the installer puts them with
 Docker. What `--mount=type=cache` keeps is the application's own, and `# syntax=`
@@ -120,8 +122,7 @@ is served by HOSTRIX itself, natively:
 - a browser asks whether a file changed before it shows the one it kept, but for
   those named after their content (`assets/index-DiwrgTda.js`), kept a year.
 
-In a container, a small server (BusyBox) does the same, but for the browser that
-keeps files, and the status is 404 for the addresses inside an application.
+In a container, [Caddy](https://caddyserver.com) does the same.
 
 An instance is told that it serves the public: `NODE_ENV=production` for
 Node.js, `RAILS_ENV` and `RACK_ENV` for Ruby, `APP_ENV=prod` for Symfony, `GIN_MODE=release` for Gin, and
@@ -150,6 +151,8 @@ root = "services/api"     # where the project is, in a monorepo
 [build]
 command = "cargo build --release --locked"
 test = "cargo test --release --locked"   # a failure stops the deployment
+dockerfile = "docker/Dockerfile"         # when it is not at the root of the project
+target = "production"                    # its stage, when it is not the last one
 output = "target/release/api"
 memory_mib = 4096
 timeout_secs = 1800

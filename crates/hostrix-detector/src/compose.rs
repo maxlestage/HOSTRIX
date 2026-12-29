@@ -38,6 +38,9 @@ pub struct Compose {
     pub services: Vec<ServiceNeed>,
     /// The port it listens on in its container.
     pub port: Option<u16>,
+    /// The Dockerfile it is built with, relative to it, and the stage of it,
+    /// unless they are for the development.
+    pub dockerfile: Option<(String, Option<String>)>,
 }
 
 /// What a variable is given.
@@ -89,6 +92,7 @@ fn of(file: &str, services: &Services, root: &str) -> Compose {
     });
     if let Some((service, _)) = own {
         said.env = environment(service, services);
+        said.dockerfile = dockerfile(service);
         said.storage = volumes(service, file);
         said.port = port(service);
     }
@@ -126,6 +130,22 @@ fn context(service: &Value) -> Option<String> {
         .or_else(|| build.get("context")?.as_str())
         .unwrap_or(".");
     Some(clean(folder).to_owned())
+}
+
+/// The Dockerfile `service` names, and its stage: neither for the
+/// development, nor outside of the folder it is built from.
+fn dockerfile(service: &Value) -> Option<(String, Option<String>)> {
+    let build = service.get("build")?;
+    let file = clean(build.get("dockerfile")?.as_str()?);
+    let stage = build.get("target").and_then(Value::as_str);
+    let of_developer = |name: &str| {
+        name.to_ascii_lowercase()
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|word| ["dev", "development", "local", "test", "debug"].contains(&word))
+    };
+    let inside = !file.starts_with('/') && file.split('/').all(|part| part != "..");
+    (inside && !of_developer(file) && !stage.is_some_and(of_developer))
+        .then(|| (file.to_owned(), stage.map(str::to_owned)))
 }
 
 fn text(value: &Value) -> Option<String> {
@@ -272,6 +292,30 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("docker-compose.yml"), text).unwrap();
         read(dir.path(), root).unwrap().unwrap()
+    }
+
+    #[test]
+    fn the_dockerfile_it_names() {
+        let named = |build: &str| {
+            let text = format!("services: {{ web: {{ build: {{ context: ., {build} }} }} }}");
+            said(&text, ".").dockerfile
+        };
+        assert_eq!(
+            named("dockerfile: ./docker/Dockerfile, target: production"),
+            Some((
+                "docker/Dockerfile".to_owned(),
+                Some("production".to_owned())
+            ))
+        );
+        for of_no_use in [
+            "target: production",
+            "dockerfile: docker/dev.Dockerfile",
+            "dockerfile: docker/Dockerfile, target: development",
+            "dockerfile: ../Dockerfile",
+            "dockerfile: /etc/Dockerfile",
+        ] {
+            assert_eq!(named(of_no_use), None, "{of_no_use}");
+        }
     }
 
     const SHOP: &str = "

@@ -129,6 +129,11 @@ it publishes it as a GitHub release of this repository only when
   installed for themself alone (rustup, nvm) is no longer taken for a runtime of the server.
 - **A `compose.yaml` is read**: the variables, the volumes and the port of the project, and the
   databases beside it, are proposed as what it needs. It is not run itself.
+- **A site in a container** answers as it does natively: an application of one page no longer
+  says `404` for its own addresses, `/about` finds `about.html`, and files named after their
+  content are kept by browsers. Caddy serves it.
+- **A Dockerfile anywhere in the project**: `build.dockerfile` and `build.target` in
+  `hostrix.toml`, or those of its `compose.yaml` when nothing else is recognized.
 - **PHP is served by FrankenPHP** in its containers (PHP 8.2 and later), in place of the server
   that PHP keeps for development, with the settings of production: errors no longer reach the
   visitors. The extensions asked for by `composer.json` or a package are installed.

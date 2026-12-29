@@ -70,18 +70,54 @@ fn port_of(variables: &str) -> Option<u16> {
     value.trim_matches(['"', '\'']).parse().ok()
 }
 
-/// Looks at the project in `dir`.
+/// Looks at the project in `dir`: its `Dockerfile` or `Containerfile`, else
+/// the one its compose file names, behind what is recognized otherwise.
 pub fn detect(dir: &Path) -> HostrixResult<Option<Finding>> {
-    let (file, text) = match read_text(dir, "Dockerfile")? {
-        Some(text) => ("Dockerfile", text),
-        None => match read_text(dir, "Containerfile")? {
-            Some(text) => ("Containerfile", text),
-            None => return Ok(None),
-        },
+    for file in ["Dockerfile", "Containerfile"] {
+        if let Some(found) = detect_in(dir, file, None)? {
+            return Ok(Some(found));
+        }
+    }
+    let Some(compose) = crate::compose::read(dir, ".")? else {
+        return Ok(None);
+    };
+    let Some((file, target)) = compose.dockerfile else {
+        return Ok(None);
+    };
+    let Some(mut found) = detect_in(dir, &file, target.as_deref())? else {
+        return Ok(None);
+    };
+    found
+        .detection
+        .reasons
+        .push(format!("named by {}", compose.file));
+    found.detection.confidence = found.detection.confidence.min(60);
+    found.hints.dockerfile = Some(file);
+    found.hints.target = target;
+    Ok(Some(found))
+}
+
+/// What the Dockerfile `file` of the project in `dir` says, for its stage
+/// `target` or else its last one; `None` without this file.
+pub fn detect_in(dir: &Path, file: &str, target: Option<&str>) -> HostrixResult<Option<Finding>> {
+    let Some(text) = read_text(dir, file)? else {
+        return Ok(None);
     };
     let mut reasons = vec![file.to_owned()];
     let mut hints = Hints::default();
-    let parsed = instructions(&text);
+    let mut parsed = instructions(&text);
+    if let Some(target) = target {
+        let named = |from: &str| {
+            let words: Vec<&str> = from.split_whitespace().collect();
+            matches!(words.as_slice(), [.., r#as, name]
+                if r#as.eq_ignore_ascii_case("as") && name.eq_ignore_ascii_case(target))
+        };
+        if let Some(at) = parsed.iter().position(|(i, v)| i == "FROM" && named(v)) {
+            let next = parsed[at + 1..].iter().position(|(i, _)| i == "FROM");
+            parsed.truncate(next.map_or(parsed.len(), |next| at + 1 + next));
+            reasons.push(format!("its stage {target}"));
+        }
+    }
     let stages = parsed.iter().filter(|(i, _)| i == "FROM").count();
     if let Some((_, from)) = parsed.iter().rev().find(|(i, _)| i == "FROM") {
         let image = from.split_whitespace().next().unwrap_or_default();

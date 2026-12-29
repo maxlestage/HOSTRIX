@@ -496,6 +496,8 @@ versions = [
       ["48.16" true false "Un projet fait pour Docker Compose dit de quoi il a besoin : variables, volumes, port et bases lus dans son `compose.yaml`, et proposés"]
       ["48.17" true false "Deno et Fresh reconnus, installés et déployés, en natif et en conteneur"]
       ["48.18" true false "PHP servi par FrankenPHP dans ses conteneurs, avec les extensions que demandent le projet et ses paquets"]
+      ["48.19" true false "Un Dockerfile n'importe où dans le projet, à l'étape voulue (`build.dockerfile`, `build.target`, ou `compose.yaml`)"]
+      ["48.20" true false "Un site en conteneur répond comme en natif (Caddy) : trouvé par l'essai de nuit des frameworks sur GitHub"]
     ]]
   ]]
 ]

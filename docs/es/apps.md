@@ -53,7 +53,9 @@ con límites) o en un contenedor Docker (`HOSTRIX_DOCKER=1` en la instalación).
 La detección elige; `[app] mode` en el manifiesto o `POST /v1/apps/:id/mode`
 decide.
 
-Un Dockerfile se construye tal cual, con los límites de `[builds]`. Si necesita
+Un Dockerfile se busca en la raíz del proyecto, y luego donde lo dice su
+`compose.yaml` si no se reconoce nada más; `build.dockerfile` nombra otro. Se
+construye tal cual, con los límites de `[builds]`. Si necesita
 BuildKit (`RUN --mount`, `COPY --chmod`, `<<EOF`, `TARGETARCH`…), hacen falta también
 el cliente de Docker y su módulo `buildx`, que la instalación pone con Docker. Lo
 que guarda `--mount=type=cache` es propio de la aplicación, y `# syntax=` solo puede
@@ -127,9 +129,7 @@ construcción (Vite, Astro, Hugo…), lo sirve el propio HOSTRIX, de forma nativ
   guardó, salvo los que llevan el nombre de su contenido
   (`assets/index-DiwrgTda.js`), guardados un año.
 
-En un contenedor, un pequeño servidor (BusyBox) hace lo mismo, salvo para los
-archivos que guarda el navegador, y el estado es 404 para las direcciones
-internas de una aplicación.
+En un contenedor, [Caddy](https://caddyserver.com) hace lo mismo.
 
 Una instancia sabe que atiende al público: `NODE_ENV=production` para Node.js,
 `RAILS_ENV` y `RACK_ENV` para Ruby, `APP_ENV=prod` para Symfony, `GIN_MODE=release` para Gin, y
@@ -159,6 +159,8 @@ root = "services/api"     # dónde está el proyecto, en un monorrepositorio
 [build]
 command = "cargo build --release --locked"
 test = "cargo test --release --locked"   # un fallo detiene el despliegue
+dockerfile = "docker/Dockerfile"         # cuando no está en la raíz del proyecto
+target = "production"                    # su etapa, cuando no es la última
 output = "target/release/api"
 memory_mib = 4096
 timeout_secs = 1800

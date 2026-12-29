@@ -88,6 +88,8 @@ root = "../outside"
 command = "   "
 output = "/abs"
 memory_mib = 1
+dockerfile = "../Dockerfile"
+target = "web\nRUN id"
 [run]
 port = 80
 instances = 0
@@ -112,6 +114,8 @@ DATABASE_URL = "postgres://shop:s3cr3t-pass@db.internal/shop"
         "app.root",
         "build.command is empty",
         "build.output",
+        "build.dockerfile",
+        "build.target",
         "build.memory_mib",
         "run.port (80)",
         "run.instances (0)",

@@ -575,3 +575,5 @@ Objectif : prouver, puis publier.
 - [x] 48.16 Un projet fait pour Docker Compose dit de quoi il a besoin : variables, volumes, port et bases lus dans son `compose.yaml`, et proposés
 - [x] 48.17 Deno et Fresh reconnus, installés et déployés, en natif et en conteneur
 - [x] 48.18 PHP servi par FrankenPHP dans ses conteneurs, avec les extensions que demandent le projet et ses paquets
+- [x] 48.19 Un Dockerfile n'importe où dans le projet, à l'étape voulue (`build.dockerfile`, `build.target`, ou `compose.yaml`)
+- [x] 48.20 Un site en conteneur répond comme en natif (Caddy) : trouvé par l'essai de nuit des frameworks sur GitHub

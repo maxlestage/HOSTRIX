@@ -626,13 +626,13 @@ mod images {
         let plan = plan_for(dir.path()).unwrap();
         let text = generate(&plan, &[]).unwrap();
         assert!(
-            text.contains("FROM docker.io/library/busybox:stable\nCOPY . /www"),
+            text.contains("FROM docker.io/library/caddy:2-alpine\nCOPY . /www"),
             "{text}"
         );
-        assert!(text.contains("httpd -f -p"));
+        assert!(text.contains("exec caddy run ") && text.contains("setcap -r /usr/bin/caddy"));
         let at = |what: &str| text.find(what).unwrap();
         assert!(at("COPY . /www") < at("rm -f /www/hostrix.toml"));
-        assert!(at("E404:/www/404.html") < at("CMD "), "{text}");
+        assert!(at("if [ -f /www/404.html ]; then ") < at("CMD "), "{text}");
 
         let dir = project(&[(
             "package.json",
@@ -668,7 +668,7 @@ mod images {
                 "# build output\ntarget/\n**/*.log\n!logs/keep.log\n*.env\nDockerfile\n.dockerignore\n",
             ),
         ]);
-        let tar = context(dir.path(), Some((GENERATED, "FROM x"))).unwrap();
+        let tar = context(dir.path(), Some("Dockerfile"), Some((GENERATED, "FROM x"))).unwrap();
         let mut archive = tar::Archive::new(tar.as_slice());
         let files: Vec<String> = archive
             .entries()
@@ -694,6 +694,49 @@ mod images {
                 "{left} should be left out"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn a_dockerfile_is_anywhere_in_the_project() {
+        const FILE: &str = "FROM node AS web\nEXPOSE 3000\nFROM web AS dev\nEXPOSE 9229\n";
+        let built = async |files: &[(&str, &str)]| {
+            let engine = MemoryEngine::new();
+            let dir = project(files);
+            let mut plan = plan_for(dir.path())?;
+            plan.take_from_image(dir.path())?;
+            let engine_ref = engine.as_ref();
+            build(engine_ref, dir.path(), &plan, &[], "hostrix/a:1", &NullLogs).await?;
+            let (_, file, sent) = engine.builds().remove(0);
+            HostrixResult::Ok((file, sent, plan.port, plan.mode))
+        };
+        let toml = "[build]\ndockerfile = \"docker/Dockerfile\"\ntarget = \"web\"\n";
+        // Even left out of the context, and beside a project that is
+        // recognized.
+        let (file, sent, port, mode) = built(&[
+            ("docker/Dockerfile", FILE),
+            (".dockerignore", "docker\n"),
+            ("package.json", r#"{"scripts":{"start":"node ."}}"#),
+            ("hostrix.toml", toml),
+        ])
+        .await
+        .unwrap();
+        assert_eq!((file.as_str(), port), ("docker/Dockerfile", Some(3000)));
+        assert_eq!(mode, hostrix_contracts::model::ExecutionMode::Container);
+        assert!(sent.contains(&"docker/Dockerfile".to_owned()), "{sent:?}");
+
+        let dir = project(&[("docker/Dockerfile", FILE)]);
+        let tar = crate::image::own_context(dir.path(), "docker/Dockerfile", Some("web")).unwrap();
+        let text = crate::buildkit::text_of(&tar, "docker/Dockerfile").unwrap();
+        assert_eq!(text.unwrap(), format!("{FILE}\nFROM web\n"));
+
+        // Named by the compose file: nothing else is recognized here.
+        let compose = "services: { web: { build: { context: ., dockerfile: docker/Dockerfile, target: web } } }";
+        let files = [("docker/Dockerfile", FILE), ("compose.yaml", compose)];
+        let (file, _, port, _) = built(&files).await.unwrap();
+        assert_eq!((file.as_str(), port), ("docker/Dockerfile", Some(3000)));
+
+        let missing = built(&[("hostrix.toml", toml)]).await.unwrap_err();
+        assert!(missing.to_string().contains("no file docker/"), "{missing}");
     }
 
     #[tokio::test]
@@ -777,7 +820,7 @@ mod images {
         assert!(
             lines
                 .iter()
-                .any(|l| l.contains("FROM docker.io/library/busybox:stable"))
+                .any(|l| l.contains("FROM docker.io/library/caddy:2-alpine"))
         );
     }
 
