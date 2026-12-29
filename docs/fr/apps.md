@@ -225,6 +225,16 @@ Auth.js, Spring Boot, .NET, et dans un conteneur Uvicorn et Gunicorn, écrivent
 alors les bonnes adresses. Laravel, Django et Express se règlent dans leur code
 (`trustProxies`, `SECURE_PROXY_SSL_HEADER`, `trust proxy`).
 
+### Une application qui ne répond à personne
+
+Un robot (Discord, Telegram…) n'ouvre aucun port : il suffit qu'il tourne, et continue. HOSTRIX
+le reconnaît à sa bibliothèque quand rien n'indique que le projet sert aussi des pages, ou quand
+le projet ne nomme que des processus de fond ; sinon, dites-le : `[health] running = true`. Aucun
+domaine n'y mène, il ne s'endort jamais, et l'ancienne version s'arrête avant que la nouvelle
+démarre (`strategy = "standard"`), pour ne pas répondre deux fois. Il est relancé s'il s'arrête.
+La préversion d'une pull request est construite sans être démarrée, sauf avec
+`[deploy] in_previews = true`. S'il sert aussi des pages, donnez-lui `health.path`, ou `health.tcp = true`.
+
 ## Le `hostrix.toml` d'un dépôt
 
 Facultatif, à la racine du dépôt, pour dire ce que la détection ne peut
@@ -265,6 +275,7 @@ cpu_millis = 500
 [health]
 path = "/health"          # ou tcp = true, ou command = "./healthcheck", lancée là où tourne
                           # l'application (pas avec native_isolation = "systemd")
+                          # running = true : elle ne répond à personne, il suffit qu'elle tourne
 interval_secs = 10
 timeout_secs = 3
 grace_secs = 30

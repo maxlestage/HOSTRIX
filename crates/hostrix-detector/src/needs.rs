@@ -101,6 +101,10 @@ pub struct Needs {
     /// The programs and libraries of the system it calls.
     #[serde(default)]
     pub packages: Vec<PackageNeed>,
+    /// The library that says it answers nobody, a bot, when nothing says that
+    /// it serves pages too.
+    #[serde(default)]
+    pub bot: Option<String>,
     /// The processes it names beside its web one (`Procfile`), and their
     /// commands.
     #[serde(default)]
@@ -118,6 +122,7 @@ impl Needs {
             && self.services.is_empty()
             && self.packages.is_empty()
             && self.processes.is_empty()
+            && self.bot.is_none()
             && self.resources.is_none()
     }
 }
@@ -327,6 +332,10 @@ pub fn detect(
         services: services(&deps),
         packages: crate::packages::read(dir)?,
         processes: processes(dir)?,
+        bot: match crate::procfile_web(dir)? {
+            Some(_) => None,
+            None => bot(&deps, hints),
+        },
         resources: resources(detection, hints),
     };
     if let Some(around) = around {
@@ -762,6 +771,109 @@ fn dependencies(dir: &Path) -> HostrixResult<BTreeMap<String, String>> {
         }
     }
     Ok(found)
+}
+
+/// What a bot is made with, and what is made to answer visitors.
+const BOTS: &[&str] = &[
+    // JavaScript.
+    "discord.js",
+    "eris",
+    "oceanic.js",
+    "@sapphire/framework",
+    "telegraf",
+    "grammy",
+    "node-telegram-bot-api",
+    "whatsapp-web.js",
+    "tmi.js",
+    "mineflayer",
+    // Python.
+    "discord.py",
+    "discord",
+    "py-cord",
+    "nextcord",
+    "disnake",
+    "hikari",
+    "aiogram",
+    "python-telegram-bot",
+    "pytelegrambotapi",
+    "telethon",
+    "pyrogram",
+    "twitchio",
+    // Ruby, PHP, Rust, Go, Java, .NET, Elixir.
+    "discordrb",
+    "telegram-bot-ruby",
+    "team-reflex/discord-php",
+    "serenity",
+    "poise",
+    "teloxide",
+    "twilight-gateway",
+    "github.com/bwmarrin/discordgo",
+    "github.com/go-telegram-bot-api/telegram-bot-api/v5",
+    "gopkg.in/telebot.v3",
+    "discord.net",
+    "dsharpplus",
+    "telegram.bot",
+    "nostrum",
+];
+const PAGES: &[&str] = &[
+    "express",
+    "fastify",
+    "koa",
+    "hono",
+    "@hapi/hapi",
+    "@nestjs/core",
+    "next",
+    "nuxt",
+    "astro",
+    "vite",
+    "@sveltejs/kit",
+    "@remix-run/node",
+    "react-router",
+    "polka",
+    "restify",
+    "h3",
+    "flask",
+    "fastapi",
+    "django",
+    "starlette",
+    "quart",
+    "sanic",
+    "tornado",
+    "bottle",
+    "falcon",
+    "streamlit",
+    "gradio",
+    "uvicorn",
+    "gunicorn",
+    "sinatra",
+    "rails",
+    "hanami",
+    "roda",
+    "puma",
+    "laravel/framework",
+    "symfony/framework-bundle",
+    "slim/slim",
+    "axum",
+    "actix-web",
+    "rocket",
+    "warp",
+    "hyper",
+    "github.com/gin-gonic/gin",
+    "github.com/labstack/echo/v4",
+    "github.com/gofiber/fiber/v2",
+    "github.com/go-chi/chi/v5",
+    "phoenix",
+    "bandit",
+    "plug_cowboy",
+];
+
+/// The library that says that the project is a bot, and nothing else.
+fn bot(deps: &BTreeMap<String, String>, hints: &Hints) -> Option<String> {
+    let has = |all: &[&'static str]| all.iter().find(|name| deps.contains_key(**name)).copied();
+    if hints.port.is_some() || hints.health.is_some() || has(PAGES).is_some() {
+        return None;
+    }
+    has(BOTS).map(str::to_owned)
 }
 
 /// The processes of the project beside its web one.

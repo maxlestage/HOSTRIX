@@ -389,8 +389,7 @@ impl Instances {
         let mut status = runtime.status(id).await?;
         let before = current.status.state;
         if status.state == InstanceState::Stopped
-            && is_alive(before)
-            && before != InstanceState::Stopping
+            && !matches!(before, InstanceState::Stopping | InstanceState::Stopped)
         {
             status.state = InstanceState::Crashed;
         }

@@ -809,6 +809,8 @@ pub enum HealthCheck {
     },
     /// A TCP connection that opens.
     Tcp,
+    /// It runs, and goes on: for what answers nobody, a bot.
+    Running,
     /// A command that exits with 0.
     Command {
         /// The command.

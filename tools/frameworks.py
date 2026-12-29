@@ -275,6 +275,18 @@ PROJECTS = {
                             'fs.appendFileSync("/data/said", "Hello from the " + process.env.HOSTRIX_PROCESS + ". ");\n'
                             "setTimeout(() => {}, fs.statSync(\"/data/said\").size > 50 ? 1e8 : 1000);\n"},
         says="First, the release. Hello from the worker. Hello from the worker.", modes=("container",)),
+    # Nobody visits it: it runs, and goes on.
+    "bot": Project(
+        files={"package.json": '{"name": "app", "scripts": {"start": "node bot.js"}, "dependencies": {"discord.js": "^14"}}\n',
+               "bot.js": 'const { Client } = require("discord.js");\n'
+                         "const client = new Client({ intents: [] });\n"
+                         'console.log("no token here", typeof client.login);\n'
+                         "setInterval(() => {}, 1000);\n"},
+        path=None),
+    "worker-alone": Project(
+        files={"package.json": '{"name": "app"}\n', "Procfile": "worker: node jobs.js\n",
+               "jobs.js": "setInterval(() => {}, 1000);\n"},
+        path=None),
     # Ruby.
     # Its gems come ready for the Ruby of their time only.
     "sinatra-pinned": Project(
@@ -478,6 +490,8 @@ class Frameworks(Load):
                 return f"not deployed in {within} s"
         if said[0]["status"] != "succeeded":
             return self.with_logs(at, f"{said[0]['status']}: {said[0].get('error')}")
+        if project.path is None:
+            return None
         # The trial has no certificate: what depends on HTTPS says `http` here.
         expected = project.says
         # What runs beside the site has only just started.

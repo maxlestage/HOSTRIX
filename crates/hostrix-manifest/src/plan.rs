@@ -20,7 +20,7 @@ use std::path::Path;
 use hostrix_contracts::execution::Triggers;
 use hostrix_contracts::function::FunctionSpec;
 use hostrix_contracts::model::{
-    BEFORE_RELEASE, ExecutionMode, HealthCheck, ResourceLimits, Stack, Worker,
+    BEFORE_RELEASE, ExecutionMode, HealthCheck, ResourceLimits, Stack, Strategy, Worker,
 };
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_detector::packages::{BROWSERS, PackageNeed};
@@ -321,6 +321,26 @@ pub fn plan(manifest: Option<&Manifest>, analysis: &Analysis) -> HostrixResult<P
         ),
         None => (output, run, run_origin),
     };
+    // What runs beside it. Nothing for pages: the first of them is the application.
+    let named = &analysis.needs.processes;
+    let mut workers = match &function {
+        Some(_) => BTreeMap::new(),
+        None => workers(m, named, member.as_deref(), &mut warnings)?,
+    };
+    let bot = analysis.needs.bot.as_ref();
+    let made_by_us = stack != Stack::Docker && m.build.dockerfile.is_none();
+    let no_pages = stack != Stack::Static && output.is_none() && run.is_none() || bot.is_some();
+    let alone = match m.run.command.is_none() && made_by_us && no_pages {
+        true => workers.pop_first(),
+        false => None,
+    };
+    // Whether nobody is answered.
+    let quiet = alone.is_some() || bot.is_some();
+    let (run, run_origin) = match &alone {
+        Some((_, worker)) => (Some(worker.command.clone()), Origin::Detected),
+        None => (run, run_origin),
+    };
+    let alone = alone.map(|(_, worker)| worker);
     origins.insert("run".to_owned(), run_origin);
 
     let serve_static = run.is_none()
@@ -357,6 +377,12 @@ pub fn plan(manifest: Option<&Manifest>, analysis: &Analysis) -> HostrixResult<P
                 Origin::Manifest,
             ),
             (None, Some(true), _) => (HealthCheck::Tcp, Origin::Manifest),
+            (None, _, None) if m.health.running == Some(true) => {
+                (HealthCheck::Running, Origin::Manifest)
+            }
+            (None, None, None) if quiet && m.health.running.is_none() => {
+                (HealthCheck::Running, Origin::Detected)
+            }
             _ => {
                 let (path, origin) = pick(m.health.path.clone(), hints.health.clone());
                 match path {
@@ -395,6 +421,25 @@ pub fn plan(manifest: Option<&Manifest>, analysis: &Analysis) -> HostrixResult<P
         })
     };
 
+    let answers_nobody = health
+        .as_ref()
+        .is_some_and(|health| health.check == HealthCheck::Running);
+    if answers_nobody && m.run.sleep_after_secs.is_some() {
+        warnings.push(
+            "run.sleep_after_secs is ignored: it answers nobody, no visitor would wake it up"
+                .to_owned(),
+        );
+    }
+    if answers_nobody && origins.get("health") == Some(&Origin::Detected) {
+        warnings.push(format!(
+            "{}: it answers nobody, so it only has to go on running, and no domain leads to it. \
+             If it serves pages, set health.path (or health.tcp = true)",
+            bot.map_or("only background processes are named".to_owned(), |bot| {
+                format!("made with {bot}, a bot")
+            })
+        ));
+    }
+
     let settled = m.app.stack.is_some() && m.build.command.is_some() && m.run.command.is_some();
     let confidence = if settled { 100 } else { analysis.confidence };
     if analysis.ambiguous && m.app.root.is_none() {
@@ -415,14 +460,13 @@ pub fn plan(manifest: Option<&Manifest>, analysis: &Analysis) -> HostrixResult<P
 
     let packages = packages(m, candidate, analysis);
     // Nothing of the project runs, or HOSTRIX runs it itself.
-    let named = &analysis.needs.processes;
-    let (before, workers) = match serve_static || function.is_some() {
-        true => (None, BTreeMap::new()),
-        false => (
-            before(m, named, member.as_deref()),
-            workers(m, named, member.as_deref(), &mut warnings)?,
-        ),
+    let before = match serve_static || function.is_some() {
+        true => None,
+        false => before(m, named, member.as_deref()),
     };
+    if serve_static {
+        workers.clear();
+    }
 
     if m.placement.nodes && mode == ExecutionMode::Container {
         warnings.push(
@@ -453,18 +497,23 @@ pub fn plan(manifest: Option<&Manifest>, analysis: &Analysis) -> HostrixResult<P
         function,
         serve_static,
         port,
-        instances: m.run.instances.unwrap_or(1),
+        instances: (m.run.instances)
+            .or(alone.as_ref().map(|alone| alone.instances))
+            .unwrap_or(1),
         health,
         build_limits: ResourceLimits {
             cpu_millis: None,
             memory_mib: m.build.memory_mib,
             timeout_secs: m.build.timeout_secs,
         },
-        run_limits: ResourceLimits {
-            cpu_millis: m.run.cpu_millis,
-            memory_mib: m.run.memory_mib,
-            timeout_secs: None,
-        },
+        run_limits: alone.map_or(
+            ResourceLimits {
+                cpu_millis: m.run.cpu_millis,
+                memory_mib: m.run.memory_mib,
+                timeout_secs: None,
+            },
+            |alone| alone.limits,
+        ),
         volumes: m
             .run
             .volumes
@@ -484,13 +533,17 @@ pub fn plan(manifest: Option<&Manifest>, analysis: &Analysis) -> HostrixResult<P
         expected_env: std::collections::BTreeSet::new(),
         deploy_branch: m.deploy.branch.clone(),
         auto_deploy: m.deploy.auto,
-        strategy: m.deploy.strategy.unwrap_or_default(),
+        strategy: m.deploy.strategy.unwrap_or(match answers_nobody {
+            // Two at once would answer twice, or be refused.
+            true => Strategy::Standard,
+            false => Strategy::default(),
+        }),
         routing: m.routing,
         edge: edge_of(m),
         access: m.access.clone(),
         placement: m.placement.clone(),
         triggers: m.triggers(),
-        sleep_after_secs: m.run.sleep_after_secs,
+        sleep_after_secs: m.run.sleep_after_secs.filter(|_| !answers_nobody),
         canary: m.canary.clone(),
         migrations: m.migrations.clone(),
         origins,
@@ -804,6 +857,7 @@ impl Plan {
             let check = match &health.check {
                 HealthCheck::Http { path } => format!("GET {path}"),
                 HealthCheck::Tcp => "the port opens".to_owned(),
+                HealthCheck::Running => "it goes on running (it answers nobody)".to_owned(),
                 HealthCheck::Command { command } => command.clone(),
             };
             let _ = writeln!(

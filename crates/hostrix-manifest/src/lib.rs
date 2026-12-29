@@ -283,6 +283,8 @@ pub struct HealthSection {
     pub command: Option<String>,
     /// Whether an open port is enough.
     pub tcp: Option<bool>,
+    /// Whether it is enough that it runs: it answers nobody, as a bot.
+    pub running: Option<bool>,
     /// Consecutive successes before an instance counts as healthy.
     pub healthy_threshold: Option<u32>,
     /// Consecutive failures before an instance counts as unhealthy.
@@ -528,9 +530,10 @@ impl Manifest {
             self.health.path.is_some(),
             self.health.command.is_some(),
             self.health.tcp == Some(true),
+            self.health.running == Some(true),
         ];
         if kinds.iter().filter(|k| **k).count() > 1 {
-            out.push("health: choose one of path, command and tcp".to_owned());
+            out.push("health: choose one of path, command, tcp and running".to_owned());
         }
         if let Some(command) = &self.health.command
             && (command.trim().is_empty() || command.len() > MAX_COMMAND)

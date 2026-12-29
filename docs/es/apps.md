@@ -222,6 +222,16 @@ Angular, Auth.js, Spring Boot, .NET, y en un contenedor Uvicorn y Gunicorn,
 escriben entonces las direcciones correctas. Laravel, Django y Express se
 ajustan en su código (`trustProxies`, `SECURE_PROXY_SSL_HEADER`, `trust proxy`).
 
+### Una aplicación que no responde a nadie
+
+Un bot (Discord, Telegram…) no abre ningún puerto: basta con que funcione, y siga. HOSTRIX lo
+reconoce por su biblioteca cuando nada indica que el proyecto sirve también páginas, o cuando el
+proyecto solo nombra procesos de fondo; si no, dígalo: `[health] running = true`. Ningún dominio
+lleva a él, nunca se duerme, y la versión anterior se detiene antes de que arranque la nueva
+(`strategy = "standard"`), para no responder dos veces. Se relanza si se detiene. La vista previa de
+una pull request se construye sin arrancarla, salvo con `[deploy] in_previews = true`. Si también
+sirve páginas, dele `health.path`, o `health.tcp = true`.
+
 ## El `hostrix.toml` de un repositorio
 
 Opcional, en la raíz del repositorio, para decir lo que la detección no puede
@@ -262,6 +272,7 @@ cpu_millis = 500
 [health]
 path = "/health"          # o tcp = true, o command = "./healthcheck", lanzada donde corre
                           # la aplicación (no con native_isolation = "systemd")
+                          # running = true: no responde a nadie, basta con que funcione
 interval_secs = 10
 timeout_secs = 3
 grace_secs = 30

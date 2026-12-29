@@ -151,6 +151,10 @@ it publishes it as a GitHub release of this repository only when
   the `Procfile`, that was not read before. It runs once, before the new instances start; when it
   fails, what runs goes on. The previews of pull requests run neither it nor the background
   processes, unless `[deploy] in_previews = true`.
+- **An application that answers nobody**, a Discord or Telegram bot, a project made of background
+  processes only: it was refused for not opening its port. It is recognized by its library, or
+  with `[health] running = true`: it only has to go on running, no domain leads to it, and two
+  versions of it never run at once. An application that opens no port is told so.
 - **Scaling by itself** counts the web instances of an application alone. An instance of another
   environment that waits to start again is no longer forgotten by a deployment.
 - **A native application that writes in its own folder** (a cache, a log, a small database) could

@@ -140,6 +140,8 @@ struct Front {
     routing: Routing,
     edge: EdgePolicy,
     access: AccessPolicy,
+    /// Whether nothing answers there: a bot.
+    quiet: bool,
 }
 
 impl Front {
@@ -148,6 +150,10 @@ impl Front {
             routing: release.routing,
             edge: release.edge.clone(),
             access: release.access.clone(),
+            quiet: release
+                .health
+                .as_ref()
+                .is_some_and(|health| health.check == HealthCheck::Running),
         }
     }
 }
@@ -1810,6 +1816,15 @@ impl Deployer {
         // 13. Start the instances, after the command of a new release.
         t.begin().await?;
         let mut note = None;
+        if Front::of(frozen).quiet && self.web_only(environment, frozen).await.unwrap_or(true) {
+            abandon(started).await;
+            return Err(HostrixError::Conflict(
+                "it is built, and not started: it answers nobody, and its preview, that may have \
+                 the variables of production, would work in its place. `[deploy] in_previews = \
+                 true` starts it"
+                    .into(),
+            ));
+        }
         if let Some(before) = &frozen.before
             && kind == Placed::New
         {
@@ -1877,7 +1892,17 @@ impl Deployer {
                 continue;
             }
             abandon(started).await;
-            return Err(error);
+            return Err(match error {
+                HostrixError::Timeout(why)
+                    if watch.check == hostrix_contracts::model::HealthCheck::Tcp =>
+                {
+                    HostrixError::Timeout(format!(
+                        "{why}. It has to listen on `$PORT`; what answers nobody, a bot, says so \
+                         in hostrix.toml: `[health] running = true`"
+                    ))
+                }
+                error => error,
+            });
         }
         // Blue-green: all of them checked once more, together, right before
         // the switch (the first may have been healthy long before the last).
@@ -1923,14 +1948,20 @@ impl Deployer {
             }
         };
         let mut undo = None;
-        match (&self.proxy, switch.routes.is_empty()) {
+        let quiet = Front::of(frozen).quiet;
+        let gone = match quiet {
+            true => self.routed_in(app, environment).await?,
+            false => Vec::new(),
+        };
+        match (&self.proxy, switch.routes.is_empty() && gone.is_empty()) {
+            (_, true) if quiet => t.skip("it answers nobody: no domain leads to it"),
             (None, _) => t.skip("no proxy yet: the instances answer on their local ports"),
             (Some(_), true) => t.skip("no domain for this environment"),
             (Some(proxy), false) => {
                 // Every domain in one change.
                 let change = RouteChange {
                     set: switch.routes,
-                    remove: Vec::new(),
+                    remove: gone,
                 };
                 match proxy.apply(change).await {
                     Ok(before) => undo = Some(before),
@@ -2297,6 +2328,9 @@ impl Deployer {
         front: &Front,
     ) -> HostrixResult<Vec<Route>> {
         let mut routes = Vec::new();
+        if front.quiet {
+            return Ok(routes);
+        }
         // Those it may serve: a domain is not taken by asking for it.
         for domain in self.stores.domains().served(app).await? {
             if domain.environment != environment {
@@ -2328,6 +2362,24 @@ impl Deployer {
             });
         }
         Ok(routes)
+    }
+
+    /// The domains of `environment` that lead somewhere now.
+    async fn routed_in(
+        &self,
+        app: AppId,
+        environment: EnvironmentId,
+    ) -> HostrixResult<Vec<String>> {
+        let Some(proxy) = &self.proxy else {
+            return Ok(Vec::new());
+        };
+        let mut domains = self.stores.domains().served(app).await?;
+        domains.retain(|domain| domain.environment == environment);
+        let routes = proxy.routes().await?.into_iter();
+        Ok(routes
+            .filter(|route| domains.iter().any(|d| d.hostname == route.domain))
+            .map(|route| route.domain)
+            .collect())
     }
 
     /// The migrations of the project at `project`, those new since the

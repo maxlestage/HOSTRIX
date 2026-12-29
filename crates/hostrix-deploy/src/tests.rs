@@ -3688,6 +3688,37 @@ async fn the_command_of_a_release_runs_once_before_its_instances() {
     deployer.retire_app(world.app).await.unwrap();
 }
 
+#[tokio::test]
+async fn a_bot_that_goes_on_running_is_in_service() {
+    let mut world = world().await;
+    let mut deployer = world.deployer.clone();
+    deployer.previews = hostrix_deploy_previews();
+    let manifest = |command: &str| {
+        format!(
+            "[app]\nstack = \"python\"\n[build]\ncommand = \"true\"\n[run]\n\
+             command = \"{command}\"\n[health]\nrunning = true\ngrace_secs = 4\n"
+        )
+    };
+    let commit = (world.origin).commit("hostrix.toml", &manifest("exec sleep 600"));
+    let v1 = deployer.deploy(world.app, &commit, Trigger::Manual).await;
+    let v1 = v1.unwrap();
+    assert_eq!(live(&world)[0].id, v1.instance);
+    // No request would wake it up.
+    let now = Some(Duration::ZERO);
+    assert!(!deployer.sleep(world.app, now).await.unwrap());
+    // Its preview would answer in its place.
+    let preview = deployer.preview(world.app, 7, "feature", &commit).await;
+    let error = preview.unwrap_err().to_string();
+    assert!(error.contains("in_previews"), "{error}");
+    assert_eq!(live(&world).len(), 1);
+    // One that does not go on.
+    let commit = (world.origin).commit("hostrix.toml", &manifest("sleep 1; exit 0"));
+    let error = deployer.deploy(world.app, &commit, Trigger::Manual).await;
+    let error = error.unwrap_err().to_string();
+    assert!(error.contains("it stopped at its start"), "{error}");
+    deployer.retire_app(world.app).await.unwrap();
+}
+
 /// An application whose answers say its version, and fail when it is `bad`.
 const CANARY_SERVER: &str = r#"
 import http.server, os

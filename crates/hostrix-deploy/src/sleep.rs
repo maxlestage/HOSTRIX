@@ -37,6 +37,10 @@ impl Deployer {
         let Ok(frozen) = ReleaseConfig::parse(&release.config) else {
             return Ok(false);
         };
+        // No request would ever start it again.
+        if crate::Front::of(&frozen).quiet {
+            return Ok(false);
+        }
         let said = frozen
             .sleep_after_secs
             .map(|secs| Duration::from_secs(u64::from(secs)));
