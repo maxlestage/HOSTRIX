@@ -1234,7 +1234,8 @@ fn schemas(spec: OpenApi) -> OpenApi {
                 "triggers": { "type": "array", "items": object(&["path"], json!({
                     "event": { "type": "string" },
                     "schedule": { "type": "string", "description": "A cron expression, in UTC." },
-                    "path": { "type": "string" },
+                    "path": { "type": "string", "description": "Empty when a command is run instead." },
+                    "command": { "type": "string", "description": "The command run in an instance of its own, with what is in production." },
                     "attempts": { "type": "integer" },
                     "timeout_secs": { "type": "integer" },
                     "backoff_secs": { "type": "integer" }
@@ -2108,7 +2109,7 @@ fn schemas(spec: OpenApi) -> OpenApi {
             &["key", "area", "value", "required", "reason", "decision"],
             json!({
                 "key": { "type": "string", "description": "`env.NAME`, `storage.NAME`, `service.NAME`, `resources.memory_mib` or `resources.cpu_millis`." },
-                "area": { "type": "string", "enum": ["env", "secret", "storage", "service", "memory", "cpu", "release", "worker"] },
+                "area": { "type": "string", "enum": ["env", "secret", "storage", "service", "memory", "cpu", "release", "worker", "hour"] },
                 "value": { "type": "string", "description": "What is proposed: an example value (empty when none), a path, a variable name, a number." },
                 "required": { "type": "boolean", "description": "Whether the application fails without it (variables)." },
                 "reason": { "type": "string" },

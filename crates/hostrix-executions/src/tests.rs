@@ -160,6 +160,7 @@ fn trigger(event: Option<&str>, schedule: Option<&str>, path: &str) -> Trigger {
         event: event.map(Into::into),
         schedule: schedule.map(Into::into),
         path: path.into(),
+        command: None,
         attempts: None,
         timeout_secs: None,
         backoff_secs: None,
@@ -477,6 +478,42 @@ async fn hours_call_once_each_even_late() {
     w.executions.hours().await.unwrap();
     w.turn().await;
     assert_eq!(w.caller.paths().len(), 2);
+}
+
+#[tokio::test]
+async fn an_hour_runs_a_command_once() {
+    let mut nightly = trigger(None, Some("*/10 * * * *"), "");
+    nightly.command = Some("python manage.py clean".into());
+    let triggers = Triggers {
+        triggers: vec![nightly],
+        ..Triggers::default()
+    };
+    assert_eq!(triggers.problems(), Vec::<String>::new());
+    let caller = Simulated::default();
+    let named = "$ python manage.py clean";
+    caller.will(named, &[Err(()), Ok((200, "v1: done"))]);
+    let w = World::new(triggers, caller).await;
+    let next = w.executions.hours().await.unwrap().unwrap();
+    w.advance(next - w.stores.now());
+    w.executions.hours().await.unwrap();
+    w.turn().await;
+    let made = lock(&w.caller.calls)[0].1.clone();
+    assert_eq!((made.max_attempts, made.timeout_secs), (1, 900));
+    // It failed: it is not run again by itself, but at its next hour.
+    w.advance(TimeDelta::minutes(5));
+    w.turn().await;
+    assert_eq!(w.caller.paths().len(), 1);
+    // Cut short by a stop of HOSTRIX, no more: what it did is not known.
+    let mut cut = w.stores.executions().get(w.app, made.id).await.unwrap();
+    let was = cut.state;
+    cut.state = ExecutionState::Running;
+    assert!(w.stores.executions().change(&cut, was).await.unwrap());
+    assert_eq!(w.executions.resume().await.unwrap(), 0);
+    w.turn().await;
+    let seen = w.stores.executions().get(w.app, made.id).await.unwrap();
+    assert_eq!(seen.state, ExecutionState::Failed);
+    assert!(seen.error.unwrap().contains("stopped"));
+    assert_eq!(w.caller.paths().len(), 1);
 }
 
 #[tokio::test]

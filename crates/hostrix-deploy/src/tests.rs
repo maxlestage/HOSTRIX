@@ -3590,8 +3590,17 @@ async fn background_processes_follow_the_release_that_serves() {
     assert_eq!(settle(&world).await, queues(v1.release));
     let web = world.instances.get(v1.instance).unwrap();
     assert_eq!(web.process, None);
-    let said = std::fs::read_to_string(said).unwrap();
-    assert_eq!(said, "queue of v1\n".repeat(2));
+    // Started is not yet written.
+    let both = "queue of v1\n".repeat(2);
+    let mut read = String::new();
+    for _ in 0..200 {
+        read = std::fs::read_to_string(&said).unwrap_or_default();
+        if read == both {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(read, both);
 
     // Those of the release before are gone.
     world.origin.commit("VERSION", "2");
@@ -3685,6 +3694,52 @@ async fn the_command_of_a_release_runs_once_before_its_instances() {
     let started = preview.steps.iter().find(|s| s.step == 13).unwrap();
     let note = started.note.clone().unwrap_or_default();
     assert!(note.contains("not run in a preview"), "{note}");
+    deployer.retire_app(world.app).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_command_runs_with_what_is_in_production() {
+    let mut world = world().await;
+    let deployer = world.deployer.clone();
+    let within = Duration::from_secs(10);
+    let nothing = deployer.run_command(world.app, "true", within).await;
+    assert!(nothing.unwrap_err().to_string().contains("nothing was"));
+    let ran = world._dir.path().join("ran.txt");
+    let commit = (world.origin).commit("Procfile", "worker: exec sleep 600\n");
+    let v1 = deployer.deploy(world.app, &commit, Trigger::Manual).await;
+    v1.unwrap();
+    let command = format!(
+        "echo $HOSTRIX_PROCESS $HOSTRIX_RELEASE >> {}",
+        ran.display()
+    );
+    for _ in 0..5 {
+        let done = deployer.run_command(world.app, &command, within).await;
+        assert!(done.unwrap().starts_with("v1: done"));
+    }
+    assert_eq!(
+        std::fs::read_to_string(&ran).unwrap(),
+        "task v1\n".repeat(5)
+    );
+    let known = |process: Option<&str>| {
+        let all = deployer.node.instances_of(world.app);
+        all.iter()
+            .filter(|one| one.process.as_deref() == process)
+            .count()
+    };
+    assert_eq!((known(None), known(Some("worker"))), (1, 1));
+    assert!(known(Some("task")) <= 3, "the last ones, for their logs");
+    let error = deployer.run_command(world.app, "exit 3", within).await;
+    assert!(error.is_err());
+    let soon = Duration::from_millis(300);
+    let error = deployer.run_command(world.app, "sleep 60", soon).await;
+    assert!(error.unwrap_err().to_string().contains("still ran"));
+    assert_eq!(
+        live(&world)
+            .iter()
+            .filter(|one| one.process.is_none())
+            .count(),
+        1
+    );
     deployer.retire_app(world.app).await.unwrap();
 }
 

@@ -38,6 +38,10 @@ impl Dashboard {
 
     pub(crate) fn managed(&mut self, screen: Screen, answer: &Answer) {
         self.managing.sending = false;
+        if std::mem::take(&mut self.settings.deciding) && answer.is_ok() {
+            self.settings.decided = true;
+            self.settings.typed = None;
+        }
         let shown = self.screen == screen;
         match answer {
             Err(failure) if shown => self.said = Some((false, problem(failure))),

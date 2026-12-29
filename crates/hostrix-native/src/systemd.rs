@@ -23,7 +23,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
 use hostrix_contracts::model::{
-    BEFORE_RELEASE, ExecutionMode, InstanceSpec, InstanceState, InstanceStatus,
+    ExecutionMode, InstanceSpec, InstanceState, InstanceStatus, runs_once,
 };
 use hostrix_contracts::ports::{Left, LogSink, Runtime};
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
@@ -232,7 +232,7 @@ pub fn unit(spec: &InstanceSpec, settings: &UnitSettings) -> HostrixResult<Strin
     let _ = writeln!(text, "EnvironmentFile={}", env.display());
     let _ = writeln!(text, "ExecStart=/bin/sh -c {}", exec_quote(command));
     // A command run once is not run again: it says whether it failed.
-    let again = match spec.process() == Some(BEFORE_RELEASE) {
+    let again = match runs_once(spec.process()) {
         true => "no",
         false => "on-failure",
     };

@@ -31,6 +31,7 @@ use hostrix_contracts::prelude::HostrixResult;
 use serde::{Deserialize, Serialize};
 
 use crate::compose::{Compose, Given};
+use crate::hosts::Elsewhere;
 use crate::packages::PackageNeed;
 use crate::{Hints, read_text};
 
@@ -115,6 +116,9 @@ pub struct Needs {
     /// What does the background work of its libraries, when nothing does.
     #[serde(default)]
     pub workers: BTreeMap<String, crate::beside::Command>,
+    /// What it runs at an hour, on one line as `cron` has it, by name.
+    #[serde(default)]
+    pub hours: BTreeMap<String, crate::beside::Command>,
     /// What an instance usually takes; `None` when nothing runs (static
     /// files).
     pub resources: Option<ResourceNeed>,
@@ -131,6 +135,7 @@ impl Needs {
             && self.bot.is_none()
             && self.migration.is_none()
             && self.workers.is_empty()
+            && self.hours.is_empty()
             && self.resources.is_none()
     }
 }
@@ -325,12 +330,13 @@ pub struct ResourceNeed {
 }
 
 /// What the project in `dir`, recognized as `detection`, needs; `around` is
-/// what its `compose.yaml` says.
+/// what its `compose.yaml` says, and `elsewhere` what it says to another host.
 pub fn detect(
     dir: &Path,
     detection: &Detection,
     hints: &Hints,
     around: Option<&Compose>,
+    elsewhere: Option<&Elsewhere>,
 ) -> HostrixResult<Needs> {
     let files = sources(dir);
     let deps = dependencies(dir)?;
@@ -345,15 +351,22 @@ pub fn detect(
             .map(|worker| ("jobs".to_owned(), worker))
             .into_iter()
             .collect(),
+        hours: BTreeMap::new(),
         bot: match crate::procfile_web(dir)? {
             Some(_) => None,
             None => bot(&deps, hints),
         },
         resources: resources(detection, hints),
     };
+    needs.hours = crate::beside::hours(dir)?;
+    // The last one said wins: a host says what runs in production.
     if let Some(around) = around {
         crate::beside::add(&mut needs, around);
         add(&mut needs, around);
+    }
+    if let Some(elsewhere) = elsewhere {
+        crate::beside::follow(&mut needs, elsewhere);
+        add(&mut needs, &elsewhere.around);
     }
     if let Some(key) = rails_key(dir, detection)
         && !needs.env.iter().any(|e| e.name == key.name && e.required)

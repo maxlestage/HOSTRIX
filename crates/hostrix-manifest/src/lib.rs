@@ -53,7 +53,7 @@
 //!
 //! [[triggers]]              # or event = "deployment_succeeded"
 //! schedule = "0 3 * * *"
-//! path = "/clean"
+//! path = "/clean"          # or command = "python manage.py clean"
 //!
 //! [[workflows.order.steps]] # each step after those it names
 //! name = "ship"
@@ -451,7 +451,7 @@ impl Manifest {
             if let Some(schedule) = &trigger.schedule
                 && let Err(error) = Schedule::parse(schedule)
             {
-                out.push(format!("triggers ({}): {error}", trigger.path));
+                out.push(format!("triggers ({}): {error}", trigger.target()));
             }
         }
         if let Some(secs) = self.run.sleep_after_secs

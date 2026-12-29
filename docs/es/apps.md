@@ -627,6 +627,14 @@ aplicación, con su carpeta en `app.root`; pero los de la misma carpeta que no a
 tienen su `command` se proponen como procesos de fondo (`workers.NOMBRE`), y el que lanza las
 migraciones como `deploy.command`.
 
+Un proyecto que viene de otro proveedor ya le dijo lo esencial: se leen `render.yaml`,
+`railway.toml` (o `.json`), `fly.toml` y el `app.json` de Heroku y de Dokku. La orden de arranque
+(Node.js, Python y Ruby, cuando el `Procfile` no dice nada) y la ruta de salud se siguen; la orden
+de antes de cada versión, los procesos de fondo, las tareas a una hora (`hours.NOMBRE`, una línea
+de `cron` en UTC), las variables, los discos y las bases se proponen. Lo que solo vale en la imagen
+de ese proveedor (`/app/bin/…`) se deja de lado. El planificador de Laravel también se propone, cada
+minuto, cuando el proyecto le da tareas.
+
 Nada se aplica antes de una decisión: `GET /v1/apps/:id/needs` muestra la
 propuesta; `PUT /v1/apps/:id/needs/:key` con `{"choice": "accepted"}`,
 `{"choice": "modified", "value": "…"}` o `{"choice": "refused"}` decide, desde
@@ -634,6 +642,9 @@ el siguiente despliegue (`DELETE` olvida la decisión). Una variable aceptada
 con un valor se define; una obligatoria, o un secreto, aceptada se comprueba:
 el despliegue se detiene antes de compilar, nombrando lo que falta, hasta que
 esté en los secretos o en `[env]`. Un secreto nunca recibe un valor aquí.
+
+El panel muestra todo esto en los ajustes de la aplicación: aceptar, cambiar, rechazar o decidir
+de nuevo, y luego desplegar.
 
 ## Dominios y certificados
 
@@ -697,6 +708,10 @@ path = "/stock"
 schedule = "0 3 * * *"     # en UTC
 path = "/clean"
 
+[[triggers]]
+schedule = "* * * * *"
+command = "php artisan schedule:run"   # una orden, en lugar de una ruta
+
 [[workflows.order.steps]]
 name = "pay"
 path = "/pay"
@@ -725,6 +740,12 @@ es un fallo inmediato. **Una llamada se hace al menos una vez**: cuando un
 servidor se detiene a la mitad, se repite, así que guarde el identificador de
 lo hecho. El cuerpo llega hasta 256 KiB.
 
+- **Órdenes**: en lugar de `path`, `command` se ejecuta a una hora o con un evento en una
+  instancia propia, con la versión, las variables y los volúmenes de producción, y
+  `HOSTRIX_PROCESS=task`. Tiene 15 minutos (`timeout_secs`, una hora como máximo) y se intenta una
+  sola vez, salvo que `attempts` diga más; un error da una alerta. No se lanza mientras la anterior
+  siga en marcha, y un despliegue la deja terminar. Su registro está en el de la aplicación, y sus
+  ejecuciones, con las demás.
 - **Eventos**: un nombre con un punto (`order.paid`) pertenece a las
   aplicaciones del proyecto, y se entrega a todas las que lo piden. Los de
   HOSTRIX: `deployment_succeeded`, `deployment_failed`, `release_published`,

@@ -270,6 +270,13 @@ pub const PROCESS_VARIABLE: &str = "HOSTRIX_PROCESS";
 /// What [`PROCESS_VARIABLE`] says in the command run once before a release goes
 /// in service.
 pub const BEFORE_RELEASE: &str = "release";
+/// The process of a command that an event or an hour starts.
+pub const TASK: &str = "task";
+
+/// Whether the process `name` runs once: it is not started again at its end.
+pub fn runs_once(name: Option<&str>) -> bool {
+    matches!(name, Some(BEFORE_RELEASE | TASK))
+}
 
 /// A process of an application that runs beside its web instances and that
 /// nobody visits: a queue of tasks, a scheduler.

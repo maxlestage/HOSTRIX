@@ -30,7 +30,11 @@ impl Dashboard {
             AppTab::Backups => self.ask_backups(&name),
             AppTab::Executions => self.ask_executions(&name),
             AppTab::Security => self.ask_vulnerabilities(&name),
-            AppTab::Settings => self.ask_settings(&name),
+            AppTab::Settings => {
+                self.settings.decided = false;
+                self.settings.typed = None;
+                self.ask_settings(&name);
+            }
             AppTab::Logs => self.search_logs(),
             AppTab::Metrics => {
                 self.app_metrics = Load::Loading;

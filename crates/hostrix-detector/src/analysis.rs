@@ -389,7 +389,7 @@ pub fn analyze(dir: &Path, root: Option<&str>) -> HostrixResult<Analysis> {
 /// Reads what the chosen project needs; nothing was recognized in `root`
 /// otherwise.
 fn with_needs(dir: &Path, root: &str, mut analysis: Analysis) -> HostrixResult<Analysis> {
-    if let Some(chosen) = &analysis.chosen {
+    if let Some(chosen) = &mut analysis.chosen {
         let project = if chosen.root == "." {
             dir.to_path_buf()
         } else {
@@ -400,11 +400,19 @@ fn with_needs(dir: &Path, root: &str, mut analysis: Analysis) -> HostrixResult<A
             None if chosen.root != "." => crate::compose::read(dir, &chosen.root)?,
             found => found,
         };
+        let elsewhere = match crate::hosts::read(&project, ".")? {
+            None if chosen.root != "." => crate::hosts::read(dir, &chosen.root)?,
+            found => found,
+        };
+        if let Some(elsewhere) = &elsewhere {
+            crate::hosts::follow(&project, elsewhere, chosen)?;
+        }
         analysis.needs = crate::needs::detect(
             &project,
             &chosen.finding.detection,
             &chosen.finding.hints,
             around.as_ref(),
+            elsewhere.as_ref(),
         )?;
         // Those named for the whole repository.
         if chosen.root != "." {

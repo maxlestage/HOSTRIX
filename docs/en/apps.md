@@ -605,6 +605,14 @@ several services that are built, each is an application, with its folder in
 as background processes (`workers.NAME`), and the one that runs the migrations as
 `deploy.command`.
 
+A project that comes from another host has told it most of this: `render.yaml`, `railway.toml` (or
+`.json`), `fly.toml`, and the `app.json` of Heroku and of Dokku are read. The command that starts
+it (Node.js, Python and Ruby, when the `Procfile` says nothing) and the health path are followed;
+the command before each release, the background processes, the tasks at an hour (`hours.NAME`, a
+line of `cron` in UTC), the variables, the disks and the databases are proposed. What only stands
+in the image of that host (`/app/bin/…`) is left out. The scheduler of Laravel is proposed too,
+every minute, when the project gives it tasks.
+
 Nothing applies before a decision: `GET /v1/apps/:id/needs` shows the
 proposal; `PUT /v1/apps/:id/needs/:key` with `{"choice": "accepted"}`,
 `{"choice": "modified", "value": "…"}` or `{"choice": "refused"}` decides,
@@ -612,6 +620,9 @@ from the next deployment (`DELETE` forgets the decision). A variable accepted
 with a value is set; a required one, or a secret, accepted is checked: the
 deployment stops before building, naming what is missing, until it is in the
 secrets or in `[env]`. A secret is never given a value here.
+
+The dashboard shows all this in the settings of the application: accept, change, refuse or decide
+again, then deploy.
 
 ## Domains and certificates
 
@@ -674,6 +685,10 @@ path = "/stock"
 schedule = "0 3 * * *"     # in UTC
 path = "/clean"
 
+[[triggers]]
+schedule = "* * * * *"
+command = "php artisan schedule:run"   # a command, in place of a path
+
 [[workflows.order.steps]]
 name = "pay"
 path = "/pay"
@@ -701,6 +716,12 @@ later and later, as many times as `attempts` says; another answer is a failure
 at once. **A call is made at least once**: when a server stops in the middle,
 it is made again, so keep the id of what is done. The body goes up to 256 KiB.
 
+- **Commands**: in place of `path`, `command` runs at an hour or at an event in an instance of
+  its own, with the release, the variables and the volumes of production, and
+  `HOSTRIX_PROCESS=task`. It has 15 minutes (`timeout_secs`, one hour at most) and is tried once,
+  unless `attempts` says more; an error raises an alert. It is not started while the one before
+  still runs, and a deployment lets it end. Its log is in that of the application, and its
+  executions are with the others.
 - **Events**: a name with a dot (`order.paid`) belongs to the applications of
   the project, and is given to all those that ask for it. Those of HOSTRIX:
   `deployment_succeeded`, `deployment_failed`, `release_published`,

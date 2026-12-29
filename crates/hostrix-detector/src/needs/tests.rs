@@ -245,7 +245,14 @@ fn data_that_must_outlive_a_release() {
         "FROM rust:1\nVOLUME [\"/var/lib/notes\", \"/\"]\nvolume /cache /etc/../x\n",
     );
     let detection = crate::rust::detect(dir.path()).unwrap().unwrap();
-    let needs = detect(dir.path(), &detection.detection, &detection.hints, None).unwrap();
+    let needs = detect(
+        dir.path(),
+        &detection.detection,
+        &detection.hints,
+        None,
+        None,
+    )
+    .unwrap();
     let storage: Vec<(&str, &str)> = needs
         .storage
         .iter()

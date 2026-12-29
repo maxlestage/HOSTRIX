@@ -44,6 +44,9 @@ pub struct Trigger {
     pub schedule: Option<String>,
     /// What is called.
     pub path: String,
+    /// What is run in its place.
+    #[serde(default)]
+    pub command: Option<String>,
 }
 
 /// Steps in an order.
@@ -285,7 +288,10 @@ fn starts(ui: &mut egui::Ui, triggers: &Triggers) {
     }
     for trigger in &triggers.triggers {
         if let Some(on) = trigger.event.as_ref().or(trigger.schedule.as_ref()) {
-            ui.label(fill(t("On {}: {}"), &[on, &trigger.path]));
+            ui.label(fill(
+                t("On {}: {}"),
+                &[on, trigger.command.as_ref().unwrap_or(&trigger.path)],
+            ));
         }
     }
     for (name, workflow) in &triggers.workflows {

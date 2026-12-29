@@ -51,6 +51,9 @@ struct CanaryState {
 pub struct Decision {
     /// `accepted`, `modified` or `refused`.
     pub choice: String,
+    /// What it was changed to.
+    #[serde(default)]
+    pub value: Option<String>,
 }
 
 /// Something the application asks for.
@@ -58,6 +61,9 @@ pub struct Decision {
 pub struct Need {
     /// Its key (`env.NAME`).
     pub key: String,
+    /// What it is about (`env`, `secret`, `worker`…).
+    #[serde(default)]
+    pub area: String,
     /// Why.
     pub reason: String,
     /// What is proposed.
@@ -66,6 +72,26 @@ pub struct Need {
     pub required: bool,
     /// What was decided.
     pub decision: Option<Decision>,
+}
+
+impl Need {
+    /// What it is, for who has not read the documentation.
+    pub fn title(&self) -> String {
+        let name = self.key.split_once('.').map_or("", |(_, name)| name);
+        let title = match self.area.as_str() {
+            "env" => t("Variable {}"),
+            "secret" => t("Secret {}"),
+            "storage" => t("Volume {}"),
+            "service" => t("Service {}"),
+            "memory" => t("Memory of an instance, in MiB"),
+            "cpu" => t("CPU of an instance, in thousandths"),
+            "release" => t("Before each release"),
+            "worker" => t("In the background: {}"),
+            "hour" => t("At fixed hours (UTC): {}"),
+            _ => return self.key.clone(),
+        };
+        fill(title, &[name])
+    }
 }
 
 /// `GET /v1/apps/:id/needs`.
@@ -130,6 +156,13 @@ pub struct Settings {
     pub canary: Load<Option<Canary>>,
     /// What it asks for.
     pub needs: Load<Needs>,
+    /// The need being changed, and what is typed for it.
+    pub typed: Option<(String, String)>,
+    /// Whether a decision is awaited, then whether one was taken since the
+    /// page was opened.
+    pub deciding: bool,
+    /// See `deciding`.
+    pub decided: bool,
     /// Its previews.
     pub previews: Load<Vec<Preview>>,
     /// Its volumes.
@@ -194,6 +227,15 @@ impl Dashboard {
         self.managing.sending = true;
         let path = format!("/v1/apps/{app}?confirm={app}");
         self.ask(Key::AppDeleted, "DELETE", path, None);
+    }
+
+    /// Decides `decision` of what `app` asks for as `key`; `None` forgets what
+    /// was decided.
+    pub fn decide_need(&mut self, app: &str, key: &str, decision: Option<serde_json::Value>) {
+        let path = format!("/v1/apps/{app}/needs/{}", encode(key));
+        let method = if decision.is_some() { "PUT" } else { "DELETE" };
+        self.settings.deciding = true;
+        self.manage(method, path, decision);
     }
 
     pub(crate) fn app_deleted(&mut self, answer: &Answer) {
@@ -273,7 +315,7 @@ fn needs(d: &mut Dashboard, ui: &mut egui::Ui, app: &str) {
     }
     for need in &needs.items {
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new(&need.key).monospace());
+            ui.label(RichText::new(need.title()).strong());
             match &need.decision {
                 Some(decision) => {
                     ui.label(RichText::new(tw(&decision.choice)).color(accent()));
@@ -287,32 +329,80 @@ fn needs(d: &mut Dashboard, ui: &mut egui::Ui, app: &str) {
             }
         });
         ui.label(RichText::new(&need.reason).small().color(muted()));
-        if need.decision.is_some() {
-            continue;
-        }
-        let path = format!("/v1/apps/{app}/needs/{}", encode(&need.key));
+        need_choices(d, ui, app, need);
+    }
+    if d.settings.decided {
         ui.horizontal_wrapped(|ui| {
-            let ready = !d.managing.sending;
-            if !need.value.is_empty() {
-                ui.label(RichText::new(&need.value).monospace());
-                if ui
-                    .add_enabled(ready, egui::Button::new(t("Accept")))
-                    .clicked()
-                {
-                    let body = serde_json::json!({ "choice": "accepted" });
-                    d.manage("PUT", path.clone(), Some(body));
-                }
-            }
-            if ui
-                .add_enabled(ready, egui::Button::new(t("Refuse")))
-                .clicked()
-            {
-                let body = serde_json::json!({ "choice": "refused" });
-                d.manage("PUT", path.clone(), Some(body));
+            ui.label(t("Saved: used from the next deployment."));
+            if ui.button(t("Deploy")).clicked() {
+                // Where it is asked, and followed.
+                d.settings.decided = false;
+                d.open_tab(crate::AppTab::Overview);
+                d.about_to(crate::deploy::Act::Deploy);
             }
         });
     }
     ui.add_space(8.0);
+}
+
+/// What can be decided of `need`: as it is, otherwise, not at all, or again.
+fn need_choices(d: &mut Dashboard, ui: &mut egui::Ui, app: &str, need: &Need) {
+    let ready = !d.managing.sending;
+    if let Some(decision) = &need.decision {
+        ui.horizontal_wrapped(|ui| {
+            let value = decision.value.as_deref().unwrap_or(&need.value);
+            if decision.choice != "refused" && !value.is_empty() {
+                ui.label(RichText::new(value).monospace());
+            }
+            let again = egui::Button::new(t("Decide again"));
+            if ui.add_enabled(ready, again).clicked() {
+                d.decide_need(app, &need.key, None);
+            }
+        });
+        return;
+    }
+    let mut typed = d.settings.typed.take_if(|(key, _)| *key == need.key);
+    if let Some((_, value)) = &mut typed {
+        let width = ui.available_width().min(420.0);
+        ui.add(egui::TextEdit::singleline(value).desired_width(width));
+        let (mut save, mut cancel) = (false, false);
+        ui.horizontal_wrapped(|ui| {
+            let full = ready && !value.trim().is_empty();
+            save = ui.add_enabled(full, egui::Button::new(t("Save"))).clicked();
+            cancel = ui.button(t("Cancel")).clicked();
+        });
+        if save {
+            let body = serde_json::json!({ "choice": "modified", "value": value.trim() });
+            d.decide_need(app, &need.key, Some(body));
+        }
+        // Until it is saved: a value may be refused.
+        if !cancel {
+            d.settings.typed = typed;
+        }
+        return;
+    }
+    let secret = need.area == "secret";
+    if secret {
+        let text = t("Set its value in the secrets, then accept it.");
+        ui.label(RichText::new(text).small());
+    }
+    ui.horizontal_wrapped(|ui| {
+        if !need.value.is_empty() {
+            ui.label(RichText::new(&need.value).monospace());
+        }
+        let button = |ui: &mut egui::Ui, text| ui.add_enabled(ready, egui::Button::new(text));
+        if (secret || !need.value.is_empty()) && button(ui, t("Accept")).clicked() {
+            let body = serde_json::json!({ "choice": "accepted" });
+            d.decide_need(app, &need.key, Some(body));
+        }
+        if !secret && button(ui, t("Change")).clicked() {
+            d.settings.typed = Some((need.key.clone(), need.value.clone()));
+        }
+        if button(ui, t("Refuse")).clicked() {
+            let body = serde_json::json!({ "choice": "refused" });
+            d.decide_need(app, &need.key, Some(body));
+        }
+    });
 }
 
 fn autoscale(d: &mut Dashboard, ui: &mut egui::Ui, app: &str) {

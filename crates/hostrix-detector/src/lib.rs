@@ -44,6 +44,7 @@ pub mod docker;
 pub mod dotnet;
 pub mod elixir;
 pub mod go;
+pub mod hosts;
 pub mod java;
 pub mod migrations;
 pub mod needs;

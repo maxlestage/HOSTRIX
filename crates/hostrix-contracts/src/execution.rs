@@ -194,8 +194,12 @@ pub struct Trigger {
     /// The hour, a cron expression in UTC (`0 3 * * *`, `@hourly`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub schedule: Option<String>,
-    /// What is called.
+    /// What is called; empty when a command is run instead.
+    #[serde(default)]
     pub path: String,
+    /// The command run in its place, in an instance of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
     /// How many times it is tried in all.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attempts: Option<u32>,
@@ -207,10 +211,57 @@ pub struct Trigger {
     pub backoff_secs: Option<u32>,
 }
 
+/// What a command is written after, where a path is expected: no path starts
+/// so.
+const COMMAND: &str = "$ ";
+
+/// The time a command has, when nothing is said.
+const COMMAND_WITHIN: u32 = 900;
+
+/// The command that `target`, of an execution, is; `None` for a path.
+pub fn command_in(target: &str) -> Option<&str> {
+    target.strip_prefix(COMMAND)
+}
+
 impl Trigger {
-    /// How each call is tried.
+    /// How each call is tried. A command is not made to be run twice, unless
+    /// it says so.
     pub fn tried(&self) -> Attempts {
-        Attempts::or_usual(self.attempts, self.timeout_secs, self.backoff_secs)
+        let (attempts, timeout) = match self.command {
+            Some(_) => (
+                self.attempts.or(Some(1)),
+                self.timeout_secs.or(Some(COMMAND_WITHIN)),
+            ),
+            None => (self.attempts, self.timeout_secs),
+        };
+        Attempts::or_usual(attempts, timeout, self.backoff_secs)
+    }
+
+    /// What it calls, or runs, as an execution names it.
+    pub fn target(&self) -> String {
+        match &self.command {
+            Some(command) => format!("{COMMAND}{command}"),
+            None => self.path.clone(),
+        }
+    }
+
+    fn check_target(&self) -> HostrixResult<()> {
+        match &self.command {
+            None => check_path(&self.path),
+            Some(_) if !self.path.is_empty() => {
+                Err(HostrixError::invalid("either path or command"))
+            }
+            Some(command)
+                if command.trim().is_empty()
+                    || command.len() > 1000
+                    || command.chars().any(char::is_control) =>
+            {
+                Err(HostrixError::invalid(
+                    "command: a command, on one line, of 1000 characters at most",
+                ))
+            }
+            Some(_) => Ok(()),
+        }
     }
 }
 
@@ -352,8 +403,8 @@ impl Triggers {
             }
         }
         for trigger in &self.triggers {
-            let place = format!("triggers ({})", trigger.path);
-            check(&place, check_path(&trigger.path));
+            let place = format!("triggers ({})", trigger.target());
+            check(&place, trigger.check_target());
             check(&place, trigger.tried().check());
             check(
                 &place,
@@ -470,6 +521,33 @@ mod tests {
             attempts: None,
             timeout_secs: None,
             backoff_secs: None,
+        }
+    }
+
+    #[test]
+    fn a_trigger_calls_a_path_or_runs_a_command() {
+        let read = |said: &str| {
+            let trigger: Trigger = serde_json::from_str(said).unwrap();
+            let triggers = Triggers {
+                triggers: vec![trigger.clone()],
+                ..Triggers::default()
+            };
+            (trigger.target(), triggers.problems().join("; "))
+        };
+        let (target, problems) = read(r#"{"schedule":"@hourly","command":"rake clean"}"#);
+        assert_eq!((target.as_str(), problems.as_str()), ("$ rake clean", ""));
+        assert_eq!(command_in(&target), Some("rake clean"));
+        let (target, _) = read(r#"{"schedule":"@hourly","path":"/clean"}"#);
+        assert_eq!((target.as_str(), command_in(&target)), ("/clean", None));
+        // A path that would be read as a command.
+        for wrong in [
+            r#"{"schedule":"@hourly"}"#,
+            r#"{"schedule":"@hourly","path":"$ rake"}"#,
+            r#"{"schedule":"@hourly","path":"/a","command":"b"}"#,
+            r#"{"schedule":"@hourly","command":" "}"#,
+            r#"{"schedule":"@hourly","command":"a\nb"}"#,
+        ] {
+            assert_ne!(read(wrong).1, "", "{wrong}");
         }
     }
 
