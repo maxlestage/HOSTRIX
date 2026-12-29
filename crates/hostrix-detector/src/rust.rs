@@ -4,10 +4,14 @@
 //! patterns and `exclude` included), finds every binary (`[[bin]]`,
 //! `src/main.rs`, `src/bin/`), and chooses the one to launch:
 //!
-//! 1. the only binary, when there is one;
-//! 2. `workspace.metadata.hostrix.bin` or `package.metadata.hostrix.bin`,
-//!    else the `default-run` of the root package;
-//! 3. the binary named like the root package or the directory.
+//! 1. `workspace.metadata.hostrix.bin` or `package.metadata.hostrix.bin`;
+//! 2. that of the `web:` line of a `Procfile`, started as it says;
+//! 3. the only binary, when there is one, else the `default-run` of the root
+//!    package;
+//! 4. the binary named like the root package or the directory.
+//!
+//! When that line starts something else, what serves the public is not what
+//! `cargo build` makes at the root: a `Dockerfile` beside it then wins.
 //!
 //! Otherwise the choice is left to the manifest (`run.command`), and the
 //! candidates are listed in the reasons. The framework comes from the
@@ -23,7 +27,7 @@ use std::path::Path;
 use hostrix_contracts::model::{Detection, Stack};
 use hostrix_contracts::prelude::HostrixResult;
 
-use crate::{Finding, Hints, read_text};
+use crate::{Finding, Hints, procfile_web, read_text};
 
 /// Web frameworks, by the crate that gives them away, most specific first.
 const FRAMEWORKS: &[(&str, &str)] = &[
@@ -307,15 +311,24 @@ pub fn detect(dir: &Path) -> HostrixResult<Option<Finding>> {
         .and_then(|w| w.get("metadata"))
         .and_then(|m| m.get("hostrix"))
         .and_then(|h| string(h, "bin"));
-    let (chosen, why, confidence) = if binaries.len() == 1 {
-        (Some(binaries[0].clone()), "the only binary".to_owned(), 95)
-    } else if let Some(bin) = workspace_bin.as_deref().and_then(named) {
+    // What a server started before.
+    let web = procfile_web(dir)?;
+    let started = (web.as_deref()).map(|command| built(command).as_deref().and_then(named));
+    let (chosen, why, confidence) = if let Some(bin) = workspace_bin.as_deref().and_then(named) {
         (Some(bin), "workspace.metadata.hostrix.bin".to_owned(), 95)
     } else if let Some(bin) = packages
         .iter()
         .find_map(|p| p.hostrix_bin.as_deref().and_then(named))
     {
         (Some(bin), "package.metadata.hostrix.bin".to_owned(), 95)
+    } else if let Some(Some(bin)) = &started {
+        (
+            Some(bin.clone()),
+            "the web process of the Procfile".to_owned(),
+            95,
+        )
+    } else if binaries.len() == 1 {
+        (Some(binaries[0].clone()), "the only binary".to_owned(), 95)
     } else if let Some(bin) = root.and_then(|r| r.default_run.as_deref()).and_then(named) {
         (Some(bin), "the default-run of the package".to_owned(), 90)
     } else if let Some(bin) = root.map(|r| r.name.as_str()).and_then(named) {
@@ -350,7 +363,10 @@ pub fn detect(dir: &Path) -> HostrixResult<Option<Finding>> {
                 None => {
                     build.push_str(&format!(" --bin {}", bin.name));
                     hints.output = Some(format!("target/release/{}", bin.name));
-                    hints.run = Some(format!("./target/release/{}", bin.name));
+                    hints.run = Some(match (&started, &web) {
+                        (Some(Some(web)), Some(command)) if web == bin => command.clone(),
+                        _ => format!("./target/release/{}", bin.name),
+                    });
                 }
                 Some(kind) => {
                     reasons.push("a function: compiled to WebAssembly".to_owned());
@@ -380,6 +396,18 @@ pub fn detect(dir: &Path) -> HostrixResult<Option<Finding>> {
     if lock {
         reasons.push("Cargo.lock: the versions are pinned".to_owned());
     }
+
+    let elsewhere = matches!(started, Some(None));
+    let confidence = if elsewhere {
+        reasons.push(
+            "the web process of the Procfile is not a binary of this project: say how to build \
+             and start it (build.command, run.command)"
+                .to_owned(),
+        );
+        confidence.min(65)
+    } else {
+        confidence
+    };
 
     let package_of_choice = chosen
         .as_ref()
@@ -414,6 +442,23 @@ pub fn detect(dir: &Path) -> HostrixResult<Option<Finding>> {
         },
         hints,
     }))
+}
+
+/// The binary that `command` starts, when it is one of a release build at the
+/// root: `exec ./target/release/api --port $PORT`.
+fn built(command: &str) -> Option<String> {
+    let variable = |word: &str| {
+        let name = word.split_once('=').map(|(name, _)| name);
+        name.is_some_and(|name| {
+            !name.is_empty() && (name.chars()).all(|c| c.is_ascii_alphanumeric() || c == '_')
+        })
+    };
+    let program = (command.split_whitespace())
+        .find(|word| *word != "exec" && *word != "env" && !variable(word))?;
+    let name = program
+        .trim_start_matches("./")
+        .strip_prefix("target/release/")?;
+    Some(name.to_owned())
 }
 
 /// The library that is a function, when there is one only.

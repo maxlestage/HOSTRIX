@@ -23,6 +23,7 @@ impl EventSink for Recorder {
 
 fn spec(app: AppId, port: u16, mode: ExecutionMode) -> InstanceSpec {
     InstanceSpec {
+        listens: None,
         placement: Default::default(),
         instance: InstanceId::new(),
         app,

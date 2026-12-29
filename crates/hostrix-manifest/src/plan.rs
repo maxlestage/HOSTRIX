@@ -483,6 +483,8 @@ impl Plan {
             // Spring Boot.
             Stack::Java => &[("SERVER_FORWARD_HEADERS_STRATEGY", "native")],
             Stack::Dotnet => &[("ASPNETCORE_FORWARDEDHEADERS_ENABLED", "true")],
+            // Gin says each of its requests and its routes otherwise.
+            Stack::Go if self.framework.as_deref() == Some("gin") => &[("GIN_MODE", "release")],
             Stack::Ruby => RUBY,
             Stack::Php if self.framework.as_deref() == Some("symfony") => {
                 &[("APP_ENV", "prod"), PHP_WORKERS]
@@ -499,6 +501,29 @@ impl Plan {
             Stack::Php if self.framework.as_deref() == Some("symfony") => &[("APP_ENV", "prod")],
             _ => &[],
         }
+    }
+
+    /// Takes from the Dockerfile in `dir`, which makes the image, the port it
+    /// listens on (`EXPOSE`) and the page that says it is well
+    /// (`HEALTHCHECK`), unless `hostrix.toml` says them.
+    pub fn take_from_image(&mut self, dir: &Path) -> HostrixResult<()> {
+        let Some(found) = hostrix_detector::docker::detect(dir)? else {
+            return Ok(());
+        };
+        let said = |origins: &BTreeMap<String, Origin>, field: &str| {
+            origins.get(field) == Some(&Origin::Manifest)
+        };
+        if let Some(port) = found.hints.port.filter(|_| !said(&self.origins, "port")) {
+            self.port = Some(port);
+            self.origins.insert("port".to_owned(), Origin::Detected);
+        }
+        if let (Some(path), Some(health)) = (found.hints.health, &mut self.health)
+            && !said(&self.origins, "health")
+        {
+            health.check = HealthCheck::Http { path };
+            self.origins.insert("health".to_owned(), Origin::Detected);
+        }
+        Ok(())
     }
 
     fn origin(&self, field: &str) -> &'static str {

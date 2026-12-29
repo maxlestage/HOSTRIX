@@ -118,7 +118,7 @@ fichiers gardés par le navigateur, et le statut est 404 pour les adresses
 internes d'une application.
 
 Une instance est prévenue qu'elle sert le public : `NODE_ENV=production` pour
-Node.js, `RAILS_ENV` et `RACK_ENV` pour Ruby, `APP_ENV=prod` pour Symfony, et
+Node.js, `RAILS_ENV` et `RACK_ENV` pour Ruby, `APP_ENV=prod` pour Symfony, `GIN_MODE=release` pour Gin, et
 `PHP_CLI_SERVER_WORKERS=4` pour le serveur de PHP (combien de visiteurs il sert
 à la fois). Une [variable](#variables) à vous l'emporte. En production, Rails ne
 démarre pas sans sa clé : mettez `RAILS_MASTER_KEY` (le contenu de
@@ -428,7 +428,13 @@ doit être sûre de qui vient vérifie la signature.
 
 ## Ce que reçoit une instance
 
-- `PORT` : le port d'écoute (sur `127.0.0.1`) ; le proxy amène le trafic.
+- `PORT` : le port d'écoute (sur `127.0.0.1`) ; le proxy amène le trafic. Dans un
+  conteneur, c'est celui que dit son Dockerfile (`EXPOSE`), ou `run.port` : une
+  image qui n'écoute que sur son port à elle (nginx sur 80) y est jointe. Elle
+  doit écouter sur `0.0.0.0`.
+- Dans un conteneur, un utilisateur qui n'est pas root : celui de son image
+  (`USER`), ou `10001`, à qui HOSTRIX donne le dossier de l'application. Ce
+  qu'elle écrit hors d'un [volume](#volumes) part avec le conteneur.
 - Les variables de `[env]`, puis les secrets de l'application donnés à ses
   instances (voir [Secrets](#secrets)).
 - `HOSTRIX_SERVICE_<NOM>` : où se trouve chaque autre application

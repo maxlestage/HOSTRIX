@@ -81,12 +81,26 @@ pub fn detect(dir: &Path) -> HostrixResult<Option<Finding>> {
         reasons.push("package.json: the assets are built with it".to_owned());
     }
 
-    let docroot = if dir.join("public").is_dir() {
-        "public"
-    } else {
-        "."
+    // `vendor/bin/heroku-php-apache2 -C apache.conf public/` is of the servers
+    // of Heroku alone: what it serves is kept.
+    let (served, web) = match procfile_web(dir)? {
+        Some(web) if web.contains("heroku-php-") => {
+            let last = web.split_whitespace().last().unwrap_or_default();
+            let last = last.trim_start_matches("./").trim_end_matches('/');
+            let usual = |c: char| c.is_alphanumeric() || "-_.".contains(c);
+            let plain = (last.split('/'))
+                .all(|part| !part.is_empty() && part != ".." && part.chars().all(usual));
+            let served = plain && dir.join(last).is_dir();
+            (served.then(|| last.to_owned()), None)
+        }
+        web => (None, web),
     };
-    hints.run = Some(if let Some(web) = procfile_web(dir)? {
+    let docroot = match &served {
+        Some(served) => served.as_str(),
+        None if dir.join("public").is_dir() => "public",
+        None => ".",
+    };
+    hints.run = Some(if let Some(web) = web {
         reasons.push("the web process of the Procfile".to_owned());
         web
     } else if laravel && requires("laravel/octane") {

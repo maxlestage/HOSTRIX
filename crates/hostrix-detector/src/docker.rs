@@ -57,6 +57,19 @@ fn health_path(command: &str) -> Option<String> {
     (!path.is_empty()).then(|| path.to_owned())
 }
 
+/// The ports the servers of the web listen on usually.
+const WEB_PORTS: &[u16] = &[80, 8080, 3000, 8000, 5000, 4000];
+
+/// The `PORT` of an `ENV`: `PORT=8080 HOST=0.0.0.0`, `PORT 8080`.
+fn port_of(variables: &str) -> Option<u16> {
+    let words: Vec<&str> = variables.split_whitespace().collect();
+    if let ["PORT", port] = words.as_slice() {
+        return port.parse().ok();
+    }
+    let value = words.iter().find_map(|word| word.strip_prefix("PORT="))?;
+    value.trim_matches(['"', '\'']).parse().ok()
+}
+
 /// Looks at the project in `dir`.
 pub fn detect(dir: &Path) -> HostrixResult<Option<Finding>> {
     let (file, text) = match read_text(dir, "Dockerfile")? {
@@ -83,12 +96,30 @@ pub fn detect(dir: &Path) -> HostrixResult<Option<Finding>> {
         .iter()
         .rposition(|(i, _)| i == "FROM")
         .map_or(&parsed[..], |at| &parsed[at..]);
-    hints.port = last_stage
+    let exposed: Vec<u16> = last_stage
         .iter()
         .filter(|(i, _)| i == "EXPOSE")
         .flat_map(|(_, ports)| ports.split_whitespace())
-        .find_map(|port| port.split('/').next()?.parse::<u16>().ok())
-        .inspect(|port| reasons.push(format!("EXPOSE {port}")));
+        .filter_map(|port| port.split('/').next()?.parse().ok())
+        .collect();
+    let told = last_stage
+        .iter()
+        .filter(|(i, _)| i == "ENV")
+        .find_map(|(_, variables)| port_of(variables));
+    hints.port = match (told, exposed.as_slice()) {
+        (Some(port), _) => {
+            reasons.push(format!("ENV PORT={port}"));
+            Some(port)
+        }
+        (None, []) => None,
+        (None, [first, ..]) => {
+            // Of several (a database, metrics…), that of the web.
+            let port = WEB_PORTS.iter().find(|port| exposed.contains(port));
+            let port = *port.unwrap_or(first);
+            reasons.push(format!("EXPOSE {port}"));
+            Some(port)
+        }
+    };
     hints.health = last_stage
         .iter()
         .find(|(i, _)| i == "HEALTHCHECK")

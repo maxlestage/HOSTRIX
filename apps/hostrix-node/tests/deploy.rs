@@ -239,6 +239,7 @@ impl World {
         let port = self.node.reserve(artifact.app, instance).unwrap();
         let location = self.artifacts.files(artifact);
         let spec = InstanceSpec {
+            listens: None,
             instance,
             app: artifact.app,
             release: ReleaseId::new(),

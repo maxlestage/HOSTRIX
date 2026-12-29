@@ -278,9 +278,13 @@ class Load:
 
     def push(self, n):
         """GitHub says that the application `n` has a new commit."""
+        return self.pushed(f"acme/load-{n}", self.commit)
+
+    def pushed(self, repository, commit):
+        """The same of any `repository`: the time it took to be heard."""
         body = json.dumps({
-            "ref": "refs/heads/main", "before": "0" * 40, "after": self.commit, "deleted": False,
-            "forced": False, "repository": {"full_name": f"acme/load-{n}"}, "pusher": {"name": "load"},
+            "ref": "refs/heads/main", "before": "0" * 40, "after": commit, "deleted": False,
+            "forced": False, "repository": {"full_name": repository}, "pusher": {"name": "load"},
             "head_commit": {"message": "A version"}, "installation": {"id": 42},
         }).encode()
         sign = hmac.new(WEBHOOKS.encode(), body, hashlib.sha256).hexdigest()

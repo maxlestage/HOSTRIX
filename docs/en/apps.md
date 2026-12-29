@@ -110,7 +110,7 @@ In a container, a small server (BusyBox) does the same, but for the browser that
 keeps files, and the status is 404 for the addresses inside an application.
 
 An instance is told that it serves the public: `NODE_ENV=production` for
-Node.js, `RAILS_ENV` and `RACK_ENV` for Ruby, `APP_ENV=prod` for Symfony, and
+Node.js, `RAILS_ENV` and `RACK_ENV` for Ruby, `APP_ENV=prod` for Symfony, `GIN_MODE=release` for Gin, and
 `PHP_CLI_SERVER_WORKERS=4` for the server of PHP (how many visitors it answers
 at once). A [variable](#variables) of yours wins. In production,
 Rails does not start without its key: put `RAILS_MASTER_KEY` (the content of
@@ -406,6 +406,12 @@ What to know:
 ## What an instance receives
 
 - `PORT`: the port to listen on (on `127.0.0.1`); the proxy brings the traffic.
+  In a container, it is the one its Dockerfile says (`EXPOSE`), or `run.port`:
+  an image that listens on its own port alone (nginx on 80) is reached there. It
+  must listen on `0.0.0.0`.
+- In a container, a user that is not root: that of its image (`USER`), or
+  `10001`, to whom HOSTRIX gives the folder of the application. What it writes
+  outside a [volume](#volumes) goes with the container.
 - The variables of `[env]`, then the secrets of the application given to its
   instances (see [Secrets](#secrets)).
 - `HOSTRIX_SERVICE_<NAME>`: where each other application is

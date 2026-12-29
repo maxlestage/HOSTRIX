@@ -246,6 +246,7 @@ async fn nodes_are_updated_one_by_one_and_a_bad_program_goes_back() {
     let served = world.dir.path().join("served");
     std::fs::create_dir_all(&served).unwrap();
     let spec = Box::new(InstanceSpec {
+        listens: None,
         placement: Default::default(),
         instance,
         app,

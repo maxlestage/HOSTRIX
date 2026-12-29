@@ -72,6 +72,12 @@ it publishes it as a GitHub release of this repository only when
   even when the application stopped at once, or listens on `127.0.0.1` inside the container: the
   release was taken for a good one, and visitors got an error (502). Now the deployment fails, says
   why, and the release before stays. An application with a `health.path` was never concerned.
+- **What is written for Docker runs as it is written**: a container is reached on the port its
+  Dockerfile says (`EXPOSE`, or `run.port`), when it does not read `$PORT` (nginx on 80); it runs
+  as the user of its image, when that is not root; otherwise the application may write to its own
+  folder, that belonged to root: Laravel answered an error (500) in a container, and nginx did not
+  start. `HEALTHCHECK` is used for a project of any language that has a Dockerfile. The containers
+  there are made again once, at the first start of this version.
 - **Two images can be built at the same time**: the cleaning at the end of a deployment broke the
   build of another ("lease does not exist").
 - **Dockerfiles that need BuildKit are built**: `RUN --mount`, `COPY --chmod`, here-documents,
@@ -101,6 +107,9 @@ it publishes it as a GitHub release of this repository only when
   - **Angular, Docusaurus, VitePress, Eleventy, Hexo, Vue CLI**, and the exports of Next.js, Nuxt
     and React Router are served as the plain files they are, from where their tool puts them. An
     Express or Fastify server that also builds its pages with Vite is started, not left out;
+  - the `web:` line of a **`Procfile`** says how Rust and Node.js projects start too; when it
+    starts what `cargo build` does not make at the root (a site beside a tool), the `Dockerfile` of
+    the project is used rather than the tool;
   - **Hugo** is brought when the server has none (`HUGO_VERSION` in `[build.env]` says which), and
     Jekyll gets Ruby;
   - **the frameworks believe the proxy of HOSTRIX**, that removes what a visitor claims in

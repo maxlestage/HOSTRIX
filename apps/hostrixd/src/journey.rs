@@ -765,7 +765,11 @@ async fn an_application_nobody_uses_sleeps_until_it_is_asked() {
     assert_eq!(deployments().await, before, "no deployment is recorded");
 
     // Asleep again, a call wakes it by its service port, and is known.
-    assert!(j.deployer.sleep(j.app, now).await.unwrap());
+    // As soon as the last request is over.
+    j.until("it sleeps again", 10, || async {
+        j.deployer.sleep(j.app, now).await.unwrap()
+    })
+    .await;
     let places = CallPlaces {
         network: j.deployer.network.clone(),
         vault: j.deployer.secrets.clone().unwrap(),
@@ -792,7 +796,11 @@ async fn an_application_nobody_uses_sleeps_until_it_is_asked() {
     assert_eq!(j.running().len(), 1);
 
     // Broken while it sleeps, it is not said to be at rest.
-    assert!(j.deployer.sleep(j.app, now).await.unwrap());
+    // As soon as the last request is over.
+    j.until("it sleeps again", 10, || async {
+        j.deployer.sleep(j.app, now).await.unwrap()
+    })
+    .await;
     std::fs::write(j.dir.path().join("crash"), "").unwrap();
     assert_eq!(j.page().await, None);
     j.until("the fault is seen", 40, || async {

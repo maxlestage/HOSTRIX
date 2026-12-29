@@ -29,6 +29,7 @@ fn world() -> World {
 
 fn spec(world: &World, command: &str, port: u16) -> InstanceSpec {
     InstanceSpec {
+        listens: None,
         placement: Default::default(),
         instance: InstanceId::new(),
         app: AppId::new(),

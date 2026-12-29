@@ -18,6 +18,7 @@ async fn running(runtime: Arc<dyn Runtime>) -> (Instances, InstanceId) {
     let clock = Arc::new(ManualClock::default());
     let instances = Instances::new(runtime, Arc::new(NoEvents), clock);
     let spec = InstanceSpec {
+        listens: None,
         placement: Default::default(),
         instance: InstanceId::new(),
         app: AppId::new(),
@@ -294,6 +295,7 @@ async fn an_instance_is_watched_until_it_stops() {
         Arc::new(ManualClock::default()),
     );
     let spec = InstanceSpec {
+        listens: None,
         placement: Default::default(),
         instance: InstanceId::new(),
         app: AppId::new(),

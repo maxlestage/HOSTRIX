@@ -762,6 +762,10 @@ impl Deployer {
             &capabilities,
             |runtime| installer.as_ref().is_some_and(|i| i.provides(runtime)),
         )?;
+        if selection.mode == ExecutionMode::Container && dockerfile {
+            // Its own image is what runs, not what its language does usually.
+            plan.take_from_image(&project)?;
+        }
         if selection.mode == ExecutionMode::Native && !plan.volumes.is_empty() {
             let names: Vec<&str> = plan.volumes.iter().map(|v| v.name.as_str()).collect();
             return Err(HostrixError::invalid(format!(
