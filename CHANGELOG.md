@@ -37,6 +37,13 @@ it publishes it as a GitHub release of this repository only when
   other machine could have it.
 - **The vulnerabilities are looked up as soon as asked for** on the page of an application,
   without editing the configuration of the server.
+- **What an action answers is seen wherever the page is**: at the bottom of the screen while its
+  place, at the top of the page, is out of sight. A touch takes it away.
+- **What is typed goes on while the page changes**: a message that came or went above, a list
+  that grew, and the field being typed in lost its cursor after a letter.
+- **How an application runs, and how a new version takes the place of the one before, are chosen
+  from its settings** (a program of the server or a container; without interruption, one after the
+  other, at once, or little by little): no file to change, no terminal.
 - **Signing in with Google, GitLab, Microsoft or one's own provider is chosen from the
   dashboard** (*Users → Signing in without a password*), by an owner: tried first, then used at
   once. `GET`, `PUT` and `DELETE /v1/server/sign-in`.

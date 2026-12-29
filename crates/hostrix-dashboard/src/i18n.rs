@@ -930,6 +930,64 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
         "L'essayer et le garder",
         "Probarlo y guardarlo",
     ),
+    (
+        "As a program of the server",
+        "Comme un programme du serveur",
+        "Como un programa del servidor",
+    ),
+    ("In a container", "Dans un conteneur", "En un contenedor"),
+    ("How it runs", "Comment elle tourne", "Cómo se ejecuta"),
+    (
+        "It is deployed again so, at once, and stays as it is if that fails. What it keeps is saved first.",
+        "Elle est redéployée ainsi, tout de suite, et reste comme elle est si cela échoue. Ce qu'elle garde est sauvegardé avant.",
+        "Se despliega de nuevo así, enseguida, y se queda como está si falla. Lo que guarda se copia antes.",
+    ),
+    (
+        "Change how it runs",
+        "Changer sa façon de tourner",
+        "Cambiar cómo se ejecuta",
+    ),
+    (
+        "How a new version takes its place",
+        "Comment une nouvelle version prend la place",
+        "Cómo una versión nueva ocupa su lugar",
+    ),
+    (
+        "Without interruption",
+        "Sans interruption",
+        "Sin interrupción",
+    ),
+    (
+        "The new one starts beside the old one, then receives the visitors.",
+        "La nouvelle démarre à côté de l'ancienne, puis reçoit les visiteurs.",
+        "La nueva arranca junto a la antigua y luego recibe las visitas.",
+    ),
+    (
+        "One after the other",
+        "L'une après l'autre",
+        "Una después de la otra",
+    ),
+    (
+        "The old one stops first: a few seconds away, for what cannot run twice at once.",
+        "L'ancienne s'arrête d'abord : quelques secondes d'absence, pour ce qui ne peut pas tourner deux fois à la fois.",
+        "La antigua se detiene primero: unos segundos ausente, para lo que no puede ejecutarse dos veces a la vez.",
+    ),
+    (
+        "Whole, then at once",
+        "Entière, puis d'un coup",
+        "Entera y luego de golpe",
+    ),
+    (
+        "All of the new one is ready first; the old one is kept a while, to go back.",
+        "Toute la nouvelle est prête d'abord ; l'ancienne est gardée un moment, pour revenir.",
+        "Toda la nueva está lista primero; la antigua se guarda un tiempo, para volver.",
+    ),
+    ("Little by little", "Petit à petit", "Poco a poco"),
+    (
+        "A few visitors first, watched, then more; back by itself if they get errors.",
+        "Quelques visiteurs d'abord, surveillés, puis plus ; retour tout seul s'ils ont des erreurs.",
+        "Primero unas pocas visitas, vigiladas, luego más; vuelve solo si reciben errores.",
+    ),
     ("{} is there.", "{} est là.", "{} ya está."),
     ("Add a machine", "Ajouter une machine", "Añadir una máquina"),
     (

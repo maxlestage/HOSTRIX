@@ -663,10 +663,10 @@ fn new_bucket(d: &mut Dashboard, ui: &mut egui::Ui) {
     ui.label(RichText::new(t("New bucket")).strong());
     let form = &mut d.buckets.form;
     ui.label(t("Name, in lowercase letters"));
-    ui.add(egui::TextEdit::singleline(&mut form.name).desired_width(width));
+    ui.add(crate::ui::field(&mut form.name).desired_width(width));
     ui.horizontal_wrapped(|ui| {
         ui.label(t("The most it holds, in GiB"));
-        ui.add(egui::TextEdit::singleline(&mut form.limit).desired_width(48.0));
+        ui.add(crate::ui::field(&mut form.limit).desired_width(48.0));
     });
     let text = t("Keep what is replaced or deleted, as an older version");
     ui.checkbox(&mut form.versions, text);
@@ -725,7 +725,7 @@ fn keys(d: &mut Dashboard, ui: &mut egui::Ui, buckets: &[Bucket]) {
     }
     let form = &mut d.buckets.form;
     ui.label(t("What a new key is for"));
-    ui.add(egui::TextEdit::singleline(&mut form.key).desired_width(width));
+    ui.add(crate::ui::field(&mut form.key).desired_width(width));
     ui.horizontal_wrapped(|ui| {
         ui.selectable_value(&mut form.reaches, None, t("every bucket"));
         for bucket in buckets {

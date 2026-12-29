@@ -280,7 +280,7 @@ fn tokens(d: &mut Dashboard, ui: &mut egui::Ui) {
             "viewer".clone_into(role);
             *days = 90;
         }
-        let edit = egui::TextEdit::singleline(name);
+        let edit = crate::ui::field(name);
         ui.add(edit.hint_text(t("what it is for")).desired_width(200.0));
         ui.label(t("The most it may do"));
         crate::manage::roles(ui, &TOKEN_ROLES, role);
@@ -328,7 +328,9 @@ fn codes(d: &mut Dashboard, ui: &mut egui::Ui) {
 fn typed(ui: &mut egui::Ui, label: &str, text: &mut String, hidden: bool) {
     ui.label(label);
     let width = ui.available_width().min(320.0);
-    let edit = egui::TextEdit::singleline(text).password(hidden);
+    let edit = crate::ui::field(text)
+        .id_salt(("me", label))
+        .password(hidden);
     ui.add(edit.desired_width(width));
 }
 

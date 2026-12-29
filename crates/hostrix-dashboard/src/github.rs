@@ -353,7 +353,7 @@ fn connect(d: &mut Dashboard, ui: &mut egui::Ui, obstacle: Option<&str>) {
     }
     let width = ui.available_width();
     ui.label(t("Organisation on GitHub (empty: your own account)"));
-    ui.add(egui::TextEdit::singleline(&mut d.github_form.organization).desired_width(width));
+    ui.add(crate::ui::field(&mut d.github_form.organization).desired_width(width));
     ui.add_space(6.0);
     let button = egui::Button::new(t("Connect GitHub")).min_size(egui::vec2(width, 40.0));
     if ui.add_enabled(!d.github_form.sending, button).clicked() {
@@ -375,7 +375,7 @@ fn repositories(d: &mut Dashboard, ui: &mut egui::Ui) {
     }
     let width = ui.available_width();
     ui.add(
-        egui::TextEdit::singleline(&mut d.github_form.query)
+        crate::ui::field(&mut d.github_form.query)
             .hint_text(t("Search the repositories"))
             .desired_width(width),
     );
@@ -431,9 +431,9 @@ fn new_app(d: &mut Dashboard, ui: &mut egui::Ui) {
     };
     ui.label(RichText::new(fill(t("Deploy {}"), &[&new.repository])).strong());
     ui.label(t("Name of the application"));
-    ui.add(egui::TextEdit::singleline(&mut new.name).desired_width(width));
+    ui.add(crate::ui::field(&mut new.name).desired_width(width));
     ui.label(t("Branch"));
-    ui.add(egui::TextEdit::singleline(&mut new.branch).desired_width(width));
+    ui.add(crate::ui::field(&mut new.branch).desired_width(width));
     ui.add_space(6.0);
     let ready = !new.sending && !new.name.trim().is_empty() && !new.branch.trim().is_empty();
     let button = egui::Button::new(t("Create and deploy")).min_size(egui::vec2(width, 40.0));

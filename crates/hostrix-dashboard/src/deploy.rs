@@ -340,7 +340,8 @@ fn scale(d: &mut Dashboard, ui: &mut egui::Ui) -> bool {
     {
         ui.label(t(label));
         let hint = hints[index].map(|hint| hint.to_string());
-        let edit = egui::TextEdit::singleline(&mut d.acting.scale[index])
+        let edit = crate::ui::field(&mut d.acting.scale[index])
+            .id_salt(("scale", index))
             .hint_text(hint.unwrap_or_default())
             .desired_width(120.0);
         changed |= ui.add(edit).lost_focus();

@@ -226,7 +226,7 @@ fn line(d: &mut Dashboard, ui: &mut egui::Ui, one: &Vulnerability) {
         return;
     };
     ui.add(
-        egui::TextEdit::singleline(reason)
+        crate::ui::field(reason)
             .hint_text(t("Why it is accepted"))
             .desired_width(f32::INFINITY),
     );

@@ -238,7 +238,8 @@ pub(crate) fn part(d: &mut Dashboard, ui: &mut egui::Ui) {
 
 fn line(ui: &mut egui::Ui, label: &str, hint: &str, value: &mut String, hidden: bool) {
     ui.label(label);
-    let edit = egui::TextEdit::singleline(value)
+    let edit = crate::ui::field(value)
+        .id_salt(("provider", label))
         .hint_text(hint)
         .password(hidden)
         .desired_width(ui.available_width());

@@ -684,14 +684,14 @@ fn edit(d: &mut Dashboard, ui: &mut egui::Ui, region: &Region) {
     let (mut say, mut make, mut back) = (false, false, false);
     ui.label(t("Country, in two letters (FR)"));
     ui.horizontal_wrapped(|ui| {
-        ui.add(egui::TextEdit::singleline(country).desired_width(60.0));
+        ui.add(crate::ui::field(country).desired_width(60.0));
         say = ui
             .add_enabled(ready, egui::Button::new(t("Save")))
             .clicked();
     });
     ui.label(t("New zone"));
     ui.horizontal_wrapped(|ui| {
-        ui.add(egui::TextEdit::singleline(zone).desired_width(120.0));
+        ui.add(crate::ui::field(zone).desired_width(120.0));
         let ready = ready && !zone.trim().is_empty();
         make = ui.add_enabled(ready, egui::Button::new(t("Add"))).clicked();
         back = ui.button(t("Back")).clicked();
@@ -709,9 +709,9 @@ fn new_region(d: &mut Dashboard, ui: &mut egui::Ui) {
     let width = ui.available_width();
     ui.label(RichText::new(t("New region")).strong());
     ui.label(t("Name, in lowercase letters (paris)"));
-    ui.add(egui::TextEdit::singleline(&mut d.region_form.name).desired_width(width));
+    ui.add(crate::ui::field(&mut d.region_form.name).desired_width(width));
     ui.label(t("Country, in two letters (FR)"));
-    ui.add(egui::TextEdit::singleline(&mut d.region_form.country).desired_width(width));
+    ui.add(crate::ui::field(&mut d.region_form.country).desired_width(width));
     ui.add_space(6.0);
     let ready = !d.region_form.sending && !d.region_form.name.trim().is_empty();
     let button = egui::Button::new(t("Create the region")).min_size(egui::vec2(width, 40.0));

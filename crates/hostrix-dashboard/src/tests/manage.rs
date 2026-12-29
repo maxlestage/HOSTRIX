@@ -651,6 +651,12 @@ fn an_application_is_set_and_deleted_once_its_name_is_typed() {
     let on_nodes = "/v1/apps/shop/nodes";
     let there = |chosen: serde_json::Value| serde_json::json!({ "override": chosen, "running": false, "mode": "native", "online": 2 });
     fake.ok(on_nodes, there(serde_json::Value::Null));
+    let how = serde_json::json!({ "override": null, "current": { "release": "rel_1",
+        "version": 8, "mode": "native", "decided_by": "hostrix",
+        "reasons": ["the stack node runs natively, without any container of its own"] } });
+    fake.ok("/v1/apps/shop/mode", how.clone());
+    let replaced = |chosen: serde_json::Value| serde_json::json!({ "override": chosen, "running": "zero_downtime" });
+    fake.ok("/v1/apps/shop/strategy", replaced(serde_json::Value::Null));
     d.open_tab(AppTab::Settings);
     frame(&ctx, &mut d);
     assert!(matches!(&d.settings.on_nodes, Load::Loaded(at) if at.online == 2));
@@ -675,6 +681,31 @@ fn an_application_is_set_and_deleted_once_its_name_is_typed() {
     assert_eq!(titles[4], "At fixed hours (UTC): clean");
     assert_eq!(titles[5], "Folder of the application in its repository");
     assert_eq!(needs.items[5].choices.len(), 3);
+    // In a container: confirmed first. Little by little, at the next version.
+    let (mode, strategy) = ("/v1/apps/shop/mode", "/v1/apps/shop/strategy");
+    d.settings.mode_wanted = Some(Some("container".into()));
+    narrow(&mut d, &ctx);
+    assert_eq!(count(&fake, "POST", mode), 0);
+    fake.ok(mode, how.clone());
+    d.choose_mode("shop", Some("container"));
+    assert_eq!(
+        sent(&fake, "POST", mode),
+        serde_json::json!({ "mode": "container" })
+    );
+    fake.ok(mode, how);
+    frame(&ctx, &mut d);
+    assert_eq!(d.settings.mode_wanted, None);
+    fake.ok(strategy, replaced("canary".into()));
+    d.choose_strategy("shop", Some("canary"));
+    assert_eq!(
+        sent(&fake, "PUT", strategy),
+        serde_json::json!({ "strategy": "canary" })
+    );
+    fake.ok(strategy, replaced("canary".into()));
+    narrow(&mut d, &ctx);
+    assert!(
+        matches!(&d.settings.strategy, Load::Loaded(s) if s.chosen.as_deref() == Some("canary"))
+    );
     // On the nodes too, whatever its repository says.
     fake.ok(on_nodes, there(true.into()));
     d.choose_nodes("shop", Some(true));
@@ -1030,6 +1061,78 @@ fn the_databases_of_a_server_are_turned_on_from_its_page() {
     }
     assert!(d.supply.coming.is_none() && !d.goes_without("databases"));
     assert!(matches!(d.said, Some((true, _))), "{:?}", d.said);
+}
+
+#[test]
+fn what_is_typed_goes_on_while_the_page_changes_above() {
+    let fake = server();
+    let (mut d, ctx) = with_apps(&fake);
+    d.open(Screen::Users);
+    narrow(&mut d, &ctx);
+    let typing = |d: &mut Dashboard, text: &str, at: Option<egui::Pos2>| {
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at.unwrap_or_default(),
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let mut events = vec![egui::Event::Text(text.into())];
+        if let Some(at) = at {
+            events = vec![egui::Event::PointerMoved(at), button(true), button(false)];
+        }
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(320.0, 2000.0),
+            )),
+            events,
+            ..egui::RawInput::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| d.show(ui));
+        output.textures_delta.clear();
+        output.shapes
+    };
+    let shapes = typing(&mut d, "", None);
+    let field = shapes.iter().find_map(|one| match &one.shape {
+        egui::Shape::Text(text) if text.galley.text() == "e-mail" => Some(text.pos),
+        _ => None,
+    });
+    let field = field.unwrap() + egui::vec2(20.0, 8.0);
+    typing(&mut d, "", Some(field));
+    typing(&mut d, "a", None);
+    // A message, then none; a list that is there, then asked again.
+    d.said = Some((false, "no".into()));
+    typing(&mut d, "b", None);
+    d.said = None;
+    typing(&mut d, "c", None);
+    d.users = Load::Loading;
+    typing(&mut d, "d", None);
+    typing(&mut d, "e", None);
+    assert_eq!(d.user_form.email, "abcde");
+}
+
+#[test]
+fn what_an_action_said_is_seen_wherever_the_page_is() {
+    let fake = server();
+    let (mut d, ctx) = with_apps(&fake);
+    let below = egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("said-below"));
+    let shown = |ctx: &egui::Context| ctx.memory(|m| m.areas().visible_last_frame(&below));
+    // Its place is at the top of this page, on the screen.
+    d.open(Screen::Users);
+    d.said = Some((false, "it does not answer".into()));
+    narrow(&mut d, &ctx);
+    assert!(!shown(&ctx));
+    // Out of sight there.
+    d.open(Screen::Overview);
+    d.said = Some((
+        false,
+        "it does not answer, and says so with many words".into(),
+    ));
+    narrow(&mut d, &ctx);
+    assert!(shown(&ctx));
+    d.said = None;
+    narrow(&mut d, &ctx);
+    assert!(!shown(&ctx));
 }
 
 #[test]

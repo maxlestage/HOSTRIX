@@ -317,7 +317,8 @@ fn form(d: &mut Dashboard, ui: &mut egui::Ui) {
     let form = &mut d.destination.form;
     let line = |ui: &mut egui::Ui, label: &str, hint: &str, value: &mut String, hidden| {
         ui.label(label);
-        let edit = egui::TextEdit::singleline(value)
+        let edit = crate::ui::field(value)
+            .id_salt(("destination", label))
             .hint_text(hint)
             .password(hidden)
             .desired_width(ui.available_width());

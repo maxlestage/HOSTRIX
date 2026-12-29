@@ -67,13 +67,99 @@ pub(crate) fn muted() -> Color32 {
     )
 }
 
+/// A field of one line, known by where it is written. Without it, a field is
+/// known by how many things are drawn before it: a message that comes or goes
+/// above, a list that grows, and what is typed goes nowhere. One written in a
+/// loop, or in a function called more than once, says which it is
+/// (`id_salt`).
+#[track_caller]
+pub(crate) fn field(value: &mut dyn egui::TextBuffer) -> egui::TextEdit<'_> {
+    egui::TextEdit::singleline(value).id_salt(place())
+}
+
+/// The same, of several lines.
+#[track_caller]
+pub(crate) fn text(value: &mut dyn egui::TextBuffer) -> egui::TextEdit<'_> {
+    egui::TextEdit::multiline(value).id_salt(place())
+}
+
+#[track_caller]
+fn place() -> (&'static str, u32, u32) {
+    let at = std::panic::Location::caller();
+    (at.file(), at.line(), at.column())
+}
+
 /// What the last action said.
 pub(crate) fn said(d: &Dashboard, ui: &mut egui::Ui) {
     if let Some((fine, text)) = &d.said
         && !text.is_empty()
     {
-        ui.colored_label(if *fine { accent() } else { red() }, text);
+        let one = ui.colored_label(if *fine { accent() } else { red() }, text);
+        if ui.clip_rect().contains_rect(one.rect) {
+            ui.data_mut(|data| data.insert_temp(seen(), true));
+        }
     }
+}
+
+/// Whether what the last action said is on the screen.
+fn seen() -> egui::Id {
+    egui::Id::unique("said-seen")
+}
+
+/// How much of the end of the screen it takes.
+fn below() -> egui::Id {
+    egui::Id::unique("said-height")
+}
+
+/// How long good news stays at the bottom of the screen, in seconds.
+const NEWS: f64 = 6.0;
+
+/// What the last action said, at the bottom of the screen while its place, at
+/// the top of the page, is out of sight: pages are long on a phone. A touch
+/// takes it away, and typing again too: it was read.
+fn said_below(d: &mut Dashboard, ui: &mut egui::Ui) {
+    let seen = ui.data_mut(|data| data.remove_temp::<bool>(seen()).unwrap_or_default());
+    let Some((fine, text)) = d.said.clone().filter(|(_, text)| !text.is_empty()) else {
+        d.said_since = None;
+        return;
+    };
+    let now = ui.input(|input| input.time);
+    let since = match &d.said_since {
+        Some((of, since)) if *of == text => *since,
+        _ => {
+            d.said_since = Some((text.clone(), now));
+            now
+        }
+    };
+    if seen || (fine && now - since > NEWS) {
+        return;
+    }
+    if fine {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_secs_f64(NEWS));
+    }
+    let width = ui.available_width().min(COLUMN) - 28.0;
+    let shown = egui::Area::new(egui::Id::unique("said-below"))
+        .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -14.0))
+        .order(egui::Order::Foreground)
+        .show(ui.ctx(), |ui| {
+            egui::Frame::popup(ui.style())
+                .stroke(egui::Stroke::new(1.0, if fine { accent() } else { red() }))
+                .show(ui, |ui| {
+                    ui.set_width((width - 14.0).max(100.0));
+                    ui.colored_label(if fine { accent() } else { red() }, text);
+                });
+        });
+    let typed = ui.input(|input| {
+        let typed = |event: &egui::Event| matches!(event, egui::Event::Text(_));
+        input.events.iter().any(typed)
+    });
+    if typed || shown.response.interact(egui::Sense::click()).clicked() {
+        d.said = None;
+    }
+    // The end of the page can be brought above it.
+    let height = shown.response.rect.height() + 28.0;
+    ui.data_mut(|data| data.insert_temp(below(), height));
 }
 
 pub(crate) fn level_color(level: &str) -> Color32 {
@@ -141,10 +227,16 @@ pub(crate) fn draw(d: &mut Dashboard, ui: &mut egui::Ui) {
                             } else {
                                 sign_in(d, ui);
                             }
+                            if let Some(height) =
+                                ui.data_mut(|data| data.remove_temp::<f32>(below()))
+                            {
+                                ui.add_space(height);
+                            }
                         });
                 });
             });
         });
+    said_below(d, ui);
 }
 
 fn header(d: &mut Dashboard, ui: &mut egui::Ui) {
@@ -276,13 +368,13 @@ fn sign_in(d: &mut Dashboard, ui: &mut egui::Ui) {
     if !with_provider {
         ui.label(t("E-mail"));
         ui.add(
-            egui::TextEdit::singleline(&mut d.form.email)
+            crate::ui::field(&mut d.form.email)
                 .hint_text("you@example.com")
                 .desired_width(width),
         );
         ui.label(t("Password"));
         let password = ui.add(
-            egui::TextEdit::singleline(&mut d.form.password)
+            crate::ui::field(&mut d.form.password)
                 .password(true)
                 .desired_width(width),
         );
@@ -291,7 +383,7 @@ fn sign_in(d: &mut Dashboard, ui: &mut egui::Ui) {
     if d.form.needs_code {
         ui.label(t("Code (two-factor authentication)"));
         let code = ui.add(
-            egui::TextEdit::singleline(&mut d.form.code)
+            crate::ui::field(&mut d.form.code)
                 .hint_text("123456")
                 .desired_width(width),
         );

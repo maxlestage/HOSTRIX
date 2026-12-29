@@ -221,7 +221,7 @@ fn seeing_to_it(d: &mut Dashboard, ui: &mut egui::Ui, one: &model::Incident, _id
     }
     let width = ui.available_width();
     ui.add(
-        egui::TextEdit::multiline(&mut d.incident.text)
+        crate::ui::text(&mut d.incident.text)
             .hint_text(t("What you found, or are going to do"))
             .desired_rows(2)
             .desired_width(width),

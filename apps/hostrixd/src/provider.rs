@@ -123,9 +123,20 @@ impl Providers for Kept {
             client_secret: typed.map(Secret::new),
             trust_unverified_email: new.trust_unverified_email,
         };
-        if one.issuer.is_none() {
+        let Some(issuer) = &one.issuer else {
             return Err(HostrixError::invalid(
                 "the address of the provider is missing",
+            ));
+        };
+        let here = ["http://127.0.0.1:", "http://localhost:"];
+        if !issuer.starts_with("https://") && !here.iter().any(|url| issuer.starts_with(url)) {
+            return Err(HostrixError::invalid(format!(
+                "the address of the provider starts with https:// (it is `{issuer}`)"
+            )));
+        }
+        if one.client_id.is_empty() || !(1..=40).contains(&one.name.chars().count()) {
+            return Err(HostrixError::invalid(
+                "its name (1 to 40 characters) and the identifier it gave are needed",
             ));
         }
         if one.client_secret.is_none() {

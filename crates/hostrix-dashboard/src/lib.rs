@@ -791,6 +791,9 @@ pub struct Dashboard {
     pub channel: channels::Form,
     /// What the server gives beside the applications.
     pub supply: supply::Supply,
+    /// What the last action said that was drawn last, and since when, by the
+    /// clock of the page.
+    said_since: Option<(String, f64)>,
     /// The provider people sign in with.
     pub provider: provider::SignIn,
     /// The machine being added to the nodes.
@@ -870,7 +873,10 @@ fn parse<T: DeserializeOwned>(answer: &Answer) -> Load<T> {
 pub fn problem(failure: &Failure) -> String {
     let said = serde_json::from_str::<serde_json::Value>(&failure.message)
         .ok()
-        .and_then(|v| v.get("detail").and_then(|d| d.as_str()).map(str::to_owned))
+        .and_then(|v| {
+            let said = v.get("detail").or_else(|| v.get("title"))?;
+            said.as_str().map(str::to_owned)
+        })
         .unwrap_or_else(|| failure.message.clone());
     // For a person, what is wrong is enough: not the kind of the error.
     match said.strip_prefix("invalid input: ") {
@@ -912,6 +918,7 @@ impl Dashboard {
             channel: channels::Form::default(),
             supply: supply::Supply::default(),
             joining: joining::Form::default(),
+            said_since: None,
             provider: provider::SignIn::default(),
             destination: destination::Destination::default(),
             incidents: Load::NotAsked,

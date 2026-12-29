@@ -203,6 +203,35 @@ pub struct OnNodes {
     pub online: usize,
 }
 
+/// `GET /v1/apps/:id/mode`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Mode {
+    /// What was chosen here; none: HOSTRIX chooses.
+    #[serde(rename = "override")]
+    pub chosen: Option<String>,
+    /// That of what runs.
+    pub current: Option<CurrentMode>,
+}
+
+/// How what runs does.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct CurrentMode {
+    /// `native` or `container`.
+    pub mode: Option<String>,
+    /// Why.
+    pub reasons: Vec<String>,
+}
+
+/// `GET /v1/apps/:id/strategy`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Strategy {
+    /// What was chosen here; none: as its `hostrix.toml` says.
+    #[serde(rename = "override")]
+    pub chosen: Option<String>,
+    /// What the release that runs was deployed with.
+    pub running: Option<String>,
+}
+
 /// The tab.
 #[derive(Debug, Clone, Default)]
 pub struct Settings {
@@ -226,6 +255,12 @@ pub struct Settings {
     pub asked_at: f64,
     /// Whether it goes on the nodes.
     pub on_nodes: Load<OnNodes>,
+    /// How it runs.
+    pub mode: Load<Mode>,
+    /// The mode touched, before it is confirmed.
+    pub mode_wanted: Option<Option<String>>,
+    /// How a version replaces the one before.
+    pub strategy: Load<Strategy>,
     /// Its previews.
     pub previews: Load<Vec<Preview>>,
     /// Its volumes.
@@ -239,9 +274,11 @@ pub struct Settings {
 pub(crate) enum Part {
     Autoscale,
     Canary,
+    Mode,
     Needs,
     OnNodes,
     Previews,
+    Strategy,
     Volumes,
 }
 
@@ -249,9 +286,12 @@ impl Dashboard {
     /// Asks for what the tab shows.
     pub(crate) fn ask_settings(&mut self, app: &str) {
         self.settings.changed = None;
+        self.settings.mode_wanted = None;
         for (part, path) in [
             (Part::Autoscale, "autoscaling"),
             (Part::Canary, "canary"),
+            (Part::Mode, "mode"),
+            (Part::Strategy, "strategy"),
             (Part::Needs, "needs"),
             (Part::OnNodes, "nodes"),
             (Part::Previews, "previews"),
@@ -288,6 +328,8 @@ impl Dashboard {
                 };
             }
             Part::Needs => renew(&mut tab.needs, answer),
+            Part::Mode => renew(&mut tab.mode, answer),
+            Part::Strategy => renew(&mut tab.strategy, answer),
             Part::OnNodes => renew(&mut tab.on_nodes, answer),
             Part::Previews => renew(&mut tab.previews, answer),
             Part::Volumes => renew(&mut tab.volumes, answer),
@@ -309,6 +351,19 @@ impl Dashboard {
     pub fn choose_nodes(&mut self, app: &str, nodes: Option<bool>) {
         let body = serde_json::json!({ "nodes": nodes });
         self.manage("PUT", format!("/v1/apps/{app}/nodes"), Some(body));
+    }
+
+    /// How `app` runs, deployed again at once so; `None`: HOSTRIX chooses.
+    pub fn choose_mode(&mut self, app: &str, mode: Option<&str>) {
+        let body = serde_json::json!({ "mode": mode });
+        self.manage("POST", format!("/v1/apps/{app}/mode"), Some(body));
+    }
+
+    /// How the versions of `app` replace each other; `None`: as its
+    /// `hostrix.toml` says.
+    pub fn choose_strategy(&mut self, app: &str, strategy: Option<&str>) {
+        let body = serde_json::json!({ "strategy": strategy });
+        self.manage("PUT", format!("/v1/apps/{app}/strategy"), Some(body));
     }
 
     /// Decides `decision` of what `app` asks for as `key`; `None` forgets what
@@ -353,14 +408,16 @@ pub(crate) fn page(d: &mut Dashboard, ui: &mut egui::Ui) {
     canary(d, ui, &app);
     needs(d, ui, &app);
     autoscale(d, ui, &app);
+    how_it_runs(d, ui, &app);
     where_it_runs(d, ui, &app);
+    how_it_is_replaced(d, ui, &app);
     previews(d, ui);
     volumes(d, ui);
     ui.add_space(16.0);
     ui.collapsing(t("Delete this application"), |ui| {
         let text = t("Its environments, domains, secrets and volumes go with it. Type its name:");
         ui.label(RichText::new(text).color(red()));
-        let name = egui::TextEdit::singleline(&mut d.settings.name);
+        let name = crate::ui::field(&mut d.settings.name);
         ui.add(name.hint_text(&app).desired_width(200.0));
         let ready = d.settings.name.trim() == app && !d.managing.sending;
         if ui
@@ -399,6 +456,111 @@ fn canary(d: &mut Dashboard, ui: &mut egui::Ui, app: &str) {
         });
     });
     ui.add_space(8.0);
+}
+
+/// The ways to run, with the name of each.
+const MODES: [(Option<&str>, &str); 3] = [
+    (None, n("HOSTRIX chooses")),
+    (Some("native"), n("As a program of the server")),
+    (Some("container"), n("In a container")),
+];
+
+/// As a program of the server or in a container; changing deploys it again.
+fn how_it_runs(d: &mut Dashboard, ui: &mut egui::Ui, app: &str) {
+    let Load::Loaded(mode) = d.settings.mode.clone() else {
+        return;
+    };
+    ui.add_space(12.0);
+    ui.label(RichText::new(t("How it runs")).strong());
+    if let Some(current) = &mode.current {
+        let name = MODES
+            .iter()
+            .find(|(mode, _)| mode.is_some() && *mode == current.mode.as_deref());
+        if let Some((_, name)) = name {
+            ui.label(t(name));
+        }
+        for reason in &current.reasons {
+            ui.label(RichText::new(reason).small().color(muted()));
+        }
+    }
+    let wanted = d.settings.mode_wanted.clone();
+    let on = wanted.as_ref().unwrap_or(&mode.chosen).clone();
+    for (choice, name) in MODES {
+        let one = ui.radio(on.as_deref() == choice, t(name));
+        if one.clicked() && !d.managing.sending {
+            let choice = choice.map(str::to_owned);
+            d.settings.mode_wanted = (choice != mode.chosen).then_some(choice);
+        }
+    }
+    let Some(wanted) = d.settings.mode_wanted.clone() else {
+        return;
+    };
+    if mode.current.is_some() {
+        let text = t(
+            "It is deployed again so, at once, and stays as it is if that fails. What it keeps is saved first.",
+        );
+        ui.label(RichText::new(text).small().color(muted()));
+    }
+    if ui
+        .add_enabled(
+            !d.managing.sending,
+            egui::Button::new(t("Change how it runs")),
+        )
+        .clicked()
+    {
+        d.choose_mode(app, wanted.as_deref());
+    }
+}
+
+/// How a version takes the place of the one before.
+fn how_it_is_replaced(d: &mut Dashboard, ui: &mut egui::Ui, app: &str) {
+    let Load::Loaded(strategy) = d.settings.strategy.clone() else {
+        return;
+    };
+    ui.add_space(12.0);
+    ui.label(RichText::new(t("How a new version takes its place")).strong());
+    let mut asked = None;
+    for (choice, name, about) in [
+        (
+            Some("zero_downtime"),
+            n("Without interruption"),
+            n("The new one starts beside the old one, then receives the visitors."),
+        ),
+        (
+            Some("standard"),
+            n("One after the other"),
+            n("The old one stops first: a few seconds away, for what cannot run twice at once."),
+        ),
+        (
+            Some("blue_green"),
+            n("Whole, then at once"),
+            n("All of the new one is ready first; the old one is kept a while, to go back."),
+        ),
+        (
+            Some("canary"),
+            n("Little by little"),
+            n("A few visitors first, watched, then more; back by itself if they get errors."),
+        ),
+        (None, n("As its hostrix.toml says"), ""),
+    ] {
+        let one = ui.radio(strategy.chosen.as_deref() == choice, t(name));
+        if !about.is_empty() {
+            ui.label(RichText::new(t(about)).small().color(muted()));
+        }
+        if one.clicked() && strategy.chosen.as_deref() != choice && !d.managing.sending {
+            asked = Some(choice);
+        }
+    }
+    if let Some(choice) = asked {
+        d.choose_strategy(app, choice);
+    }
+    // Chosen, and not what runs.
+    if strategy.chosen.is_some()
+        && strategy.running.is_some()
+        && strategy.chosen != strategy.running
+    {
+        ui.label(RichText::new(t("It counts from its next deployment.")).color(amber()));
+    }
 }
 
 /// On this server, or on the nodes too: said once there are some, or once it
@@ -587,7 +749,7 @@ fn need_choices(d: &mut Dashboard, ui: &mut egui::Ui, app: &str, need: &Need, gi
     let mut typed = d.settings.typed.take_if(|(key, _)| *key == need.key);
     if let Some((_, value)) = &mut typed {
         let width = ui.available_width().min(420.0);
-        ui.add(egui::TextEdit::singleline(value).desired_width(width));
+        ui.add(crate::ui::field(value).desired_width(width));
         let (mut save, mut cancel) = (false, false);
         ui.horizontal_wrapped(|ui| {
             let full = ready && !value.trim().is_empty();

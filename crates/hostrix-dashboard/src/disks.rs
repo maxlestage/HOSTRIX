@@ -210,7 +210,7 @@ fn one(d: &mut Dashboard, ui: &mut egui::Ui, disk: &Disk, machines: &[String]) {
     {
         ui.horizontal_wrapped(|ui| {
             ui.label(t("GiB of disk"));
-            ui.add(egui::TextEdit::singleline(size).desired_width(48.0));
+            ui.add(crate::ui::field(size).desired_width(48.0));
         });
         let text = t("It only grows, and the file system on it is yours to grow after.");
         ui.label(RichText::new(text).color(muted()));
@@ -269,10 +269,10 @@ fn new_disk(d: &mut Dashboard, ui: &mut egui::Ui, machines: &[String]) {
     let sending = d.machines.form.sending;
     let form = &mut d.machines.disk;
     ui.label(t("Name, in lowercase letters"));
-    ui.add(egui::TextEdit::singleline(&mut form.name).desired_width(width));
+    ui.add(crate::ui::field(&mut form.name).desired_width(width));
     ui.horizontal_wrapped(|ui| {
         ui.label(t("GiB of disk"));
-        ui.add(egui::TextEdit::singleline(&mut form.size).desired_width(48.0));
+        ui.add(crate::ui::field(&mut form.size).desired_width(48.0));
     });
     if !machines.is_empty() {
         ui.label(t("To which machine?"));

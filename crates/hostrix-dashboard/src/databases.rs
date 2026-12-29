@@ -624,7 +624,7 @@ fn back(d: &mut Dashboard, ui: &mut egui::Ui, database: &Database) {
     ui.label(t(
         "When, like 2026-12-24 03:15; nothing: as it was last kept",
     ));
-    ui.add(egui::TextEdit::singleline(typed).desired_width(ui.available_width()));
+    ui.add(crate::ui::field(typed).desired_width(ui.available_width()));
     let fine = typed.trim().is_empty() || instant(typed).is_some();
     let text = t("It is as it was then. What it holds now can be gone back to as well.");
     ui.label(RichText::new(text).color(muted()));
@@ -747,7 +747,7 @@ fn one(d: &mut Dashboard, ui: &mut egui::Ui, database: &Database) {
     let giving = &mut d.databases.form.giving;
     if let Some((_, app)) = giving.as_mut().filter(|g| g.0 == database.name) {
         ui.label(t("The application, of the same organisation"));
-        ui.add(egui::TextEdit::singleline(app).desired_width(ui.available_width()));
+        ui.add(crate::ui::field(app).desired_width(ui.available_width()));
         let typed = !app.trim().is_empty();
         ui.horizontal_wrapped(|ui| {
             let button = egui::Button::new(t("Confirm"));
@@ -903,7 +903,7 @@ fn new_database(d: &mut Dashboard, ui: &mut egui::Ui) {
     let engines = d.databases.engines.clone();
     let form = &mut d.databases.form;
     ui.label(t("Name, in lowercase letters"));
-    ui.add(egui::TextEdit::singleline(&mut form.name).desired_width(width));
+    ui.add(crate::ui::field(&mut form.name).desired_width(width));
     ui.horizontal_wrapped(|ui| {
         for (at, engine) in engines.iter().enumerate() {
             let chosen = ui.selectable_label(form.engine == at, &engine.title);
@@ -922,9 +922,9 @@ fn new_database(d: &mut Dashboard, ui: &mut egui::Ui) {
     });
     ui.horizontal_wrapped(|ui| {
         ui.label(t("Memory, in GiB"));
-        ui.add(egui::TextEdit::singleline(&mut form.memory).desired_width(48.0));
+        ui.add(crate::ui::field(&mut form.memory).desired_width(48.0));
         ui.label(t("Disk, in GiB"));
-        ui.add(egui::TextEdit::singleline(&mut form.disk).desired_width(48.0));
+        ui.add(crate::ui::field(&mut form.disk).desired_width(48.0));
     });
     ui.add_space(6.0);
     let sized = mib(&form.memory).is_some() && mib(&form.disk).is_some();

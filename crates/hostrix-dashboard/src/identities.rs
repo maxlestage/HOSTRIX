@@ -772,7 +772,7 @@ fn programs_of(d: &mut Dashboard, ui: &mut egui::Ui, programs: &[Program]) {
     let width = ui.available_width();
     let form = &mut d.identities.program;
     ui.add(
-        egui::TextEdit::singleline(&mut form.0)
+        crate::ui::field(&mut form.0)
             .hint_text(t("a new program: ci"))
             .desired_width(width),
     );
@@ -821,14 +821,14 @@ fn rules_of(d: &mut Dashboard, ui: &mut egui::Ui, rules: &[Rule]) {
     let width = ui.available_width();
     let form = &mut d.identities.rule;
     ui.add(
-        egui::TextEdit::singleline(&mut form.name)
+        crate::ui::field(&mut form.name)
             .hint_text(t("a new rule: office"))
             .desired_width(width),
     );
     let some = ["viewer", "developer", "operator", "security", "admin"];
     roles(ui, &mut form.role, t("everyone"), &some);
     ui.add(
-        egui::TextEdit::singleline(&mut form.networks)
+        crate::ui::field(&mut form.networks)
             .hint_text(t("from these networks: 203.0.113.0/24"))
             .desired_width(width),
     );

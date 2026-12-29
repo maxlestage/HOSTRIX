@@ -55,7 +55,7 @@ pub(crate) fn title(ui: &mut egui::Ui, text: &str) -> bool {
 pub(crate) fn logs(d: &mut Dashboard, ui: &mut egui::Ui) {
     ui.horizontal_wrapped(|ui| {
         let search = ui.add(
-            egui::TextEdit::singleline(&mut d.log_query)
+            crate::ui::field(&mut d.log_query)
                 .hint_text(t("Search the logs"))
                 .desired_width(180.0),
         );
@@ -255,7 +255,7 @@ fn app_resources(d: &Dashboard, ui: &mut egui::Ui) {
 pub(crate) fn domains(d: &mut Dashboard, ui: &mut egui::Ui) {
     ui.horizontal_wrapped(|ui| {
         let typed = ui.add(
-            egui::TextEdit::singleline(&mut d.new_domain)
+            crate::ui::field(&mut d.new_domain)
                 .hint_text("shop.com")
                 .desired_width(180.0),
         );
@@ -331,12 +331,12 @@ pub(crate) fn secrets(d: &mut Dashboard, ui: &mut egui::Ui) {
     );
     let width = ui.available_width();
     ui.add(
-        egui::TextEdit::singleline(&mut d.secret_form.0)
+        crate::ui::field(&mut d.secret_form.0)
             .hint_text(t("NAME (like API_TOKEN)"))
             .desired_width(width),
     );
     ui.add(
-        egui::TextEdit::singleline(&mut d.secret_form.1)
+        crate::ui::field(&mut d.secret_form.1)
             .password(true)
             .hint_text(t("value"))
             .desired_width(width),
@@ -522,17 +522,17 @@ pub(crate) fn users(d: &mut Dashboard, ui: &mut egui::Ui) {
     let width = ui.available_width();
     let form = &mut d.user_form;
     ui.add(
-        egui::TextEdit::singleline(&mut form.email)
+        crate::ui::field(&mut form.email)
             .hint_text(t("e-mail"))
             .desired_width(width),
     );
     ui.add(
-        egui::TextEdit::singleline(&mut form.name)
+        crate::ui::field(&mut form.name)
             .hint_text(t("name"))
             .desired_width(width),
     );
     ui.add(
-        egui::TextEdit::singleline(&mut form.password)
+        crate::ui::field(&mut form.password)
             .password(true)
             .hint_text(t("first password (12 characters or more)"))
             .desired_width(width),

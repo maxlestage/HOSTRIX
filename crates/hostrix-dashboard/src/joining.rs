@@ -102,7 +102,7 @@ pub(crate) fn part(d: &mut Dashboard, ui: &mut egui::Ui) {
         ui.label(RichText::new(text).small().color(muted()));
         ui.label(t("Its name"));
         let form = &mut d.joining;
-        ui.add(egui::TextEdit::singleline(&mut form.name).hint_text("paris-1"));
+        ui.add(crate::ui::field(&mut form.name).hint_text("paris-1"));
         ui.checkbox(&mut form.databases, t("Copies of the databases too"));
         let ready = is_name(form.name.trim()) && !form.sending;
         let give = egui::Button::new(t("Give me the line"));

@@ -613,3 +613,6 @@ Objectif : prouver, puis publier.
 - [x] 48.54 Les nœuds et la recherche des vulnérabilités s'activent depuis leurs pages ; un nœud se retire depuis la sienne et son nom peut resservir
 - [x] 48.55 Une application va sur les nœuds depuis ses réglages, sans changer son dépôt
 - [x] 48.56 La connexion avec Google, GitLab, Microsoft ou son propre fournisseur se choisit depuis la page Utilisateurs, par le propriétaire : essayée, puis utilisée aussitôt
+- [x] 48.57 Ce qu'une action répond se voit où que soit la page : en bas de l'écran quand sa place, en haut, n'est pas visible
+- [x] 48.58 Comment tourne une application (programme ou conteneur) et comment une nouvelle version prend la place de l'ancienne se choisissent dans ses réglages
+- [x] 48.59 Ce qu'on tape continue pendant que la page change au-dessus : un champ perdait son curseur dès qu'un message ou une liste bougeait

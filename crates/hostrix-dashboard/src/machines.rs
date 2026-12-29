@@ -702,7 +702,7 @@ fn first_organization(d: &mut Dashboard, ui: &mut egui::Ui) {
     ui.label(t("Machines belong to an organisation. Make the first one."));
     ui.label(t("Name, in lowercase letters"));
     let name = &mut d.machines.form.organization;
-    ui.add(egui::TextEdit::singleline(name).desired_width(width));
+    ui.add(crate::ui::field(name).desired_width(width));
     ui.add_space(6.0);
     let ready = !name.trim().is_empty() && !d.machines.form.sending;
     let button = egui::Button::new(t("Create the organisation")).min_size(egui::vec2(width, 40.0));
@@ -834,7 +834,7 @@ fn console(ui: &mut egui::Ui, open: &mut Console) -> (bool, bool) {
     if let Some(why) = &open.ended {
         ui.label(RichText::new(why).color(red()));
     }
-    let line = egui::TextEdit::singleline(&mut open.line).desired_width(ui.available_width());
+    let line = crate::ui::field(&mut open.line).desired_width(ui.available_width());
     let line = ui.add(line.hint_text(t("A line to type there")));
     let enter = line.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
     if enter {
@@ -896,7 +896,7 @@ pub(crate) fn snapshots(d: &mut Dashboard, ui: &mut egui::Ui, of: &str, disk: bo
     }
     ui.horizontal_wrapped(|ui| {
         if let Some(open) = &mut d.machines.snapshots {
-            let name = egui::TextEdit::singleline(&mut open.name).desired_width(140.0);
+            let name = crate::ui::field(&mut open.name).desired_width(140.0);
             ui.add(name.hint_text(t("Its name")));
         }
         let ready = !sending && !open.name.trim().is_empty();
@@ -920,7 +920,9 @@ fn actions(machine: &Virtual) -> Vec<(&'static str, &'static str)> {
 }
 
 /// The three fields of a size.
+#[track_caller]
 fn sizes(ui: &mut egui::Ui, size: &mut Typed) {
+    let whose = std::panic::Location::caller().line();
     ui.horizontal_wrapped(|ui| {
         for (label, typed) in [
             (t("Processors"), &mut size.cpus),
@@ -928,7 +930,11 @@ fn sizes(ui: &mut egui::Ui, size: &mut Typed) {
             (t("GiB of disk"), &mut size.disk),
         ] {
             ui.label(label);
-            ui.add(egui::TextEdit::singleline(typed).desired_width(48.0));
+            ui.add(
+                crate::ui::field(typed)
+                    .id_salt(("size", whose, label))
+                    .desired_width(48.0),
+            );
         }
     });
 }
@@ -957,7 +963,7 @@ fn new_machine(d: &mut Dashboard, ui: &mut egui::Ui) {
     ui.label(RichText::new(t("New machine")).strong());
     let form = &mut d.machines.form;
     ui.label(t("Name, in lowercase letters"));
-    ui.add(egui::TextEdit::singleline(&mut form.name).desired_width(width));
+    ui.add(crate::ui::field(&mut form.name).desired_width(width));
     ui.label(t("System"));
     ui.horizontal_wrapped(|ui| {
         for image in &d.machines.images {
@@ -982,7 +988,7 @@ fn new_machine(d: &mut Dashboard, ui: &mut egui::Ui) {
     }
     ui.label(t("Your public SSH key (the content of id_ed25519.pub)"));
     ui.add(
-        egui::TextEdit::multiline(&mut form.keys)
+        crate::ui::text(&mut form.keys)
             .desired_rows(2)
             .desired_width(width),
     );

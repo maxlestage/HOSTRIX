@@ -123,8 +123,32 @@ impl Fake {
     }
 }
 
+/// Whether the API answers `call`, by its document: the server of these tests
+/// answers anything it was told to.
+fn answered(call: &Call) -> bool {
+    static KNOWN: std::sync::OnceLock<serde_json::Value> = std::sync::OnceLock::new();
+    let known = KNOWN
+        .get_or_init(|| serde_json::from_str(include_str!("../../../docs/openapi.json")).unwrap());
+    let path = call.path.split('?').next().unwrap();
+    let parts: Vec<&str> = path.split('/').collect();
+    let is = |template: &str| {
+        let template: Vec<&str> = template.split('/').collect();
+        template.len() == parts.len()
+            && template
+                .iter()
+                .zip(&parts)
+                .all(|(one, part)| one.starts_with('{') || one == part)
+    };
+    known["paths"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .any(|(template, does)| is(template) && does.get(call.method.to_lowercase()).is_some())
+}
+
 impl Platform for Fake {
     fn call(&self, call: Call, done: Done) {
+        assert!(answered(&call), "no route: {} {}", call.method, call.path);
         let answer = {
             let mut answers = self.answers.lock().unwrap();
             match answers.get_mut(&call.path) {
@@ -1466,6 +1490,15 @@ fn frame_at(ctx: &egui::Context, dashboard: &mut Dashboard, width: f32) -> egui:
     };
     let mut output = ctx.run_ui(input, |ui| dashboard.show(ui));
     output.textures_delta.clear();
+    // Two fields that are one for it: what is typed goes to either.
+    let twice = output.shapes.iter().find_map(|one| match &one.shape {
+        egui::Shape::Text(text) => {
+            let text = text.galley.text();
+            (text.contains("use of ") && text.contains(" ID ")).then(|| text.to_owned())
+        }
+        _ => None,
+    });
+    assert_eq!(twice, None, "{:?}", dashboard.screen);
     ctx.globally_used_rect()
 }
 

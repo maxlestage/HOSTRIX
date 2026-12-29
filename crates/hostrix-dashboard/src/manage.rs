@@ -53,7 +53,13 @@ impl Dashboard {
                     self.managing.given = Some((screen.clone(), token.to_owned()));
                 }
                 if shown {
-                    self.said = Some((true, t("Done.").to_owned()));
+                    // What does not follow the change, when the server says it.
+                    let warned = given
+                        .as_ref()
+                        .and_then(|given| given["warnings"].as_array());
+                    let warned = warned.into_iter().flatten().filter_map(|one| one.as_str());
+                    let words: Vec<&str> = std::iter::once(t("Done.")).chain(warned).collect();
+                    self.said = Some((true, words.join(" ")));
                 }
             }
         }

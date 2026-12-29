@@ -122,7 +122,7 @@ pub(crate) fn part(d: &mut Dashboard, ui: &mut egui::Ui) {
             &[to],
         );
         ui.label(RichText::new(how).small().color(muted()));
-        let edit = egui::TextEdit::singleline(&mut d.address.name)
+        let edit = crate::ui::field(&mut d.address.name)
             .hint_text("hostrix.example.com")
             .desired_width(ui.available_width());
         ui.add(edit);
