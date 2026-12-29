@@ -3633,6 +3633,17 @@ async fn run(
     )?);
     api_state.github = Some(github);
     api_state.github_link = github_link.map(Arc::new);
+    if let Some(link) = api_state.github_link.clone() {
+        let (data, clock) = (config.paths.data_dir.clone(), Arc::clone(&clock));
+        let events = events.clone();
+        tokio::spawn(async move {
+            if let Some(message) = address::pushes_follow(&data, &link).await {
+                let severity = Severity::Warning;
+                let alert = EventKind::Alert { severity, message };
+                events.publish(Event::new(clock.as_ref(), None, alert));
+            }
+        });
+    }
     if config.github.is_configured() {
         api_state.webhook_secret = config.github.webhook_secret.clone();
     }

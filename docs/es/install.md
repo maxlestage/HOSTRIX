@@ -205,8 +205,10 @@ esa rama despliega.
   allí. Lee el código, y puede escribir el estado de los despliegues y en las pull
   requests.
 - Su clave queda en el servidor (`secrets/github-app.json`), solo para `hostrixd`;
-  va en las copias selladas y sigue una mudanza. Si el servidor cambia de nombre,
-  olvide la App y conecte GitHub de nuevo: llama al nombre anterior.
+  va en las copias selladas y sigue una mudanza. Cuando cambia la dirección
+  de HOSTRIX, GitHub envía los pushes a la nueva, por sí solo. Restaurado en otro
+  servidor, HOSTRIX no los toma por su cuenta (puede ser una copia): una alerta lo
+  dice, y **Enviarlos aquí**, en la página **GitHub**, lo hace.
 - **Olvidar esta App** borra su clave aquí; elimínela también en GitHub, en
   *Settings → Developer settings → GitHub Apps*.
 - Conectar y olvidar requieren un administrador (`manage_settings`); `[github]` en

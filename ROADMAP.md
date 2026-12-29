@@ -622,3 +622,5 @@ Objectif : prouver, puis publier.
 - [x] 48.63 Le domaine des applications se choisit depuis la page Serveur : chacune a aussitôt son adresse, celles qui étaient déjà là aussi
 - [x] 48.64 Les aperçus des demandes de fusion s'activent depuis la page GitHub
 - [x] 48.65 La page d'une application l'ouvre : ses adresses sont des liens, avec leur environnement ; sans adresse, elle dit comment en avoir une
+- [x] 48.66 Redémarrer et revenir en arrière valent pour chaque environnement, plus seulement la production
+- [x] 48.67 GitHub suit l'adresse de HOSTRIX quand elle change ; restauré sur un autre serveur, il le dit et les pushes s'y envoient d'un toucher

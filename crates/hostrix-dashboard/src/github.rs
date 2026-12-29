@@ -27,6 +27,9 @@ pub struct Github {
     pub install_url: Option<String>,
     /// Why none can be connected from here.
     pub obstacle: Option<String>,
+    /// Where GitHub sends the pushes, when it is not here.
+    #[serde(default)]
+    pub sends_to: Option<String>,
 }
 
 /// The App.
@@ -321,6 +324,17 @@ pub(crate) fn page(d: &mut Dashboard, ui: &mut egui::Ui) {
             }
         }
     });
+    if let Some(to) = &github.sends_to {
+        let text = t(
+            "GitHub sends the pushes to {}, not to this server: they deploy nothing here. If this server replaces it, have them sent here.",
+        );
+        ui.label(RichText::new(fill(text, &[to])).color(amber()));
+        if ui.button(t("Send them here")).clicked() {
+            let body = Some(serde_json::json!({}));
+            d.manage("POST", "/v1/github/here".into(), body);
+        }
+        ui.add_space(6.0);
+    }
     if github.install_url.is_some() && ui.button(t("Choose the repositories")).clicked() {
         d.choose_repositories();
     }

@@ -201,8 +201,10 @@ deploys from then on.
   only there. It reads the code, and may write the state of the deployments and
   on pull requests.
 - Its key stays on the server (`secrets/github-app.json`), for `hostrixd` alone;
-  it goes in the sealed backups and follows a move. When the server changes its
-  name, forget the App and connect GitHub again: it calls the old name.
+  it goes in the sealed backups and follows a move. When the address of
+  HOSTRIX changes, GitHub sends the pushes to the new one, by itself. Restored on
+  another server, HOSTRIX does not take them on its own (it may be a copy): an
+  alert says so, and **Send them here**, on the page **GitHub**, does it.
 - **Forget this App** deletes its key here; delete it on GitHub too, in
   *Settings → Developer settings → GitHub Apps*.
 - Connecting and forgetting take an administrator (`manage_settings`); `[github]`

@@ -3439,6 +3439,19 @@ fn github_is_connected_then_a_repository_deployed_from_a_phone() {
     let used = frame_at(&ctx, &mut dashboard, 320.0);
     assert!(used.max.x <= 320.5, "{used:?}");
 
+    // Its pushes go to a server that is no longer there: one touch.
+    let Load::Loaded(github) = &mut dashboard.github else {
+        panic!("{:?}", dashboard.github);
+    };
+    github.sends_to = Some("https://old.example.com/v1/webhooks/github".into());
+    for lang in Lang::ALL {
+        dashboard.set_lang(lang);
+        frame_at(&ctx, &mut dashboard, 320.0);
+        let used = frame_at(&ctx, &mut dashboard, 320.0);
+        assert!(used.max.x <= 320.5, "{lang:?}: {used:?}");
+    }
+    dashboard.set_lang(Lang::En);
+
     // An application from the first: refused once, then made and deployed.
     dashboard.new_app_from(&list[0]);
     frame_at(&ctx, &mut dashboard, 320.0);

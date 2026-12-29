@@ -660,7 +660,9 @@ impl ThisRegion {
                     )));
                 }
                 (
-                    EventKind::RestartRequested,
+                    EventKind::RestartRequested {
+                        environment: "production".into(),
+                    },
                     format!("the restart of {} was asked", app.name),
                 )
             }

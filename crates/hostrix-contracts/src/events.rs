@@ -62,6 +62,10 @@ pub enum Severity {
     Critical,
 }
 
+fn production() -> String {
+    "production".to_owned()
+}
+
 /// What happened.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -137,9 +141,16 @@ pub enum EventKind {
         /// Even over a destructive migration.
         #[serde(default)]
         force: bool,
+        /// The environment.
+        #[serde(default = "production")]
+        environment: String,
     },
-    /// A person asked to start the release in production again.
-    RestartRequested,
+    /// A person asked to start the release of an environment again.
+    RestartRequested {
+        /// The environment.
+        #[serde(default = "production")]
+        environment: String,
+    },
     /// A person asked to scale an environment by hand.
     ScaleRequested {
         /// The environment (`production`).
@@ -398,7 +409,7 @@ impl EventKind {
             EventKind::BuildStep { .. } => "build_step",
             EventKind::ModeSwitchRequested { .. } => "mode_switch_requested",
             EventKind::RollbackRequested { .. } => "rollback_requested",
-            EventKind::RestartRequested => "restart_requested",
+            EventKind::RestartRequested { .. } => "restart_requested",
             EventKind::ScaleRequested { .. } => "scale_requested",
             EventKind::CanaryStep { .. } => "canary_step",
             EventKind::RepairChanged { .. } => "repair_changed",
@@ -504,8 +515,11 @@ mod tests {
             EventKind::RollbackRequested {
                 to_version: Some(3),
                 force: false,
+                environment: "production".into(),
             },
-            EventKind::RestartRequested,
+            EventKind::RestartRequested {
+                environment: "staging".into(),
+            },
             EventKind::ScaleRequested {
                 environment: "production".into(),
                 instances: Some(3),

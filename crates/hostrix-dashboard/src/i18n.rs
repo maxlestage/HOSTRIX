@@ -1140,6 +1140,17 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
         "Ninguna todavía. Para abrirla desde Internet, añada un dominio, o dé uno a todas las aplicaciones desde la página Servidor.",
     ),
     ("Add a domain", "Ajouter un domaine", "Añadir un dominio"),
+    (
+        "GitHub sends the pushes to {}, not to this server: they deploy nothing here. If this server replaces it, have them sent here.",
+        "GitHub envoie les modifications à {}, pas à ce serveur : elles ne déploient rien ici. Si ce serveur le remplace, faites-les envoyer ici.",
+        "GitHub envía los cambios a {}, no a este servidor: aquí no despliegan nada. Si este servidor lo sustituye, haga que se envíen aquí.",
+    ),
+    (
+        "People sign in with {}: once the address changed, give it the new one it sends them back to. The page Users shows it.",
+        "On se connecte ici avec {} : une fois l'adresse changée, donnez-lui la nouvelle adresse de retour. La page Utilisateurs la montre.",
+        "Aquí se entra con {}: una vez cambiada la dirección, dele la nueva dirección de vuelta. La página Usuarios la muestra.",
+    ),
+    ("Send them here", "Les envoyer ici", "Enviarlos aquí"),
     ("{} is there.", "{} est là.", "{} ya está."),
     ("Add a machine", "Ajouter une machine", "Añadir una máquina"),
     (

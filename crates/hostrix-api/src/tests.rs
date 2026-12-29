@@ -2508,6 +2508,7 @@ mod repositories {
         std::fs::create_dir_all(&site).unwrap();
         std::fs::write(site.join("index.html"), "<!doctype html>").unwrap();
         let pem = hostrix_github::testing::pem();
+        let to = std::sync::Mutex::new("https://old.example.com/v1/webhooks/github".to_owned());
         let fake = FakeGitHub::new(move |req, _| match req.path.as_str() {
             "/app-manifests/good/conversions" => answer(
                 201,
@@ -2517,6 +2518,13 @@ mod repositories {
                     "owner": { "login": "max" }, "pem": pem, "webhook_secret": "whsec-7"
                 }),
             ),
+            "/app/hook/config" => {
+                let mut to = to.lock().unwrap();
+                if let Some(body) = &req.body {
+                    *to = body["url"].as_str().unwrap().to_owned();
+                }
+                answer(200, serde_json::json!({ "url": *to }))
+            }
             _ => answer(404, serde_json::json!({ "message": "Not Found" })),
         });
         let github = hostrix_github::GitHubApp::waiting(fake, Arc::new(clock.clone()));
@@ -2619,6 +2627,19 @@ mod repositories {
             409
         );
 
+        // Its pushes go to a server that is no longer there: said, put right.
+        let sends_to = async || -> Value {
+            let shown = client.get("/v1/github").header("authorization", &owner);
+            shown.await.json::<Value>()["sends_to"].clone()
+        };
+        assert_eq!(
+            sends_to().await,
+            "https://old.example.com/v1/webhooks/github"
+        );
+        let here = post("/v1/github/here", serde_json::json!({})).await;
+        assert_eq!(here.status(), 200, "{}", here.text());
+        assert_eq!(sends_to().await, Value::Null);
+
         let forgotten = client
             .delete("/v1/github")
             .header("authorization", &owner)
@@ -2636,7 +2657,10 @@ mod repositories {
             .iter()
             .map(|e| e["action"].as_str().unwrap())
             .collect();
-        assert_eq!(actions, ["github.disconnect", "github.connect"]);
+        assert_eq!(
+            actions,
+            ["github.disconnect", "github.here", "github.connect"]
+        );
     }
 
     #[tokio::test]
@@ -3128,7 +3152,8 @@ async fn a_rollback_is_asked_for_in_one_action() {
         published[0].kind,
         EventKind::RollbackRequested {
             to_version: Some(1),
-            force: false
+            force: false,
+            ..
         }
     ));
 
@@ -3197,7 +3222,8 @@ async fn a_rollback_is_asked_for_in_one_action() {
         asked.last().unwrap().kind,
         EventKind::RollbackRequested {
             to_version: Some(2),
-            force: true
+            force: true,
+            ..
         }
     ));
     stores
@@ -3214,6 +3240,35 @@ async fn a_rollback_is_asked_for_in_one_action() {
             .len(),
         1
     );
+    // Another environment is started again, and goes back, for itself.
+    let staging = stores
+        .environments()
+        .create(app_id, "staging")
+        .await
+        .unwrap();
+    let at = |what: &str| {
+        client
+            .post(&format!("/v1/apps/shop/{what}"))
+            .header("authorization", &token)
+    };
+    for (what, status) in [
+        ("restart?environment=staging", 409),
+        ("rollback?environment=staging", 409),
+        ("restart?environment=nowhere", 404),
+    ] {
+        assert_eq!(at(what).await.status(), status, "{what}");
+    }
+    stores
+        .environments()
+        .set_current_release(staging.id, running)
+        .await
+        .unwrap();
+    assert_eq!(at("restart?environment=staging").await.status(), 202);
+    let asked = bus.history(&Filter::all().app(app_id).kind("restart_requested"));
+    assert!(matches!(
+        &asked.last().unwrap().kind,
+        EventKind::RestartRequested { environment } if environment == "staging"
+    ));
 
     // A canary: nothing to decide when there is none.
     let decide = |decision: &str| {

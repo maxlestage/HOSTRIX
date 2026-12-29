@@ -1155,7 +1155,13 @@ impl Databases {
                     if before.as_ref() == Some(secret) {
                         // The one its instances have opens nothing now.
                         let clock = self.0.parts.clock.as_ref();
-                        let again = Event::new(clock, Some(*app), EventKind::RestartRequested);
+                        let again = Event::new(
+                            clock,
+                            Some(*app),
+                            EventKind::RestartRequested {
+                                environment: "production".into(),
+                            },
+                        );
                         self.0.parts.events.publish(again);
                     }
                 }

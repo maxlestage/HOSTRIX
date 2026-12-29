@@ -50,6 +50,7 @@ const FILES: &[(&str, &str)] = &[
     ("run", "of the running server"),
     ("agent.token", "of the running server"),
     ("applications.domain", "written at the next start"),
+    ("home.address", "written at the next start"),
     ("logs", "not kept"),
     ("installations", "not kept: what undoes the last update"),
     ("snapshots", "copies of this server"),

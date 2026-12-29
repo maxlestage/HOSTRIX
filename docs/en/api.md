@@ -518,5 +518,6 @@ exists or not.
 | `GET /v1/github` | manage_apps |
 | `POST /v1/github/connect` | manage_settings |
 | `POST /v1/github/finish` | manage_settings |
+| `POST /v1/github/here` | manage_settings |
 | `DELETE /v1/github` | manage_settings |
 | `GET /v1/github/repositories` | manage_apps |

@@ -206,9 +206,11 @@ branche déploie ensuite.
   s'installe que là. Elle lit le code, et peut écrire l'état des déploiements et
   sur les pull requests.
 - Sa clé reste sur le serveur (`secrets/github-app.json`), pour `hostrixd` seul ;
-  elle va dans les sauvegardes scellées et suit un déménagement. Si le serveur
-  change de nom, oubliez l'App et reliez GitHub à nouveau : elle appelle
-  l'ancien nom.
+  elle va dans les sauvegardes scellées et suit un déménagement. Quand l'adresse
+  de HOSTRIX change, GitHub envoie les pushes à la nouvelle, tout seul. Restauré
+  sur un autre serveur, HOSTRIX ne les prend pas de lui-même (ce peut être une
+  copie) : une alerte le dit, et **Les envoyer ici**, sur la page **GitHub**, le
+  fait.
 - **Oublier cette App** efface sa clé ici ; supprimez-la aussi sur GitHub, dans
   *Settings → Developer settings → GitHub Apps*.
 - Il faut un administrateur (`manage_settings`) pour relier ou oublier ;

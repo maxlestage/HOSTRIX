@@ -343,6 +343,66 @@ impl Link {
         Ok(app)
     }
 
+    /// Where GitHub sends the pushes, when it is not here: HOSTRIX changed of
+    /// address, or it is another server that has its keys. `None`: they come
+    /// here, or there is no App made from the dashboard.
+    pub async fn sends_elsewhere(&self) -> HostrixResult<Option<String>> {
+        #[derive(Deserialize)]
+        struct Config {
+            url: Option<String>,
+        }
+        if self.app().is_none() || self.obstacle().is_some() {
+            return Ok(None);
+        }
+        let path = "/app/hook/config".to_owned();
+        let answer = self.app.as_app(Method::Get, path, None).await?;
+        if answer.status != 200 {
+            return Err(api_error(&answer, "where the App sends the pushes"));
+        }
+        let now: Config = decode(answer.body, "where the App sends the pushes")?;
+        let here = self.home.as_deref().map(hook);
+        Ok(now.url.filter(|url| Some(url) != here.as_ref()))
+    }
+
+    /// Has GitHub send the pushes to this HOSTRIX.
+    pub async fn send_here(&self) -> HostrixResult<LinkedApp> {
+        let _turn = self.turn.lock().await;
+        let (Some(app), Some(secret)) = (self.app(), self.webhook_secret()) else {
+            return Err(HostrixError::not_found("GitHub App", "connected here"));
+        };
+        if let Some(why) = self.obstacle() {
+            return Err(HostrixError::Conflict(why.to_owned()));
+        }
+        let to = hook(self.home.as_deref().unwrap_or_default());
+        let body = json!({ "url": to, "secret": secret.expose() });
+        let path = "/app/hook/config".to_owned();
+        let answer = self.app.as_app(Method::Patch, path, Some(body)).await?;
+        if answer.status != 200 {
+            return Err(api_error(&answer, "where the App sends the pushes"));
+        }
+        tracing::info!(app = %app.slug, to, "GitHub sends the pushes here");
+        Ok(app)
+    }
+
+    /// The same when they still go to `last`, the address this very HOSTRIX
+    /// had before; where they go when it is to another one.
+    pub async fn follow_from(&self, last: Option<&str>) -> HostrixResult<Option<String>> {
+        let Some(elsewhere) = self.sends_elsewhere().await? else {
+            return Ok(None);
+        };
+        let ours = last.map(|last| hook(last.trim_end_matches('/')));
+        if ours.as_ref() != Some(&elsewhere) {
+            return Ok(Some(elsewhere));
+        }
+        self.send_here().await?;
+        Ok(None)
+    }
+
+    /// The address of this HOSTRIX, that GitHub is given.
+    pub fn home(&self) -> Option<&str> {
+        self.home.as_deref()
+    }
+
     /// Forgets the App: its key is deleted here. On GitHub, it stays until
     /// its owner deletes it.
     pub async fn forget(&self) -> HostrixResult<LinkedApp> {
@@ -361,6 +421,11 @@ impl Link {
     }
 }
 
+/// Where a HOSTRIX at `home` is told of the pushes.
+fn hook(home: &str) -> String {
+    format!("{home}/v1/webhooks/github")
+}
+
 /// The App a HOSTRIX at `home` needs: read the code, say how deployments go,
 /// answer on pull requests; told of pushes, pull requests and releases.
 fn manifest(home: &str) -> Value {
@@ -370,7 +435,7 @@ fn manifest(home: &str) -> Value {
         "name": name.trim_end_matches(['.', '-', ' ']),
         "url": home,
         "description": "Deploys what is pushed here on HOSTRIX.",
-        "hook_attributes": { "url": format!("{home}/v1/webhooks/github"), "active": true },
+        "hook_attributes": { "url": hook(home), "active": true },
         "redirect_url": format!("{home}/"),
         "setup_url": format!("{home}/"),
         "setup_on_update": true,

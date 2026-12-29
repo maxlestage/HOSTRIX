@@ -6,6 +6,8 @@
 //!   the browser: the form it sends to GitHub.
 //! - `POST /v1/github/finish` `{state, code}`: ends it, with what GitHub sent
 //!   the browser back with. Everything works at once, without a restart.
+//! - `POST /v1/github/here`: has GitHub send the pushes to this HOSTRIX, when
+//!   they go elsewhere (`sends_to`).
 //! - `DELETE /v1/github`: forgets the App made this way.
 //! - `GET /v1/github/repositories`: every repository the App reaches, with
 //!   the applications connected to each.
@@ -60,6 +62,8 @@ struct GithubView {
     install_url: Option<String>,
     /// Why none can be connected from the dashboard.
     obstacle: Option<String>,
+    /// Where GitHub sends the pushes, when it is not here.
+    sends_to: Option<String>,
 }
 
 impl GithubView {
@@ -70,6 +74,7 @@ impl GithubView {
             install_url: (!app.html_url.is_empty()).then(|| app.install_url()),
             app: Some(app),
             obstacle: None,
+            sends_to: None,
         }
     }
 }
@@ -79,13 +84,21 @@ async fn show(req: Request) -> Result<Json<GithubView>, ApiError> {
     let state = state(&req);
     if let Some(link) = &state.github_link {
         return Ok(Json(match link.app() {
-            Some(app) => GithubView::of(app, "dashboard"),
+            Some(app) => {
+                let mut view = GithubView::of(app, "dashboard");
+                view.sends_to = link.sends_elsewhere().await.unwrap_or_else(|error| {
+                    tracing::warn!(%error, "GitHub does not say where it sends the pushes");
+                    None
+                });
+                view
+            }
             None => GithubView {
                 connected: false,
                 from: None,
                 app: None,
                 install_url: None,
                 obstacle: link.obstacle().map(str::to_owned),
+                sends_to: None,
             },
         }));
     }
@@ -96,6 +109,7 @@ async fn show(req: Request) -> Result<Json<GithubView>, ApiError> {
             app: None,
             install_url: None,
             obstacle: Some("this HOSTRIX does not connect to GitHub".to_owned()),
+            sends_to: None,
         }));
     };
     // GitHub knows its name; without an answer, it is connected all the same.
@@ -118,6 +132,7 @@ async fn show(req: Request) -> Result<Json<GithubView>, ApiError> {
                 app: None,
                 install_url: None,
                 obstacle: None,
+                sends_to: None,
             }
         }
     }))
@@ -162,6 +177,13 @@ async fn finish(req: Request) -> Result<Json<GithubView>, ApiError> {
         .finish(who.user.id, &input.state, &input.code)
         .await?;
     noted(&req, who.user.id, "github.connect", &app).await;
+    Ok(Json(GithubView::of(app, "dashboard")))
+}
+
+async fn send_here(req: Request) -> Result<Json<GithubView>, ApiError> {
+    let who = require(&req, Permission::ManageSettings).await?;
+    let app = link(&req)?.send_here().await?;
+    noted(&req, who.user.id, "github.here", &app).await;
     Ok(Json(GithubView::of(app, "dashboard")))
 }
 
@@ -289,6 +311,8 @@ pub fn routes(app: &mut App) {
         .doc(crate::openapi::operation("POST", "/v1/github/connect"));
     app.post("/v1/github/finish", finish)
         .doc(crate::openapi::operation("POST", "/v1/github/finish"));
+    app.post("/v1/github/here", send_here)
+        .doc(crate::openapi::operation("POST", "/v1/github/here"));
     app.delete("/v1/github", forget)
         .doc(crate::openapi::operation("DELETE", "/v1/github"));
     app.get("/v1/github/repositories", repositories)

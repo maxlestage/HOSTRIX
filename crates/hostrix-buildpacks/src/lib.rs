@@ -630,15 +630,7 @@ pub fn pipeline(
             cache: toolbox.cache.clone(),
             owner: owner.clone(),
         });
-    // What the project asks for, within what the server allows.
-    let asked = plan.build_limits;
-    let timeout = asked.timeout_secs.map_or(toolbox.build_timeout, |secs| {
-        toolbox.build_timeout.min(Duration::from_secs(secs.into()))
-    });
-    let confiner = toolbox.confiner.clone().map(|confiner| {
-        let less = asked.memory_mib.and_then(|mib| confiner.within(mib));
-        less.unwrap_or(confiner)
-    });
+    let (timeout, confiner) = toolbox.limits_of(plan);
     pipeline = match &plan.build {
         Some(command) => {
             pipeline.then(CommandStep::new("build", command.clone(), timeout).confined(confiner))
@@ -663,6 +655,27 @@ pub fn pipeline(
 }
 
 impl Toolbox {
+    /// How long each command of the build of `plan` lasts at most, and what
+    /// confines it: what the project asks for, within what the server
+    /// allows.
+    pub fn limits_of(
+        &self,
+        plan: &Plan,
+    ) -> (
+        Duration,
+        Option<std::sync::Arc<dyn hostrix_build::Confiner>>,
+    ) {
+        let asked = plan.build_limits;
+        let timeout = asked.timeout_secs.map_or(self.build_timeout, |secs| {
+            self.build_timeout.min(Duration::from_secs(secs.into()))
+        });
+        let confiner = self.confiner.clone().map(|confiner| {
+            let less = asked.memory_mib.and_then(|mib| confiner.within(mib));
+            less.unwrap_or(confiner)
+        });
+        (timeout, confiner)
+    }
+
     /// A toolbox without runtimes nor cache: the server's tools are used.
     pub fn bare(artifacts: impl Into<PathBuf>) -> Self {
         Toolbox {

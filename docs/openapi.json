@@ -4930,6 +4930,13 @@
               "string",
               "null"
             ]
+          },
+          "sends_to": {
+            "description": "Where GitHub sends the pushes, when it is not to this HOSTRIX: they deploy nothing here.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -4937,7 +4944,8 @@
           "from",
           "app",
           "install_url",
-          "obstacle"
+          "obstacle",
+          "sends_to"
         ],
         "type": "object"
       },
@@ -22807,7 +22815,7 @@
     },
     "/v1/apps/{id}/releases": {
       "get": {
-        "description": "In production, the newest first (`limit`, 50 by default, 500 at most). Each carries its configuration as it was frozen when it was made (artifact and digest, mode and why, port, limits, health check, variables, names of the secrets, volumes, commit) and the SHA-256 of that configuration.",
+        "description": "Those of an environment, the newest first (`limit`, 50 by default, 500 at most). Each carries its configuration as it was frozen when it was made (artifact and digest, mode and why, port, limits, health check, variables, names of the secrets, volumes, commit) and the SHA-256 of that configuration.",
         "operationId": "listReleases",
         "parameters": [
           {
@@ -22826,6 +22834,15 @@
             "required": false,
             "schema": {
               "type": "integer"
+            }
+          },
+          {
+            "description": "Its environment (`production` without it)",
+            "in": "query",
+            "name": "environment",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -23135,7 +23152,7 @@
     },
     "/v1/apps/{id}/restart": {
       "post": {
-        "description": "The release running in production, as it was frozen: new instances take the traffic once healthy, then the old ones stop. Ends its quarantine. Answered at once (202); follow it with the `deployment_*` events. Audited.",
+        "description": "The release running in an environment, as it was frozen: new instances take the traffic once healthy, then the old ones stop. Ends its quarantine. Answered at once (202); follow it with the `deployment_*` events. Audited.",
         "operationId": "restartApp",
         "parameters": [
           {
@@ -23143,6 +23160,15 @@
             "in": "path",
             "name": "id",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Its environment (`production` without it)",
+            "in": "query",
+            "name": "environment",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -23257,6 +23283,15 @@
             "in": "path",
             "name": "id",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Its environment (`production` without it)",
+            "in": "query",
+            "name": "environment",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -29907,6 +29942,106 @@
           }
         },
         "summary": "Ends the connection with what GitHub answered",
+        "tags": [
+          "github"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_settings",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "operator",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/github/here": {
+      "post": {
+        "description": "For the App made from the dashboard, when its pushes go to another address: that of the server this one was restored from. HOSTRIX does it by itself when its own address changes. Audited.",
+        "operationId": "sendGithubHere",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Github"
+                }
+              }
+            },
+            "description": "The App, whose pushes come here"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The App is that of the configuration, or GitHub cannot reach this HOSTRIX"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "GitHub does not answer"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Has GitHub send the pushes to this HOSTRIX",
         "tags": [
           "github"
         ],

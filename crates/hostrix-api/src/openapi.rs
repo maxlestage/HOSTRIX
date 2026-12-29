@@ -3607,13 +3607,14 @@ fn schemas(spec: OpenApi) -> OpenApi {
     .schema(
         "Github",
         object(
-            &["connected", "from", "app", "install_url", "obstacle"],
+            &["connected", "from", "app", "install_url", "obstacle", "sends_to"],
             json!({
                 "connected": { "type": "boolean" },
                 "from": { "type": ["string", "null"], "enum": ["dashboard", "configuration", null], "description": "Made from the dashboard, or given in `hostrix.toml`." },
                 "app": { "anyOf": [schema("GithubApp"), { "type": "null" }], "description": "Null too when GitHub did not say." },
                 "install_url": { "type": ["string", "null"], "description": "Where one chooses the repositories it reaches." },
-                "obstacle": { "type": ["string", "null"], "description": "Why none can be connected from the dashboard." }
+                "obstacle": { "type": ["string", "null"], "description": "Why none can be connected from the dashboard." },
+                "sends_to": { "type": ["string", "null"], "description": "Where GitHub sends the pushes, when it is not to this HOSTRIX: they deploy nothing here." }
             }),
         ),
     )
@@ -5326,14 +5327,15 @@ fn describe(method: &str, path: &str) -> Operation {
             app_id(
                 op.summary("The releases of an application")
                     .description(
-                        "In production, the newest first (`limit`, 50 by default, 500 at most). Each \
+                        "Those of an environment, the newest first (`limit`, 50 by default, 500 at most). Each \
                          carries its configuration as it was frozen when it was made (artifact and \
                          digest, mode and why, port, limits, health check, variables, names of the \
                          secrets, volumes, commit) and the SHA-256 of that configuration.",
                     )
                     .tag("apps")
                     .operation_id("listReleases")
-                    .query("limit", "How many releases (1 to 500, 50 by default)", json!({ "type": "integer" })),
+                    .query("limit", "How many releases (1 to 500, 50 by default)", json!({ "type": "integer" }))
+                    .query("environment", "Its environment (`production` without it)", json!({ "type": "string" })),
             ),
             "The releases, the newest first",
             list_of("ReleaseSummary"),
@@ -5356,12 +5358,13 @@ fn describe(method: &str, path: &str) -> Operation {
         ("POST", "/v1/apps/:id/restart") => missing(app_id(
             op.summary("Starts an application again")
                 .description(
-                    "The release running in production, as it was frozen: new instances take the \
+                    "The release running in an environment, as it was frozen: new instances take the \
                      traffic once healthy, then the old ones stop. Ends its quarantine. Answered at \
                      once (202); follow it with the `deployment_*` events. Audited.",
                 )
                 .tag("apps")
                 .operation_id("restartApp")
+                .query("environment", "Its environment (`production` without it)", json!({ "type": "string" }))
                 .response_json(202, "Asked for", object(&["release", "version"], json!({
                     "release": { "type": "string" },
                     "version": { "type": "integer" }
@@ -5381,6 +5384,7 @@ fn describe(method: &str, path: &str) -> Operation {
                     )
                     .tag("apps")
                     .operation_id("rollbackApp")
+                    .query("environment", "Its environment (`production` without it)", json!({ "type": "string" }))
                     .body(body(&[], json!({
                         "version": { "type": "integer", "description": "The version to go back to." },
                         "force": { "type": "boolean", "description": "Even over a destructive migration." }
@@ -8926,6 +8930,20 @@ fn describe(method: &str, path: &str) -> Operation {
             schema("Github"),
         ))
         .response_json(409, "An App is connected already", schema("Problem"))
+        .response_json(503, "GitHub does not answer", schema("Problem")),
+        ("POST", "/v1/github/here") => missing(ok(
+            op.summary("Has GitHub send the pushes to this HOSTRIX")
+                .description(
+                    "For the App made from the dashboard, when its pushes go to another address: \
+                     that of the server this one was restored from. HOSTRIX does it by itself when \
+                     its own address changes. Audited.",
+                )
+                .tag("github")
+                .operation_id("sendGithubHere"),
+            "The App, whose pushes come here",
+            schema("Github"),
+        ))
+        .response_json(409, "The App is that of the configuration, or GitHub cannot reach this HOSTRIX", schema("Problem"))
         .response_json(503, "GitHub does not answer", schema("Problem")),
         ("DELETE", "/v1/github") => missing(ok(
             op.summary("Forgets the GitHub App made from the dashboard")

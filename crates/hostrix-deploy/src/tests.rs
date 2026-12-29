@@ -1140,6 +1140,19 @@ async fn the_report_the_tests_the_routes_and_the_turns() {
         .await
         .unwrap()[0];
     assert_eq!((failed.status, failed.step), (RunStatus::Failed, 8));
+    // They last no longer than the project says of its build.
+    let slow = "test = \"sleep 60\"\ntimeout_secs = 10\n[run]";
+    world
+        .origin
+        .commit("hostrix.toml", &MANIFEST.replace("[run]", slow));
+    let slow = world.origin.commits.last().unwrap().clone();
+    let begun = std::time::Instant::now();
+    let error = deployer
+        .deploy(world.app, &slow, Trigger::Manual)
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("the tests failed"), "{error}");
+    assert!(begun.elapsed() < Duration::from_secs(30));
     let environment = world
         .stores
         .environments()
@@ -2895,6 +2908,23 @@ async fn each_environment_deploys_runs_and_goes_on_its_own() {
     let after = live(&world);
     assert_eq!(after.len(), 2);
     assert!(after.iter().any(|i| i.id == production_instances[0].id));
+
+    // Started again, or back to the release before: itself only, too.
+    let now = async || world.stores.environments().get(staging.id).await.unwrap();
+    let second = now().await.current_release;
+    deployer
+        .restart_environment(world.app, "staging")
+        .await
+        .unwrap();
+    assert_eq!(now().await.current_release, second);
+    deployer
+        .roll_back(world.app, "staging", None, false)
+        .await
+        .unwrap();
+    assert_eq!(now().await.current_release, environment.current_release);
+    let back = live(&world);
+    assert_eq!(back.len(), 2);
+    assert!(back.iter().any(|i| i.id == production_instances[0].id));
 
     // A push to develop deploys staging; production follows its own branch.
     assert_eq!(

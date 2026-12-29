@@ -1743,6 +1743,11 @@ pub const ROUTES: &[RouteSpec] = &[
         Access::Needs(Permission::ManageSettings),
     ),
     route(
+        "POST",
+        "/v1/github/here",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
         "DELETE",
         "/v1/github",
         Access::Needs(Permission::ManageSettings),

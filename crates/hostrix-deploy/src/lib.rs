@@ -1142,10 +1142,9 @@ impl Deployer {
             }
             (Some(_), false) => t.skip("the tests run in native builds"),
             (Some(test), true) => {
-                let tests = Pipeline::new().then(
-                    CommandStep::new("tests", test.clone(), self.toolbox.build_timeout)
-                        .confined(self.toolbox.confiner.clone()),
-                );
+                let (timeout, confiner) = self.toolbox.limits_of(&plan);
+                let tests = Pipeline::new()
+                    .then(CommandStep::new("tests", test.clone(), timeout).confined(confiner));
                 let report = tests
                     .run(
                         StepContext {
@@ -2708,17 +2707,23 @@ impl Deployer {
     ///
     /// Refused over a destructive migration: [`Deployer::force_rollback`].
     pub async fn rollback(&self, app: AppId, to: Option<i64>) -> HostrixResult<Deployed> {
-        self.roll_back(app, to, false).await
+        self.roll_back(app, "production", to, false).await
     }
 
     /// The same, even over a destructive migration: a person knows the
     /// earlier release still works with the database.
     pub async fn force_rollback(&self, app: AppId, to: Option<i64>) -> HostrixResult<Deployed> {
-        self.roll_back(app, to, true).await
+        self.roll_back(app, "production", to, true).await
     }
 
-    async fn roll_back(&self, app: AppId, to: Option<i64>, force: bool) -> HostrixResult<Deployed> {
-        let environment = self.stores.environments().production(app).await?;
+    async fn roll_back(
+        &self,
+        app: AppId,
+        environment: &str,
+        to: Option<i64>,
+        force: bool,
+    ) -> HostrixResult<Deployed> {
+        let environment = self.stores.environments().named(app, environment).await?;
         // Kept ready by blue-green: the routes switch back, nothing starts.
         if let Some(standby) = self.blue_green.standby(environment.id)
             && to.is_none_or(|v| v == standby.version)
@@ -3678,32 +3683,42 @@ impl Deployer {
                     });
                     continue;
                 }
-                if let (Some(app), EventKind::RestartRequested) = (event.app, &event.kind) {
-                    let deployer = self.clone();
+                if let (Some(app), EventKind::RestartRequested { environment }) =
+                    (event.app, &event.kind)
+                {
+                    let (deployer, name) = (self.clone(), environment.clone());
                     queues.push(app, async move {
-                        if let Err(error) = deployer.restart(app).await {
-                            tracing::warn!(%app, %error, "the restart failed");
+                        if let Err(error) = deployer.restart_environment(app, &name).await {
+                            tracing::warn!(%app, environment = %name, %error, "the restart failed");
                         }
                     });
                     continue;
                 }
-                if let (Some(app), EventKind::RollbackRequested { to_version, force }) =
-                    (event.app, &event.kind)
+                if let (
+                    Some(app),
+                    EventKind::RollbackRequested {
+                        to_version,
+                        force,
+                        environment,
+                    },
+                ) = (event.app, &event.kind)
                 {
                     // During a canary, going back is sending it back: the
                     // release before still serves.
-                    let sent_back = match self.stores.environments().production(app).await {
-                        Ok(production) => self.canaries.decide(production.id, false),
+                    let place = self.stores.environments().named(app, environment).await;
+                    let sent_back = match place {
+                        Ok(place) => self.canaries.decide(place.id, false),
                         Err(_) => false,
                     };
                     if sent_back && to_version.is_none() {
                         continue;
                     }
-                    let deployer = self.clone();
+                    let (deployer, name) = (self.clone(), environment.clone());
                     let (to_version, force) = (*to_version, *force);
                     queues.push(app, async move {
-                        if let Err(error) = deployer.roll_back(app, to_version, force).await {
-                            tracing::warn!(%app, %error, "the rollback failed");
+                        if let Err(error) = deployer.roll_back(app, &name, to_version, force).await
+                        {
+                            tracing::warn!(%app, environment = %name, %error, "the rollback failed");
                         }
                     });
                     continue;

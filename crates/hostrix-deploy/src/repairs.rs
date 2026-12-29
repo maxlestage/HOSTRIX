@@ -57,6 +57,12 @@ impl Deployer {
         Ok(started)
     }
 
+    /// The same, for the environment `name` of `app`.
+    pub async fn restart_environment(&self, app: AppId, name: &str) -> HostrixResult<Deployed> {
+        let environment = self.stores.environments().named(app, name).await?;
+        self.restart_in(app, &environment).await
+    }
+
     async fn restart_in(
         &self,
         app: AppId,

@@ -41,6 +41,12 @@ it publishes it as a GitHub release of this repository only when
   the server, each application has `<application>.example.com` at once, those that were there too.
   It took the configuration file, and an application made before it got nothing. `PUT` and
   `DELETE /v1/server/domain`.
+- **GitHub follows the address of HOSTRIX**: when it changed, the pushes went on going to the old one
+  and deployed nothing. On a server restored elsewhere, an alert says where they go, and the page GitHub
+  has them sent here in one touch (`POST /v1/github/here`).
+- The tests of a build (`[build] test`) take the time and the memory the project asks for its build.
+- **Start again and Go back** are for every environment, not production alone: `?environment=staging`
+  on `restart`, `rollback` and `releases`, and in the dashboard.
 - **The page of an application opens it**: its addresses are links, each with its environment, as the
   deployments are; one without any says how to have one.
 - **The previews of the pull requests** are turned on from the page GitHub.

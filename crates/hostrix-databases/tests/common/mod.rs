@@ -37,7 +37,7 @@ impl EventSink for Alerts {
     fn publish(&self, event: Event) {
         match event.kind {
             EventKind::Alert { message, .. } => self.0.lock().unwrap().push(message),
-            EventKind::RestartRequested => self.1.lock().unwrap().extend(event.app),
+            EventKind::RestartRequested { .. } => self.1.lock().unwrap().extend(event.app),
             _ => {}
         }
     }

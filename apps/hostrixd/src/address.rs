@@ -8,6 +8,7 @@ use std::time::Duration;
 use hostrix_api::address::Address;
 use hostrix_config::{Chosen, HostrixConfig};
 use hostrix_contracts::prelude::*;
+use hostrix_github::Link;
 use hostrix_ssl::{Certificates, Challenges};
 
 use crate::services::Decided;
@@ -17,6 +18,9 @@ const VARIABLE: &str = "HOSTRIX_API__PUBLIC_URL";
 const NO_CERTIFICATES: &str = "this server has no certificates yet: run the installer again on it, with HOSTRIX_DOMAIN=ip and HOSTRIX_EMAIL=you@example.com";
 /// The domain of the applications at the last start, in the folder of the data.
 const LAST_DOMAIN: &str = "applications.domain";
+
+/// The address of HOSTRIX that GitHub was given last, there too.
+const LAST_HOME: &str = "home.address";
 
 /// Whether what `name` leads to, on its port `port`, is this server: it alone
 /// has the answer put in `challenges`. `shown`: what a person calls it; `own`:
@@ -203,6 +207,31 @@ pub(crate) async fn under_a_new_domain(
     Ok(())
 }
 
+/// At a start at another address than the last one, has GitHub send the pushes
+/// to it. When they go to a server that this one never was, what to say: it
+/// may be a copy of it, that must not take them.
+pub(crate) async fn pushes_follow(data: &std::path::Path, link: &Link) -> Option<String> {
+    let (file, now) = (data.join(LAST_HOME), link.home()?);
+    let last = std::fs::read_to_string(&file).ok();
+    let elsewhere = match link.follow_from(last.as_deref()).await {
+        Ok(elsewhere) => elsewhere,
+        // Asked again at the next start.
+        Err(error) => {
+            tracing::warn!(%error, "GitHub does not say where it sends the pushes");
+            return None;
+        }
+    };
+    if last.as_deref() != Some(now)
+        && let Err(error) = std::fs::write(&file, now)
+    {
+        tracing::warn!(%error, "the address of HOSTRIX was not kept");
+    }
+    let to = elsewhere?;
+    Some(format!(
+        "GitHub sends the pushes to {to}, not to this server: they deploy nothing here. If this server replaces it, touch \"Send them here\" in the page GitHub"
+    ))
+}
+
 /// Has the certificate of `name`, even when who asked did not wait.
 async fn certified(certificates: Certificates, name: String) -> HostrixResult<()> {
     let asked = tokio::spawn(async move { certificates.ensure(&name).await });
@@ -275,5 +304,48 @@ mod tests {
         let error = leads_here("nobody.invalid", "*.invalid", port, &ours, &elsewhere).await;
         let error = error.unwrap_err().to_string();
         assert!(error.contains("*.invalid leads nowhere yet"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn the_pushes_follow_this_server_not_a_copy_of_it() {
+        use hostrix_github::testing::{FakeGitHub, answer, pem};
+
+        const OLD: &str = "https://old.example.com";
+        const NEW: &str = "https://new.example.com";
+        let at = std::sync::Mutex::new(format!("{OLD}/v1/webhooks/github"));
+        let fake = FakeGitHub::new(move |req, _| {
+            assert_eq!(req.path, "/app/hook/config");
+            let mut at = at.lock().unwrap();
+            if let Some(body) = &req.body {
+                body["url"].as_str().unwrap().clone_into(&mut at);
+            }
+            answer(200, serde_json::json!({ "url": *at }))
+        });
+        let kept = serde_json::json!({
+            "app": { "id": 7, "slug": "hostrix-max", "name": "HOSTRIX max", "html_url": "", "owner": "max" },
+            "private_key": pem(),
+            "webhook_secret": "whsec-7",
+        });
+        // The keys follow a backup; the address of the last start does not.
+        let server = |home: &str, data: &std::path::Path| {
+            std::fs::write(data.join(hostrix_github::LINK_FILE), kept.to_string()).unwrap();
+            let clock = std::sync::Arc::new(hostrix_core::clock::ManualClock::default());
+            let app = hostrix_github::GitHubApp::waiting(fake.clone(), clock);
+            Link::open(app, data, "https://github.com", Some(home.to_owned())).unwrap()
+        };
+        let (own, copy) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (own, copy) = (own.path(), copy.path());
+        assert_eq!(pushes_follow(own, &server(OLD, own)).await, None);
+        for _ in 0..2 {
+            let said = pushes_follow(copy, &server("https://copy.example.com", copy)).await;
+            let said = said.unwrap();
+            assert!(said.contains("https://old.example.com/v1/webhooks/github"));
+        }
+        // This one changed of address: they follow, once.
+        let link = server(NEW, own);
+        assert_eq!(pushes_follow(own, &link).await, None);
+        assert_eq!(link.sends_elsewhere().await.unwrap(), None);
+        let seen = std::fs::read_to_string(own.join(LAST_HOME)).unwrap();
+        assert_eq!(seen, NEW);
     }
 }

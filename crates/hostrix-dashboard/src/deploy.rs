@@ -109,7 +109,8 @@ impl Dashboard {
             Act::Back => {
                 self.acting.version = None;
                 self.acting.releases = Load::Loading;
-                let path = format!("/v1/apps/{app}/releases?limit=10");
+                let of = self.of_place('&');
+                let path = format!("/v1/apps/{app}/releases?limit=10{of}");
                 self.ask(Key::Releases(app), "GET", path, None);
             }
             Act::Scale => {
@@ -117,6 +118,14 @@ impl Dashboard {
                 self.estimate();
             }
             Act::Deploy | Act::Restart => {}
+        }
+    }
+
+    /// What says the environment, after `mark`; nothing for production.
+    fn of_place(&self, mark: char) -> String {
+        match self.acting.environment.as_str() {
+            "production" => String::new(),
+            name => format!("{mark}environment={}", encode(name)),
         }
     }
 
@@ -158,13 +167,16 @@ impl Dashboard {
                 format!("/v1/apps/{app}/environments/{environment}/deploy"),
                 Some(serde_json::json!({})),
             ),
-            Act::Restart => (format!("/v1/apps/{app}/restart"), None),
+            Act::Restart => (
+                format!("/v1/apps/{app}/restart{}", self.of_place('?')),
+                None,
+            ),
             Act::Back => {
                 let Some(version) = self.acting.version else {
                     return;
                 };
                 (
-                    format!("/v1/apps/{app}/rollback"),
+                    format!("/v1/apps/{app}/rollback{}", self.of_place('?')),
                     Some(serde_json::json!({ "version": version })),
                 )
             }
@@ -239,18 +251,16 @@ pub(crate) fn section(d: &mut Dashboard, ui: &mut egui::Ui, environments: &[Stri
             }
         });
     }
-    let production = d.acting.environment == "production";
     ui.horizontal_wrapped(|ui| {
-        for (act, text, here) in [
-            (Act::Deploy, n("Deploy"), true),
-            // These two are those of production, for the API.
-            (Act::Restart, n("Start again"), production),
-            (Act::Back, n("Go back"), production),
-            (Act::Scale, n("Scale"), true),
+        for (act, text) in [
+            (Act::Deploy, n("Deploy")),
+            (Act::Restart, n("Start again")),
+            (Act::Back, n("Go back")),
+            (Act::Scale, n("Scale")),
         ] {
             let on = d.acting.act == Some(act);
             let button = egui::Button::new(t(text)).selected(on);
-            if here && ui.add(button.min_size(egui::vec2(72.0, 36.0))).clicked() {
+            if ui.add(button.min_size(egui::vec2(72.0, 36.0))).clicked() {
                 if on {
                     d.acting.act = None;
                 } else {
