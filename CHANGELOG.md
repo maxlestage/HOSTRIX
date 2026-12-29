@@ -170,6 +170,9 @@ it publishes it as a GitHub release of this repository only when
   proposed: migrations, background processes, tasks at an hour, variables, disks, databases.
 - **What a project asks for** can be changed or decided again from the dashboard, not only accepted
   or refused, and deployed from there.
+- **A dashboard without a browser**, `hostrix-app`: the same screens in a window, on a computer. It
+  asks for the address of the server, keeps the session for the person alone, and is built from the
+  sources for now.
 - **Scaling by itself** counts the web instances of an application alone. An instance of another
   environment that waits to start again is no longer forgotten by a deployment.
 - **A native application that writes in its own folder** (a cache, a log, a small database) could

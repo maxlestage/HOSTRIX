@@ -1565,6 +1565,9 @@ fn every_text_has_its_french_and_its_spanish() {
         include_str!("settings.rs"),
         include_str!("welcome.rs"),
         include_str!("web.rs"),
+        include_str!("connect.rs"),
+        include_str!("../../../apps/hostrix-app/src/lib.rs"),
+        include_str!("../../../apps/hostrix-app/src/native.rs"),
     ];
     let used: std::collections::BTreeSet<String> =
         sources.iter().flat_map(|s| texts_of(s)).collect();

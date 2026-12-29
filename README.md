@@ -20,6 +20,7 @@ Release notes, version by version: [`CHANGELOG.md`](CHANGELOG.md).
 | `apps/hostrix-agent` | The part that runs as root: firewall, services of the applications, updates |
 | `apps/hostrix-node` | Another machine of a cluster ([what it does today](docs/en/servers.md)) |
 | `apps/hostrix-cli` | `hostrix`, the command line |
+| `apps/hostrix-app` | The dashboard in a window of its own, without a browser |
 | `site/` | The presentation site, in Rythme 4 |
 | `tools/` | The tools of the repository, in Rythme 4 and Python |
 | `examples/plugins/` | A plugin to start from |

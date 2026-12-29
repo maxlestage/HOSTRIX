@@ -160,6 +160,21 @@ Lo que muestra y lo que hace:
   vuelve a preguntar al servidor en cuanto responde. Cerrar la sesión lo borra.
   Quien tenga el dispositivo puede leerlo: no lo active en uno compartido.
 
+### En una ventana propia
+
+`hostrix-app` es el mismo panel, sin navegador. Por ahora se compila desde las fuentes
+(`cargo build --release -p hostrix-app`) y solo se ha probado en Linux:
+
+- primero pide la dirección del servidor y comprueba que un HOSTRIX responde allí; sin HTTPS se
+  niega, salvo hacia esta máquina o la red privada;
+- la dirección, la sesión y las preferencias están en un archivo que solo usted lee
+  (`~/.config/hostrix-app/kept.json`, o la carpeta `HOSTRIX_APP_DIR`); cerrar la sesión la borra,
+  *Otro servidor* borra todo lo que vino del primero;
+- los archivos entregados (códigos de recuperación, facturas…) van a *Downloads* (o *Descargas*),
+  sin reemplazar otro;
+- entrar con Google u otro proveedor, y conectar GitHub, se hacen en el navegador; las
+  notificaciones siguen siendo las del panel instalado.
+
 ## Conectar GitHub
 
 Desde un teléfono, una vez HOSTRIX publicado en su nombre: la página **GitHub**
