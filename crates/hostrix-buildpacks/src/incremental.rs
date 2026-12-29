@@ -39,6 +39,7 @@ pub fn incremental_dirs(stack: Stack) -> &'static [&'static str] {
         Stack::Go
         | Stack::Python
         | Stack::Php
+        | Stack::Elixir
         | Stack::Rythme
         | Stack::Static
         | Stack::Docker

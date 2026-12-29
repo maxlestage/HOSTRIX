@@ -191,6 +191,13 @@ PROJECTS = {
              "&& rm -rf .git",
         # The page that says it is well: there is no other yet.
         path="/up", says="green", env={"SECRET_KEY_BASE": "0" * 64}, modes=("container",)),
+    # Elixir, as its own image makes it.
+    "phoenix": Project(
+        make="docker run --rm -v $PWD:/app -w /app docker.io/library/elixir:latest sh -c '"
+             "mix local.hex --force && mix archive.install hex phx_new --force && "
+             "yes | mix phx.new . --app shop --no-ecto --no-install && chown -R '$(id -u)' .'",
+        # Where it says it is: by the name of the application.
+        path="/", says="Phoenix Framework", env={"SECRET_KEY_BASE": "0" * 64}, modes=("container",)),
     # Others.
     "gin": Project(
         make="go mod tidy",

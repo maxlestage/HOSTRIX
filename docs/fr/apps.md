@@ -12,7 +12,7 @@
 3. **Poussez**. GitHub appelle `/v1/webhooks/github` (la livraison est vérifiée
    avec le secret du webhook, et jouée une seule fois) ; HOSTRIX récupère le
    commit et :
-   - **détecte** la pile (Rust, Node, Deno, Python, Go, PHP, Ruby, Java, .NET,
+   - **détecte** la pile (Rust, Node, Deno, Python, Go, PHP, Ruby, Elixir, Java, .NET,
      Rythme, un site statique ou un Dockerfile), ou lit `hostrix.toml` ;
    - **vérifie** que le serveur peut l'accueillir : le disque libre (`deployments.min_free_disk_mib`), la mémoire des nouvelles instances (`run.memory_mib` × `run.instances`, 128 Mio chacune si rien n'est dit), les ports ; sinon, il s'arrête là et dit ce qui manque ;
    - la **construit**, isolée, dans les limites de `[builds]`, et lance les
@@ -81,7 +81,7 @@ publiés, la somme de contrôle vérifiée avant toute extraction (et, pour Node
 l'un de ses publieurs, dont HOSTRIX porte les clés), dans `data_dir/runtimes`,
 puis les réutilise. Une version les garde en tête de son `PATH` ; restaurée sur
 un serveur neuf, elle est reconstruite. Un autre environnement manque (PHP,
-Ruby) : un conteneur ([`[runtimes]`](configuration.md#runtimes)), depuis
+Ruby, Elixir) : un conteneur ([`[runtimes]`](configuration.md#runtimes)), depuis
 l'image officielle du langage. Celle de PHP reçoit de quoi joindre MySQL et,
 avec un `composer.json`, PostgreSQL, `bcmath`, `intl`, `pcntl` et `zip`, ainsi
 que les extensions que lui ou ses paquets demandent (`"ext-redis": "*"`).
@@ -144,11 +144,21 @@ construction (Vite, Astro, Hugo…), est servi par HOSTRIX lui-même, nativement
 Dans un conteneur, [Caddy](https://caddyserver.com) fait de même.
 
 Une instance est prévenue qu'elle sert le public : `NODE_ENV=production` pour
-Node.js, `RAILS_ENV` et `RACK_ENV` pour Ruby, `APP_ENV=prod` pour Symfony, `GIN_MODE=release` pour Gin, et
+Node.js, `RAILS_ENV` et `RACK_ENV` pour Ruby, `MIX_ENV` pour Elixir, `APP_ENV=prod` pour Symfony, `GIN_MODE=release` pour Gin, et
 `PHP_CLI_SERVER_WORKERS=4` pour le serveur de PHP (combien de visiteurs il sert
 à la fois). Une [variable](#variables) à vous l'emporte. En production, Rails ne
 démarre pas sans sa clé : mettez `RAILS_MASTER_KEY` (le contenu de
 `config/master.key`) ou `SECRET_KEY_BASE` dans les [secrets](#secrets).
+
+**Phoenix** (Elixir) demande aussi `SECRET_KEY_BASE` (`mix phx.gen.secret`) et,
+avec une base de données, `DATABASE_URL`. Il reçoit son domaine dans `PHX_HOST`,
+sans quoi il envoie ses visiteurs vers `example.com` : celui qui a un
+certificat, sinon le plus ancien ; votre `PHX_HOST` l'emporte. Déployez de
+nouveau après avoir changé de domaine. HOSTRIX n'exécute pas ses migrations :
+dites-le dans `run.command`, `mix ecto.migrate && mix phx.server`. Un projet
+« umbrella » est construit et démarré depuis sa racine. La version d'Elixir vient
+de `.tool-versions`, `mise.toml` ou `elixir_buildpack.config`, sinon c'est la plus
+récente que `mix.exs` accepte.
 
 Elle est aussi prévenue de croire le proxy de HOSTRIX, qui dit qui demande, pour
 quel nom et si c'est en HTTPS, et retire ce qu'un visiteur en prétend : Angular,
@@ -164,7 +174,7 @@ signalée avec son emplacement.
 
 ```toml
 [app]
-stack = "rust"            # rust, node, python, go, php, ruby, java, dotnet, rythme, static, docker
+stack = "rust"            # rust, node, python, go, php, ruby, elixir, java, dotnet, rythme, static, docker
 mode = "native"           # ou "container"
 root = "services/api"     # où est le projet, dans un monodépôt
 
@@ -331,7 +341,7 @@ alerte le dit, et :
 
 Elles sont trouvées dans les dossiers `migrations`, `migration`, `migrate` et
 `alembic/versions`, en SQL (Prisma, sqlx, Diesel, goose, dbmate, Flyway…) ou dans
-le code de Rails, Django, Alembic, Laravel, Knex, Sequelize, TypeORM et Entity
+le code de Rails, Django, Alembic, Laravel, Knex, Sequelize, TypeORM, Ecto et Entity
 Framework ; ce qui les annule (`down`) ne compte pas.
 
 ```toml

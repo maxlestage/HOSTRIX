@@ -169,6 +169,7 @@ fn by_stack(plan: &Plan) -> Buildpack {
             ],
         ),
         Stack::Ruby => interpreted("ruby", &[], &["tmp", "log"]),
+        Stack::Elixir => interpreted("elixir", &[], &["assets/node_modules"]),
         Stack::Php => interpreted(
             "php",
             &[("COMPOSER_NO_INTERACTION", "1"), ("COMPOSER_NO_AUDIT", "1")],

@@ -498,6 +498,10 @@ const RUBY: &[(&str, &str)] = &[
     ("RAILS_SERVE_STATIC_FILES", "1"),
 ];
 
+/// The address of the application is given to it at its start, when it has
+/// one: `PHX_HOST`.
+const ELIXIR: &[(&str, &str)] = &[("MIX_ENV", "prod"), ("PHX_SERVER", "true")];
+
 /// Auth.js refuses every sign-in without it but at two hosts it knows.
 const AUTH_JS: (&str, &str) = ("AUTH_TRUST_HOST", "true");
 
@@ -534,6 +538,7 @@ impl Plan {
             // Gin says each of its requests and its routes otherwise.
             Stack::Go if self.framework.as_deref() == Some("gin") => &[("GIN_MODE", "release")],
             Stack::Ruby => RUBY,
+            Stack::Elixir => ELIXIR,
             Stack::Php if self.framework.as_deref() == Some("symfony") => {
                 &[("APP_ENV", "prod"), PHP_WORKERS]
             }
@@ -546,6 +551,7 @@ impl Plan {
     pub fn production_build(&self) -> &'static [(&'static str, &'static str)] {
         match self.stack {
             Stack::Ruby => RUBY,
+            Stack::Elixir => &[("MIX_ENV", "prod")],
             Stack::Php if self.framework.as_deref() == Some("symfony") => &[("APP_ENV", "prod")],
             _ => &[],
         }

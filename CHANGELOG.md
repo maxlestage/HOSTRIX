@@ -139,6 +139,11 @@ it publishes it as a GitHub release of this repository only when
 - **Java projects of several modules**: the module that makes the application is found and built
   with those it uses. **Maven and Gradle** are installed by HOSTRIX for a project without its
   wrapper, their checksums verified.
+- **Elixir and Phoenix** are recognized, umbrellas too, and deployed in a container: the assets
+  made, the domain given to Phoenix (without it, it sends its visitors to `example.com`), its
+  variables and its database proposed, and its migrations read before going back.
+- **A Java project that does not say its version** is built in a container: the image asked for
+  did not exist; nor did that of an exact version of Java (`21.0.5`), of Deno `2.5` or of .NET `10`.
 - **Workspaces of Node.js** (npm, pnpm, Yarn, Bun, Turborepo): an application of the repository is
   built from the root, after the packages it uses, and starts in its folder. The packages used by
   others, the documentation and the tests are no longer taken for the application, which the

@@ -330,6 +330,47 @@ fn each_ecosystem_pins_its_version() {
             "Gemfile",
         ),
         (
+            Stack::Elixir,
+            vec![("mix.exs", "[app: :shop, elixir: \"~> 1.17\"]\n")],
+            Runtime::Elixir,
+            ">=1.17",
+            "mix.exs",
+        ),
+        (
+            Stack::Elixir,
+            vec![("mix.exs", "[elixir: \"~> 1.14.2 or ~> 1.15\"]\n")],
+            Runtime::Elixir,
+            "~> 1.14.2 || >=1.15",
+            "mix.exs",
+        ),
+        (
+            Stack::Elixir,
+            vec![
+                ("mix.exs", "[elixir: \"~> 1.17\"]\n"),
+                ("elixir_buildpack.config", "elixir_version=1.18.4\n"),
+            ],
+            Runtime::Elixir,
+            "1.18.4",
+            "elixir_buildpack.config",
+        ),
+        (
+            Stack::Elixir,
+            vec![
+                ("mix.exs", ""),
+                (".tool-versions", "erlang 27.3\nelixir 1.18.4-otp-27\n"),
+            ],
+            Runtime::Elixir,
+            "1.18.4",
+            ".tool-versions",
+        ),
+        (
+            Stack::Elixir,
+            vec![("mix.exs", "[elixir: \"whatever\"]\n")],
+            Runtime::Elixir,
+            "stable",
+            "default",
+        ),
+        (
             Stack::Php,
             vec![("composer.json", r#"{"require":{"php":"^8.3"}}"#)],
             Runtime::Php,
@@ -2376,6 +2417,23 @@ mod choice {
         assert_eq!(
             image_for(Runtime::Dotnet, Some("10.0")).unwrap(),
             "mcr.microsoft.com/dotnet/sdk:10.0"
+        );
+        assert_eq!(
+            image_for(Runtime::Dotnet, Some("10")).unwrap(),
+            "mcr.microsoft.com/dotnet/sdk:10.0"
+        );
+        assert_eq!(
+            image_for(Runtime::Java, Some("21.0.5")).unwrap(),
+            "docker.io/library/eclipse-temurin:21-jdk"
+        );
+        assert_eq!(
+            image_for(Runtime::Deno, Some("2.5")).unwrap(),
+            "docker.io/denoland/deno:latest"
+        );
+        // There is no `eclipse-temurin:jdk`.
+        assert_eq!(
+            image_for(Runtime::Java, None).unwrap(),
+            "docker.io/library/eclipse-temurin:latest"
         );
         assert_eq!(image_for(Runtime::Facile, None), None);
         for (output, expected) in [

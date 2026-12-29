@@ -13,6 +13,7 @@
 //! | Python | `.python-version`, `runtime.txt`, `requires-python`, `Pipfile` |
 //! | Rust | `rust-toolchain.toml`, `rust-toolchain`, `rust-version` (a minimum) |
 //! | Go | the `toolchain` line of `go.mod`, else its `go` line (a minimum) |
+//! | Elixir | `elixir_buildpack.config`, the `elixir:` line of `mix.exs` |
 //! | Ruby | `.ruby-version`, the `ruby` line of the `Gemfile` |
 //! | PHP | `config.platform.php`, `require.php` of `composer.json` |
 //! | Java | `.java-version`, `system.properties`, `java.version` of `pom.xml` |
@@ -74,6 +75,8 @@ pub enum Runtime {
     Go,
     /// Ruby.
     Ruby,
+    /// Elixir, with its Erlang.
+    Elixir,
     /// PHP.
     Php,
     /// Java (a JDK).
@@ -92,7 +95,7 @@ pub enum Runtime {
 
 impl Runtime {
     /// Every runtime.
-    pub const ALL: [Runtime; 14] = [
+    pub const ALL: [Runtime; 15] = [
         Runtime::Node,
         Runtime::Bun,
         Runtime::Deno,
@@ -100,6 +103,7 @@ impl Runtime {
         Runtime::Rust,
         Runtime::Go,
         Runtime::Ruby,
+        Runtime::Elixir,
         Runtime::Php,
         Runtime::Java,
         Runtime::Maven,
@@ -119,6 +123,7 @@ impl Runtime {
             Runtime::Rust => "rust",
             Runtime::Go => "go",
             Runtime::Ruby => "ruby",
+            Runtime::Elixir => "elixir",
             Runtime::Php => "php",
             Runtime::Java => "java",
             Runtime::Maven => "maven",
@@ -139,6 +144,7 @@ impl Runtime {
             "rust" => Runtime::Rust,
             "go" | "golang" => Runtime::Go,
             "ruby" => Runtime::Ruby,
+            "elixir" => Runtime::Elixir,
             "php" => Runtime::Php,
             "java" => Runtime::Java,
             "maven" => Runtime::Maven,
@@ -264,13 +270,14 @@ fn shared_pins(dir: &Path) -> HostrixResult<BTreeMap<Runtime, (String, String)>>
     Ok(pins)
 }
 
-/// `temurin-21.0.5` → `21.0.5`, `go1.25.3` → `1.25.3`, `ruby-3.4.1` → `3.4.1`.
+/// `temurin-21.0.5` → `21.0.5`, `1.18.4-otp-27` → `1.18.4`, `go1.25.3` → `1.25.3`, `ruby-3.4.1` → `3.4.1`.
 fn clean(runtime: Runtime, version: &str) -> String {
     let version = version.trim();
     let version = match runtime {
         Runtime::Java => version.rsplit_once('-').map_or(version, |(_, v)| v),
         Runtime::Go => version.strip_prefix("go").unwrap_or(version),
         Runtime::Ruby => version.strip_prefix("ruby-").unwrap_or(version),
+        Runtime::Elixir => version.split("-otp-").next().unwrap_or(version),
         Runtime::Python => version.strip_prefix("python-").unwrap_or(version),
         _ => version,
     };
@@ -410,6 +417,24 @@ fn own_pin(dir: &Path, runtime: Runtime) -> HostrixResult<Option<(String, String
                     .map(|v| (v.to_owned(), "Gemfile".to_owned()))
             })
         }
+        Runtime::Elixir => {
+            // That of Heroku, then what Mix checks.
+            let given = read(dir, "elixir_buildpack.config")?.and_then(|text| {
+                text.lines()
+                    .find_map(|line| line.trim().strip_prefix("elixir_version="))
+                    .map(|v| v.trim().trim_matches(['"', '\'']).to_owned())
+                    .filter(|v| v.starts_with(|c: char| c.is_ascii_digit()))
+            });
+            match given {
+                Some(version) => Some((
+                    clean(Runtime::Elixir, &version),
+                    "elixir_buildpack.config".to_owned(),
+                )),
+                None => {
+                    read(dir, "mix.exs")?.and_then(|text| mix(&text).map(|v| (v, "mix.exs".into())))
+                }
+            }
+        }
         Runtime::Php => {
             let composer: Value = read(dir, "composer.json")?
                 .and_then(|t| serde_json::from_str(&t).ok())
@@ -492,6 +517,44 @@ fn wrapped(dir: &Path, file: &str) -> HostrixResult<Option<(String, String)>> {
     Ok(said.map(|version| (version, file.to_owned())))
 }
 
+/// The versions of Elixir that the `mix.exs` of `text` accepts, as the others
+/// say it: `~> 1.14 or ~> 1.15`. There is one major version: `~> 1.17` is any
+/// from there.
+fn mix(text: &str) -> Option<String> {
+    let (_, rest) = text.split_once("elixir:")?;
+    let asked = rest.trim_start().strip_prefix('"')?.split('"').next()?;
+    let said: Vec<String> = asked
+        .split(" or ")
+        .map(|part| {
+            let part = part.replace(" and ", ", ");
+            match part.trim().strip_prefix("~>") {
+                Some(version) if version.matches('.').count() == 1 && !version.contains(',') => {
+                    format!(">={}", version.trim())
+                }
+                _ => part,
+            }
+        })
+        .collect();
+    let said = said.join(" || ");
+    // Mix says what it does not accept: it is not for here to stop.
+    said.parse::<Requirement>().ok().map(|_| said)
+}
+
+/// Whether the Elixir project in `dir`, or an application of its umbrella,
+/// has its assets made by npm.
+fn elixir_assets(dir: &Path) -> HostrixResult<bool> {
+    const PACKAGE: &str = "assets/package.json";
+    if dir.join(PACKAGE).is_file() {
+        return Ok(true);
+    }
+    match std::fs::read_dir(dir.join("apps")) {
+        Ok(found) => Ok(found
+            .filter_map(Result::ok)
+            .any(|app| app.path().join(PACKAGE).is_file())),
+        Err(_) => Ok(false),
+    }
+}
+
 /// The runtimes a project of `stack` needs, before what the files add.
 fn needed(dir: &Path, stack: Stack) -> HostrixResult<Vec<Runtime>> {
     let has = |name: &str| dir.join(name).is_file();
@@ -521,6 +584,8 @@ fn needed(dir: &Path, stack: Stack) -> HostrixResult<Vec<Runtime>> {
         Stack::Php => vec![Runtime::Php],
         Stack::Ruby if frontend => vec![Runtime::Ruby, Runtime::Node],
         Stack::Ruby => vec![Runtime::Ruby],
+        Stack::Elixir if elixir_assets(dir)? => vec![Runtime::Elixir, Runtime::Node],
+        Stack::Elixir => vec![Runtime::Elixir],
         // Their wrapper, when it is there, brings them.
         Stack::Java if has("pom.xml") && !has("mvnw") => vec![Runtime::Java, Runtime::Maven],
         Stack::Java if !has("pom.xml") && !has("gradlew") => {

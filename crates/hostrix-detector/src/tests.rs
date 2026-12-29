@@ -1257,6 +1257,133 @@ mod ruby {
     }
 }
 
+mod elixir {
+    use super::*;
+
+    const PHOENIX: &str = r#"defmodule Shop.MixProject do
+  def project do
+    [app: :shop, elixir: "~> 1.17", deps: deps(), aliases: aliases()]
+  end
+
+  def application do
+    [mod: {Shop.Application, []}, extra_applications: [:logger]]
+  end
+
+  # {:raxx, "~> 1.0"}
+  defp deps do
+    [{:phoenix, "~> 1.8"}, {:postgrex, ">= 0.0.0"}, {:bandit, "~> 1.5"}]
+  end
+
+  defp aliases do
+    ["assets.deploy": ["esbuild shop --minify", "phx.digest"]]
+  end
+end
+"#;
+    const BASE: &str = "mix local.hex --force && mix local.rebar --force && mix deps.get --only prod && mix compile";
+
+    fn elixir(dir: &Path) -> Finding {
+        crate::elixir::detect(dir).unwrap().unwrap()
+    }
+
+    #[test]
+    fn a_phoenix_application() {
+        let (_tmp, dir) = project("shop", &[("mix.exs", PHOENIX)]);
+        let found = elixir(&dir);
+        assert_eq!(found.detection.stack, Stack::Elixir);
+        assert_eq!(found.detection.framework.as_deref(), Some("phoenix"));
+        assert_eq!(
+            found.hints.build,
+            Some(format!("{BASE} && mix assets.deploy"))
+        );
+        assert_eq!(found.hints.run.as_deref(), Some("mix phx.server"));
+        assert_eq!(found.hints.runtime_version.as_deref(), Some("~> 1.17"));
+    }
+
+    /// Before Phoenix 1.6, webpack makes the assets.
+    #[test]
+    fn a_phoenix_application_with_npm() {
+        let old = PHOENIX.replace("assets.deploy", "test");
+        let (_tmp, dir) = project(
+            "shop",
+            &[
+                ("mix.exs", old.as_str()),
+                (
+                    "assets/package.json",
+                    r#"{"scripts": {"deploy": "webpack"}}"#,
+                ),
+                ("assets/package-lock.json", "{}"),
+            ],
+        );
+        assert_eq!(
+            elixir(&dir).hints.build,
+            Some(format!(
+                "{BASE} && npm ci --prefix assets && npm run deploy --prefix assets && mix phx.digest"
+            ))
+        );
+    }
+
+    #[test]
+    fn an_umbrella_is_built_from_its_root() {
+        let (_tmp, dir) = project(
+            "shop",
+            &[
+                (
+                    "mix.exs",
+                    "def project do\n[apps_path: \"apps\", deps: []]\nend\n",
+                ),
+                (
+                    "apps/shop/mix.exs",
+                    "[app: :shop, mod: {Shop.Application, []}, deps: [{:myxql, \"~> 0.7\"}]]\n",
+                ),
+                ("apps/shop_web/mix.exs", PHOENIX),
+                ("apps/notes/README.md", ""),
+            ],
+        );
+        assert_eq!(
+            crate::elixir::members(&dir).unwrap(),
+            ["apps/shop", "apps/shop_web"]
+        );
+        let analysis = crate::analyze(&dir, None).unwrap();
+        assert!(!analysis.ambiguous, "{analysis:?}");
+        let chosen = analysis.chosen.unwrap();
+        assert_eq!(chosen.root, ".");
+        assert_eq!(
+            chosen.finding.hints.build,
+            Some(format!("{BASE} && (cd apps/shop_web && mix assets.deploy)"))
+        );
+        let services: Vec<_> = analysis.needs.services.iter().map(|s| s.service).collect();
+        assert_eq!(
+            services,
+            [
+                crate::needs::Service::Postgresql,
+                crate::needs::Service::Mysql
+            ]
+        );
+    }
+
+    #[test]
+    fn a_program_is_started_and_a_library_is_not() {
+        let program = "[app: :bot, mod: {Bot.Application, []}, deps: [{:plug_cowboy, \"~> 2.0\"}]]";
+        let (_tmp, dir) = project("bot", &[("mix.exs", program)]);
+        let found = elixir(&dir);
+        assert_eq!(found.hints.run.as_deref(), Some("mix run --no-halt"));
+        assert_eq!(found.hints.build.as_deref(), Some(BASE));
+        assert_eq!(found.detection.framework, None);
+
+        for library in [
+            "[app: :words, deps: []]",
+            "[app: :words, package: package(), mod: {Words.Application, []}]",
+        ] {
+            let (_tmp, dir) = project("words", &[("mix.exs", library)]);
+            assert_eq!(elixir(&dir).hints.run, None);
+        }
+
+        // What it names outside the project is not read.
+        let (_tmp, dir) = project("shop", &[("mix.exs", "[apps_path: \"../apps\"]")]);
+        assert!(crate::elixir::members(&dir).unwrap().is_empty());
+    }
+}
+
 mod java {
     use super::*;
 

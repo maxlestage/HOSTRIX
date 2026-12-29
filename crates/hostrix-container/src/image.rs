@@ -19,7 +19,7 @@ use hostrix_contracts::model::Stack;
 use hostrix_contracts::ports::LogSink;
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::id::{AppId, BuildId};
-use hostrix_core::programs::PYTHON;
+use hostrix_core::programs::{MIX, PYTHON};
 use hostrix_dependency::choice::{FRANKENPHP, image_of};
 use hostrix_dependency::{Runtime, RuntimeRequest};
 use hostrix_manifest::Plan;
@@ -495,6 +495,9 @@ pub fn generate(plan: &Plan, requests: &[RuntimeRequest]) -> HostrixResult<Strin
          chown {DEFAULT_USER} /app {HOME}\nWORKDIR /app\nENV HOME={HOME}"
     );
     let _ = writeln!(text, "COPY --chown={DEFAULT_USER} . .");
+    if request.runtime == Runtime::Elixir {
+        let _ = writeln!(text, "ENV MIX_HOME=/app/{MIX}");
+    }
     // What the project installs for itself, as in a native build.
     let _ = writeln!(
         text,

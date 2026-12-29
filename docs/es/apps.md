@@ -13,7 +13,7 @@
 3. **Haga push**. GitHub llama a `/v1/webhooks/github` (la entrega se comprueba
    con el secreto del webhook, y se procesa una sola vez); HOSTRIX obtiene el
    commit y:
-   - **detecta** la tecnología (Rust, Node, Deno, Python, Go, PHP, Ruby, Java, .NET,
+   - **detecta** la tecnología (Rust, Node, Deno, Python, Go, PHP, Ruby, Elixir, Java, .NET,
      Rythme, un sitio estático o un Dockerfile), o lee `hostrix.toml`;
    - **comprueba** que el servidor puede acogerla: el disco libre (`deployments.min_free_disk_mib`), la memoria de las nuevas instancias (`run.memory_mib` × `run.instances`, 128 MiB cada una si no se indica), los puertos; si no, se detiene ahí y dice lo que falta;
    - la **construye**, aislada, dentro de los límites de `[builds]`, y ejecuta
@@ -79,7 +79,7 @@ Gradle, .NET, Bun, Deno, Rythme y Facile, desde donde se publican, con la suma d
 extraer nada (y, para Node.js, su lista de sumas firmada por uno de sus
 publicadores, cuyas claves lleva HOSTRIX), en `data_dir/runtimes`, y luego los
 reutiliza. Una versión los mantiene primero en su `PATH`; restaurada en un
-servidor nuevo, se vuelve a construir. Si falta otro entorno (PHP, Ruby):
+servidor nuevo, se vuelve a construir. Si falta otro entorno (PHP, Ruby, Elixir):
 un contenedor ([`[runtimes]`](configuration.md#runtimes)), desde la imagen
 oficial del lenguaje. La de PHP recibe lo necesario para llegar a MySQL y, con
 un `composer.json`, a PostgreSQL, `bcmath`, `intl`, `pcntl` y `zip`, además de
@@ -142,11 +142,21 @@ construcción (Vite, Astro, Hugo…), lo sirve el propio HOSTRIX, de forma nativ
 En un contenedor, [Caddy](https://caddyserver.com) hace lo mismo.
 
 Una instancia sabe que atiende al público: `NODE_ENV=production` para Node.js,
-`RAILS_ENV` y `RACK_ENV` para Ruby, `APP_ENV=prod` para Symfony, `GIN_MODE=release` para Gin, y
+`RAILS_ENV` y `RACK_ENV` para Ruby, `MIX_ENV` para Elixir, `APP_ENV=prod` para Symfony, `GIN_MODE=release` para Gin, y
 `PHP_CLI_SERVER_WORKERS=4` para el servidor de PHP (a cuántos visitantes atiende
 a la vez). Una [variable](#variables) suya prevalece. En producción, Rails no
 arranca sin su clave: ponga `RAILS_MASTER_KEY` (el contenido de
 `config/master.key`) o `SECRET_KEY_BASE` en los [secretos](#secretos).
+
+**Phoenix** (Elixir) también pide `SECRET_KEY_BASE` (`mix phx.gen.secret`) y, con
+una base de datos, `DATABASE_URL`. Recibe su dominio en `PHX_HOST`, sin el cual
+envía a sus visitantes a `example.com`: el que tiene un certificado o, si no, el
+más antiguo; un `PHX_HOST` suyo prevalece. Despliegue de nuevo después de cambiar
+de dominio. HOSTRIX no ejecuta sus migraciones: dígalo en `run.command`,
+`mix ecto.migrate && mix phx.server`. Un proyecto «umbrella» se construye y se
+arranca desde su raíz. La versión de Elixir viene de `.tool-versions`,
+`mise.toml` o `elixir_buildpack.config`; si no, es la más reciente que acepta
+`mix.exs`.
 
 También sabe que puede creer al proxy de HOSTRIX, que dice quién pide, para qué
 nombre y si es por HTTPS, y retira lo que un visitante pretenda de ello:
@@ -162,7 +172,7 @@ con su ubicación.
 
 ```toml
 [app]
-stack = "rust"            # rust, node, python, go, php, ruby, java, dotnet, rythme, static, docker
+stack = "rust"            # rust, node, python, go, php, ruby, elixir, java, dotnet, rythme, static, docker
 mode = "native"           # o "container"
 root = "services/api"     # dónde está el proyecto, en un monorrepositorio
 
@@ -324,7 +334,7 @@ hace queda marcada `"reversible": false`, una alerta lo dice, y:
 
 Se encuentran en las carpetas `migrations`, `migration`, `migrate` y
 `alembic/versions`, en SQL (Prisma, sqlx, Diesel, goose, dbmate, Flyway…) o en el
-código de Rails, Django, Alembic, Laravel, Knex, Sequelize, TypeORM y Entity
+código de Rails, Django, Alembic, Laravel, Knex, Sequelize, TypeORM, Ecto y Entity
 Framework; lo que las deshace (`down`) no cuenta.
 
 ```toml

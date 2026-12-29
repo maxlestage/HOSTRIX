@@ -27,7 +27,7 @@ use serde::{Deserialize, Serialize};
 use crate::needs::Needs;
 use crate::workspace::Workspace;
 use crate::{
-    Finding, Hints, deno, docker, dotnet, go, java, node, php, python, ruby, rust, rythme,
+    Finding, Hints, deno, docker, dotnet, elixir, go, java, node, php, python, ruby, rust, rythme,
     static_site, wasm,
 };
 
@@ -36,6 +36,8 @@ pub(crate) const SKIPPED: &[&str] = &[
     "node_modules",
     "target",
     "vendor",
+    "deps",
+    "_build",
     "dist",
     "build",
     "out",
@@ -116,7 +118,7 @@ type Detect = fn(&Path) -> HostrixResult<Option<Finding>>;
 
 /// Every detector, on `dir`.
 fn findings(dir: &Path) -> HostrixResult<Vec<Finding>> {
-    let detectors: [Detect; 13] = [
+    let detectors: [Detect; 14] = [
         rust::detect,
         node::detect,
         deno::detect,
@@ -124,6 +126,7 @@ fn findings(dir: &Path) -> HostrixResult<Vec<Finding>> {
         go::detect,
         php::detect,
         ruby::detect,
+        elixir::detect,
         java::detect,
         dotnet::detect,
         rythme::detect,

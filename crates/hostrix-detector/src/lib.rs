@@ -14,6 +14,7 @@
 //! - [`go`]: `go.mod`, the program under `cmd/`;
 //! - [`php`]: Composer, Laravel, Symfony;
 //! - [`ruby`]: Bundler, Rails, Rack;
+//! - [`elixir`]: Mix, Phoenix, umbrellas;
 //! - [`java`]: Maven, Gradle, Spring Boot, Quarkus, Micronaut;
 //! - [`dotnet`]: `.csproj`, ASP.NET Core;
 //! - [`rythme`]: Facile applications and Rythme programs;
@@ -40,6 +41,7 @@ pub mod compose;
 pub mod deno;
 pub mod docker;
 pub mod dotnet;
+pub mod elixir;
 pub mod go;
 pub mod java;
 pub mod migrations;
@@ -152,6 +154,7 @@ detectors! {
     GoDetector => go, "Go";
     PhpDetector => php, "PHP";
     RubyDetector => ruby, "Ruby";
+    ElixirDetector => elixir, "Elixir";
     JavaDetector => java, "Java";
     DotnetDetector => dotnet, ".NET";
     RythmeDetector => rythme, "Rythme and Facile";

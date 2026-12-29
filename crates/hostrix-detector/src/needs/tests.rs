@@ -170,6 +170,23 @@ fn each_language_reads_its_variables_its_own_way() {
             "var a = Environment.GetEnvironmentVariable(\"A_NAME\");",
             &[("A_NAME", true)],
         ),
+        (
+            Language::Elixir,
+            "a = System.get_env(\"A_NAME\") ||\n  raise \"missing\"\n\
+             b = System.get_env(\"B_NAME\") || \"10\"\n\
+             c = System.get_env(\"C_NAME\", \"4000\")\n\
+             if System.get_env(\"D_NAME\") do\n\
+             e = System.fetch_env!(\"E_NAME\")\n\
+             #   key: System.fetch_env!(\"F_NAME\")\n\
+             host = System.get_env(\"PHX_HOST\") || \"example.com\"\n",
+            &[
+                ("A_NAME", true),
+                ("B_NAME", false),
+                ("C_NAME", false),
+                ("D_NAME", false),
+                ("E_NAME", true),
+            ],
+        ),
     ];
     for (language, text, expected) in cases {
         let found: Vec<(String, bool)> = read_in(text, *language);
