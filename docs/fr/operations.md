@@ -109,7 +109,9 @@ hostrix backups shop off                   # de nouveau les seules sauvegardes d
 
 ### Restaurer une application, ou un volume
 
-Pendant que hostrixd tourne, sans toucher à rien d'autre :
+Depuis un téléphone : la page de l'application, *Sauvegardes → Ramener ses
+données*, puis le jour. Son rythme et sa durée de garde s'y choisissent aussi.
+Ou, pendant que hostrixd tourne, sans toucher à rien d'autre :
 
 ```sh
 hostrix backups shop restorable                          # ses sauvegardes et celles du serveur

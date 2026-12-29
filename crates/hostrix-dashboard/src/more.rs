@@ -405,6 +405,9 @@ impl Dashboard {
             Key::Cluster(name) => self.cluster_data(&name, &answer),
             Key::Settings(name, part) => self.settings_data(&name, part, &answer),
             Key::AppDeleted => self.app_deleted(&answer),
+            key @ (Key::Restorable(_) | Key::RestoreAsked(_) | Key::PolicyAsked(_)) => {
+                self.restoring_data(&key, &answer);
+            }
             Key::Address => self.address_data(&answer),
             key @ (Key::ChannelAdded | Key::ChannelRemoved) => self.channel_data(&key, &answer),
             key @ (Key::Supply | Key::SupplyChosen) => self.supply_data(&key, &answer),

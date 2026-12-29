@@ -105,7 +105,9 @@ hostrix backups shop off                   # de nuevo solo las copias del servid
 
 ### Restaurar una aplicación, o un volumen
 
-Mientras hostrixd funciona, sin tocar nada más:
+Desde un teléfono: la página de la aplicación, *Copias de seguridad → Recuperar sus datos*, y
+después el día. Allí se eligen también su frecuencia y cuánto se guardan. O,
+mientras hostrixd funciona, sin tocar nada más:
 
 ```sh
 hostrix backups shop restorable                          # sus copias y las del servidor

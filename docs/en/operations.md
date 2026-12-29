@@ -104,7 +104,9 @@ hostrix backups shop off                   # only the backups of the server agai
 
 ### Restore one application, or one volume
 
-While hostrixd runs, without touching anything else:
+From a phone: the page of the application, *Backups → Bring its data back*, then
+the day. How often it is backed up, and for how long, is chosen there too. Or,
+while hostrixd runs, touching nothing else:
 
 ```sh
 hostrix backups shop restorable                          # its own backups and those of the server

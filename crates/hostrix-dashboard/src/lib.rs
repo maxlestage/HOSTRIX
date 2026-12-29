@@ -58,6 +58,7 @@ pub mod offline;
 pub mod organizations;
 mod pages;
 pub mod regions;
+pub mod restore;
 pub mod security;
 pub mod services;
 pub mod settings;
@@ -535,6 +536,12 @@ pub(crate) enum Key {
     AppDeleted,
     Alerts,
     AlertsTested,
+    /// What an application can be brought back from.
+    Restorable(String),
+    /// An application is asked to be brought back.
+    RestoreAsked(String),
+    /// How an application is backed up was decided.
+    PolicyAsked(String),
     /// Where HOSTRIX itself is.
     Address,
     /// A channel added, or removed.
@@ -768,6 +775,8 @@ pub struct Dashboard {
     pub buckets: buckets::Buckets,
     /// What is copied elsewhere.
     pub copies: copies::Copies,
+    /// An application being brought back, and how it is backed up.
+    pub restoring: restore::Form,
     /// Where HOSTRIX itself is.
     pub address: address::Place,
     /// A channel of the alerts being typed.
@@ -886,6 +895,7 @@ impl Dashboard {
             advice: advice::Advice::default(),
             buckets: buckets::Buckets::default(),
             copies: copies::Copies::default(),
+            restoring: restore::Form::default(),
             address: address::Place::default(),
             channel: channels::Form::default(),
             supply: supply::Supply::default(),

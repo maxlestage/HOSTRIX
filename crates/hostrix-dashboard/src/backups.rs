@@ -1,8 +1,6 @@
 //! The backups of an application: how they go, what would be lost, how
-//! long it would take to be back, and making or checking one now.
-//!
-//! Restoring replaces the data of the application: it is left to the
-//! command line, where the name is said again.
+//! long it would take to be back, and making or checking one now. Bringing
+//! its data back is in [`crate::restore`].
 
 use egui::RichText;
 use serde::Deserialize;
@@ -30,6 +28,9 @@ pub struct Backups {
     pub error: Option<String>,
     /// Those kept, the newest first.
     pub backups: Vec<Backup>,
+    /// Those brought back, the newest first.
+    #[serde(default)]
+    pub restores: Vec<crate::restore::Restore>,
     /// The last control restores.
     #[serde(default)]
     pub checks: Vec<Check>,
@@ -42,6 +43,14 @@ pub struct Policy {
     pub enabled: bool,
     /// Hours between two.
     pub every_hours: i64,
+    /// How many are kept.
+    pub keep_last: i64,
+    /// Of how many days, the last of each.
+    pub keep_daily: i64,
+    /// Of how many weeks.
+    pub keep_weekly: i64,
+    /// Of how many months.
+    pub keep_monthly: i64,
     /// Where they go; none: everywhere.
     pub destinations: Vec<String>,
 }
@@ -153,6 +162,7 @@ impl Dashboard {
     /// Asks the backups of `name`, and how far it is from its objectives.
     pub(crate) fn ask_backups(&mut self, name: &str) {
         self.backups_off = false;
+        self.restoring = crate::restore::Form::default();
         self.backups = Load::Loading;
         self.ask(
             Key::Backups(name.to_owned()),
@@ -206,14 +216,15 @@ impl Dashboard {
             Key::BackupAsked(name, check) if here(&name) => {
                 self.said = Some(match answer {
                     Err(failure) => (false, problem(failure)),
-                    Ok(_) if check => (
+                    Ok(_) if !check => {
+                        // How it goes is followed.
+                        self.backups = parse(answer);
+                        return;
+                    }
+                    Ok(_) => (
                         true,
                         t("The last one is being restored aside: refresh to see how it went.")
                             .into(),
-                    ),
-                    Ok(_) => (
-                        true,
-                        t("A backup is being made: refresh to see how it went.").into(),
                     ),
                 });
             }
@@ -241,6 +252,7 @@ pub(crate) fn page(d: &mut Dashboard, ui: &mut egui::Ui) {
     let Load::Loaded(known) = d.backups.clone() else {
         return;
     };
+    crate::restore::follow(d, ui, &known);
     let (state, color) = health(&known.health);
     ui.label(RichText::new(t(state)).color(color).strong());
     if let Some(error) = &known.error {
@@ -264,6 +276,7 @@ pub(crate) fn page(d: &mut Dashboard, ui: &mut egui::Ui) {
             RichText::new(fill(t("The next one: {} (UTC)"), &[&day_time(next)])).color(muted()),
         );
     }
+    crate::restore::last(ui, &known);
     if let Load::Loaded(recovery) = &d.recovery {
         ui.add_space(8.0);
         for (line, met) in [
@@ -333,11 +346,7 @@ pub(crate) fn page(d: &mut Dashboard, ui: &mut egui::Ui) {
             );
         });
     }
-    if !known.backups.is_empty() {
-        ui.label(
-            RichText::new(t("To restore one: hostrix backups <app> restore"))
-                .small()
-                .color(muted()),
-        );
-    }
+    crate::restore::part(d, ui, &known);
+    ui.add_space(8.0);
+    crate::restore::policy(d, ui, &known);
 }

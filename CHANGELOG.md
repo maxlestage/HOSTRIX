@@ -215,6 +215,9 @@ it publishes it as a GitHub release of this repository only when
   with a real certificate for that address (Let's Encrypt, six days, renewed by itself); on a server already
   installed without an address too, and a server that moves follows its new one. Certificates are
   renewed by the share of their life that is left, ready for the shorter ones to come.
+- **The data of an application brought back from the phone**: its page of the backups restores
+  one, of its own or of the whole server, and says how often it is backed up and for how long.
+  Both needed the command line.
 - **The name of HOSTRIX, chosen from the phone**: the page Server puts the dashboard at a name of
   one's own, once it leads there and has its certificate, and keeps the address before too.
   `GET`, `PUT`, `DELETE /v1/server/address`.

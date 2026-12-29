@@ -1209,3 +1209,89 @@ fn hostrix_goes_to_a_name_from_the_page_of_the_server() {
     narrow(&mut d, &ctx);
     assert_eq!(count(&fake, "DELETE", path), 1);
 }
+
+#[test]
+fn the_data_of_an_application_is_brought_back_from_its_page() {
+    let fake = server();
+    let (mut d, ctx) = with_apps(&fake);
+    d.open(Screen::App("shop".into()));
+    narrow(&mut d, &ctx);
+    let path = "/v1/apps/shop/backups";
+    let seen = |running: bool, restores: serde_json::Value| {
+        serde_json::json!({
+            "health": "fine", "next_at": null, "running": running, "error": null,
+            "policy": { "enabled": false, "every_hours": 24, "keep_last": 7, "keep_daily": 7,
+                "keep_weekly": 4, "keep_monthly": 3, "destinations": [] },
+            "destinations": ["folder", "bucket"], "backups": [], "restores": restores, "checks": []
+        })
+    };
+    let none = || serde_json::json!([]);
+    fake.ok(path, seen(false, none()));
+    d.open_tab(AppTab::Backups);
+    narrow(&mut d, &ctx);
+    narrow(&mut d, &ctx);
+
+    let from = format!("{path}/restorable");
+    let one = serde_json::json!([{ "name": "hostrix-1.hxb", "taken_at": "2026-12-20T03:00:00Z",
+        "bytes": 5_242_880, "server": true, "destinations": ["bucket"] }]);
+    fake.ok(&from, one);
+    d.ask_restorable();
+    narrow(&mut d, &ctx);
+    narrow(&mut d, &ctx);
+    let Load::Loaded(all) = d.restoring.from.clone() else {
+        panic!("{:?}", d.restoring.from)
+    };
+    d.restoring.chosen = all.first().cloned();
+    d.restoring.name = "shop".into();
+    narrow(&mut d, &ctx);
+
+    // Refused: nothing typed is lost.
+    let asked = format!("{path}/restore");
+    let refused = Failure {
+        status: 409,
+        message: "shop is already being backed up or restored".into(),
+    };
+    fake.answer(&asked, Err(refused));
+    d.restore_app();
+    narrow(&mut d, &ctx);
+    assert!(matches!(&d.said, Some((false, why)) if why.contains("already being")));
+    assert!(d.restoring.chosen.is_some() && !d.restoring.sending);
+
+    fake.ok(&asked, seen(true, none()));
+    d.restore_app();
+    let body = serde_json::json!({ "backup": "hostrix-1.hxb", "confirm": "shop" });
+    assert_eq!(sent(&fake, "POST", &asked), body);
+    narrow(&mut d, &ctx);
+    narrow(&mut d, &ctx);
+    assert!(matches!(&d.backups, Load::Loaded(known) if known.running));
+    assert!(d.restoring.chosen.is_none());
+    for error in [None, Some("the disk is full")] {
+        let back = serde_json::json!([{ "backup": "hostrix-1.hxb", "volumes": ["data"],
+            "before": "app_1.hxb", "started_at": "2026-12-20T15:00:00Z", "took_secs": 65,
+            "error": error }]);
+        fake.ok(path, seen(false, back));
+        d.ask_backups("shop");
+        narrow(&mut d, &ctx);
+        narrow(&mut d, &ctx);
+        assert!(matches!(&d.backups, Load::Loaded(known) if known.restores.len() == 1));
+    }
+
+    // How often, and what is kept.
+    let policy = d.restoring.policy.get_or_insert_default();
+    policy.enabled = true;
+    policy.every_hours = 6;
+    policy.keep = ["8", "7", "x", "12"].map(Into::into);
+    let before = fake.asked.lock().unwrap().len();
+    d.decide_backups();
+    assert_eq!(fake.asked.lock().unwrap().len(), before, "not a number");
+    let policy = d.restoring.policy.get_or_insert_default();
+    policy.keep[2] = " 4 ".into();
+    policy.destinations = vec!["bucket".into()];
+    fake.ok(path, seen(false, none()));
+    d.decide_backups();
+    let body = serde_json::json!({ "enabled": true, "every_hours": 6, "keep_last": 8,
+        "keep_daily": 7, "keep_weekly": 4, "keep_monthly": 12, "destinations": ["bucket"] });
+    assert_eq!(sent(&fake, "PUT", path), body);
+    narrow(&mut d, &ctx);
+    assert!(matches!(d.said, Some((true, _))));
+}

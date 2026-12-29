@@ -926,11 +926,18 @@ fn the_backups_of_an_application_and_how_far_it_is_from_its_objectives() {
         "Time to be back: 9 min, at the last restore · allowed: 5 min"
     );
 
-    // Made, or checked, when asked.
-    fake.ok("/v1/apps/shop/backups", backups("fine", None));
+    // Made, or checked, when asked: how it goes is followed.
+    let mut making = backups("fine", None);
+    making["running"] = true.into();
+    fake.ok("/v1/apps/shop/backups", making);
     d.back_up(false);
     frame(&ctx, &mut d);
-    assert!(matches!(&d.said, Some((true, said)) if said.contains("being made")));
+    assert!(matches!(&d.backups, Load::Loaded(b) if b.running));
+    fake.ok("/v1/apps/shop/backups", backups("fine", None));
+    d.ask_backups("shop");
+    frame(&ctx, &mut d);
+    frame(&ctx, &mut d);
+    assert!(matches!(&d.backups, Load::Loaded(b) if !b.running));
     fake.ok(
         "/v1/apps/shop/backups/check",
         serde_json::json!({ "backup": "x" }),
@@ -1544,6 +1551,7 @@ fn every_text_has_its_french_and_its_spanish() {
         include_str!("machines.rs"),
         include_str!("copies.rs"),
         include_str!("address.rs"),
+        include_str!("restore.rs"),
         include_str!("channels.rs"),
         include_str!("destination.rs"),
         include_str!("supply.rs"),
