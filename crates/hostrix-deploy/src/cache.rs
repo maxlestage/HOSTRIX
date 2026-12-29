@@ -129,7 +129,7 @@ const NOT_BUILT: &[&str] = &[
 ];
 
 /// What a build is made from, as a SHA-256: the `tree` of its commit, the
-/// `plan` (but [what makes no difference](NOT_BUILT) to what is built), the
+/// `plan` (but what makes no difference to what is built), the
 /// `mode`, the `runtimes` it uses, the `secrets` it sees (names and
 /// versions, never values) and the version of HOSTRIX.
 pub fn fingerprint(
