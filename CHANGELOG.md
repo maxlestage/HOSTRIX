@@ -73,6 +73,19 @@ it publishes it as a GitHub release of this repository only when
   what `--mount=type=cache` keeps is never shared between applications. The installer adds the
   client of Docker and `buildx`; on a server that has Docker already, run it again with
   `HOSTRIX_DOCKER=1`.
+- **The projects of the usual frameworks deploy as they are made**, on a server that has nothing
+  of their language: Flask, Django, FastAPI, Express, Next.js, Nuxt, SvelteKit, Astro, Vite, Gin,
+  Spring Boot and Laravel were tried as their own tools write them. What changes:
+  - HOSTRIX installs Python, Java and Bun too, and brings pnpm, Yarn, uv, Poetry and Pipenv;
+  - **Node.js 26, the long-term version now, did not start on a new server** of Debian or Red
+    Hat, that lack `libatomic`: the installer adds it, and a server without it gets Node.js 24.
+    On a server already there: `apt install libatomic1` or `dnf install libatomic`;
+  - what a Python project installs is found when it runs, on another server too; Gunicorn or
+    Uvicorn is added when it has no server for production;
+  - Laravel, or Django with styles of its own, is no longer taken for a site made with Vite;
+    SvelteKit is told to make a server for Node.js;
+  - a container has the version asked for (`^22` gave the newest), Composer, Maven or Gradle, and
+    Node.js for the assets.
 - A secret read at the very moment the master key is replaced no longer fails.
 - **A `.dockerignore` that lists the `Dockerfile`**, as many do, no longer breaks the build; and
   `[builds] network = "none"` holds for images too.

@@ -183,6 +183,15 @@ install_with() {
   esac
 }
 
+# Whether this system has the library $1.
+has_library() {
+  local folder
+  for folder in /usr/lib /usr/lib64 /lib /lib64 /usr/lib/*-linux-gnu /lib/*-linux-gnu; do
+    [ ! -e "$folder/$1" ] || return 0
+  done
+  return 1
+}
+
 install_packages() {
   real || return 0
   local with packages=() missing=() pair program
@@ -204,6 +213,14 @@ install_packages() {
     fi
   done
   [ -d /etc/ssl/certs ] || packages+=(ca-certificates)
+  # Node.js does not start without it, from its version 25.
+  if ! has_library libatomic.so.1; then
+    case "$with" in
+      apt-get | zypper) packages+=(libatomic1) ;;
+      dnf | yum) packages+=(libatomic) ;;
+      pacman) packages+=(gcc-libs) ;;
+    esac
+  fi
   # The users systemd makes, one for each application (native_isolation), have
   # a name for the programs that ask: a package of its own on Debian and Ubuntu.
   if [ "$with" = apt-get ] && [ -d /run/systemd/system ] && ! grep -q '^passwd:.*systemd' /etc/nsswitch.conf; then

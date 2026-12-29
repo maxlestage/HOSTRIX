@@ -261,6 +261,42 @@ impl Requirement {
         self.channel.as_deref()
     }
 
+    /// The version by which an image is asked for: the one it names, or the
+    /// last line it accepts (`^22` → `22`, `~3.12.1` → `3.12`). `None` when
+    /// the newest version is accepted.
+    pub fn line(&self) -> Option<Version> {
+        let below = |v: &Version| {
+            let (major, minor) = (v.major, v.minor.unwrap_or(0));
+            Some(match (minor, v.patch.unwrap_or(0)) {
+                (0, 0) => Version {
+                    major: major.checked_sub(1)?,
+                    minor: None,
+                    patch: None,
+                    pre: None,
+                },
+                (minor, 0) => Version {
+                    major,
+                    minor: Some(minor - 1),
+                    patch: None,
+                    pre: None,
+                },
+                (minor, patch) => Version::new(major, minor, patch - 1),
+            })
+        };
+        let mut newest = None;
+        for all in &self.alternatives {
+            let last = all.iter().filter_map(|c| match c {
+                Comparator::Prefix(v) | Comparator::AtMost(v) => Some(v.clone()),
+                Comparator::Below(v) => below(v),
+                Comparator::AtLeast(_) | Comparator::Above(_) | Comparator::Not(_) => None,
+            });
+            // The newest is good for one of them.
+            let last = last.min()?;
+            newest = newest.max(Some(last));
+        }
+        newest
+    }
+
     /// Whether `version` satisfies the requirement. A version that is not
     /// stable only does when the requirement names one that is not either.
     pub fn matches(&self, version: &Version) -> bool {

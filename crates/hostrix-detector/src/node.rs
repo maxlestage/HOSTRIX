@@ -54,14 +54,51 @@ impl PackageManager {
             _ => None,
         }
     }
+}
 
-    /// Runs the script `name`.
-    pub fn run(self, name: &str) -> String {
-        match self {
-            PackageManager::Yarn => format!("yarn {name}"),
-            other => format!("{} run {name}", other.command()),
-        }
+/// How the package manager of the project in `dir` is called. npm comes with
+/// Node.js, Bun is a runtime; the others are asked of npm, at the version of
+/// the project: no server has them.
+fn called(dir: &Path, package: &Value, pm: PackageManager) -> String {
+    let asked = package
+        .get("packageManager")
+        .and_then(Value::as_str)
+        .and_then(|field| field.split_once('@'))
+        .filter(|(name, _)| PackageManager::from_name(name) == Some(pm))
+        .map(|(_, version)| version.split('+').next().unwrap_or(version))
+        .filter(|version| {
+            version
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-'))
+        });
+    match pm {
+        PackageManager::Npm | PackageManager::Bun => pm.command().to_owned(),
+        PackageManager::Pnpm => format!("npx --yes pnpm@{}", asked.unwrap_or("latest")),
+        PackageManager::Yarn => match asked {
+            // Berry is another package; it is not there for the first ones.
+            Some(version) if !version.starts_with("1.") => {
+                format!("npx --yes --package=@yarnpkg/cli-dist@{version} yarn")
+            }
+            Some(version) => format!("npx --yes yarn@{version}"),
+            None if dir.join(".yarnrc.yml").is_file() && !brings_yarn(dir) => {
+                "npx --yes --package=@yarnpkg/cli-dist yarn".to_owned()
+            }
+            // The first one runs the one the project brings.
+            None => "npx --yes yarn@1".to_owned(),
+        },
     }
+}
+
+/// Whether the project has its packages without a `node_modules`, as the
+/// newer versions of Yarn do unless they are told otherwise.
+fn plug_and_play(dir: &Path) -> bool {
+    matches!(read_text(dir, ".yarnrc.yml"), Ok(Some(text))
+        if !text.lines().any(|line| line.trim_start().starts_with("nodeLinker:")))
+}
+
+/// Whether the project keeps its own Yarn (`yarnPath`).
+fn brings_yarn(dir: &Path) -> bool {
+    matches!(read_text(dir, ".yarnrc.yml"), Ok(Some(text)) if text.contains("yarnPath"))
 }
 
 /// How a framework is built and started.
@@ -234,19 +271,23 @@ fn package_manager(dir: &Path, package: &Value) -> (PackageManager, String) {
 }
 
 /// The command installing the dependencies exactly as locked.
-fn install(dir: &Path, pm: PackageManager) -> String {
+fn install(dir: &Path, pm: PackageManager, called: &str) -> String {
     let locked = |file: &str| dir.join(file).is_file();
     match pm {
         PackageManager::Npm if locked("package-lock.json") || locked("npm-shrinkwrap.json") => {
             "npm ci".to_owned()
         }
         PackageManager::Npm => "npm install".to_owned(),
-        PackageManager::Pnpm => "pnpm install --frozen-lockfile".to_owned(),
         PackageManager::Yarn if dir.join(".yarnrc.yml").is_file() => {
-            "yarn install --immutable".to_owned()
+            format!("{called} install --immutable")
         }
-        PackageManager::Yarn => "yarn install --frozen-lockfile".to_owned(),
-        PackageManager::Bun => "bun install --frozen-lockfile".to_owned(),
+        _ if ["pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb"]
+            .into_iter()
+            .any(locked) =>
+        {
+            format!("{called} install --frozen-lockfile")
+        }
+        _ => format!("{called} install"),
     }
 }
 
@@ -272,6 +313,20 @@ fn node_version(dir: &Path, package: &Value) -> HostrixResult<Option<(String, St
         }
     }
     Ok(None)
+}
+
+/// The command that builds the assets of an application written in another
+/// language, when it has some to build (Vite, Tailwind…).
+pub(crate) fn assets(dir: &Path) -> HostrixResult<Option<String>> {
+    let package = read_text(dir, "package.json")?
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .filter(|package| script(package, "build").is_some());
+    Ok(package.map(|package| {
+        let (pm, _) = package_manager(dir, &package);
+        let called = called(dir, &package, pm);
+        let install = install(dir, pm, &called);
+        format!("{install} && {called} run build")
+    }))
 }
 
 /// Looks at the project in `dir`.
@@ -306,6 +361,9 @@ pub fn detect(dir: &Path) -> HostrixResult<Option<Finding>> {
         .iter()
         .find(|f| has_dependency(&package, f.package));
     let mut start = framework.map(|f| f.start);
+    // What SvelteKit, as it is made, reads to know where it goes: of the
+    // places it knows, the one that starts its server with Node.js.
+    let mut chosen = "";
     if let Some(f) = framework {
         reasons.push(format!("depends on {}", f.package));
         // A server adapter turns a static framework into a server.
@@ -313,17 +371,28 @@ pub fn detect(dir: &Path) -> HostrixResult<Option<Finding>> {
             start = Some(Start::Command("node ./dist/server/entry.mjs"));
             reasons.push("depends on @astrojs/node: served by Node.js".to_owned());
         }
-        if f.name == "sveltekit" && !has_dependency(&package, "@sveltejs/adapter-node") {
-            start = Some(Start::Script);
+        if f.name == "sveltekit" {
+            let adapter = |name: &str| has_dependency(&package, name);
+            if adapter("@sveltejs/adapter-static") {
+                start = Some(Start::Static);
+            } else if adapter("@sveltejs/adapter-auto") {
+                chosen = "GCP_BUILDPACKS=1 ";
+                reasons.push(
+                    "@sveltejs/adapter-auto: it is told to take the adapter for Node.js".to_owned(),
+                );
+            } else if !adapter("@sveltejs/adapter-node") {
+                start = Some(Start::Script);
+            }
         }
     }
 
     let mut hints = Hints::default();
-    let install = install(dir, pm);
+    let called = called(dir, &package, pm);
+    let install = install(dir, pm, &called);
     hints.build = Some(match script(&package, "build") {
         Some(_) => {
             reasons.push("a build script".to_owned());
-            format!("{install} && {}", pm.run("build"))
+            format!("{install} && {chosen}{called} run build")
         }
         None => install,
     });
@@ -342,7 +411,14 @@ pub fn detect(dir: &Path) -> HostrixResult<Option<Finding>> {
         Some(Start::Command(command)) => Some(command.to_owned()),
         Some(Start::Script) | None if start_script => {
             reasons.push("a start script".to_owned());
-            Some(pm.run("start"))
+            // The script is that of the project, whoever starts it: npm is
+            // there with Node.js, with nothing to download first.
+            Some(match pm {
+                PackageManager::Bun => "bun run start".to_owned(),
+                // Without a `node_modules`, Yarn alone finds the packages.
+                PackageManager::Yarn if plug_and_play(dir) => format!("{called} run start"),
+                _ => "npm run start".to_owned(),
+            })
         }
         _ => match (main, entry) {
             (Some(main), _) => {

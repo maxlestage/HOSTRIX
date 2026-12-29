@@ -27,6 +27,7 @@ use hostrix_contracts::model::{HealthCheck, HealthReport};
 use hostrix_contracts::ports::{CommandCheck, HealthChecker};
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::id::InstanceId;
+use hostrix_core::programs::{has_programs, with_programs};
 use hostrix_manifest::plan::HealthPlan;
 use hostrix_runtime::{Instances, is_alive};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -162,20 +163,20 @@ async fn command(text: &str, port: u16, context: &CommandContext) -> Result<(), 
 
 /// Runs `command` with the rights of HOSTRIX.
 async fn beside(command: &str, port: u16, context: &CommandContext) -> Result<(), String> {
+    let mut env = context.env.clone();
+    let usual = "/usr/local/bin:/usr/bin:/bin";
+    if let Some(dir) = context.dir.as_deref().filter(|dir| has_programs(dir)) {
+        with_programs(&mut env, &dir.display().to_string(), usual);
+    }
+    env.entry("PATH".to_owned())
+        .or_insert_with(|| usual.to_owned());
     let mut child = tokio::process::Command::new("sh");
     child
         .arg("-c")
         .arg(command)
         .env_clear()
-        .envs(&context.env)
+        .envs(&env)
         .env("PORT", port.to_string())
-        .env(
-            "PATH",
-            context
-                .env
-                .get("PATH")
-                .map_or("/usr/local/bin:/usr/bin:/bin", String::as_str),
-        )
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())

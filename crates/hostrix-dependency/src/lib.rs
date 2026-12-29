@@ -28,7 +28,7 @@
 //! verified before anything is extracted.
 //!
 //! Without a pin, the newest stable version is used (the newest LTS for
-//! Node.js, Java and .NET). [`version::Requirement`] reads the constraint
+//! Node.js, Java and .NET; for Python, the newest that is not brand new). [`version::Requirement`] reads the constraint
 //! in the syntax of each ecosystem and chooses among the versions
 //! available.
 
@@ -148,13 +148,19 @@ impl Runtime {
                 matches!(version.major, 8 | 11)
                     || (version.major >= 17 && (version.major - 17).is_multiple_of(4))
             }
+            // Python has none: a version corrected a few times, that the
+            // libraries have caught up with.
+            Runtime::Python => version.is_stable() && version.patch.is_some_and(|patch| patch >= 4),
             _ => version.is_stable(),
         }
     }
 
     /// Whether, without a pin, the newest LTS is preferred to the newest.
     pub const fn prefers_lts(self) -> bool {
-        matches!(self, Runtime::Node | Runtime::Java | Runtime::Dotnet)
+        matches!(
+            self,
+            Runtime::Node | Runtime::Java | Runtime::Dotnet | Runtime::Python
+        )
     }
 }
 
@@ -458,11 +464,17 @@ fn needed(dir: &Path, stack: Stack) -> HostrixResult<Vec<Runtime>> {
     let package = read(dir, "package.json")?.unwrap_or_default();
     let bun = has("bun.lock") || has("bun.lockb") || package.contains("\"bun@");
     let frontend = has("package.json");
+    // Python and Go have no use of Node.js but to build their assets.
+    let assets = serde_json::from_str::<serde_json::Value>(&package)
+        .is_ok_and(|package| package.pointer("/scripts/build").is_some());
     Ok(match stack {
-        Stack::Node if bun => vec![Runtime::Bun],
+        // Many tools of its projects start with `node` all the same.
+        Stack::Node if bun => vec![Runtime::Bun, Runtime::Node],
         Stack::Node => vec![Runtime::Node],
+        Stack::Python if assets => vec![Runtime::Python, Runtime::Node],
         Stack::Python => vec![Runtime::Python],
         Stack::Rust => vec![Runtime::Rust],
+        Stack::Go if assets => vec![Runtime::Go, Runtime::Node],
         Stack::Go => vec![Runtime::Go],
         Stack::Php if frontend => vec![Runtime::Php, Runtime::Node],
         Stack::Php => vec![Runtime::Php],
@@ -472,6 +484,8 @@ fn needed(dir: &Path, stack: Stack) -> HostrixResult<Vec<Runtime>> {
         Stack::Dotnet => vec![Runtime::Dotnet],
         Stack::Rythme if has("app.ry") => vec![Runtime::Rythme, Runtime::Facile],
         Stack::Rythme => vec![Runtime::Rythme],
+        // MkDocs is made with Python.
+        Stack::Static if has("mkdocs.yml") || has("mkdocs.yaml") => vec![Runtime::Python],
         Stack::Static | Stack::Docker | Stack::Wasm => Vec::new(),
     })
 }
@@ -495,6 +509,11 @@ pub fn requests(dir: &Path, stack: Stack) -> HostrixResult<Vec<RuntimeRequest>> 
                 None if runtime.prefers_lts() => ("lts".to_owned(), "default".to_owned()),
                 None => ("stable".to_owned(), "default".to_owned()),
             },
+        };
+        // Java 8 is called 1.8 too.
+        let text = match text.strip_prefix("1.") {
+            Some(rest) if runtime == Runtime::Java => rest.to_owned(),
+            _ => text,
         };
         let requirement = text
             .parse()

@@ -25,9 +25,9 @@ pub fn detect(dir: &Path) -> HostrixResult<Option<Finding>> {
         Some(("zola", "zola build", "public", "Zola configuration"))
     } else if file("mkdocs.yml") || file("mkdocs.yaml") {
         let build = if file("requirements.txt") {
-            "pip install -r requirements.txt && mkdocs build"
+            "pip install --user -r requirements.txt && mkdocs build"
         } else {
-            "pip install mkdocs && mkdocs build"
+            "pip install --user mkdocs && mkdocs build"
         };
         Some(("mkdocs", build, "site", "mkdocs.yml"))
     } else if file("_config.yml") && file("Gemfile") {

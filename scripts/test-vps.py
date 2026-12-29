@@ -31,8 +31,8 @@ import pathlib
 import subprocess
 
 from vps import (
-    BASE, CONFIG, EMAIL, HOLDS, HOME, IMAGES, MANIFEST, MOVE, PASSWORD, SERVER, WEBHOOKS, Owner, Trial, authority,
-    committed, eventually, published, push, run, say, shop,
+    BASE, CONFIG, EMAIL, HOLDS, HOME, IMAGES, LANGUAGES, MANIFEST, MOVE, PASSWORD, SERVER, WEBHOOKS, Owner, Trial,
+    authority, committed, eventually, languages, published, push, run, say, shop,
 )
 
 
@@ -47,6 +47,9 @@ def main():
     with Trial(given.images, given.prepare, given.keep) as trial:
         commit = committed(trial.work / "shop", "The shop", {"hostrix.toml": MANIFEST, "server.py": SERVER})
         run("git", "clone", "-q", "--bare", str(trial.work / "shop"), str(trial.work / "git/acme/shop.git"))
+        commits = {name: committed(trial.work / name, name, files) for name, files in LANGUAGES.items()}
+        for name in commits:
+            run("git", "clone", "-q", "--bare", str(trial.work / name), str(trial.work / f"git/acme/{name}.git"))
         say(f"machines: {given.first}, {given.second}" + (" (no /dev/kvm: slowly)" if trial.slow else ""))
         with concurrent.futures.ThreadPoolExecutor() as pool:
             old, new = pool.map(trial.machine, ("old", "new"), (given.first, given.second))
@@ -70,6 +73,12 @@ def main():
         count = owner.deployed(app, 0)
         shop(old, ca, {"greeting": "hello", "token": 16, "user": "hostrix"})
         say("a push deployed, the application has its variables")
+        for name, its in commits.items():
+            made = owner.call("POST", "/v1/apps", {"name": name, "repository": f"acme/{name}", "branch": "main"})
+            push(owner, its, name)
+            owner.deployed(made["id"], 0)
+        languages(old, ca)
+        say(f"deployed too, on a server that has nothing of them: {', '.join(commits)}")
 
         old.sh("sed -i 's|^native_isolation = .*|native_isolation = \"systemd\"|' /etc/hostrix/hostrix.toml && "
                "systemctl restart hostrix-agent hostrixd")
@@ -112,6 +121,7 @@ def main():
         ca = authority(new)
         published(new, ca)
         shop(new, ca, {"greeting": "again", "token": 16})
+        languages(new, ca)
         print(new.sh(HOLDS))
         owner = Owner(new, ca)
         push(owner, commit)

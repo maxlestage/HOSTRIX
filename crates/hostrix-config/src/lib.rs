@@ -1171,8 +1171,8 @@ impl Default for UpdatesSettings {
 }
 
 /// The runtimes HOSTRIX installs when the server lacks the version an
-/// application asks for (Node.js, Go, Rythme, Facile), checksums verified,
-/// under `paths.data_dir/runtimes`.
+/// application asks for (Node.js, Python, Go, Java, Bun, Rythme, Facile),
+/// checksums verified, under `paths.data_dir/runtimes`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct RuntimesSettings {

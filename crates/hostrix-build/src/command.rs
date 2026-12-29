@@ -169,8 +169,9 @@ impl CommandStep {
             .stderr(Stdio::piped())
             .kill_on_drop(true);
         let mut env = ctx.env.clone();
-        env.entry("PATH".to_owned())
-            .or_insert_with(|| DEFAULT_PATH.to_owned());
+        // What the project installs for itself is there for its next command.
+        let dir = ctx.dir.display().to_string();
+        hostrix_core::programs::with_programs(&mut env, &dir, DEFAULT_PATH);
         env.entry("HOME".to_owned())
             .or_insert_with(|| ctx.dir.display().to_string());
         match isolation {

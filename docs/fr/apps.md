@@ -73,13 +73,28 @@ mode revient si quoi que ce soit échoue.
 Une application native tourne avec les versions d'environnement qu'elle
 demande (`.nvmrc`, `.python-version`, `go.mod`, `.facile-version`,
 `.rythme-version`…). Celles du serveur servent quand elles conviennent ;
-sinon HOSTRIX installe lui-même Node.js, Go, Rythme et Facile, depuis là où
-ils sont publiés, le SHA-256 vérifié avant toute extraction (et, pour Node.js, sa
-liste de sommes signée par l'un de ses publieurs, dont HOSTRIX porte les
-clés), dans
-`data_dir/runtimes`, puis les réutilise. Une version les garde en tête de son
-`PATH` ; restaurée sur un serveur neuf, elle est reconstruite. Un autre
-environnement manque : un conteneur ([`[runtimes]`](configuration.md#runtimes)).
+sinon HOSTRIX installe lui-même Node.js, Python, Go, Java (Amazon Corretto),
+Bun, Rythme et Facile, depuis là où ils sont publiés, la somme de contrôle
+vérifiée avant toute extraction (et, pour Node.js, sa liste de sommes signée par
+l'un de ses publieurs, dont HOSTRIX porte les clés), dans `data_dir/runtimes`,
+puis les réutilise. Une version les garde en tête de son `PATH` ; restaurée sur
+un serveur neuf, elle est reconstruite. Un autre environnement manque (PHP,
+Ruby, .NET) : un conteneur ([`[runtimes]`](configuration.md#runtimes)).
+
+Sans version demandée, Node.js et Java sont leur dernière version à long terme,
+et Python la dernière déjà corrigée plusieurs fois. Node.js a besoin de la
+bibliothèque `libatomic` à partir de sa version 25 : l'installateur l'ajoute, et
+un serveur sans elle reçoit la version d'avant.
+
+Le gestionnaire de paquets est celui du projet : npm, pnpm, Yarn (à la version
+de `packageManager`, sinon du fichier de verrou) ou Bun ; pip, uv, Poetry ou
+Pipenv. Aucun n'a besoin d'être sur le serveur. Les paquets de Python vont dans
+`.python`, dans le dossier du projet, là où `pip install --user` les met : une
+commande à vous en installe d'autres de la même façon. Quand un framework Python
+vient sans serveur de production, Gunicorn (Flask, Django) ou Uvicorn (FastAPI,
+Starlette) est ajouté ; un `Procfile` ou `run.command` en décide autrement. Un
+`package.json` à côté d'une application Laravel, Django, Flask ou Go construit
+ses fichiers statiques.
 
 ## Le `hostrix.toml` d'un dépôt
 

@@ -5,7 +5,7 @@
 //!    packages by their own checksums, so every build of every
 //!    application shares them; [`DependencyCache::env`] gives the
 //!    variables pointing at them.
-//! 2. **Installed dependencies** (`node_modules`, `.venv`, `vendor`,
+//! 2. **Installed dependencies** (`node_modules`, `.python`, `vendor`,
 //!    `target`), saved after a build under the fingerprint of the
 //!    lockfiles, the runtime version and the platform, and restored into
 //!    the next build whose fingerprint is the same: an unchanged lockfile
@@ -136,7 +136,9 @@ impl Ecosystem {
             Ecosystem::Npm | Ecosystem::Pnpm | Ecosystem::Yarn | Ecosystem::Bun => {
                 Some("node_modules")
             }
-            Ecosystem::Uv | Ecosystem::Poetry | Ecosystem::Pipenv => Some(".venv"),
+            Ecosystem::Uv | Ecosystem::Poetry | Ecosystem::Pipenv => {
+                Some(hostrix_core::programs::PYTHON)
+            }
             Ecosystem::Composer => Some("vendor"),
             Ecosystem::Bundler => Some("vendor/bundle"),
             Ecosystem::Cargo => Some("target"),
@@ -153,8 +155,15 @@ impl Ecosystem {
     fn cache_variables(self, dir: &Path) -> Vec<(&'static str, PathBuf)> {
         match self {
             Ecosystem::Npm => vec![("npm_config_cache", dir.to_path_buf())],
-            Ecosystem::Pnpm => vec![("npm_config_store_dir", dir.join("store"))],
-            Ecosystem::Yarn => vec![("YARN_CACHE_FOLDER", dir.to_path_buf())],
+            Ecosystem::Pnpm => vec![
+                ("npm_config_store_dir", dir.join("store")),
+                // pnpm itself, and Yarn below, come from npm.
+                ("npm_config_cache", dir.join("npm")),
+            ],
+            Ecosystem::Yarn => vec![
+                ("YARN_CACHE_FOLDER", dir.to_path_buf()),
+                ("npm_config_cache", dir.join("npm")),
+            ],
             Ecosystem::Bun => vec![("BUN_INSTALL_CACHE_DIR", dir.to_path_buf())],
             Ecosystem::Cargo => vec![("CARGO_HOME", dir.to_path_buf())],
             Ecosystem::Pip => vec![("PIP_CACHE_DIR", dir.to_path_buf())],

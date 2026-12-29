@@ -72,12 +72,28 @@ anterior funciona hasta que la nueva está sana, y el modo vuelve si algo falla.
 Una aplicación nativa se ejecuta con las versiones de entorno que pide
 (`.nvmrc`, `.python-version`, `go.mod`, `.facile-version`,
 `.rythme-version`…). Se usan las del servidor cuando sirven; si no, HOSTRIX
-instala él mismo Node.js, Go, Rythme y Facile, desde donde se publican, con el
-SHA-256 comprobado antes de extraer nada (y, para Node.js, su lista de sumas
-firmada por uno de sus publicadores, cuyas claves lleva HOSTRIX), en `data_dir/runtimes`, y luego los
+instala él mismo Node.js, Python, Go, Java (Amazon Corretto), Bun, Rythme y
+Facile, desde donde se publican, con la suma de comprobación verificada antes de
+extraer nada (y, para Node.js, su lista de sumas firmada por uno de sus
+publicadores, cuyas claves lleva HOSTRIX), en `data_dir/runtimes`, y luego los
 reutiliza. Una versión los mantiene primero en su `PATH`; restaurada en un
-servidor nuevo, se vuelve a construir. Si falta otro entorno: un contenedor
-([`[runtimes]`](configuration.md#runtimes)).
+servidor nuevo, se vuelve a construir. Si falta otro entorno (PHP, Ruby, .NET):
+un contenedor ([`[runtimes]`](configuration.md#runtimes)).
+
+Sin versión pedida, Node.js y Java son su última versión de larga duración, y
+Python la última ya corregida varias veces. Node.js necesita la biblioteca
+`libatomic` desde su versión 25: el instalador la añade, y un servidor sin ella
+recibe la versión anterior.
+
+El gestor de paquetes es el del proyecto: npm, pnpm, Yarn (en la versión de
+`packageManager`, si no la del archivo de bloqueo) o Bun; pip, uv, Poetry o
+Pipenv. Ninguno tiene que estar en el servidor. Los paquetes de Python van en
+`.python`, en la carpeta del proyecto, donde `pip install --user` los pone: un
+comando suyo instala otros del mismo modo. Cuando un framework de Python viene
+sin servidor de producción, se añade Gunicorn (Flask, Django) o Uvicorn
+(FastAPI, Starlette); un `Procfile` o `run.command` decide otra cosa. Un
+`package.json` junto a una aplicación Laravel, Django, Flask o Go construye sus
+archivos estáticos.
 
 ## El `hostrix.toml` de un repositorio
 

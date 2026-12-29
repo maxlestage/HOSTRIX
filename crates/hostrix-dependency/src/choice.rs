@@ -100,11 +100,17 @@ pub fn image_for(runtime: Runtime, version: Option<&str>) -> Option<String> {
     Some(format!("{name}:{tag}"))
 }
 
-/// The exact version a requirement names, when it names one (`22.12.0`,
-/// `3.12`, `21`), for an image tag.
-fn exact(request: &RuntimeRequest) -> Option<String> {
-    let text = request.requirement.to_string();
-    text.parse::<Version>().ok().map(|v| v.to_string())
+/// The official image that gives what `request` asks for.
+pub fn image_of(request: &RuntimeRequest) -> Option<String> {
+    let version = match request.requirement.line() {
+        Some(version) => Some(version.to_string()),
+        // The only one whose images say it.
+        None if request.runtime == Runtime::Node && request.requirement.wants_lts() => {
+            Some("lts".to_owned())
+        }
+        None => None,
+    };
+    image_for(request.runtime, version.as_deref())
 }
 
 /// Decides how a project of `requests` runs on a server of `capabilities`.
@@ -149,11 +155,7 @@ pub fn choose(
         }
     }
     let native_possible = missing.is_empty() && !dockerfile;
-    let image = || {
-        requests
-            .first()
-            .and_then(|r| image_for(r.runtime, exact(r).as_deref()))
-    };
+    let image = || requests.first().and_then(image_of);
     let container = |mut reasons: Vec<String>, why: String| -> HostrixResult<Decision> {
         if engine.is_none() {
             return Err(HostrixError::Unavailable(format!(
@@ -220,6 +222,13 @@ pub fn version_in(output: &str) -> Option<Version> {
         .split(|c: char| c.is_whitespace() || c == '"' || c == ',' || c == '(')
         .map(|word| word.trim_start_matches("go").trim_start_matches('v'))
         .find_map(|word| {
+            // Java adds a fourth number, some days: `25.0.5.1`.
+            let word = match word.match_indices('.').nth(2) {
+                Some((third, _)) if word.starts_with(|c: char| c.is_ascii_digit()) => {
+                    &word[..third]
+                }
+                _ => word,
+            };
             let version: Version = word.parse().ok()?;
             version.minor.is_some().then_some(version)
         })
@@ -272,12 +281,21 @@ impl Probe for SystemProbe {
         let tools: [(Runtime, &str, &[&str]); 11] = [
             (Runtime::Node, "node", &["--version"]),
             (Runtime::Bun, "bun", &["--version"]),
-            (Runtime::Python, "python3", &["--version"]),
+            // Debian and others split it: without these, nothing installs.
+            (
+                Runtime::Python,
+                "python",
+                &[
+                    "-c",
+                    "import ensurepip, pip, venv, sys; print(sys.version.split()[0])",
+                ],
+            ),
             (Runtime::Rust, "rustc", &["--version"]),
             (Runtime::Go, "go", &["version"]),
             (Runtime::Ruby, "ruby", &["--version"]),
             (Runtime::Php, "php", &["--version"]),
-            (Runtime::Java, "java", &["-version"]),
+            // The compiler: `java` alone may be there without it.
+            (Runtime::Java, "javac", &["-version"]),
             (Runtime::Dotnet, "dotnet", &["--version"]),
             (Runtime::Rythme, "rythme", &["--version"]),
             (Runtime::Facile, "facile", &["version"]),

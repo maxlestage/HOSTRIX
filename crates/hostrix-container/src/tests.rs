@@ -529,6 +529,44 @@ mod images {
     }
 
     #[test]
+    fn what_the_image_of_the_language_does_not_have_is_added() {
+        let dir = project(&[
+            (
+                "composer.json",
+                r#"{"require":{"laravel/framework":"^13"}}"#,
+            ),
+            ("artisan", ""),
+            ("public/index.php", ""),
+            ("package.json", r#"{"scripts":{"build":"vite build"}}"#),
+        ]);
+        let plan = plan_for(dir.path()).unwrap();
+        assert_eq!(plan.stack, Stack::Php, "not a site made with Vite");
+        let text = generate(&plan, &requests(dir.path(), plan.stack)).unwrap();
+        for expected in [
+            "FROM docker.io/library/php:cli\n",
+            "COPY --from=docker.io/library/node:lts-slim /usr/local/bin/node ",
+            "COPY --from=docker.io/library/composer:2 ",
+            " && npm install && npm run build\n",
+        ] {
+            assert!(text.contains(expected), "{expected} in {text}");
+        }
+        let at = |what: &str| text.find(what).unwrap();
+        assert!(at("composer:2") < at("COPY . ."), "{text}");
+
+        let dir = project(&[("pom.xml", "<project/>")]);
+        let plan = plan_for(dir.path()).unwrap();
+        let text = generate(&plan, &requests(dir.path(), plan.stack)).unwrap();
+        assert!(
+            text.contains("COPY --from=docker.io/library/maven:3 "),
+            "{text}"
+        );
+        let dir = project(&[("pom.xml", "<project/>"), ("mvnw", "")]);
+        let plan = plan_for(dir.path()).unwrap();
+        let text = generate(&plan, &requests(dir.path(), plan.stack)).unwrap();
+        assert!(!text.contains("--from"), "{text}");
+    }
+
+    #[test]
     fn static_sites_are_served_by_a_tiny_server() {
         let dir = project(&[("index.html", "<h1>hi</h1>")]);
         let plan = plan_for(dir.path()).unwrap();

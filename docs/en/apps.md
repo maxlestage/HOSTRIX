@@ -69,13 +69,27 @@ anything fails.
 A native application runs with the runtime versions it asks for
 (`.nvmrc`, `.python-version`, `go.mod`, `.facile-version`,
 `.rythme-version`…). The server's own are used when they fit; otherwise
-HOSTRIX installs Node.js, Go, Rythme and Facile itself, from where they are
-published, the SHA-256 checked before anything is unpacked (and, for
-Node.js, its list of checksums signed by one of its releasers, whose keys
-HOSTRIX carries), in
-`data_dir/runtimes`, then reused. A release keeps them first in its `PATH`;
-restored on a new server, it is built again. Another runtime missing: a
-container ([`[runtimes]`](configuration.md#runtimes)).
+HOSTRIX installs Node.js, Python, Go, Java (Amazon Corretto), Bun, Rythme and
+Facile itself, from where they are published, the checksum checked before
+anything is unpacked (and, for Node.js, its list of checksums signed by one of
+its releasers, whose keys HOSTRIX carries), in `data_dir/runtimes`, then
+reused. A release keeps them first in its `PATH`; restored on a new server, it
+is built again. Another runtime missing (PHP, Ruby, .NET): a container
+([`[runtimes]`](configuration.md#runtimes)).
+
+Without a version asked, Node.js and Java are their latest long-term one, and
+Python the latest that has been corrected a few times. Node.js needs the
+library `libatomic` from its version 25: the installer adds it, and a server
+without it gets the version before.
+
+The package manager is the one of the project: npm, pnpm, Yarn (at the version
+of `packageManager`, else of the lock file) or Bun; pip, uv, Poetry or Pipenv.
+None has to be on the server. The packages of Python go in `.python`, in the
+folder of the project, as `pip install --user` would put them: a command of
+yours installs others there the same way. When a Python framework comes with no
+server for production, Gunicorn (Flask, Django) or Uvicorn (FastAPI, Starlette)
+is added; a `Procfile` or `run.command` decides otherwise. A `package.json`
+beside a Laravel, Django, Flask or Go application builds its assets.
 
 ## `hostrix.toml` of a repository
 

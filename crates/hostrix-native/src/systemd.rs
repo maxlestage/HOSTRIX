@@ -27,6 +27,7 @@ use hostrix_contracts::ports::{Left, LogSink, Runtime};
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::clock::Clock;
 use hostrix_core::id::InstanceId;
+use hostrix_core::programs;
 
 /// What a unit says of its instance, for [`UnitHost::left`].
 const UNIT_APP: &str = "X-HostrixApp=";
@@ -142,13 +143,13 @@ fn one_line(what: &str, value: &str) -> HostrixResult<()> {
 
 /// The file of variables of an instance (`KEY="value"`).
 pub fn env_file(spec: &InstanceSpec) -> HostrixResult<String> {
-    let mut env: BTreeMap<&str, String> = spec
-        .env
-        .iter()
-        .map(|(k, v)| (k.as_str(), v.clone()))
-        .collect();
-    env.insert("PORT", spec.port.to_string());
-    env.entry("HOST").or_insert_with(|| "127.0.0.1".to_owned());
+    let mut env: BTreeMap<String, String> = spec.env.clone();
+    if programs::has_programs(Path::new(&spec.artifact.location)) {
+        programs::with_programs(&mut env, APP_DIR, crate::DEFAULT_PATH);
+    }
+    env.insert("PORT".to_owned(), spec.port.to_string());
+    env.entry("HOST".to_owned())
+        .or_insert_with(|| "127.0.0.1".to_owned());
     let mut text = String::new();
     for (name, value) in env {
         let valid = name

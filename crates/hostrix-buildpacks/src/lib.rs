@@ -144,7 +144,7 @@ fn by_stack(plan: &Plan) -> Buildpack {
                 ("NO_COLOR", "1"),
                 ("CI", "1"),
             ],
-            &["node_modules/.cache", ".cache"],
+            &["node_modules/.cache", ".cache", ".npm"],
         ),
         Stack::Python => interpreted(
             "python",
@@ -153,8 +153,20 @@ fn by_stack(plan: &Plan) -> Buildpack {
                 ("PYTHONDONTWRITEBYTECODE", "1"),
                 ("PIP_DISABLE_PIP_VERSION_CHECK", "1"),
                 ("UV_NO_PROGRESS", "1"),
+                // The Python of the server, or the one HOSTRIX installs.
+                ("UV_PYTHON_DOWNLOADS", "never"),
+                // Debian and others mark theirs as theirs alone, even for
+                // what goes in a folder of the project.
+                ("PIP_BREAK_SYSTEM_PACKAGES", "1"),
+                ("PIP_NO_WARN_SCRIPT_LOCATION", "1"),
+                ("PIP_ROOT_USER_ACTION", "ignore"),
             ],
-            &["__pycache__", ".pytest_cache", ".mypy_cache"],
+            &[
+                "__pycache__",
+                ".pytest_cache",
+                ".mypy_cache",
+                hostrix_core::programs::TOOLS,
+            ],
         ),
         Stack::Ruby => interpreted(
             "ruby",
@@ -446,6 +458,54 @@ fn held(project: &Path, path: &str) -> HostrixResult<PathBuf> {
     Ok(parent.join(name))
 }
 
+/// Makes the programs installed by Python in the project at `target` start
+/// with the Python found in the `PATH`: they name the one of the build by its
+/// folder, which is another on another server.
+fn movable(target: &Path) -> HostrixResult<()> {
+    let programs = format!("{}/bin", hostrix_core::programs::PYTHON);
+    let Some(programs) = hostrix_core::tree::inside(target, programs)? else {
+        return Ok(());
+    };
+    if !programs.is_dir() {
+        return Ok(());
+    }
+    for entry in std::fs::read_dir(programs)? {
+        let entry = entry?;
+        let meta = entry.metadata()?;
+        // A program, and not a library's binary (uv, ruff…).
+        if !entry.file_type()?.is_file() || meta.len() > 1024 * 1024 {
+            continue;
+        }
+        let Ok(text) = String::from_utf8(std::fs::read(entry.path())?) else {
+            continue;
+        };
+        if let Some(text) = started_from_path(&text) {
+            std::fs::write(entry.path(), text)?;
+        }
+    }
+    Ok(())
+}
+
+/// `script` with `#!/usr/bin/env python3` in the place of the Python it
+/// names: on its first line or, when its path is long, in a shell line after
+/// it (`'''exec' "/…/python3" "$0" "$@"`).
+fn started_from_path(script: &str) -> Option<String> {
+    let first = script.lines().next()?;
+    let interpreter = first.strip_prefix("#!")?;
+    let after = if interpreter.contains("python") {
+        1
+    } else {
+        let mut lines = script.lines();
+        let long = lines.nth(1)?.starts_with("'''exec' ") && lines.next()?.starts_with("' '''");
+        if !long {
+            return None;
+        }
+        3
+    };
+    let rest: String = script.split_inclusive('\n').skip(after).collect();
+    Some(format!("#!/usr/bin/env python3\n{rest}"))
+}
+
 pub use hostrix_artifacts::digest;
 
 #[async_trait]
@@ -492,6 +552,7 @@ impl Step for PackageStep {
                         let mut skip: Vec<PathBuf> = without.iter().map(PathBuf::from).collect();
                         skip.push(PathBuf::from(".git"));
                         copy(&project, &target, &skip, &project)?;
+                        movable(&target)?;
                         "the project".to_owned()
                     }
                 };
