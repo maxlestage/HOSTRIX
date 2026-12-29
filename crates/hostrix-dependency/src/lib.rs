@@ -16,6 +16,7 @@
 //! | Ruby | `.ruby-version`, the `ruby` line of the `Gemfile` |
 //! | PHP | `config.platform.php`, `require.php` of `composer.json` |
 //! | Java | `.java-version`, `system.properties`, `java.version` of `pom.xml` |
+//! | Maven, Gradle | the `distributionUrl` of their wrapper |
 //! | .NET | `global.json`, the `TargetFramework` of the project |
 //!
 //! [`choice::choose`] decides between a native process and a container
@@ -77,6 +78,10 @@ pub enum Runtime {
     Php,
     /// Java (a JDK).
     Java,
+    /// Maven, for a Java project without its wrapper.
+    Maven,
+    /// Gradle, for a Java project without its wrapper.
+    Gradle,
     /// .NET (an SDK).
     Dotnet,
     /// Rythme.
@@ -87,7 +92,7 @@ pub enum Runtime {
 
 impl Runtime {
     /// Every runtime.
-    pub const ALL: [Runtime; 12] = [
+    pub const ALL: [Runtime; 14] = [
         Runtime::Node,
         Runtime::Bun,
         Runtime::Deno,
@@ -97,6 +102,8 @@ impl Runtime {
         Runtime::Ruby,
         Runtime::Php,
         Runtime::Java,
+        Runtime::Maven,
+        Runtime::Gradle,
         Runtime::Dotnet,
         Runtime::Rythme,
         Runtime::Facile,
@@ -114,6 +121,8 @@ impl Runtime {
             Runtime::Ruby => "ruby",
             Runtime::Php => "php",
             Runtime::Java => "java",
+            Runtime::Maven => "maven",
+            Runtime::Gradle => "gradle",
             Runtime::Dotnet => "dotnet",
             Runtime::Rythme => "rythme",
             Runtime::Facile => "facile",
@@ -132,6 +141,8 @@ impl Runtime {
             "ruby" => Runtime::Ruby,
             "php" => Runtime::Php,
             "java" => Runtime::Java,
+            "maven" => Runtime::Maven,
+            "gradle" => Runtime::Gradle,
             "dotnet" | "dotnet-core" => Runtime::Dotnet,
             "rythme" => Runtime::Rythme,
             "facile" => Runtime::Facile,
@@ -437,6 +448,8 @@ fn own_pin(dir: &Path, runtime: Runtime) -> HostrixResult<Option<(String, String
                 .map(|v| (v, "system.properties".to_owned()))
                 .or_else(|| pom.map(|v| (v, "pom.xml".to_owned())))
         }
+        Runtime::Maven => wrapped(dir, ".mvn/wrapper/maven-wrapper.properties")?,
+        Runtime::Gradle => wrapped(dir, "gradle/wrapper/gradle-wrapper.properties")?,
         Runtime::Dotnet => read(dir, "global.json")?
             .and_then(|t| serde_json::from_str::<Value>(&t).ok())
             .and_then(|json| {
@@ -462,6 +475,21 @@ fn own_pin(dir: &Path, runtime: Runtime) -> HostrixResult<Option<(String, String
         },
     };
     Ok(found)
+}
+
+/// The version that a wrapper of Maven or Gradle downloads, as `file` says:
+/// `distributionUrl=…/gradle-9.2-bin.zip`.
+fn wrapped(dir: &Path, file: &str) -> HostrixResult<Option<(String, String)>> {
+    let said = read(dir, file)?.and_then(|text| {
+        let url = text
+            .lines()
+            .find_map(|line| line.trim().strip_prefix("distributionUrl"))?;
+        let name = url.trim_end().rsplit('/').next()?;
+        name.split('-')
+            .find(|part| part.starts_with(|c: char| c.is_ascii_digit()))
+            .map(str::to_owned)
+    });
+    Ok(said.map(|version| (version, file.to_owned())))
 }
 
 /// The runtimes a project of `stack` needs, before what the files add.
@@ -493,6 +521,11 @@ fn needed(dir: &Path, stack: Stack) -> HostrixResult<Vec<Runtime>> {
         Stack::Php => vec![Runtime::Php],
         Stack::Ruby if frontend => vec![Runtime::Ruby, Runtime::Node],
         Stack::Ruby => vec![Runtime::Ruby],
+        // Their wrapper, when it is there, brings them.
+        Stack::Java if has("pom.xml") && !has("mvnw") => vec![Runtime::Java, Runtime::Maven],
+        Stack::Java if !has("pom.xml") && !has("gradlew") => {
+            vec![Runtime::Java, Runtime::Gradle]
+        }
         Stack::Java => vec![Runtime::Java],
         Stack::Dotnet => vec![Runtime::Dotnet],
         Stack::Rythme if has("app.ry") => vec![Runtime::Rythme, Runtime::Facile],
@@ -535,6 +568,16 @@ pub fn requests_of(
     {
         first.requirement = requirement;
         first.source = "the build file".to_owned();
+    }
+    // The newest Gradle runs on Java 17 at least.
+    let old = found.iter().any(|request| {
+        request.runtime == Runtime::Java
+            && (request.requirement.line()).is_some_and(|version| version.major < 17)
+    });
+    for request in &mut found {
+        if old && request.runtime == Runtime::Gradle && request.source == "default" {
+            request.requirement = "8".parse()?;
+        }
     }
     Ok(found)
 }

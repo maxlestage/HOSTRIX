@@ -76,8 +76,8 @@ Une application native tourne avec les versions d'environnement qu'elle
 demande (`.nvmrc`, `.python-version`, `go.mod`, `.facile-version`,
 `.rythme-version`…). Celles du serveur servent quand elles conviennent ;
 sinon HOSTRIX installe lui-même Node.js, Python, Go, Rust, Java (Amazon
-Corretto), .NET, Bun, Deno, Rythme et Facile, depuis là où ils sont publiés, la somme de contrôle
-vérifiée avant toute extraction (et, pour Node.js, sa liste de sommes signée par
+Corretto), Maven et Gradle, .NET, Bun, Deno, Rythme et Facile, depuis là où ils sont
+publiés, la somme de contrôle vérifiée avant toute extraction (et, pour Node.js, sa liste de sommes signée par
 l'un de ses publieurs, dont HOSTRIX porte les clés), dans `data_dir/runtimes`,
 puis les réutilise. Une version les garde en tête de son `PATH` ; restaurée sur
 un serveur neuf, elle est reconstruite. Un autre environnement manque (PHP,
@@ -98,6 +98,9 @@ Rust lie ses programmes avec le compilateur C du serveur : sans lui, un projet
 Rust va dans un conteneur, et sans moteur de conteneurs non plus, HOSTRIX dit
 quoi installer (`apt install gcc libc6-dev` sur Debian et Ubuntu, `dnf install
 gcc` sur Red Hat et Fedora). De même pour celui qui demande une version nightly.
+Un projet Java apporte Maven ou Gradle avec son « wrapper » (`mvnw`, `gradlew`) ;
+sans lui, HOSTRIX les installe. De ses modules, celui qui fait l'application est
+construit, avec ceux qu'il utilise.
 .NET écrit les dates et les nombres comme chaque langue le fait grâce à la
 bibliothèque ICU, et tous d'une seule façon sur un serveur qui ne l'a pas.
 

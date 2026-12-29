@@ -214,6 +214,34 @@ fn summary(dir: &Path, stack: Stack) -> Vec<(Runtime, String, String)> {
         .collect()
 }
 
+/// A Java project without its wrapper is built with the Maven or the Gradle
+/// that HOSTRIX puts there.
+#[test]
+fn java_projects_have_what_builds_them() {
+    let asked = |files: &[(&str, &str)]| -> Vec<(Runtime, String)> {
+        let dir = project(files);
+        let found = requests_of(dir.path(), Stack::Java, None).unwrap();
+        let of = |r: RuntimeRequest| (r.runtime, r.requirement.to_string());
+        found.into_iter().map(of).collect()
+    };
+    let pom = ("pom.xml", "<java.version>11</java.version>");
+    let found = asked(&[pom]);
+    assert_eq!(found[1].0, Runtime::Maven);
+    assert_eq!(asked(&[pom, ("mvnw", "")]).len(), 1);
+    let gradle = ("build.gradle", "");
+    let said = "distributionBase=GRADLE_USER_HOME\ndistributionUrl=https\\://services.gradle.org/distributions/gradle-8.14.3-all.zip\n";
+    let wrapper = ("gradle/wrapper/gradle-wrapper.properties", said);
+    assert_eq!(
+        asked(&[gradle, wrapper])[1],
+        (Runtime::Gradle, "8.14.3".to_owned())
+    );
+    assert_eq!(asked(&[gradle, ("gradlew", "")]).len(), 1);
+    // The newest does not run on it.
+    assert_eq!(asked(&[gradle, (".java-version", "11")])[1].1, "8");
+    let newest = asked(&[gradle])[1].1.clone();
+    assert_eq!(asked(&[gradle, (".java-version", "21")])[1].1, newest);
+}
+
 #[test]
 fn each_ecosystem_pins_its_version() {
     /// The stack, the files, then the runtime, version and source expected.
@@ -903,6 +931,88 @@ mod install {
         assert!(error.is_err());
     }
 
+    /// Those a Java project without its wrapper is built with.
+    #[tokio::test]
+    async fn maven_and_gradle_are_installed_from_their_projects() {
+        use std::io::Write as _;
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let net = Arc::new(FakeNet::default());
+        let base = "https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven";
+        net.serve(
+            &format!("{base}/maven-metadata.xml"),
+            "<release>4.0.0-rc-7</release><versions><version>3.0.5</version>\n\
+             <version>3.9.11</version> <version>4.0.0-rc-7</version></versions>"
+                .to_owned(),
+        );
+        let maven = archive("apache-maven-3.9.11", &[("bin/mvn", "3.9.11")], &[]);
+        let sum: String = (sha2::Sha512::digest(&maven).iter())
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        let url = format!("{base}/3.9.11/apache-maven-3.9.11-bin.tar.gz");
+        net.serve(&format!("{url}.sha512"), sum);
+        net.serve(&url, maven);
+
+        let zipped = |files: &[(&str, u32)]| {
+            let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+            for (name, mode) in files {
+                let options = zip::write::SimpleFileOptions::default().unix_permissions(*mode);
+                zip.start_file(*name, options).unwrap();
+                zip.write_all(name.as_bytes()).unwrap();
+            }
+            zip.finish().unwrap().into_inner()
+        };
+        let good = zipped(&[
+            ("gradle-9.2/bin/gradle", 0o6755),
+            ("gradle-9.2/README", 0o644),
+        ]);
+        let bad = zipped(&[("gradle-9.1/../../gradle", 0o755)]);
+        let release = |version: &str, bytes: &[u8], more: &str| {
+            format!(
+                r#"{{"version":"{version}","checksum":"{}","downloadUrl":"https://gradle/{version}.zip"{more}}}"#,
+                sha256(bytes)
+            )
+        };
+        net.serve(
+            "https://services.gradle.org/versions/all",
+            format!(
+                "[{},{},{},{}]",
+                release("9.4.0-20261216", b"", r#","snapshot":true"#),
+                release("9.3", b"", r#","broken":true"#),
+                release("9.2", &good, ""),
+                release("9.1", &bad, "")
+            ),
+        );
+        net.serve("https://gradle/9.2.zip", good);
+        net.serve("https://gradle/9.1.zip", bad);
+
+        let dir = tempfile::tempdir().unwrap();
+        let installer = Installer::new(dir.path(), net)
+            .for_platform(Platform::LINUX_X64)
+            .with_source(Runtime::Maven, Arc::new(sources::MavenReleases::default()))
+            .with_source(
+                Runtime::Gradle,
+                Arc::new(sources::GradleReleases::default()),
+            );
+        for (runtime, version, program) in [
+            (Runtime::Maven, "3.9.11", "mvn"),
+            (Runtime::Gradle, "9.2", "gradle"),
+        ] {
+            let got = installer
+                .install(&request(runtime, "stable"))
+                .await
+                .unwrap();
+            assert_eq!(got.version, version.parse().unwrap());
+            let mode = std::fs::metadata(got.bin.join(program))
+                .unwrap()
+                .permissions();
+            assert_eq!(mode.mode() & 0o7777, 0o755, "{runtime}");
+        }
+        let error = installer.install(&request(Runtime::Gradle, "9.1")).await;
+        let error = error.unwrap_err().to_string();
+        assert!(error.contains("leaves the directory"), "{error}");
+    }
+
     /// Rust is in several archives, each with a folder for its component.
     #[tokio::test]
     async fn rust_is_put_together_from_its_archives() {
@@ -1081,6 +1191,9 @@ mod install {
             (Runtime::Deno, "stable", "deno", "--version"),
             (Runtime::Java, "lts", "java", "-version"),
             (Runtime::Java, "17", "javac", "-version"),
+            (Runtime::Maven, "stable", "mvn", "--version"),
+            (Runtime::Gradle, "stable", "gradle", "--version"),
+            (Runtime::Gradle, "8.5", "gradle", "--version"),
             (Runtime::Rust, "stable", "cargo", "--version"),
             (Runtime::Rust, "1.85", "rustc", "--version"),
             (Runtime::Dotnet, "lts", "dotnet", "--version"),

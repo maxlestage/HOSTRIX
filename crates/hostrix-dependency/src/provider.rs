@@ -94,6 +94,8 @@ pub fn tools_of(runtime: Runtime) -> &'static [&'static str] {
         Runtime::Ruby => &["ruby", "gem"],
         Runtime::Php => &["php"],
         Runtime::Java => &["java"],
+        Runtime::Maven => &["mvn"],
+        Runtime::Gradle => &["gradle"],
         Runtime::Dotnet => &["dotnet"],
         Runtime::Rythme => &["rythme"],
         Runtime::Facile => &["facile"],

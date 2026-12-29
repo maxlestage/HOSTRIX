@@ -71,8 +71,8 @@ anything fails.
 A native application runs with the runtime versions it asks for
 (`.nvmrc`, `.python-version`, `go.mod`, `.facile-version`,
 `.rythme-version`…). The server's own are used when they fit; otherwise
-HOSTRIX installs Node.js, Python, Go, Rust, Java (Amazon Corretto), .NET, Bun, Deno,
-Rythme and Facile itself, from where they are published, the checksum checked before
+HOSTRIX installs Node.js, Python, Go, Rust, Java (Amazon Corretto), Maven and
+Gradle, .NET, Bun, Deno, Rythme and Facile itself, from where they are published, the checksum checked before
 anything is unpacked (and, for Node.js, its list of checksums signed by one of
 its releasers, whose keys HOSTRIX carries), in `data_dir/runtimes`, then
 reused. A release keeps them first in its `PATH`; restored on a new server, it
@@ -92,7 +92,10 @@ by the small server of PHP: for a site with many visitors, prefer the container
 Rust links its programs with the C compiler of the server: without one, a Rust
 project goes in a container, and without a container engine either, HOSTRIX says
 what to install (`apt install gcc libc6-dev` on Debian and Ubuntu, `dnf install
-gcc` on Red Hat and Fedora). So does one that asks for a nightly version. .NET
+gcc` on Red Hat and Fedora). So does one that asks for a nightly version. A Java
+project brings Maven or Gradle with its wrapper (`mvnw`, `gradlew`); without it,
+HOSTRIX installs them. Of its modules, the one that makes the application is
+built, with those it uses. .NET
 writes dates and numbers as every language does with the library ICU, and all of
 them in one way on a server without it.
 

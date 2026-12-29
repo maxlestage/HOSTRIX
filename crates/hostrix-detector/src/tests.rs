@@ -479,7 +479,7 @@ mod node {
             ]),
             ("build/client".to_owned(), None)
         );
-        let nuxt = package("nuxt", r#""build":"nuxt generate""#);
+        let nuxt = package("nuxt", r#""build":"nuxt generate""#).replace(":\"1\"", ":\"4\"");
         assert_eq!(
             found(&[("package.json", &nuxt)]),
             (".output/public".to_owned(), None)
@@ -1828,7 +1828,7 @@ fn a_procfile_says_what_starts() {
     let served = php("web: vendor/bin/heroku-php-nginx -C nginx.conf web/\n");
     assert_eq!(served, "php -S 0.0.0.0:$PORT -t web");
     let refused = php("web: vendor/bin/heroku-php-apache2 ../$(id)\n");
-    assert!(refused.contains("-t . "), "{refused}");
+    assert_eq!(refused, served);
     assert_eq!(php("web: frankenphp run\n"), "frankenphp run");
 }
 
@@ -1932,4 +1932,201 @@ fn the_program_of_a_rust_workspace_is_told_from_its_tools() {
     assert_eq!(run("").as_deref(), Some("./target/release/server"));
     let named = run("default-members = [\"xtask\"]\n");
     assert_eq!(named.as_deref(), Some("./target/release/xtask"));
+}
+
+/// What real projects do that the examples of the frameworks do not.
+#[test]
+fn projects_are_started_as_they_are_made() {
+    let hints = |files: &[(&str, &str)]| {
+        let (_tmp, dir) = project("app", files);
+        analyze(&dir, None).unwrap().chosen.unwrap().finding.hints
+    };
+    let run = |files: &[(&str, &str)]| hints(files).run;
+
+    // Nuxt 2 has its own server, and its own folders.
+    let nuxt = |version: &str, build: &str| {
+        let package =
+            format!(r#"{{"scripts":{{"build":"{build}"}},"dependencies":{{"nuxt":"{version}"}}}}"#);
+        hints(&[("package.json", &package)])
+    };
+    let second = nuxt("^2.15.8", "nuxt build");
+    assert_eq!(second.run.unwrap(), "HOST=0.0.0.0 npx nuxt start");
+    let files = nuxt("~2.12", "nuxt generate");
+    assert_eq!(
+        (files.output.unwrap(), files.run),
+        ("dist".to_owned(), None)
+    );
+    for version in ["^3.12.0", "4", "latest"] {
+        let started = nuxt(version, "nuxt build").run.unwrap();
+        assert_eq!(started, "node .output/server/index.mjs");
+    }
+
+    // The folder that PHP projects serve.
+    for folder in ["web", "webroot", "htdocs"] {
+        let index = format!("{folder}/index.php");
+        let started = run(&[("composer.json", "{}"), (&index, "")]).unwrap();
+        assert_eq!(started, format!("php -S 0.0.0.0:$PORT -t {folder}"));
+    }
+    let drupal = r#"{"extra":{"drupal-scaffold":{"locations":{"web-root":"web/"}}}}"#;
+    let started = run(&[("composer.json", drupal)]).unwrap();
+    assert!(started.contains("-t web"), "{started}");
+    let elsewhere = drupal.replace("web/", "../x");
+    let started = run(&[("composer.json", &elsewhere)]).unwrap();
+    assert!(started.contains("-t . "), "{started}");
+
+    // Laravel Mix is built as Vite is.
+    let mix =
+        r#"{"scripts":{"production":"mix --production"},"devDependencies":{"laravel-mix":"6"}}"#;
+    let laravel = hints(&[
+        ("composer.json", r#"{"require":{"laravel/framework":"^8"}}"#),
+        ("artisan", ""),
+        ("public/index.php", ""),
+        ("package.json", mix),
+    ]);
+    let build = laravel.build.unwrap();
+    assert!(
+        build.contains("npm install && npm run production"),
+        "{build}"
+    );
+
+    // The dependencies, and the application, where Python projects have them.
+    let django = hints(&[
+        (
+            "manage.py",
+            "os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'shop.settings')",
+        ),
+        ("shop/settings.py", ""),
+        ("requirements/base.txt", "django\n"),
+        ("requirements/production.txt", "-r base.txt\ngunicorn\n"),
+    ]);
+    let build = django.build.unwrap();
+    assert!(
+        build.starts_with("pip install --user -r requirements/production.txt"),
+        "{build}"
+    );
+    let flask = |wsgi: &str| run(&[("requirements.txt", "flask\n"), ("wsgi.py", wsgi)]);
+    let served = |name: &str| Some(format!("gunicorn wsgi:{name} --bind 0.0.0.0:$PORT"));
+    assert_eq!(flask("from shop import app\n"), served("app"));
+    assert_eq!(
+        flask("from shop import create, web as app\n"),
+        served("app")
+    );
+    assert_eq!(flask("application = create()\n"), served("application"));
+    assert_eq!(flask("from shop import apples\n"), None);
+    let run_py = [
+        ("requirements.txt", "flask\n"),
+        ("run.py", "from shop import app\n"),
+    ];
+    assert_eq!(
+        run(&run_py).unwrap(),
+        "gunicorn run:app --bind 0.0.0.0:$PORT"
+    );
+
+    // Vite is there for the tests of a program too.
+    let tested = r#"{"scripts":{"start":"node x.js"},"devDependencies":{"vite":"7","vitest":"3"}}"#;
+    let started = run(&[("package.json", tested), ("vitest.config.ts", "")]);
+    assert_eq!(started.unwrap(), "npm run start");
+}
+
+/// The tests and the libraries of a .NET solution are not what starts.
+#[test]
+fn the_program_of_a_dotnet_solution_is_told_from_its_tests() {
+    let exe = "<Project Sdk=\"Microsoft.NET.Sdk\"><OutputType>WinExe</OutputType></Project>";
+    let library = "<Project Sdk=\"Microsoft.NET.Sdk\"></Project>";
+    let tests = "<PackageReference Include=\"Microsoft.NET.Test.Sdk\" />";
+    let found = |files: &[(&str, &str)]| {
+        let (_tmp, dir) = project("app", files);
+        let chosen = analyze(&dir, None).unwrap().chosen.unwrap();
+        (
+            chosen.finding.hints.run,
+            chosen.finding.detection.reasons.join("; "),
+        )
+    };
+    let app = ("Portal/Portal.csproj", exe);
+    let two = [
+        app,
+        ("Checks/Checks.csproj", tests),
+        ("Lib/Lib.csproj", library),
+    ];
+    assert_eq!(found(&two).0.unwrap(), "dotnet out/Portal.dll");
+    let (run, why) = found(&[app, ("Other/Other.csproj", exe)]);
+    assert!(run.is_none() && why.contains("several projects"), "{why}");
+    let (run, why) = found(&[("App.sln", "")]);
+    assert!(
+        run.is_none() && why.contains("no project to start"),
+        "{why}"
+    );
+}
+
+/// The module that makes the application, among those of a Java project.
+#[test]
+fn the_application_of_a_java_project_is_found_among_its_modules() {
+    let found = |files: &[(&str, &str)]| {
+        let (_tmp, dir) = project("app", files);
+        let chosen = analyze(&dir, None).unwrap().chosen.unwrap().finding;
+        let why = chosen.detection.reasons.join("; ");
+        let hints = chosen.hints;
+        (
+            hints.build.unwrap(),
+            hints.run,
+            hints.output.unwrap_or_default(),
+            why,
+        )
+    };
+    let pom = "<packaging>pom</packaging><java.version>21</java.version>
+        <groupId>org.springframework.boot</groupId>
+        <module>core</module><module>./services</module><module>../out</module>";
+    let services = "<module>api</module>";
+    let plugin = "<artifactId>spring-boot-maven-plugin</artifactId>";
+    let maven = [
+        ("pom.xml", pom),
+        ("core/pom.xml", ""),
+        ("services/pom.xml", services),
+        ("services/api/pom.xml", plugin),
+    ];
+    let (build, run, output, why) = found(&maven);
+    assert_eq!(build, "mvn -B -DskipTests -pl services/api -am package");
+    let started = "java -jar services/api/target/*.jar --server.port=$PORT";
+    assert_eq!(
+        (run.unwrap().as_str(), output.as_str()),
+        (started, "services/api/target/*.jar")
+    );
+    assert!(why.contains("Java 21"), "{why}");
+    let (_, run, _, why) = found(&[&maven[..], &[("core/pom.xml", plugin)]].concat());
+    assert!(
+        run.is_none() && why.contains("(core, services/api)"),
+        "{why}"
+    );
+    let (_, run, output, why) = found(&maven[..3]);
+    assert!(
+        run.is_none() && output.is_empty() && why.contains("none known"),
+        "{why}"
+    );
+
+    let settings = "rootProject.name = \"shop\"\ninclude(\n    \":lib\",\n    \":web:api\",\n)\n";
+    let root = "plugins {\n    id(\"org.springframework.boot\") version \"4.0.0\" apply false\n}\n";
+    let api = "plugins {\n    id(\"org.springframework.boot\")\n}\n";
+    let gradle = [
+        ("settings.gradle.kts", settings),
+        ("build.gradle.kts", root),
+        ("lib/build.gradle.kts", ""),
+        ("web/api/build.gradle.kts", api),
+    ];
+    let (build, run, ..) = found(&gradle);
+    assert_eq!(build, "gradle --no-daemon :web:api:bootJar");
+    assert_eq!(
+        run.unwrap(),
+        "java -jar web/api/build/libs/*.jar --server.port=$PORT"
+    );
+    let quarkus = (
+        "web/api/build.gradle",
+        "plugins {\n    id 'io.quarkus'\n}\n",
+    );
+    let (build, run, output, _) = found(&[gradle[0], quarkus]);
+    assert_eq!(build, "gradle --no-daemon :web:api:build -x test");
+    assert_eq!(output, "web/api/build/quarkus-app");
+    assert!(
+        run.unwrap()
+            .ends_with(" -jar web/api/build/quarkus-app/quarkus-run.jar")
+    );
 }

@@ -1,4 +1,4 @@
-//! Where Python, Bun, Deno, Java, Rust and .NET are published for every Linux
+//! Where Python, Bun, Deno, Java, Maven, Gradle, Rust and .NET are published for every Linux
 //! distribution, each version with its checksum.
 //!
 //! - **Python**: the builds of the python-build-standalone project (those uv
@@ -6,6 +6,8 @@
 //! - **Bun** and **Deno**: their packages in the registry of npm;
 //! - **Java**: Amazon Corretto, an OpenJDK kept up to date for free: its
 //!   newest build of each major version;
+//! - **Maven** and **Gradle**: their projects, for the applications that do
+//!   not bring their wrapper;
 //! - **Rust**: the archives of its project: the compiler, Cargo, and the
 //!   standard library, for this server and for the functions;
 //! - **.NET**: the SDKs of Microsoft.
@@ -303,6 +305,102 @@ fn java_version(major: &str, resource: &str) -> Option<Version> {
         return None;
     }
     Some(Version::new(major, parts.next()??, parts.next()??))
+}
+
+/// The releases of Maven, from the repository its builds download from.
+#[derive(Debug, Clone)]
+pub struct MavenReleases {
+    /// The folder of its releases.
+    pub base: String,
+}
+
+impl Default for MavenReleases {
+    fn default() -> Self {
+        MavenReleases {
+            base: "https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven".to_owned(),
+        }
+    }
+}
+
+#[async_trait]
+impl ReleaseSource for MavenReleases {
+    async fn releases(&self, fetch: &dyn Fetch, _: Platform) -> HostrixResult<Vec<Release>> {
+        let text = fetch
+            .text(&format!("{}/maven-metadata.xml", self.base))
+            .await?;
+        Ok(text
+            .split("<version>")
+            .skip(1)
+            .filter_map(|said| said.split('<').next()?.trim().parse::<Version>().ok())
+            // Before, there is no SHA-512.
+            .filter(|version| version.is_stable() && *version >= Version::new(3, 6, 3))
+            .map(|version| {
+                let url = format!("{}/{version}/apache-maven-{version}-bin.tar.gz", self.base);
+                Release {
+                    version,
+                    sha256: None,
+                    checksums_url: Some(format!("{url}.sha512")),
+                    url,
+                    signature_url: None,
+                    layout: Layout::Folder,
+                    parts: Vec::new(),
+                }
+            })
+            .collect())
+    }
+}
+
+/// The releases of Gradle, from the list of its project.
+#[derive(Debug, Clone)]
+pub struct GradleReleases {
+    /// The list, that gives the checksums.
+    pub index: String,
+}
+
+impl Default for GradleReleases {
+    fn default() -> Self {
+        GradleReleases {
+            index: "https://services.gradle.org/versions/all".to_owned(),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct GradleRelease {
+    version: String,
+    #[serde(default)]
+    snapshot: bool,
+    #[serde(default)]
+    broken: bool,
+    #[serde(default, rename = "downloadUrl")]
+    url: String,
+    #[serde(default)]
+    checksum: Option<String>,
+}
+
+#[async_trait]
+impl ReleaseSource for GradleReleases {
+    async fn releases(&self, fetch: &dyn Fetch, _: Platform) -> HostrixResult<Vec<Release>> {
+        let text = fetch.text(&self.index).await?;
+        let list: Vec<GradleRelease> = serde_json::from_str(&text).map_err(|e| {
+            HostrixError::Unavailable(format!("the index of Gradle cannot be read: {e}"))
+        })?;
+        Ok(list
+            .into_iter()
+            .filter(|release| !release.snapshot && !release.broken)
+            .filter_map(|release| {
+                Some(Release {
+                    version: release.version.parse().ok().filter(Version::is_stable)?,
+                    url: release.url,
+                    sha256: Some(release.checksum.filter(|sum| sum.len() == 64)?),
+                    checksums_url: None,
+                    signature_url: None,
+                    layout: Layout::Folder,
+                    parts: Vec::new(),
+                })
+            })
+            .collect())
+    }
 }
 
 /// The releases of Rust, from the list of those its project ever published.

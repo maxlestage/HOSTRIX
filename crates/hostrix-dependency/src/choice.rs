@@ -105,7 +105,8 @@ pub fn image_for(runtime: Runtime, version: Option<&str>) -> Option<String> {
         Runtime::Php => ("docker.io/library/php", "cli"),
         Runtime::Java => ("docker.io/library/eclipse-temurin", "jdk"),
         Runtime::Dotnet => ("mcr.microsoft.com/dotnet/sdk", ""),
-        Runtime::Rythme | Runtime::Facile => return None,
+        // Added to the image of Java where a build calls them.
+        Runtime::Maven | Runtime::Gradle | Runtime::Rythme | Runtime::Facile => return None,
     };
     let tag = match (version, variant) {
         (Some(version), "") => version.to_owned(),
@@ -314,7 +315,7 @@ impl Probe for SystemProbe {
                 break;
             }
         }
-        let tools: [(Runtime, &str, &[&str]); 12] = [
+        let tools: [(Runtime, &str, &[&str]); 14] = [
             (Runtime::Node, "node", &["--version"]),
             (Runtime::Bun, "bun", &["--version"]),
             (Runtime::Deno, "deno", &["--version"]),
@@ -333,6 +334,8 @@ impl Probe for SystemProbe {
             (Runtime::Php, "php", &["--version"]),
             // The compiler: `java` alone may be there without it.
             (Runtime::Java, "javac", &["-version"]),
+            (Runtime::Maven, "mvn", &["--version"]),
+            (Runtime::Gradle, "gradle", &["--version"]),
             (Runtime::Dotnet, "dotnet", &["--version"]),
             (Runtime::Rythme, "rythme", &["--version"]),
             (Runtime::Facile, "facile", &["version"]),

@@ -60,6 +60,25 @@ WRITES = """require("fs").appendFileSync("visits.txt", "1");
 require("http").createServer((_, answer) => answer.end("user " + process.getuid())).listen(3000);
 """
 
+# A Java project of two modules: the one that answers, and the one it uses.
+WORDS_MODULE = (
+    "package words;\n\npublic class Words {\n"
+    '    public static String hello() { return "Hello modules"; }\n}\n'
+)
+SPRING_MODULE = (
+    "package web;\n\nimport org.springframework.boot.SpringApplication;\n"
+    "import org.springframework.boot.autoconfigure.SpringBootApplication;\n"
+    "import org.springframework.web.bind.annotation.*;\n\n"
+    "@SpringBootApplication\n@RestController\npublic class App {\n"
+    '    @GetMapping("/")\n    String home() { return words.Words.hello(); }\n\n'
+    "    public static void main(String[] args) { SpringApplication.run(App.class, args); }\n}\n"
+)
+MAVEN_MODULE = (
+    "<project>\n  <modelVersion>4.0.0</modelVersion>\n"
+    "  <parent>\n    <groupId>shop</groupId>\n    <artifactId>shop</artifactId>\n    <version>1</version>\n  </parent>\n"
+    "  <artifactId>{name}</artifactId>\n{more}</project>\n"
+)
+
 PROJECTS = {
     # Node.js.
     "express": Project(
@@ -85,6 +104,10 @@ PROJECTS = {
                           'app.get("/", (c) => c.text("Hello Deno"));\nDeno.serve(app.fetch);\n'},
         says="Hello Deno"),
     "fresh": Project(make=f"{NPX} deno run -Ar jsr:@fresh/init --force .", says="<html"),
+    "nuxt-2": Project(
+        files={"package.json": '{"scripts":{"build":"nuxt build"},"dependencies":{"nuxt":"^2.15.8","webpack":"^4.46.0"}}',
+               "pages/index.vue": "<template><p>Hello Nuxt 2</p></template>\n"},
+        says="Hello Nuxt 2"),
     # Sites made from other files.
     "webpack": Project(
         files={"package.json": '{"scripts":{"start":"webpack-dev-server","build":"webpack --mode production"},'
@@ -129,6 +152,8 @@ PROJECTS = {
         says="<html",
         env={"APP_KEY": "base64:a2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2s=",
              "SESSION_DRIVER": "file", "CACHE_STORE": "file"}),
+    "php-web": Project(
+        files={"composer.json": "{}", "web/index.php": '<?php echo "Hello from ", basename(__DIR__);\n'}, says="Hello from web"),
     "php-extensions": Project(
         files={"composer.json": '{"require": {"ext-redis": "*", "ext-gd": "*"}}',
                "public/index.php": '<?php echo "Hello ", class_exists("Redis"), function_exists("gd_info");\n'},
@@ -170,6 +195,38 @@ PROJECTS = {
                                '        return "at " + ServletUriComponentsBuilder.fromCurrentRequest().toUriString();\n    }\n}\n'},
         says="at https://spring-"),
     # Images, as they are written for Docker.
+    "gradle-modules": Project(
+        files={"settings.gradle": 'rootProject.name = "shop"\ninclude "words", "web"\n',
+               "build.gradle": 'plugins {\n    id "org.springframework.boot" version "4.0.0" apply false\n}\n'
+                               "subprojects {\n    repositories { mavenCentral() }\n}\n",
+               "words/build.gradle": 'plugins { id "java-library" }\n',
+               "words/src/main/java/words/Words.java": WORDS_MODULE,
+               "web/build.gradle": 'plugins {\n    id "java"\n    id "org.springframework.boot"\n}\n'
+                                   "dependencies {\n"
+                                   "    implementation platform(org.springframework.boot.gradle.plugin.SpringBootPlugin.BOM_COORDINATES)\n"
+                                   '    implementation "org.springframework.boot:spring-boot-starter-web"\n'
+                                   '    implementation project(":words")\n}\n',
+               "web/src/main/java/web/App.java": SPRING_MODULE},
+        says="Hello modules"),
+    "maven-modules": Project(
+        files={"pom.xml": "<project>\n  <modelVersion>4.0.0</modelVersion>\n  <parent>\n"
+                          "    <groupId>org.springframework.boot</groupId>\n"
+                          "    <artifactId>spring-boot-starter-parent</artifactId>\n    <version>4.0.0</version>\n  </parent>\n"
+                          "  <groupId>shop</groupId>\n  <artifactId>shop</artifactId>\n  <version>1</version>\n"
+                          "  <packaging>pom</packaging>\n"
+                          "  <modules>\n    <module>words</module>\n    <module>web</module>\n  </modules>\n</project>\n",
+               "words/pom.xml": MAVEN_MODULE.format(name="words", more=""),
+               "words/src/main/java/words/Words.java": WORDS_MODULE,
+               "web/pom.xml": MAVEN_MODULE.format(
+                   name="web",
+                   more="  <dependencies>\n    <dependency>\n      <groupId>shop</groupId>\n"
+                        "      <artifactId>words</artifactId>\n      <version>1</version>\n    </dependency>\n"
+                        "    <dependency>\n      <groupId>org.springframework.boot</groupId>\n"
+                        "      <artifactId>spring-boot-starter-web</artifactId>\n    </dependency>\n  </dependencies>\n"
+                        "  <build>\n    <plugins>\n      <plugin>\n        <groupId>org.springframework.boot</groupId>\n"
+                        "        <artifactId>spring-boot-maven-plugin</artifactId>\n      </plugin>\n    </plugins>\n  </build>\n"),
+               "web/src/main/java/web/App.java": SPRING_MODULE},
+        says="Hello modules"),
     "nginx": Project(
         files={"Dockerfile": "FROM nginx:alpine\nCOPY index.html /usr/share/nginx/html/\nEXPOSE 80\n", "index.html": "Hello nginx\n"},
         says="Hello nginx", modes=("container",)),

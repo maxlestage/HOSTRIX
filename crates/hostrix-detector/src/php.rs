@@ -23,6 +23,18 @@ const FRAMEWORKS: &[(&str, &str)] = &[
     ("codeigniter4/framework", "codeigniter"),
 ];
 
+/// The folders served, but for `public`, by usage: Drupal, Bedrock, Craft and
+/// Yii (`web`), CakePHP (`webroot`), and those of the servers of before.
+const FOLDERS: &[&str] = &[
+    "web",
+    "webroot",
+    "htdocs",
+    "public_html",
+    "httpdocs",
+    "docroot",
+    "www",
+];
+
 /// Where [`GUARD`] is written.
 const GUARD_FILE: &str = ".hostrix-guard.php";
 
@@ -36,6 +48,7 @@ pub fn detect(dir: &Path) -> HostrixResult<Option<Finding>> {
     if composer.is_none()
         && !dir.join("index.php").is_file()
         && !dir.join("public/index.php").is_file()
+        && !(FOLDERS.iter()).any(|folder| dir.join(folder).join("index.php").is_file())
     {
         return Ok(None);
     }
@@ -95,10 +108,21 @@ pub fn detect(dir: &Path) -> HostrixResult<Option<Finding>> {
         }
         web => (None, web),
     };
+    let pages = |folder: &str| dir.join(folder).join("index.php").is_file();
+    // Drupal is put in its folder by Composer.
+    let made = json
+        .pointer("/extra/drupal-scaffold/locations/web-root")
+        .and_then(Value::as_str)
+        .map(|folder| folder.trim_start_matches("./").trim_end_matches('/'))
+        .filter(|folder| FOLDERS.contains(folder));
     let docroot = match &served {
         Some(served) => served.as_str(),
         None if dir.join("public").is_dir() => "public",
-        None => ".",
+        None if pages(".") => ".",
+        None => (FOLDERS.iter().copied())
+            .find(|folder| pages(folder))
+            .or(made)
+            .unwrap_or("."),
     };
     hints.run = Some(if let Some(web) = web {
         reasons.push("the web process of the Procfile".to_owned());

@@ -132,7 +132,13 @@ it publishes it as a GitHub release of this repository only when
 - **More projects are understood as they are**: sites made with VuePress, webpack, Middleman,
   nanoc, Pelican and Sphinx; a Rust workspace whose other programs are tools (`xtask`, or
   `default-members`). A `start` script that serves the developer alone (`webpack-dev-server`) is
-  no longer what the public gets: the files it builds are served.
+  no longer what the public gets: the files it builds are served. Nuxt 2 starts with its own
+  server; Laravel Mix is built; a PHP project is served from its `web`, `webroot` or `htdocs`; a
+  .NET solution starts its program, not its tests; Flask, the application of `wsgi.py` or `run.py`;
+  Django, with its `requirements/production.txt`.
+- **Java projects of several modules**: the module that makes the application is found and built
+  with those it uses. **Maven and Gradle** are installed by HOSTRIX for a project without its
+  wrapper, their checksums verified.
 - **A site in a container** answers as it does natively: an application of one page no longer
   says `404` for its own addresses, `/about` finds `about.html`, and files named after their
   content are kept by browsers. Caddy serves it.

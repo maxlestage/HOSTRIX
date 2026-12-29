@@ -8953,7 +8953,11 @@ async fn the_runtimes_and_the_database_of_the_server() {
     let body: Value = res.json();
     documented::conforms(&doc, "GET", "/v1/runtimes", 200, &body);
     let list = body.as_array().unwrap();
-    assert_eq!(list.len(), 12, "every runtime HOSTRIX knows");
+    assert_eq!(
+        list.len(),
+        hostrix_dependency::Runtime::ALL.len(),
+        "every runtime HOSTRIX knows"
+    );
     let of = |name: &str| list.iter().find(|r| r["runtime"] == name).unwrap();
     assert_eq!(
         of("node")["versions"],

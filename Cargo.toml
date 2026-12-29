@@ -153,6 +153,7 @@ reqwest = { version = "0.13.5", features = ["json", "stream"] }
 flate2 = "1.1.11"
 bollard = { version = "0.22.0", default-features = false, features = ["pipe"] }
 tar = "0.4.47"
+zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2"] }
 futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
 async-trait = "0.1.92"
 
