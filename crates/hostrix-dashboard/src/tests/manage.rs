@@ -622,7 +622,13 @@ fn an_application_is_set_and_deleted_once_its_name_is_typed() {
         serde_json::json!({ "commit": "abc", "proposed_at": null, "unused": [], "items": [
             need("env.PAYMENT_WEBHOOK_SECRET_OF_THE_SHOP", "", true, serde_json::Value::Null),
             need("env.LOG_LEVEL", "info", false, serde_json::Value::Null),
-            need("env.PORT", "8080", true, decided)
+            need("env.PORT", "8080", true, decided),
+            { "key": "secret.API_KEY", "area": "secret", "reason": "read by src/pay.rs",
+              "value": "", "required": true, "decision": null },
+            { "key": "hours.clean", "area": "hour", "reason": "clean in render.yaml",
+              "value": "0 3 * * * python manage.py clean --everything --of-the-last-month",
+              "required": false, "decision": { "choice": "modified",
+                "value": "0 4 * * * python manage.py clean" } }
         ]}),
     );
     fake.ok(
@@ -649,6 +655,27 @@ fn an_application_is_set_and_deleted_once_its_name_is_typed() {
         cpu_high_percent: 60,
         ..now
     });
+    let port = "env.PAYMENT_WEBHOOK_SECRET_OF_THE_SHOP";
+    d.settings.typed = Some((port.into(), "a value".into()));
+    narrow(&mut d, &ctx);
+    assert!(d.settings.typed.is_some(), "what is typed stays");
+    let Load::Loaded(needs) = &d.settings.needs else {
+        panic!("{:?}", d.settings.needs);
+    };
+    let titles: Vec<String> = needs.items.iter().map(|need| need.title()).collect();
+    assert_eq!(titles[1], "Variable LOG_LEVEL");
+    assert_eq!(titles[4], "At fixed hours (UTC): clean");
+    // Another value than the one proposed, then the first question again.
+    let path = "/v1/apps/shop/needs/env.LOG_LEVEL";
+    fake.ok(path, serde_json::json!({}));
+    let debug = serde_json::json!({ "choice": "modified", "value": "debug" });
+    d.decide_need("shop", "env.LOG_LEVEL", Some(debug.clone()));
+    assert_eq!(sent(&fake, "PUT", path), debug);
+    frame(&ctx, &mut d);
+    assert!(d.settings.decided && d.settings.typed.is_none());
+    d.decide_need("shop", "env.LOG_LEVEL", None);
+    assert_eq!(count(&fake, "DELETE", path), 1);
+    frame(&ctx, &mut d);
     narrow(&mut d, &ctx);
     d.delete_app();
     d.settings.name = "sho".into();

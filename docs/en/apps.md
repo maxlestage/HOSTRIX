@@ -621,6 +621,9 @@ with a value is set; a required one, or a secret, accepted is checked: the
 deployment stops before building, naming what is missing, until it is in the
 secrets or in `[env]`. A secret is never given a value here.
 
+The dashboard shows all this in the settings of the application: accept, change, refuse or decide
+again, then deploy.
+
 ## Domains and certificates
 
 - With `domains.base = "apps.example.com"`, each application is at

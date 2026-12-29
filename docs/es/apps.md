@@ -643,6 +643,9 @@ con un valor se define; una obligatoria, o un secreto, aceptada se comprueba:
 el despliegue se detiene antes de compilar, nombrando lo que falta, hasta que
 esté en los secretos o en `[env]`. Un secreto nunca recibe un valor aquí.
 
+El panel muestra todo esto en los ajustes de la aplicación: aceptar, cambiar, rechazar o decidir
+de nuevo, y luego desplegar.
+
 ## Dominios y certificados
 
 - Con `domains.base = "apps.example.com"`, cada aplicación está en

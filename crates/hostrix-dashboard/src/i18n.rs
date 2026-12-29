@@ -385,6 +385,41 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
         "Lo que tiene nombre o forma de secreto (API_TOKEN, una clave privada) se guarda como tal.",
     ),
     ("Save", "Enregistrer", "Guardar"),
+    ("Variable {}", "Variable {}", "Variable {}"),
+    ("Secret {}", "Secret {}", "Secreto {}"),
+    ("Volume {}", "Volume {}", "Volumen {}"),
+    ("Service {}", "Service {}", "Servicio {}"),
+    (
+        "Memory of an instance, in MiB",
+        "Mémoire d'une instance, en Mio",
+        "Memoria de una instancia, en MiB",
+    ),
+    (
+        "CPU of an instance, in thousandths",
+        "Processeur d'une instance, en millièmes",
+        "CPU de una instancia, en milésimas",
+    ),
+    (
+        "Before each release",
+        "Avant chaque version",
+        "Antes de cada versión",
+    ),
+    (
+        "In the background: {}",
+        "En arrière-plan : {}",
+        "En segundo plano: {}",
+    ),
+    (
+        "At fixed hours (UTC): {}",
+        "À heure fixe (UTC) : {}",
+        "A horas fijas (UTC): {}",
+    ),
+    ("Decide again", "Revenir dessus", "Decidir de nuevo"),
+    (
+        "Set its value in the secrets, then accept it.",
+        "Donnez sa valeur dans les secrets, puis acceptez.",
+        "Ponga su valor en los secretos y luego acepte.",
+    ),
     (
         "Save and apply",
         "Enregistrer et appliquer",

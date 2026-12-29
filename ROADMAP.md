@@ -594,3 +594,4 @@ Objectif : prouver, puis publier.
 - [x] 48.35 Les services d'un `compose.yaml` qui travaillent à côté du projet sont proposés comme processus de fond ; le service lu pour les variables et le port est celui qu'on atteint, quel que soit l'ordre des noms
 - [x] 48.36 Commandes à heure fixe ou à un événement : `[[triggers]]` avec `command`, dans une instance à elle avec la version en production ; jamais deux à la fois, un essai, une alerte si elle échoue
 - [x] 48.37 Projets venus d'un autre hébergeur : `render.yaml`, `railway.toml`, `fly.toml` et `app.json` lus ; démarrage et chemin de santé suivis ; migrations, processus de fond, tâches à heure fixe, variables, disques et bases proposés ; planificateur de Laravel repéré
+- [x] 48.38 Ce qu'un projet demande, depuis le téléphone : chaque proposition nommée en clair, modifiable, reprise si l'on change d'avis, puis déployée du même écran ; essayé au doigt sur un vrai HOSTRIX

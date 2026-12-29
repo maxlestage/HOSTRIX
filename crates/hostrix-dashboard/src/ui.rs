@@ -72,7 +72,7 @@ pub(crate) fn said(d: &Dashboard, ui: &mut egui::Ui) {
     if let Some((fine, text)) = &d.said
         && !text.is_empty()
     {
-        ui.colored_label(if *fine { amber() } else { red() }, text);
+        ui.colored_label(if *fine { accent() } else { red() }, text);
     }
 }
 

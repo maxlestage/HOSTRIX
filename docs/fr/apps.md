@@ -659,6 +659,9 @@ vérifiée : le déploiement s'arrête avant la compilation, en nommant ce qui
 manque, tant qu'elle n'est pas dans les secrets ou dans `[env]`. Un secret ne
 reçoit jamais de valeur ici.
 
+Le tableau de bord montre tout cela dans les réglages de l'application : accepter, modifier,
+refuser ou revenir dessus, puis déployer.
+
 ## Domaines et certificats
 
 - Avec `domains.base = "apps.example.com"`, chaque application est à
