@@ -1,6 +1,7 @@
 # Rust / Cargo
 /target
 **/target/
+__pycache__/
 Cargo.lock.bak
 
 # Editor / OS

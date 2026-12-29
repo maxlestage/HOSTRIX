@@ -52,6 +52,7 @@ fn the_syntaxes_of_each_ecosystem() {
     accepts("22.x", &["22.0.0", "22.20.1"], &["23.0.0"]);
     accepts(">=20 <23", &["20.0.0", "22.99.0"], &["19.9.0", "23.0.0"]);
     accepts("18 || 20", &["18.20.4", "20.1.0"], &["19.0.0", "22.0.0"]);
+    accepts("^7.3|^8.0", &["7.4.33", "8.1.2"], &["7.2.0", "9.0.0"]);
     accepts(
         "20.1.0 - 22.3",
         &["20.1.0", "22.3.9"],
@@ -229,6 +230,15 @@ fn java_projects_have_what_builds_them() {
     assert_eq!(found[1].0, Runtime::Maven);
     assert_eq!(asked(&[pom, ("mvnw", "")]).len(), 1);
     let gradle = ("build.gradle", "");
+    // Its own Gradle does not run on the newest Java.
+    let old = (
+        "gradle/wrapper/gradle-wrapper.properties",
+        "distributionUrl=https\\://services.gradle.org/distributions/gradle-7.4.2-bin.zip\n",
+    );
+    assert_eq!(
+        asked(&[gradle, old, ("gradlew", "")]),
+        [(Runtime::Java, "17".to_owned())]
+    );
     let said = "distributionBase=GRADLE_USER_HOME\ndistributionUrl=https\\://services.gradle.org/distributions/gradle-8.14.3-all.zip\n";
     let wrapper = ("gradle/wrapper/gradle-wrapper.properties", said);
     assert_eq!(
@@ -328,6 +338,52 @@ fn each_ecosystem_pins_its_version() {
             Runtime::Ruby,
             "3.4.1",
             "Gemfile",
+        ),
+        (
+            Stack::Python,
+            vec![
+                ("requirements.txt", "numpy==1.24.0\n"),
+                ("pyproject.toml", ""),
+            ],
+            Runtime::Python,
+            "3.11",
+            "numpy ==1.24.0 in requirements.txt",
+        ),
+        (
+            Stack::Python,
+            vec![
+                ("requirements.txt", "numpy==1.24.0\n"),
+                ("pyproject.toml", "[project]\nrequires-python = \">=3.8\"\n"),
+            ],
+            Runtime::Python,
+            "3.11",
+            "numpy ==1.24.0 in requirements.txt",
+        ),
+        (
+            Stack::Python,
+            vec![
+                ("requirements.txt", "numpy==1.24.0\n"),
+                (
+                    "pyproject.toml",
+                    "[tool.poetry.dependencies]\npython = \"^3.8\"\n",
+                ),
+            ],
+            Runtime::Python,
+            "3.11",
+            "numpy ==1.24.0 in requirements.txt",
+        ),
+        (
+            Stack::Python,
+            vec![
+                ("requirements.txt", "numpy==1.24.0\n"),
+                (
+                    "pyproject.toml",
+                    "[project]\nrequires-python = \"==3.12.*\"\n",
+                ),
+            ],
+            Runtime::Python,
+            "==3.12.*",
+            "pyproject.toml requires-python",
         ),
         // Any is accepted: not one that its tools do not run on.
         (

@@ -23,23 +23,30 @@ fn xml_value<'a>(xml: &'a str, tag: &str) -> Option<&'a str> {
     Some(xml[start..end].trim())
 }
 
-/// The version in `JavaLanguageVersion.of(21)` or `sourceCompatibility = '21'`.
+/// The version in `JavaLanguageVersion.of(21)`, `jvmToolchain(21)`, or
+/// `sourceCompatibility = '21'`, also written `JavaVersion.VERSION_1_8`.
 fn gradle_java(gradle: &str) -> Option<String> {
-    if let Some(i) = gradle.find("JavaLanguageVersion.of(") {
-        let rest = &gradle[i + "JavaLanguageVersion.of(".len()..];
-        let version: String = rest.chars().take_while(char::is_ascii_digit).collect();
-        if !version.is_empty() {
-            return Some(version);
-        }
-    }
-    gradle.lines().find_map(|line| {
-        let rest = line.trim().strip_prefix("sourceCompatibility")?;
-        let version: String = rest
-            .chars()
-            .filter(|c| c.is_ascii_digit() || *c == '.')
-            .collect();
-        let version = version.trim_start_matches("1.").to_owned();
-        (!version.is_empty()).then_some(version)
+    let given = ["JavaLanguageVersion.of(", "jvmToolchain("]
+        .iter()
+        .find_map(|call| {
+            let (_, rest) = gradle.split_once(call)?;
+            let version: String = rest.chars().take_while(char::is_ascii_digit).collect();
+            (!version.is_empty()).then_some(version)
+        });
+    given.or_else(|| {
+        gradle.lines().find_map(|line| {
+            let rest = line.trim().strip_prefix("sourceCompatibility")?;
+            let version: String = rest
+                .replace('_', ".")
+                .chars()
+                .filter(|c| c.is_ascii_digit() || *c == '.')
+                .collect();
+            let version = version
+                .trim_matches('.')
+                .trim_start_matches("1.")
+                .to_owned();
+            (!version.is_empty()).then_some(version)
+        })
     })
 }
 
@@ -329,4 +336,24 @@ pub fn detect(dir: &Path) -> HostrixResult<Option<Finding>> {
         },
         hints,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::gradle_java;
+
+    #[test]
+    fn the_version_is_written_in_many_ways() {
+        for (gradle, version) in [
+            ("languageVersion = JavaLanguageVersion.of(21)", "21"),
+            ("kotlin {\n    jvmToolchain(17)\n}", "17"),
+            ("sourceCompatibility = '11'", "11"),
+            ("  sourceCompatibility = 1.8", "8"),
+            ("sourceCompatibility = JavaVersion.VERSION_1_8", "8"),
+            ("sourceCompatibility = JavaVersion.VERSION_17", "17"),
+        ] {
+            assert_eq!(gradle_java(gradle).as_deref(), Some(version), "{gradle}");
+        }
+        assert_eq!(gradle_java("plugins { id 'java' }"), None);
+    }
 }

@@ -145,6 +145,16 @@ it publishes it as a GitHub release of this repository only when
 - **Older JavaScript projects are built**: those with webpack 4, node-sass or Next.js 9 to 12, and
   that ask for no version, get the last Node.js that these run on, and the pnpm that reads their
   lock file. So do the assets of Phoenix before 1.6.
+- **Older Python projects are built**: their pinned packages say the last Python they go with
+  (numpy, pandas, Pillow, psycopg2-binary, Django 3…), and `pkg_resources`, that setuptools no
+  longer has, is brought to Gunicorn 20. Django without `staticfiles` is no longer asked to collect
+  its files.
+- **Older Ruby, PHP, Rust and Java projects are built**: Ruby is the last that the gems of the lock
+  file accept (many refuse Ruby 4.1, that has just come out), PHP the last that `composer.lock`
+  accepts, Rust 1.79 with an older `time`, Java the last that the Gradle of the project runs on.
+- **PHP constraints with a single bar (`^7.3|^8.0`), as Laravel 6 to 8 write them, are read**: they
+  stopped the deployment.
+- Java is read in `jvmToolchain(17)` and `JavaVersion.VERSION_1_8`.
 - **A Java project that does not say its version** is built in a container: the image asked for
   did not exist; nor did that of an exact version of Java (`21.0.5`), of Deno `2.5` or of .NET `10`.
 - **Workspaces of Node.js** (npm, pnpm, Yarn, Bun, Turborepo): an application of the repository is

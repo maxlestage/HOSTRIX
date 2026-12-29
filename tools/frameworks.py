@@ -47,6 +47,8 @@ class Project:
     says: str = ""
     modes: tuple = BOTH
     env: dict = dataclasses.field(default_factory=dict)
+    # Sends every visitor to its address over HTTPS, that it has to know.
+    to_https: bool = False
 
 
 DOCKERFILE_NODE = """FROM node:lts-slim
@@ -180,6 +182,26 @@ PROJECTS = {
                "Rules": 'compile "/**/*" do\n  write item.identifier.to_s\nend\n', "content/index.html": "Hello nanoc\n"},
         says="Hello nanoc", modes=("container",)),
     # Python.
+    # As they were pinned in 2022.
+    "pandas-1": Project(
+        files={"requirements.txt": "Flask==2.0.1\nWerkzeug==2.0.3\nnumpy==1.23.5\npandas==1.5.3\ngunicorn==20.1.0\n",
+               "app.py": "import pandas\nfrom flask import Flask\n\napp = Flask(__name__)\n\n\n"
+                         '@app.route("/")\ndef hello():\n    return "Hello pandas " + pandas.__version__\n'},
+        says="Hello pandas 1.5.3"),
+    "django-3": Project(
+        files={"requirements.txt": "Django==3.2.16\npsycopg2-binary==2.9.3\ngunicorn==20.1.0\n",
+               "manage.py": "import os\nimport sys\n\nfrom django.core.management import execute_from_command_line\n\n"
+                            'os.environ.setdefault("DJANGO_SETTINGS_MODULE", "shop.settings")\n'
+                            "execute_from_command_line(sys.argv)\n",
+               "shop/__init__.py": "",
+               "shop/settings.py": 'import psycopg2\n\nSECRET_KEY = psycopg2.__version__\nALLOWED_HOSTS = ["*"]\n'
+                                   'INSTALLED_APPS = ["django.contrib.contenttypes"]\nROOT_URLCONF = "shop.urls"\nWSGI_APPLICATION = "shop.wsgi.application"\n',
+               "shop/urls.py": "from django.http import HttpResponse\nfrom django.urls import path\n\n"
+                               'urlpatterns = [path("", lambda _: HttpResponse("Hello Django 3"))]\n',
+               "shop/wsgi.py": "import os\n\nfrom django.core.wsgi import get_wsgi_application\n\n"
+                               'os.environ.setdefault("DJANGO_SETTINGS_MODULE", "shop.settings")\n'
+                               "application = get_wsgi_application()\n"},
+        says="Hello Django 3"),
     "flask": Project(
         files={"requirements.txt": "flask\n",
                "app.py": "from flask import Flask\n\napp = Flask(__name__)\n\n\n"
@@ -195,6 +217,15 @@ PROJECTS = {
              "&& sed -i 's/^ALLOWED_HOSTS = .*/ALLOWED_HOSTS = [\"*\"]/' mysite/settings.py && echo django > requirements.txt",
         says="install worked successfully"),
     # PHP.
+    # Of 2021, with the packages that go with its PHP.
+    "laravel-8": Project(
+        make="composer create-project --quiet --no-install --no-scripts --ignore-platform-reqs 'laravel/laravel:^8' . && "
+             "composer config platform.php 8.1.30 && composer config audit.block-insecure false && "
+             "composer update --quiet --no-install --no-scripts --no-audit --ignore-platform-req='ext-*' && "
+             "composer config --unset platform && composer config --unset audit && rm package.json webpack.mix.js",
+        says="<title>Laravel</title>", modes=("container",),
+        env={"APP_KEY": "base64:a2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2s=",
+             "SESSION_DRIVER": "cookie"}),
     "laravel": Project(
         make="composer create-project --quiet --no-install --no-scripts laravel/laravel .",
         says="<html",
@@ -208,6 +239,13 @@ PROJECTS = {
         says="Hello 11", modes=("container",)),
     "php": Project(files={"index.php": '<?php echo "Hello PHP";\n'}, says="Hello PHP"),
     # Ruby.
+    # Its gems come ready for the Ruby of their time only.
+    "sinatra-pinned": Project(
+        files={"Gemfile": 'source "https://rubygems.org"\ngem "sinatra"\ngem "puma"\ngem "rackup"\n'
+                          'gem "nokogiri", "1.18.3"\n',
+               "config.ru": 'require "sinatra"\nrequire "nokogiri"\nget("/") { "Hello nokogiri #{Nokogiri::VERSION}" }\n'
+                            "run Sinatra::Application\n"},
+        make="bundle lock --add-platform x86_64-linux", says="Hello nokogiri 1.18.3", modes=("container",)),
     "rails": Project(
         make="gem install --silent --no-document --install-dir ../gems rails && "
              "GEM_HOME=$PWD/../gems ../gems/bin/rails new . --name=app --minimal --skip-git --skip-bundle --skip-docker "
@@ -220,7 +258,7 @@ PROJECTS = {
              "mix local.hex --force && mix archive.install hex phx_new --force && "
              "yes | mix phx.new . --app shop --no-ecto --no-install && chown -R '$(id -u)' .'",
         # Where it says it is: by the name of the application.
-        path="/", says="Phoenix Framework", env={"SECRET_KEY_BASE": "0" * 64}, modes=("container",)),
+        env={"SECRET_KEY_BASE": "0" * 64}, to_https=True, modes=("container",)),
     # Others.
     "gin": Project(
         make="go mod tidy",
@@ -237,10 +275,33 @@ PROJECTS = {
                               '    let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{port}")).await.unwrap();\n'
                               "    axum::serve(listener, app).await.unwrap();\n}\n"},
         says="Hello Axum"),
+    # Pinned before Rust 1.80, that refuses this `time`.
+    "rust-2023": Project(
+        files={"Cargo.toml": '[package]\nname = "app"\nversion = "0.1.0"\nedition = "2021"\n\n'
+                             '[dependencies]\ntime = "=0.3.30"\n',
+               "src/main.rs": "use std::io::{Read, Write};\n\nfn main() {\n"
+                              '    let port = std::env::var("PORT").unwrap();\n'
+                              '    let listener = std::net::TcpListener::bind(format!("0.0.0.0:{port}")).unwrap();\n'
+                              "    for stream in listener.incoming() {\n        let mut stream = stream.unwrap();\n"
+                              "        let _ = stream.read(&mut [0; 1024]);\n"
+                              '        let said = format!("Hello {}", time::OffsetDateTime::UNIX_EPOCH.year());\n'
+                              '        let _ = write!(stream, "HTTP/1.1 200 OK\\r\\nContent-Length: {}\\r\\n'
+                              'Connection: close\\r\\n\\r\\n{said}", said.len());\n    }\n}\n'},
+        make="cargo generate-lockfile", says="Hello 1970"),
     "rust-function": Project(make=f"cp -r {load.ROOT}/templates/rust-function/. .", says="", modes=("native",)),
     "dotnet": Project(make="dotnet new web --name app --output .", says="Hello World!"),
     "spring": Project(
         make="curl -fsS 'https://start.spring.io/starter.tgz?dependencies=web&type=maven-project' | tar xz && "
+             "dir=$(dirname $(find src/main/java -name '*Application.java')) && "
+             "{ grep ^package $dir/*Application.java; cat ../Home.java; } > $dir/Home.java",
+        files={"../Home.java": "import org.springframework.web.bind.annotation.*;\n"
+                               "import org.springframework.web.servlet.support.ServletUriComponentsBuilder;\n\n"
+                               "@RestController\nclass Home {\n"
+                               '    @GetMapping("/")\n    String home() {\n'
+                               '        return "at " + ServletUriComponentsBuilder.fromCurrentRequest().toUriString();\n    }\n}\n'},
+        says="at https://spring-"),
+    "spring-gradle": Project(
+        make="curl -fsS 'https://start.spring.io/starter.tgz?dependencies=web&type=gradle-project&javaVersion=21' | tar xz && "
              "dir=$(dirname $(find src/main/java -name '*Application.java')) && "
              "{ grep ^package $dir/*Application.java; cat ../Home.java; } > $dir/Home.java",
         files={"../Home.java": "import org.springframework.web.bind.annotation.*;\n"
@@ -352,7 +413,11 @@ class Frameworks(Load):
         try:
             link.request("GET", path, headers={"host": f"{app}.apps.test", "accept": "text/html,*/*"})
             answer = link.getresponse()
-            return answer.status, answer.read().decode(errors="replace")
+            text = answer.read().decode(errors="replace")
+            if PROJECTS[app.rpartition("-")[0]].to_https and answer.status in (301, 308):
+                there = answer.getheader("location", "")
+                return (200, text) if there == f"https://{app}.apps.test{path}" else (answer.status, there)
+            return answer.status, text
         except OSError as error:
             return 0, str(error)
         finally:
