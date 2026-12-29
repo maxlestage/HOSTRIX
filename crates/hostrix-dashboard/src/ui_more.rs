@@ -5,6 +5,7 @@
 use egui::RichText;
 
 use crate::i18n::{Lang, fill, t, tw};
+use crate::manage::sure;
 use crate::model::day_time;
 use crate::ui::{accent, amber, level_color, loading, muted, red, said};
 use crate::ui_pages::title;
@@ -192,17 +193,15 @@ pub(crate) fn nodes(d: &mut Dashboard, ui: &mut egui::Ui) {
     if loading(ui, &d.nodes) {
         return;
     }
-    let Load::Loaded(list) = &d.nodes else { return };
-    if list.is_empty() {
-        ui.label(
-            RichText::new(t(
-                "This server runs alone: no node. A cluster starts with [cluster] in its configuration.",
-            ))
-            .color(muted()),
+    if matches!(&d.nodes, Load::Loaded(list) if list.is_empty()) {
+        let alone = t(
+            "This server runs alone: no node. Others can run the applications with it, and take over what one of them ran when it stops.",
         );
-        return;
+        ui.label(RichText::new(alone).color(muted()));
     }
-    let (mut drain, mut back) = (None, None);
+    crate::joining::part(d, ui);
+    let Load::Loaded(list) = &d.nodes else { return };
+    let (mut drain, mut back, mut gone) = (None, None, None);
     for node in list {
         egui::Frame::group(ui.style()).show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -246,6 +245,10 @@ pub(crate) fn nodes(d: &mut Dashboard, ui: &mut egui::Ui) {
                 } else if ui.button(t("Drain")).clicked() {
                     drain = Some(node.name.clone());
                 }
+                let key = format!("node {}", node.name);
+                if sure(ui, &mut d.managing, &key, t("Remove")) {
+                    gone = Some(node.name.clone());
+                }
             });
         });
     }
@@ -254,6 +257,9 @@ pub(crate) fn nodes(d: &mut Dashboard, ui: &mut egui::Ui) {
     }
     if let Some(name) = back {
         d.reintegrate_node(&name);
+    }
+    if let Some(name) = gone {
+        d.revoke_node(&name);
     }
 }
 
@@ -335,12 +341,7 @@ pub(crate) fn alerts(d: &mut Dashboard, ui: &mut egui::Ui) {
     };
     match &alerts.added {
         None if alerts.channels.is_empty() => {
-            ui.label(
-                RichText::new(t(
-                    "No channel to show: none is configured ([alerts] in the configuration), or this account may not see them.",
-                ))
-                .color(muted()),
-            );
+            ui.label(RichText::new(t("This account may not see who is told.")).color(muted()));
             return;
         }
         _ if alerts.channels.is_empty() => {
@@ -473,11 +474,11 @@ pub(crate) fn database(d: &mut Dashboard, ui: &mut egui::Ui) {
     let backup = &db.backup;
     if !backup.configured {
         ui.label(
-            RichText::new(t(
-                "No backup destination is configured ([backups] in the configuration).",
-            ))
-            .color(amber()),
+            RichText::new(t("The backups go nowhere: the page Backups says where.")).color(amber()),
         );
+        if ui.button(t("Backups")).clicked() {
+            d.open(Screen::Backups);
+        }
         return;
     }
     match &backup.last_at {

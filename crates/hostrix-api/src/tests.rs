@@ -2848,6 +2848,30 @@ async fn switching_the_mode_asks_for_a_redeployment() {
         Some(ExecutionMode::Native)
     );
 
+    // Whether it goes on the nodes: chosen over hostrix.toml too.
+    let nodes = |body: Value| {
+        client
+            .put("/v1/apps/shop/nodes")
+            .header("authorization", &token)
+            .json(&body)
+    };
+    for chosen in [
+        serde_json::json!(true),
+        serde_json::json!(false),
+        Value::Null,
+    ] {
+        let res = nodes(serde_json::json!({ "nodes": chosen })).await;
+        assert_eq!(res.status(), 200, "{}", res.text());
+        let seen = client
+            .get("/v1/apps/shop/nodes")
+            .header("authorization", &token)
+            .await
+            .json::<Value>();
+        assert_eq!((&seen["override"], &seen["online"]), (&chosen, &0.into()));
+        let doc: Value = client.get(openapi::PATH).await.json();
+        documented::conforms(&doc, "GET", "/v1/apps/:id/nodes", 200, &seen);
+    }
+
     // The strategy: chosen over hostrix.toml, the unavailable refused.
     let strategy = |body: Value| {
         client
@@ -5775,6 +5799,7 @@ async fn nodes_are_registered_listed_and_revoked() {
         )
         .unwrap(),
     );
+    state.home = Some("hostrix.example.com".into());
     let client = TestClient::new(app(state));
     let register = |name: &str| {
         client
@@ -5819,9 +5844,53 @@ async fn nodes_are_registered_listed_and_revoked() {
             .status(),
         404
     );
+    // Its name is free again, by an invitation this time.
+    let invite = |name: &str| {
+        client
+            .post("/v1/nodes/invitations")
+            .header("authorization", &token)
+            .json(&serde_json::json!({ "name": name, "databases": true }))
+    };
+    let join = |line: &str, arch: &str| {
+        let shown = line
+            .split(['/', ' '])
+            .rfind(|part| part.starts_with("hxn_"));
+        client
+            .post("/v1/nodes/join")
+            .json(&serde_json::json!({ "token": shown.unwrap(), "arch": arch }))
+    };
+    let line = async |name: &str| {
+        let res = invite(name).await;
+        assert_eq!(res.status(), 201, "{}", res.text());
+        res.json::<Value>()["command"].as_str().unwrap().to_owned()
+    };
+    assert_eq!(invite("Not A Name").await.status(), 400);
+    let first = line("paris-1").await;
+    assert!(
+        first.contains("| HOSTRIX_DOCKER=1 HOSTRIX_JOIN=hostrix.example.com/hxn_")
+            && first.ends_with(" bash"),
+        "{first}"
+    );
+    let second = line("paris-1").await;
+    let here = std::env::consts::ARCH;
+    assert_eq!(join(&first, here).await.status(), 401, "replaced");
+    let other = join(&second, "riscv64").await;
+    assert_eq!(other.status(), 400, "{}", other.text());
+    let joined = join(&second, here).await;
+    assert_eq!(joined.status(), 201, "{}", joined.text());
+    let joined: Value = joined.json();
+    assert_eq!(joined["node"], "paris-1");
+    assert_ne!(joined["cert_pem"], enrollment["cert_pem"]);
+    assert_eq!(join(&second, here).await.status(), 401, "once");
+    assert_eq!(invite("paris-1").await.status(), 409, "taken again");
+    let late = line("lyon-1").await;
+    clock.advance(std::time::Duration::from_secs(61 * 60));
+    assert_eq!(join(&late, here).await.status(), 401, "an hour");
+
     let log = stores.audit().list(&Default::default()).await.unwrap();
     assert!(log.iter().any(|e| e.action == "node.register"));
     assert!(log.iter().any(|e| e.action == "node.revoke"));
+    assert!(log.iter().any(|e| e.action == "node.invite"));
     assert!(
         log.iter()
             .all(|e| !e.details.to_string().contains("PRIVATE KEY")),

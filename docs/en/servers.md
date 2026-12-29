@@ -30,8 +30,45 @@ own database and files, which HOSTRIX does not copy from one to the other.
 
 ## A cluster
 
-On the server, in `hostrix.toml`, then restart hostrixd and
-`systemctl reload hostrix-agent`:
+From the dashboard, from a phone too. HOSTRIX has to have an `https://` address
+([a name, or that of the server](install.md)):
+
+1. Page **Nodes** → *Have nodes*. HOSTRIX starts again with them.
+2. *Add a machine*: its name, and whether it holds [copies of the databases](storage.md) too
+   (Docker is then installed there, and half of the machine is given to them).
+3. Run the line it gives on the new machine, as root: in the console of its provider, or
+   as its start-up script when it is made (`cloud-init`). The page says when it is there.
+
+The line works once, within an hour, and is worth a key: keep it for yourself. The machine
+is new, with the same kind of processor as the server. Nothing is opened, neither on it nor
+on the server: it calls it on port 443, over mutual TLS, and connects again by itself. With
+`certificates = "local"`, the machine first has to trust the authority of the server
+(`<data_dir>/ssl/local-authority.pem`).
+
+From a terminal:
+
+```sh
+hostrix api POST /v1/nodes/invitations --data '{"name":"node-1"}'   # the line
+hostrix nodes
+```
+
+| To | Command |
+| --- | --- |
+| Hold it out, before a stop | `hostrix api POST /v1/nodes/node-1/drain` |
+| Take it back, also after it was lost | `hostrix api POST /v1/nodes/node-1/reintegrate` |
+| Say what it is | `hostrix api PUT /v1/nodes/node-1/labels --data '{"labels":{"disk":"nvme"}}'` |
+| Remove it | `hostrix api DELETE /v1/nodes/node-1` |
+
+Its name may then be that of another machine, unless it kept the volume of an application.
+
+A node not heard from for 30 seconds is lost: an alert says so. The
+[updates](operations.md#updates) take the nodes one by one, before the server.
+Settings: [`[cluster]`](configuration.md#cluster).
+
+### Without an `https://` address
+
+The nodes then connect to a port of their own. On the server, in `hostrix.toml`, then
+restart hostrixd and `systemctl reload hostrix-agent`:
 
 ```toml
 [cluster]
@@ -49,8 +86,8 @@ The firewall the server had before HOSTRIX has to let it in too: `ufw allow 7443
    ```sh
    hostrix api POST /v1/nodes --data '{"name":"node-1"}' > node.json
    ```
-2. On the machine, of the same architecture, with `hostrix-node` and its service
-   from the archive of HOSTRIX, as root:
+2. On the machine, with `hostrix-node` and its service from the archive of HOSTRIX, as
+   root:
 
    ```sh
    useradd --system --home-dir /var/lib/hostrix-node --create-home hostrix
@@ -64,24 +101,11 @@ The firewall the server had before HOSTRIX has to let it in too: `ufw allow 7443
    END
    systemctl daemon-reload && systemctl enable --now hostrix-node
    ```
-3. `hostrix nodes` says `online`.
-
-It opens no port: it dials out, over mutual TLS, and connects again by itself.
-
-| To | Command |
-| --- | --- |
-| Hold it out, before a stop | `hostrix api POST /v1/nodes/node-1/drain` |
-| Take it back, also after it was lost | `hostrix api POST /v1/nodes/node-1/reintegrate` |
-| Say what it is | `hostrix api PUT /v1/nodes/node-1/labels --data '{"labels":{"disk":"nvme"}}'` |
-| Revoke it, for good | `hostrix api DELETE /v1/nodes/node-1` |
-
-A node not heard from for 30 seconds is lost: an alert says so. The
-[updates](operations.md#updates) take the nodes one by one, before the server.
-Settings: [`[cluster]`](configuration.md#cluster).
 
 ### An application on the nodes
 
-Its `hostrix.toml` asks for it; without this, it stays on the server:
+In its *Settings*, *Where it runs* → *On the nodes too*, then a deployment. Or its
+`hostrix.toml` asks for it; without this, it stays on the server:
 
 ```toml
 [run]

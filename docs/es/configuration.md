@@ -230,7 +230,7 @@ En la máquina de un nodo, `hostrix-node` (en el archivo, con
 `hostrix-node.service`) se ejecuta con la inscripción guardada en
 `/etc/hostrix/node.json` y `/etc/hostrix/node.env` que contiene
 `HOSTRIX_NODE_ENROLLMENT=/etc/hostrix/node.json` y
-`HOSTRIX_NODE_CONTROL=<host>:7443`. Ejecuta las instancias con el mismo
+`HOSTRIX_NODE_CONTROL=<host>:443`. Ejecuta las instancias con el mismo
 runtime que hostrixd, envía un latido cada 10 segundos, se reconecta solo, y
 se detiene (código 3) cuando el Control Plane lo rechaza.
 Solo, un nodo sigue: las instancias validadas por el Control Plane se guardan
@@ -250,7 +250,8 @@ o todas las razones por las que no pueden.
 
 | Clave | Por defecto | Significado |
 | --- | --- | --- |
-| `listen` | ninguna | Dónde se conectan los nodos (`0.0.0.0:7443`); ninguna: sin clúster |
+| `enabled` | `false` | Se conectan nodos, por el puerto HTTPS de HOSTRIX: necesita una dirección `https://`. También se elige en la página *Nodos* |
+| `listen` | ninguna | Un puerto propio, además (`0.0.0.0:7443`), para un servidor sin esa dirección |
 | `heartbeat_timeout_secs` | `30` | Un nodo sin noticias desde este tiempo se da por perdido |
 
 ## `[region]`

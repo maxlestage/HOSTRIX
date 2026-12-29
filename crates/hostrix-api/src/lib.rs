@@ -950,6 +950,12 @@ pub const ROUTES: &[RouteSpec] = &[
         Access::Needs(Permission::ManageSettings),
     ),
     route(
+        "POST",
+        "/v1/nodes/invitations",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route("POST", "/v1/nodes/join", Access::Public),
+    route(
         "DELETE",
         "/v1/nodes/:name",
         Access::Needs(Permission::ManageSettings),
@@ -1657,6 +1663,16 @@ pub const ROUTES: &[RouteSpec] = &[
     ),
     route(
         "GET",
+        "/v1/apps/:id/nodes",
+        Access::Needs(Permission::ViewApps),
+    ),
+    route(
+        "PUT",
+        "/v1/apps/:id/nodes",
+        Access::Needs(Permission::ManageApps),
+    ),
+    route(
+        "GET",
         "/v1/apps/:id/strategy",
         Access::Needs(Permission::ViewApps),
     ),
@@ -1785,6 +1801,11 @@ pub struct ApiState {
     pub backups: Option<hostrix_backup::AppBackups>,
     /// The nodes of the cluster, when the server has one.
     pub nodes: Option<hostrix_nodes::Registry>,
+    /// The machines awaited, to be nodes.
+    pub invited: Arc<nodes::Invited>,
+    /// The name, or the address, the proxy of this server publishes HOSTRIX
+    /// at: where its nodes join.
+    pub home: Option<String>,
     /// Those that answer the visitors near them, when it has a cluster.
     pub edges: Option<hostrix_nodes::edges::Edges>,
     /// What answers before the instances, here and at the edges.
@@ -1896,6 +1917,8 @@ impl ApiState {
             storage: None,
             backups: None,
             nodes: None,
+            invited: Arc::default(),
+            home: None,
             edges: None,
             proxy: None,
             uplink: None,

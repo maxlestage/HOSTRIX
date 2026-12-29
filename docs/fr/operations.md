@@ -109,7 +109,9 @@ hostrix backups shop off                   # de nouveau les seules sauvegardes d
 
 ### Restaurer une application, ou un volume
 
-Pendant que hostrixd tourne, sans toucher à rien d'autre :
+Depuis un téléphone : la page de l'application, *Sauvegardes → Ramener ses
+données*, puis le jour. Son rythme et sa durée de garde s'y choisissent aussi.
+Ou, pendant que hostrixd tourne, sans toucher à rien d'autre :
 
 ```sh
 hostrix backups shop restorable                          # ses sauvegardes et celles du serveur
@@ -764,6 +766,7 @@ hostrix provenance --key                      # la clé publique qui le vérifie
   interroge [osv.dev](https://osv.dev) chaque nuit et après chaque déploiement, sur
   ce qui tourne maintenant et pas seulement sur ce qui est construit. Les noms et
   les versions des bibliothèques quittent le serveur, rien d'autre.
+  Se choisit aussi depuis la page *Vulnérabilités* d'une application, par qui gère le serveur.
 - **Chacune est annoncée une fois** par application, à partir de `alert_from`, avec
   la version qui la corrige. Une application qui a la même dans une autre version
   de la bibliothèque n'est pas prévenue de nouveau.

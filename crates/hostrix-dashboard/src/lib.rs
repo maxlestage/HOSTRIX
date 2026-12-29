@@ -46,6 +46,7 @@ pub mod github;
 pub mod i18n;
 pub mod identities;
 pub mod incident;
+pub mod joining;
 pub mod journal;
 pub mod machines;
 pub mod manage;
@@ -58,6 +59,7 @@ pub mod offline;
 pub mod organizations;
 mod pages;
 pub mod regions;
+pub mod restore;
 pub mod security;
 pub mod services;
 pub mod settings;
@@ -451,6 +453,8 @@ pub(crate) enum Key {
     /// What the server gives beside the applications.
     Supply,
     SupplyChosen,
+    /// The line that makes a machine a node.
+    Invited,
     /// The backups of the server, and one asked now.
     Destination,
     DestinationAsked,
@@ -535,6 +539,12 @@ pub(crate) enum Key {
     AppDeleted,
     Alerts,
     AlertsTested,
+    /// What an application can be brought back from.
+    Restorable(String),
+    /// An application is asked to be brought back.
+    RestoreAsked(String),
+    /// How an application is backed up was decided.
+    PolicyAsked(String),
     /// Where HOSTRIX itself is.
     Address,
     /// A channel added, or removed.
@@ -768,12 +778,16 @@ pub struct Dashboard {
     pub buckets: buckets::Buckets,
     /// What is copied elsewhere.
     pub copies: copies::Copies,
+    /// An application being brought back, and how it is backed up.
+    pub restoring: restore::Form,
     /// Where HOSTRIX itself is.
     pub address: address::Place,
     /// A channel of the alerts being typed.
     pub channel: channels::Form,
     /// What the server gives beside the applications.
     pub supply: supply::Supply,
+    /// The machine being added to the nodes.
+    pub joining: joining::Form,
     /// The backups of the server.
     pub destination: destination::Destination,
     /// The incidents, the newest first.
@@ -886,9 +900,11 @@ impl Dashboard {
             advice: advice::Advice::default(),
             buckets: buckets::Buckets::default(),
             copies: copies::Copies::default(),
+            restoring: restore::Form::default(),
             address: address::Place::default(),
             channel: channels::Form::default(),
             supply: supply::Supply::default(),
+            joining: joining::Form::default(),
             destination: destination::Destination::default(),
             incidents: Load::NotAsked,
             incident: incident::Shown::default(),
@@ -1214,6 +1230,7 @@ impl Dashboard {
         self.address = address::Place::default();
         self.channel = channels::Form::default();
         self.supply = supply::Supply::default();
+        self.joining = joining::Form::default();
         self.destination = destination::Destination::default();
         self.incidents = Load::NotAsked;
         self.incident = incident::Shown::default();

@@ -41,6 +41,9 @@
 #                                   hostrixd --move-out put in this folder
 #                                   (its passphrase is asked, or read from
 #                                   HOSTRIX_MOVE_PASSPHRASE)
+#   HOSTRIX_JOIN=address/token      makes this machine a node of the HOSTRIX at
+#                                   that address, and nothing else: the line
+#                                   that its page Nodes gives says it
 #   HOSTRIX_URL=https://…           where the release is (its archive, its
 #                                   SHA256SUMS, RELEASE and RELEASE.sig)
 #   HOSTRIX_KEY=…                   the public key it is signed with, when it
@@ -72,7 +75,8 @@ NEW_CONFIG=0
 BY_LINK=0
 MOVE_IN="${HOSTRIX_MOVE_IN:-}"
 MOVE_PASSPHRASE="${HOSTRIX_MOVE_PASSPHRASE:-}"
-unset HOSTRIX_ROOT HOSTRIX_URL HOSTRIX_KEY HOSTRIX_ARCHIVE HOSTRIX_EMAIL HOSTRIX_NAME HOSTRIX_DOMAIN \
+JOIN="${HOSTRIX_JOIN:-}"
+unset HOSTRIX_JOIN HOSTRIX_ROOT HOSTRIX_URL HOSTRIX_KEY HOSTRIX_ARCHIVE HOSTRIX_EMAIL HOSTRIX_NAME HOSTRIX_DOMAIN \
   HOSTRIX_PASSWORD HOSTRIX_DOCKER HOSTRIX_MACHINES HOSTRIX_FIREWALL HOSTRIX_START \
   HOSTRIX_MOVE_IN HOSTRIX_MOVE_PASSPHRASE HOSTRIX_ANY_OS
 ARCHIVE=hostrix-linux-$(uname -m)
@@ -84,6 +88,8 @@ UNIT="$ROOT/etc/systemd/system/hostrixd.service"
 AGENT_UNIT="$ROOT/etc/systemd/system/hostrix-agent.service"
 MACHINES_UNIT="$ROOT/etc/systemd/system/hostrix-machines.service"
 SOCKET_UNIT="$ROOT/etc/systemd/system/hostrixd.socket"
+NODE_UNIT="$ROOT/etc/systemd/system/hostrix-node.service"
+NODE_DATA="$ROOT/var/lib/hostrix-node"
 CONFIG=/etc/hostrix/hostrix.toml
 # The oldest C library the programs of a release start on
 # (scripts/build-portable.py).
@@ -100,7 +106,7 @@ real() { [ -z "$ROOT" ]; }
 
 check_system() {
   if real && [ "$(id -u)" -ne 0 ]; then
-    die "run it as root: curl -fsSL … | sudo bash"
+    die "run it as root: sudo -i, then the same line"
   fi
   case "$(uname -m)" in
     x86_64 | aarch64) ;;
@@ -139,7 +145,8 @@ check_system() {
     die "this system is too old: glibc $glibc, HOSTRIX needs $GLIBC or more (Debian 10, Ubuntu 20.04, RHEL 8 and after)"
   command -v systemctl >/dev/null 2>&1 || [ "$START" = 0 ] ||
     die "HOSTRIX needs systemd, which this system does not have"
-  [ "$START" = 0 ] || check_ports
+  # A node opens no port.
+  [ "$START" = 0 ] || [ -n "$JOIN" ] || check_ports
 }
 
 # The ports of the web must be free, or HOSTRIX's already (an upgrade).
@@ -810,6 +817,74 @@ dashboard_at() {
   fi
 }
 
+# Makes this machine a node, with what is in the folder $1.
+join_as_node() {
+  local from="$1" address="${JOIN%%/*}" token="${JOIN#*/}" answer
+  [[ "$address" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*(:[0-9]+)?$ && "$token" =~ ^[A-Za-z0-9_-]+$ ]] ||
+    die "HOSTRIX_JOIN is not what the page Nodes gives: copy the whole line"
+  if real && [ -d /run/systemd/system ]; then
+    ! systemctl is-active --quiet hostrixd ||
+      die "HOSTRIX itself runs on this machine: it does already what a node would"
+    ! systemctl is-active --quiet hostrix-node ||
+      die "this machine is a node already: revoke it in the page Nodes first, then systemctl stop hostrix-node here"
+  fi
+  [ -x "$from/hostrix-node" ] || die "this release has no hostrix-node"
+  mkdir -p "$BIN" "$ETC" "$NODE_DATA" "$(dirname "$NODE_UNIT")"
+  install -m 0755 "$from/hostrix-node" "$BIN/hostrix-node.new"
+  mv -f "$BIN/hostrix-node.new" "$BIN/hostrix-node"
+  install -m 0644 "$from/hostrix-node.service" "$NODE_UNIT"
+  chmod 0750 "$ETC" "$NODE_DATA"
+  if real; then
+    chown root:hostrix "$ETC"
+    chown hostrix:hostrix "$NODE_DATA"
+    ! command -v restorecon >/dev/null 2>&1 ||
+      restorecon -RF "$BIN/hostrix-node" "$ETC" "$NODE_DATA" "$NODE_UNIT" 2>/dev/null || true
+  fi
+  # Last: the line works once. The token is on no command line.
+  say "joining $address"
+  answer=$(mktemp "$ETC/node.XXXXXX")
+  local code
+  code=$(printf '{"token":"%s","arch":"%s"}' "$token" "$(uname -m)" |
+    curl -sS -o "$answer" -w '%{http_code}' -H 'content-type: application/json' --data @- \
+      "https://$address/v1/nodes/join") || { rm -f "$answer" && die "$address does not answer"; }
+  if [ "$code" != 201 ]; then
+    local why
+    why=$(sed -n 's/.*"detail":"\([^"]*\)".*/\1/p' "$answer" | head -n 1)
+    rm -f "$answer"
+    die "$address refused: ${why:-it answered $code}"
+  fi
+  chmod 0640 "$answer"
+  if real; then
+    chown root:hostrix "$answer"
+  fi
+  mv -f "$answer" "$ETC/node.json"
+  # The port of the web, unless the line says another.
+  [[ "$address" == *:* ]] || address="$address:443"
+  printf 'HOSTRIX_NODE_ENROLLMENT=/etc/hostrix/node.json\nHOSTRIX_NODE_CONTROL=%s\n' "$address" > "$ETC/node.env"
+  # Asked to hold copies of the databases: half of the machine is theirs.
+  if [ "$WITH_DOCKER" = 1 ]; then
+    printf 'HOSTRIX_NODE_DATABASES=cpus=%s,memory-mib=%s,disk-mib=%s\n' "$(nproc)" \
+      "$(awk '/^MemTotal:/ { print int($2 / 2048) }' /proc/meminfo)" \
+      "$(df -Pm "$NODE_DATA" | awk 'NR == 2 { print int($4 / 2) }')" >> "$ETC/node.env"
+  fi
+  chmod 0644 "$ETC/node.env"
+  if real && [ "$START" != 0 ] && [ -d /run/systemd/system ]; then
+    systemctl daemon-reload
+    systemctl enable hostrix-node >/dev/null 2>&1
+    systemctl restart hostrix-node
+    sleep 3
+    systemctl is-active --quiet hostrix-node ||
+      die "hostrix-node does not start: journalctl -u hostrix-node"
+  else
+    say "service installed, not started"
+  fi
+  cat <<EOF
+
+This machine is a node of https://${address%:443}: its page Nodes shows it.
+  journal        journalctl -u hostrix-node -f
+EOF
+}
+
 main() {
   check_system
   install_packages
@@ -822,6 +897,10 @@ main() {
   [ -x "$work/$ARCHIVE/hostrixd" ] || die "the archive holds no hostrixd"
   "$work/$ARCHIVE/hostrixd" --version >/dev/null 2>&1 ||
     die "the programs of this release do not start on this system: $("$work/$ARCHIVE/hostrixd" --version 2>&1 | head -n 1)"
+  if [ -n "$JOIN" ]; then
+    join_as_node "$work/$ARCHIVE"
+    return 0
+  fi
   [ -n "$GIVEN_ARCHIVE" ] || not_older "$work/$ARCHIVE/hostrixd"
   install_files "$work/$ARCHIVE"
   let_it_work "$work/$ARCHIVE"

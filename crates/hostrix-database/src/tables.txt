@@ -745,3 +745,7 @@
 50 proved_domains.domain Uuid, unique
 50 proved_domains.app Uuid, indexed
 50 proved_domains.since TimestampTz
+52 node_choices.id BigInt, key, counted
+52 node_choices.app Uuid, unique
+52 node_choices.nodes Bool
+52 node_choices.updated_at TimestampTz

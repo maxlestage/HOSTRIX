@@ -318,7 +318,11 @@ keep_unused_days = 14
 max_cache_mib = 10240
 
 [cluster]
-# Where the nodes of the cluster connect, with mutual TLS (none: no cluster).
+# Whether other machines may join, to run the applications with this server:
+# with mutual TLS, on the HTTPS port of HOSTRIX, that needs an https://
+# address (api.public_url). Chosen in the page Nodes of the dashboard too.
+# enabled = true
+# A port of their own as well, for a server without that address.
 # listen = "0.0.0.0:7443"
 # A node not heard from for this long is lost.
 heartbeat_timeout_secs = 30

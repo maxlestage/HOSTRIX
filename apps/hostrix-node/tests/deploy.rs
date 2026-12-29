@@ -90,7 +90,16 @@ struct World {
 
 impl Drop for World {
     fn drop(&mut self) {
-        for pid in self.pids.lock().unwrap().iter() {
+        // And what a node started again by itself, that nobody asked about: it
+        // runs in here, and would keep its port from the next test.
+        let here = self.dir.path();
+        let left = std::fs::read_dir("/proc").unwrap().flatten().filter(|one| {
+            std::fs::read_link(one.path().join("cwd")).is_ok_and(|cwd| cwd.starts_with(here))
+        });
+        let left: Vec<String> = left
+            .map(|one| one.file_name().to_string_lossy().into_owned())
+            .collect();
+        for pid in self.pids.lock().unwrap().iter().chain(&left) {
             // Each leads a group of its own.
             let _ = Command::new("kill")
                 .args(["-9", "--", &format!("-{pid}")])

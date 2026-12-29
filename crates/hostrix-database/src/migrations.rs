@@ -34,14 +34,14 @@ use crate::models::{
     ClusterRecord, CollectedAudit, CollectedEntry, ComplianceRecord, ContainmentRecord,
     CreditRecord, DataKey, Deployment, Device, DiscountRecord, Domain, Environment,
     EnvironmentSettings, Execution, GoneOrganization, GrantRecord, IncidentNote, IncidentRecord,
-    Installation, InstancePeak, Invitation, InvoiceRecord, NeedDecision, NodeMachine, NodeRecord,
-    NodeSettings, ObjectKey, OperationRecord, Organization, PartList, PlanRecord, Preview, Project,
-    ProposalRecord, ProvedDomain, PushDevice, Quarantine, RecommendationRecord, RecoveryCode,
-    RecoveryObjective, RecoveryPoint, Release, RepairRecord, ResourceRecord, Role, ScaleBounds,
-    SecretEvent, SecretGiven, SecretRecord, SecretUse, SecurityIncident, ServiceAccount,
-    ServiceTrust, Session, SessionDevice, StoredObject, StrategyChoice, SubscriptionRecord,
-    TariffRecord, TokenLimit, UsageDay, User, UserIdentity, VolumeHome, VolumeRestore,
-    VulnerabilitiesTold, VulnerabilityWaiver, WebhookDelivery,
+    Installation, InstancePeak, Invitation, InvoiceRecord, NeedDecision, NodeChoice, NodeMachine,
+    NodeRecord, NodeSettings, ObjectKey, OperationRecord, Organization, PartList, PlanRecord,
+    Preview, Project, ProposalRecord, ProvedDomain, PushDevice, Quarantine, RecommendationRecord,
+    RecoveryCode, RecoveryObjective, RecoveryPoint, Release, RepairRecord, ResourceRecord, Role,
+    ScaleBounds, SecretEvent, SecretGiven, SecretRecord, SecretUse, SecurityIncident,
+    ServiceAccount, ServiceTrust, Session, SessionDevice, StoredObject, StrategyChoice,
+    SubscriptionRecord, TariffRecord, TokenLimit, UsageDay, User, UserIdentity, VolumeHome,
+    VolumeRestore, VulnerabilitiesTold, VulnerabilityWaiver, WebhookDelivery,
 };
 use crate::{Database, db_error};
 
@@ -276,6 +276,7 @@ pub fn changes() -> Vec<Change> {
         Change::expand(50, "proved_domains").create_table::<ProvedDomain>(),
         // Says that `fill` was done: it creates nothing.
         Change::expand(FILLED, "proofs_filled"),
+        Change::expand(52, "node_choices").create_table::<NodeChoice>(),
     ]
 }
 
@@ -576,7 +577,9 @@ mod tests {
         let most = migrations().into_iter().filter(|m| m.version() < FILLED);
         migrate_with(&db, most.collect()).await.unwrap();
         fill(&db).await.unwrap();
-        assert_eq!(migrate(&db).await.unwrap(), [FILLED]);
+        let rest = migrations().into_iter().map(|m| m.version());
+        let rest: Vec<i64> = rest.filter(|v| *v >= FILLED).collect();
+        assert_eq!(migrate(&db).await.unwrap(), rest);
         let given = AppRepository::query().all(db.db()).await.unwrap();
         let given: Vec<_> = given.iter().map(|g| (g.app, &*g.repository)).collect();
         assert_eq!(given, [(shop.id, "max/shop")]);

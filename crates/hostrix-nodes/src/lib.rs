@@ -113,6 +113,9 @@ impl std::fmt::Debug for Enrollment {
     }
 }
 
+/// Who proved who it is.
+type Proved = tokio_rustls::server::TlsStream<tokio::net::TcpStream>;
+
 /// The nodes of the cluster, and the authority that vouches for them.
 #[derive(Clone)]
 pub struct Registry {
@@ -152,6 +155,8 @@ pub struct Registry {
     /// The nodes that no longer answer, long before they are said lost.
     silent: Arc<tokio::sync::watch::Sender<std::collections::HashSet<String>>>,
     silent_after: Duration,
+    /// Those that did not prove who they are yet.
+    proving: Proving,
     /// The nodes revoked while this server runs: what they have open ends.
     dismissed: Arc<tokio::sync::watch::Sender<std::collections::HashSet<String>>>,
     /// Which node an instance was given to, and its application.
@@ -359,6 +364,7 @@ impl Registry {
             silent_after: SILENT,
             dismissed: Arc::default(),
             placed: Arc::default(),
+            proving: Proving::default(),
             fence: 0,
         })
     }
@@ -538,15 +544,29 @@ impl Registry {
         ));
     }
 
-    /// Registers the node `name`: its certificate, its key, given once.
-    pub async fn register(&self, name: &str, by: Option<UserId>) -> HostrixResult<Enrollment> {
-        if self.stores.nodes().get(name).await.is_ok() {
-            return Err(HostrixError::Conflict(format!(
-                "the node {name} is already registered: revoke it first"
+    /// Whether a machine can be registered as `name`: a name, that no node
+    /// has any longer.
+    pub async fn free(&self, name: &str) -> HostrixResult<()> {
+        if !tls::valid_node_id(name) {
+            return Err(HostrixError::invalid(format!(
+                "{name:?} cannot name a node (lower-case letters, digits and dashes)"
             )));
         }
+        self.stores.nodes().free(name).await.map(drop)
+    }
+
+    /// Registers the node `name`: its certificate, its key, given once.
+    pub async fn register(&self, name: &str, by: Option<UserId>) -> HostrixResult<Enrollment> {
+        self.free(name).await?;
         let identity = self.ca.issue(name)?;
         self.stores.nodes().register(name, by).await?;
+        // Nothing of a node revoked, that had this name, is its own.
+        self.seen().remove(name);
+        self.seen_events
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(name);
+        self.dismissed.send_if_modified(|gone| gone.remove(name));
         tracing::info!(node = %name, serial = identity.serial, "node registered");
         Ok(Enrollment {
             node: name.to_owned(),
@@ -734,7 +754,6 @@ impl Registry {
     /// Accepts the nodes, and the clusters of the regions, that connect to
     /// `listener`, each in its own task, for as long as it is asked.
     pub async fn accept(&self, listener: tokio::net::TcpListener) {
-        let proving = Proving::default();
         loop {
             let (socket, address) = match listener.accept().await {
                 Ok(accepted) => accepted,
@@ -745,57 +764,81 @@ impl Registry {
                     continue;
                 }
             };
-            let Some(one) = proving.one_more(address.ip()) else {
-                tracing::debug!(%address, "too many that do not say who they are");
-                continue;
-            };
             let _ = socket.set_nodelay(true);
-            let registry = self.clone();
-            tokio::spawn(async move {
-                let outcome = async {
-                    let acceptor = tokio_rustls::TlsAcceptor::from(registry.server_config()?);
-                    let proved = tokio::time::timeout(HANDSHAKE, acceptor.accept(socket));
-                    let stream = proved
-                        .await
-                        .map_err(|_| HostrixError::Unauthenticated("no proof in time".into()))?
-                        .map_err(|e| {
-                            HostrixError::Unauthenticated(format!("the handshake failed: {e}"))
-                        })?;
-                    let (peer, session) = {
-                        let (_, connection) = stream.get_ref();
-                        (
-                            tls::peer(connection.peer_certificates().unwrap_or_default())?,
-                            connection.alpn_protocol() != Some(tls::STREAM),
-                        )
-                    };
-                    let node = match peer {
-                        tls::Peer::Node(node, serial) => {
-                            registry.ca.holds(&tls::node_name(&node), serial)?;
-                            one.proved();
-                            node
-                        }
-                        tls::Peer::Cluster(cluster, serial) => {
-                            registry.ca.holds(&tls::cluster_name(&cluster), serial)?;
-                            one.proved();
-                            return registry.serve_cluster(&cluster, stream).await;
-                        }
-                        tls::Peer::Member(id) => {
-                            return Err(HostrixError::Unauthenticated(format!(
-                                "{id} is a member of a quorum, not a node"
-                            )));
-                        }
-                    };
-                    if !session {
-                        return registry.arrived(&node, stream).await;
-                    }
-                    registry.serve(&node, stream).await
-                }
-                .await;
-                if let Err(error) = outcome {
-                    tracing::warn!(%address, %error, "the connection of a node or of a region ended");
-                }
+            self.welcome(address, move |config| {
+                tokio_rustls::TlsAcceptor::from(config).accept(socket)
             });
         }
+    }
+
+    /// Takes one that began to talk with somebody else, who answers on the
+    /// same port, and asked for the Control Plane.
+    pub fn take(
+        &self,
+        hello: tokio_rustls::StartHandshake<tokio::net::TcpStream>,
+        address: std::net::SocketAddr,
+    ) {
+        self.welcome(address, move |config| hello.into_stream(config));
+    }
+
+    /// Has the one at `address` prove who it is, in its own task, then goes
+    /// on with it.
+    fn welcome<H>(
+        &self,
+        address: std::net::SocketAddr,
+        handshake: impl FnOnce(Arc<tokio_rustls::rustls::ServerConfig>) -> H + Send + 'static,
+    ) where
+        H: Future<Output = std::io::Result<Proved>> + Send,
+    {
+        let Some(one) = self.proving.one_more(address.ip()) else {
+            tracing::debug!(%address, "too many that do not say who they are");
+            return;
+        };
+        let registry = self.clone();
+        tokio::spawn(async move {
+            let outcome = async {
+                let handshake = handshake(registry.server_config()?);
+                let proved = tokio::time::timeout(HANDSHAKE, handshake);
+                let stream = proved
+                    .await
+                    .map_err(|_| HostrixError::Unauthenticated("no proof in time".into()))?
+                    .map_err(|e| {
+                        HostrixError::Unauthenticated(format!("the handshake failed: {e}"))
+                    })?;
+                let (peer, session) = {
+                    let (_, connection) = stream.get_ref();
+                    (
+                        tls::peer(connection.peer_certificates().unwrap_or_default())?,
+                        connection.alpn_protocol() != Some(tls::STREAM),
+                    )
+                };
+                let node = match peer {
+                    tls::Peer::Node(node, serial) => {
+                        registry.ca.holds(&tls::node_name(&node), serial)?;
+                        one.proved();
+                        node
+                    }
+                    tls::Peer::Cluster(cluster, serial) => {
+                        registry.ca.holds(&tls::cluster_name(&cluster), serial)?;
+                        one.proved();
+                        return registry.serve_cluster(&cluster, stream).await;
+                    }
+                    tls::Peer::Member(id) => {
+                        return Err(HostrixError::Unauthenticated(format!(
+                            "{id} is a member of a quorum, not a node"
+                        )));
+                    }
+                };
+                if !session {
+                    return registry.arrived(&node, stream).await;
+                }
+                registry.serve(&node, stream).await
+            }
+            .await;
+            if let Err(error) = outcome {
+                tracing::warn!(%address, %error, "the connection of a node or of a region ended");
+            }
+        });
     }
 
     /// Talks with the node `node` (proved by its channel) on `stream`,

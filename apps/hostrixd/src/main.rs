@@ -3047,12 +3047,13 @@ async fn run(
             (_, Err(error)) => tracing::warn!(%error, "HTTPS cannot be set up"),
         }
     }
-    if let Some(listen) = config.cluster.listen {
+    api_state.home = config.home();
+    if config.cluster.is_on() {
         let fence = leader.as_ref().map_or(0, |leader| leader.leading().fence());
         api_state.nodes = Some(
             start_cluster(
                 &config,
-                listen,
+                &proxy,
                 fence,
                 &stores,
                 &clock,
@@ -3890,7 +3891,7 @@ impl Shutdown {
 /// TLS), and the lost ones found every ten seconds.
 async fn start_cluster(
     config: &HostrixConfig,
-    listen: std::net::SocketAddr,
+    proxy: &hostrix_proxy::HttpProxy,
     fence: u64,
     stores: &Stores,
     clock: &SharedClock,
@@ -3906,10 +3907,19 @@ async fn start_cluster(
     )?
     .with_release_keys(hostrix_update::Keys::parse(&config.updates.public_keys)?)
     .with_fence(fence);
-    let listener = tokio::net::TcpListener::bind(listen).await?;
-    tracing::info!(%listen, "the nodes of the cluster connect here (mutual TLS)");
-    let accepting = registry.clone();
-    tokio::spawn(async move { accepting.accept(listener).await });
+    // On the port of HTTPS, that is open already: they ask for a name that is
+    // no domain.
+    let taking = registry.clone();
+    proxy.set_aside(
+        hostrix_agent_protocol::tls::CONTROL_NAME,
+        move |hello, address| taking.take(hello, address),
+    );
+    if let Some(listen) = config.cluster.listen {
+        let listener = tokio::net::TcpListener::bind(listen).await?;
+        tracing::info!(%listen, "the nodes of the cluster connect here (mutual TLS)");
+        let accepting = registry.clone();
+        tokio::spawn(async move { accepting.accept(listener).await });
+    }
     let sweeping = registry.clone();
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(std::time::Duration::from_secs(10));

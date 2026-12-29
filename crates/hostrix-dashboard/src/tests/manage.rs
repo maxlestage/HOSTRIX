@@ -648,8 +648,12 @@ fn an_application_is_set_and_deleted_once_its_name_is_typed() {
         serde_json::json!({ "quota": {"level": "near", "quota": 1_073_741_824, "used": 966_367_641},
             "volumes": [{"name": "uploads", "bytes": 966_367_641, "files": 12, "path": "/data"}] }),
     );
+    let on_nodes = "/v1/apps/shop/nodes";
+    let there = |chosen: serde_json::Value| serde_json::json!({ "override": chosen, "running": false, "mode": "native", "online": 2 });
+    fake.ok(on_nodes, there(serde_json::Value::Null));
     d.open_tab(AppTab::Settings);
     frame(&ctx, &mut d);
+    assert!(matches!(&d.settings.on_nodes, Load::Loaded(at) if at.online == 2));
     assert!(matches!(&d.settings.canary, Load::Loaded(Some(canary)) if canary.version == 9));
     assert!(matches!(&d.settings.volumes, Load::Loaded(kept) if kept.volumes.len() == 1));
     let Load::Loaded(now) = d.settings.autoscale.clone() else {
@@ -671,6 +675,15 @@ fn an_application_is_set_and_deleted_once_its_name_is_typed() {
     assert_eq!(titles[4], "At fixed hours (UTC): clean");
     assert_eq!(titles[5], "Folder of the application in its repository");
     assert_eq!(needs.items[5].choices.len(), 3);
+    // On the nodes too, whatever its repository says.
+    fake.ok(on_nodes, there(true.into()));
+    d.choose_nodes("shop", Some(true));
+    assert_eq!(
+        sent(&fake, "PUT", on_nodes),
+        serde_json::json!({ "nodes": true })
+    );
+    fake.ok(on_nodes, there(true.into()));
+    narrow(&mut d, &ctx);
     // Another value than the one proposed, then the first question again.
     let path = "/v1/apps/shop/needs/env.LOG_LEVEL";
     fake.ok(path, serde_json::json!({}));
@@ -1020,6 +1033,94 @@ fn the_databases_of_a_server_are_turned_on_from_its_page() {
 }
 
 #[test]
+fn a_machine_is_added_to_the_nodes_with_one_line() {
+    let fake = server();
+    let (mut d, ctx) = with_apps(&fake);
+    let (all, nodes) = ("/v1/server/services", "/v1/nodes");
+    let services = |on: bool| {
+        serde_json::json!([
+            { "name": "cluster", "enabled": on, "why_not": null, "room": null }
+        ])
+    };
+    let node = |name: &str| {
+        serde_json::json!({ "name": name, "state": "online", "instances": 0,
+            "held": null, "software": "0.9.0", "last_seen_at": "2026-12-20T18:00:00Z",
+            "labels": {}, "capacity": {}, "protocol": 1,
+            "registered_at": "2026-12-01T00:00:00Z" })
+    };
+    let alone = Failure {
+        status: 503,
+        message: "this server takes no node yet".into(),
+    };
+    fake.answer(nodes, Err(alone));
+    fake.ok(all, services(false));
+    d.open(Screen::Nodes);
+    for _ in 0..4 {
+        narrow(&mut d, &ctx);
+    }
+    assert!(!d.has("cluster"));
+
+    // Turned on: hostrixd starts again with it.
+    let one = "/v1/server/services/cluster";
+    fake.ok(one, serde_json::json!({ "restarts": true }));
+    d.turn_service("cluster", true);
+    assert_eq!(
+        sent(&fake, "PUT", one),
+        serde_json::json!({ "enabled": true })
+    );
+    fake.ok(all, services(true));
+    fake.ok(nodes, serde_json::json!([]));
+    for _ in 0..200 {
+        narrow(&mut d, &ctx);
+        if d.supply.coming.is_none() {
+            break;
+        }
+    }
+    fake.ok(all, services(true));
+    fake.ok(nodes, serde_json::json!([]));
+    for _ in 0..4 {
+        narrow(&mut d, &ctx);
+    }
+    assert!(d.has("cluster"), "{:?}", d.supply);
+
+    // A name first; then the line, that waits for the machine.
+    let asked = "/v1/nodes/invitations";
+    d.joining.name = "Not A Name".into();
+    d.invite_node();
+    assert_eq!(count(&fake, "POST", asked), 0);
+    d.joining.name = "paris-1".into();
+    d.joining.databases = true;
+    let line = format!(
+        "curl -fsSL https://raw.example.com/install.sh | HOSTRIX_DOCKER=1 HOSTRIX_JOIN=hostrix.example.com/hxn_{} bash",
+        "a".repeat(43)
+    );
+    fake.ok(
+        asked,
+        serde_json::json!({ "command": line, "until": "2026-12-29T19:00:00Z" }),
+    );
+    d.invite_node();
+    let body = serde_json::json!({ "name": "paris-1", "databases": true });
+    assert_eq!(sent(&fake, "POST", asked), body);
+    fake.ok(nodes, serde_json::json!([]));
+    narrow(&mut d, &ctx);
+    assert_eq!(d.joining.line, Some(("paris-1".to_owned(), line)));
+    fake.ok(nodes, serde_json::json!([node("paris-1")]));
+    for _ in 0..200 {
+        narrow(&mut d, &ctx);
+        if d.joining.line.is_none() {
+            break;
+        }
+    }
+    assert!(d.joining.line.is_none(), "it is there");
+    assert!(matches!(&d.said, Some((true, said)) if said.contains("paris-1")));
+
+    // No longer a node, for good.
+    fake.ok("/v1/nodes/paris-1", serde_json::json!({}));
+    d.revoke_node("paris-1");
+    assert_eq!(count(&fake, "DELETE", "/v1/nodes/paris-1"), 1);
+}
+
+#[test]
 fn the_backups_of_the_server_are_sent_to_a_bucket_from_their_page() {
     let fake = server();
     let (mut d, ctx) = with_apps(&fake);
@@ -1208,4 +1309,90 @@ fn hostrix_goes_to_a_name_from_the_page_of_the_server() {
     d.leave_name();
     narrow(&mut d, &ctx);
     assert_eq!(count(&fake, "DELETE", path), 1);
+}
+
+#[test]
+fn the_data_of_an_application_is_brought_back_from_its_page() {
+    let fake = server();
+    let (mut d, ctx) = with_apps(&fake);
+    d.open(Screen::App("shop".into()));
+    narrow(&mut d, &ctx);
+    let path = "/v1/apps/shop/backups";
+    let seen = |running: bool, restores: serde_json::Value| {
+        serde_json::json!({
+            "health": "fine", "next_at": null, "running": running, "error": null,
+            "policy": { "enabled": false, "every_hours": 24, "keep_last": 7, "keep_daily": 7,
+                "keep_weekly": 4, "keep_monthly": 3, "destinations": [] },
+            "destinations": ["folder", "bucket"], "backups": [], "restores": restores, "checks": []
+        })
+    };
+    let none = || serde_json::json!([]);
+    fake.ok(path, seen(false, none()));
+    d.open_tab(AppTab::Backups);
+    narrow(&mut d, &ctx);
+    narrow(&mut d, &ctx);
+
+    let from = format!("{path}/restorable");
+    let one = serde_json::json!([{ "name": "hostrix-1.hxb", "taken_at": "2026-12-20T03:00:00Z",
+        "bytes": 5_242_880, "server": true, "destinations": ["bucket"] }]);
+    fake.ok(&from, one);
+    d.ask_restorable();
+    narrow(&mut d, &ctx);
+    narrow(&mut d, &ctx);
+    let Load::Loaded(all) = d.restoring.from.clone() else {
+        panic!("{:?}", d.restoring.from)
+    };
+    d.restoring.chosen = all.first().cloned();
+    d.restoring.name = "shop".into();
+    narrow(&mut d, &ctx);
+
+    // Refused: nothing typed is lost.
+    let asked = format!("{path}/restore");
+    let refused = Failure {
+        status: 409,
+        message: "shop is already being backed up or restored".into(),
+    };
+    fake.answer(&asked, Err(refused));
+    d.restore_app();
+    narrow(&mut d, &ctx);
+    assert!(matches!(&d.said, Some((false, why)) if why.contains("already being")));
+    assert!(d.restoring.chosen.is_some() && !d.restoring.sending);
+
+    fake.ok(&asked, seen(true, none()));
+    d.restore_app();
+    let body = serde_json::json!({ "backup": "hostrix-1.hxb", "confirm": "shop" });
+    assert_eq!(sent(&fake, "POST", &asked), body);
+    narrow(&mut d, &ctx);
+    narrow(&mut d, &ctx);
+    assert!(matches!(&d.backups, Load::Loaded(known) if known.running));
+    assert!(d.restoring.chosen.is_none());
+    for error in [None, Some("the disk is full")] {
+        let back = serde_json::json!([{ "backup": "hostrix-1.hxb", "volumes": ["data"],
+            "before": "app_1.hxb", "started_at": "2026-12-20T15:00:00Z", "took_secs": 65,
+            "error": error }]);
+        fake.ok(path, seen(false, back));
+        d.ask_backups("shop");
+        narrow(&mut d, &ctx);
+        narrow(&mut d, &ctx);
+        assert!(matches!(&d.backups, Load::Loaded(known) if known.restores.len() == 1));
+    }
+
+    // How often, and what is kept.
+    let policy = d.restoring.policy.get_or_insert_default();
+    policy.enabled = true;
+    policy.every_hours = 6;
+    policy.keep = ["8", "7", "x", "12"].map(Into::into);
+    let before = fake.asked.lock().unwrap().len();
+    d.decide_backups();
+    assert_eq!(fake.asked.lock().unwrap().len(), before, "not a number");
+    let policy = d.restoring.policy.get_or_insert_default();
+    policy.keep[2] = " 4 ".into();
+    policy.destinations = vec!["bucket".into()];
+    fake.ok(path, seen(false, none()));
+    d.decide_backups();
+    let body = serde_json::json!({ "enabled": true, "every_hours": 6, "keep_last": 8,
+        "keep_daily": 7, "keep_weekly": 4, "keep_monthly": 12, "destinations": ["bucket"] });
+    assert_eq!(sent(&fake, "PUT", path), body);
+    narrow(&mut d, &ctx);
+    assert!(matches!(d.said, Some((true, _))));
 }

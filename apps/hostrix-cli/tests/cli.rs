@@ -811,7 +811,7 @@ async fn a_person_works_on_a_server_from_a_terminal() {
     let nodes = run(&["nodes"]).await;
     assert_eq!(nodes.code, 6, "a server without a cluster cannot answer");
     assert!(
-        nodes.err.contains("this server has no cluster"),
+        nodes.err.contains("this server takes no node yet"),
         "{}",
         nodes.err
     );

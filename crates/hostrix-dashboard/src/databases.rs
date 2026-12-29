@@ -535,7 +535,7 @@ pub(crate) fn page(d: &mut Dashboard, ui: &mut egui::Ui) {
     said(d, ui);
     if d.databases.off || d.goes_without("databases") {
         ui.label(t("This server runs no databases."));
-        let how = t("Set enabled = true in [databases] of hostrix.toml, then restart hostrixd.");
+        let how = t("Who may change the settings of this server can turn it on here.");
         supply::part(d, ui, "databases", how);
         return;
     }

@@ -154,9 +154,10 @@ pub(crate) fn page(d: &mut Dashboard, ui: &mut egui::Ui) {
     };
     if all.source.is_none() {
         let off = t(
-            "This server looks no vulnerability up: its settings say so ([security] vulnerabilities).",
+            "This server looks no vulnerability up. Turned on, it asks osv.dev about the names and versions of the libraries, nothing else.",
         );
         ui.label(RichText::new(off).color(muted()));
+        crate::supply::part(d, ui, "vulnerabilities", "");
     } else if ui.button(t("Look up now")).clicked() {
         d.look_vulnerabilities_up();
     }

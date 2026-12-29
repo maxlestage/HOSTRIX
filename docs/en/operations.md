@@ -104,7 +104,9 @@ hostrix backups shop off                   # only the backups of the server agai
 
 ### Restore one application, or one volume
 
-While hostrixd runs, without touching anything else:
+From a phone: the page of the application, *Backups → Bring its data back*, then
+the day. How often it is backed up, and for how long, is chosen there too. Or,
+while hostrixd runs, touching nothing else:
 
 ```sh
 hostrix backups shop restorable                          # its own backups and those of the server
@@ -726,6 +728,7 @@ hostrix provenance --key                      # the public key that checks it
   [osv.dev](https://osv.dev) each night and after each deployment, about what runs
   now and not only about what is built. The names and the versions of the
   libraries leave the server, nothing else.
+  Chosen from the page *Vulnerabilities* of an application too, by who manages the server.
 - **Each is told once** per application, from `alert_from` up, with the version
   that fixes it. An application that has the same in another version of the
   library is not told again.

@@ -290,18 +290,59 @@ async fn an_unknown_revoked_or_incompatible_node_is_refused() {
     served.await.unwrap().unwrap();
     assert!(world.registry.register("bad name", None).await.is_err());
     assert_eq!(world.registry.nodes().await.unwrap().len(), 2);
+
+    // Its name is another machine's now: nothing of the one before is.
+    world.registry.register("lyon-1", None).await.unwrap();
+    assert_eq!(world.registry.nodes().await.unwrap().len(), 2);
+    let again = world.stores.nodes().get("lyon-1").await.unwrap();
+    assert_eq!(
+        (again.state.as_str(), again.last_seen_at),
+        ("registered", None)
+    );
+    assert!(!world.registry.dismissed.borrow().contains("lyon-1"));
+    let taken = world.registry.register("lyon-1", None).await;
+    assert_eq!(taken.unwrap_err().kind(), hostrix_core::ErrorKind::Conflict);
+
+    // Unless it keeps a volume: empty on another machine, the application
+    // would start as new.
+    let app = hostrix_core::id::AppId::new();
+    let nodes = world.stores.nodes();
+    nodes.bind_volume(app, "uploads", "lyon-1").await.unwrap();
+    world.registry.revoke("lyon-1").await.unwrap();
+    let kept = world.registry.register("lyon-1", None).await.unwrap_err();
+    assert!(kept.to_string().contains("uploads"), "{kept}");
 }
 
 #[tokio::test]
 async fn a_node_joins_over_mutual_tls_with_its_enrollment() {
+    joins(async |registry, listener| registry.accept(listener).await).await;
+}
+
+#[tokio::test]
+async fn a_node_joins_on_the_port_of_somebody_else_too() {
+    joins(async |registry, listener| {
+        let (socket, address) = listener.accept().await.unwrap();
+        let acceptor = tokio_rustls::rustls::server::Acceptor::default();
+        let hello = tokio_rustls::LazyConfigAcceptor::new(acceptor, socket);
+        let hello = hello.await.unwrap();
+        assert_eq!(hello.client_hello().server_name(), Some(tls::CONTROL_NAME));
+        registry.take(hello, address);
+    })
+    .await;
+}
+
+/// `paris-1` joins the registry behind the listener that `answers`.
+async fn joins<A>(answers: impl FnOnce(Registry, tokio::net::TcpListener) -> A)
+where
+    A: Future<Output = ()> + Send + 'static,
+{
     use hostrix_agent_protocol::tls;
 
     let world = world().await;
     let enrollment = world.registry.register("paris-1", None).await.unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
-    let registry = world.registry.clone();
-    let accepting = tokio::spawn(async move { registry.accept(listener).await });
+    let accepting = tokio::spawn(answers(world.registry.clone(), listener));
 
     let identity = tls::Identity {
         name: tls::node_name("paris-1"),

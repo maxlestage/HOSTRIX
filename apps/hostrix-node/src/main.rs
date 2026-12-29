@@ -1,7 +1,7 @@
 //! hostrix-node — a remote node of HOSTRIX.
 //!
 //! It runs on a machine of the cluster, without any port of its own: it
-//! dials out to the Control Plane (`[cluster] listen` of hostrixd) over
+//! dials out to the Control Plane (`[cluster]` of hostrixd) over
 //! mutual TLS, with the enrollment `POST /v1/nodes` gave once, says hello,
 //! sends its heartbeats and runs what it is asked. The instances run with
 //! the same runtime as on the machine of hostrixd

@@ -21709,6 +21709,289 @@
         ]
       }
     },
+    "/v1/apps/{id}/nodes": {
+      "get": {
+        "description": "The choice over `hostrix.toml` (`[placement] nodes`), and what production runs with. When no node can take its instances, they run on this server.",
+        "operationId": "getOnNodes",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "mode": {
+                      "description": "How it runs: a container stays on this server.",
+                      "enum": [
+                        "native",
+                        "container",
+                        null
+                      ]
+                    },
+                    "online": {
+                      "description": "The nodes there are now.",
+                      "type": "integer"
+                    },
+                    "override": {
+                      "description": "What was chosen over `hostrix.toml`; `null`: as it says.",
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "running": {
+                      "description": "Whether the release running in production may go there.",
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "override",
+                    "running",
+                    "mode",
+                    "online"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Whether it does"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Whether an application goes on the nodes",
+        "tags": [
+          "apps"
+        ],
+        "x-hostrix-permission": "view_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "billing",
+          "developer",
+          "operator",
+          "security",
+          "admin",
+          "owner"
+        ]
+      },
+      "put": {
+        "description": "Over `[placement] nodes` of `hostrix.toml`, from its next deployment; `null`: as it says. Audited.",
+        "operationId": "setOnNodes",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "nodes": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "nodes"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "mode": {
+                      "description": "How it runs: a container stays on this server.",
+                      "enum": [
+                        "native",
+                        "container",
+                        null
+                      ]
+                    },
+                    "online": {
+                      "description": "The nodes there are now.",
+                      "type": "integer"
+                    },
+                    "override": {
+                      "description": "What was chosen over `hostrix.toml`; `null`: as it says.",
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "running": {
+                      "description": "Whether the release running in production may go there.",
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "override",
+                    "running",
+                    "mode",
+                    "online"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Chosen"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Chooses whether an application goes on the nodes",
+        "tags": [
+          "apps"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "admin",
+          "owner"
+        ]
+      }
+    },
     "/v1/apps/{id}/placement": {
       "post": {
         "description": "Nothing is recorded. The secrets asked for must be set; the instances of an application with volumes go to the node that keeps them (the first time, to one node that takes them all); a node must carry every label of `constraints`, have the memory, CPU and ports, be online and not held out. Otherwise 409, with every reason.",
@@ -27721,7 +28004,7 @@
     },
     "/v1/clusters": {
       "get": {
-        "description": "Each is a server of HOSTRIX of its own, in another region: how it is, whether it is connected, what its server has free, its nodes. 503 without `[cluster] listen`.",
+        "description": "Each is a server of HOSTRIX of its own, in another region: how it is, whether it is connected, what its server has free, its nodes. 503 without `[cluster]`.",
         "operationId": "listClusters",
         "responses": {
           "200": {
@@ -31959,7 +32242,7 @@
     },
     "/v1/nodes": {
       "get": {
-        "description": "Each node, its state (`registered`: never heard from, `online`, `lost`: not heard from for `[cluster] heartbeat_timeout_secs`, `revoked`), what it said it has free, its instances, when it was last heard from. 503 without `[cluster] listen`.",
+        "description": "Each node, its state (`registered`: never heard from, `online`, `lost`: not heard from for `[cluster] heartbeat_timeout_secs`, `revoked`), what it said it has free, its instances, when it was last heard from. 503 without `[cluster]`.",
         "operationId": "listNodes",
         "responses": {
           "200": {
@@ -32039,7 +32322,7 @@
         ]
       },
       "post": {
-        "description": "Answers, once, what the node needs to join: the certificate of the authority of the cluster, its own certificate and key (mutual TLS, it connects to `[cluster] listen`), and the key of its messages. Nothing keeps a copy: lost, the node is revoked and registered again. 409 when the name is taken. Audited, without the keys.",
+        "description": "Answers, once, what the node needs to join: the certificate of the authority of the cluster, its own certificate and key (mutual TLS, it connects to HOSTRIX), and the key of its messages. Nothing keeps a copy: lost, the node is revoked and registered again. 409 when the name is taken. Audited, without the keys.",
         "operationId": "registerNode",
         "requestBody": {
           "content": {
@@ -32155,6 +32438,251 @@
           "admin",
           "owner"
         ]
+      }
+    },
+    "/v1/nodes/invitations": {
+      "post": {
+        "description": "Run as root on the machine, once, within an hour: it installs `hostrix-node`, that joins at the https:// address of HOSTRIX, without any port of its own. Another one for the same name replaces it. 409 when the name is taken, or when HOSTRIX has no address. Audited, without the line.",
+        "operationId": "inviteNode",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "databases": {
+                    "description": "Whether it may hold copies of the databases, that take their place: Docker is installed there, and they get half of the machine.",
+                    "type": "boolean"
+                  },
+                  "name": {
+                    "description": "Lower-case letters, digits and dashes, like `paris-1`.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "command": {
+                      "type": "string"
+                    },
+                    "until": {
+                      "format": "date-time",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "command",
+                    "until"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The line, said once"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The name is taken, or HOSTRIX has no address"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No cluster"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Makes the line that turns a machine into a node",
+        "tags": [
+          "nodes"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_settings",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "operator",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/nodes/join": {
+      "post": {
+        "description": "What the installer asks from the machine: registers the node, and answers as `POST /v1/nodes`, once. Audited, without the keys.",
+        "operationId": "joinAsNode",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "arch": {
+                    "description": "`x86_64` or `aarch64`: that of the server.",
+                    "type": "string"
+                  },
+                  "token": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "token",
+                  "arch"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Enrollment"
+                }
+              }
+            },
+            "description": "What the node needs, once"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The invitation does not work, or no longer"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The name was taken meanwhile"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No cluster"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "security": [],
+        "summary": "Joins as a node, with an invitation",
+        "tags": [
+          "nodes"
+        ],
+        "x-hostrix-audit": "always"
       }
     },
     "/v1/nodes/{name}": {
@@ -51434,7 +51962,7 @@
     },
     "/v1/server/services/{service}": {
       "put": {
-        "description": "`databases` or `objects`. hostrixd starts again with it, a few seconds: 409 while something is deployed, when it is turned off with something in it, or when this server cannot (Docker is missing, a variable decides of it). A choice hostrixd does not start with is taken back. Audited.",
+        "description": "`databases`, `objects`, `cluster` (other machines may be its nodes) or `vulnerabilities` (osv.dev is asked about the libraries). hostrixd starts again with it, a few seconds: 409 while something is deployed, when it is turned off with something in it, or when this server cannot (Docker is missing, a variable decides of it). A choice hostrixd does not start with is taken back. Audited.",
         "operationId": "chooseServerService",
         "parameters": [
           {

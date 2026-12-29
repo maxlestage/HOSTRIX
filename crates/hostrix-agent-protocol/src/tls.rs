@@ -78,7 +78,8 @@ fn failed(error: impl std::fmt::Display) -> HostrixError {
     HostrixError::other(format!("TLS: {error}"))
 }
 
-fn valid_node_id(id: &str) -> bool {
+/// Whether `id` may name a node: lower-case letters, digits and dashes.
+pub fn valid_node_id(id: &str) -> bool {
     (1..=63).contains(&id.len())
         && id
             .bytes()

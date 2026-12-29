@@ -31,8 +31,48 @@ l'autre.
 
 ## Un cluster
 
-Sur le serveur, dans `hostrix.toml`, puis redémarrez hostrixd et faites
-`systemctl reload hostrix-agent` :
+Depuis le tableau de bord, d'un téléphone aussi. HOSTRIX doit avoir une adresse en
+`https://` ([un nom, ou celle du serveur](install.md)) :
+
+1. Page **Nœuds** → *Avoir des nœuds*. HOSTRIX redémarre avec eux.
+2. *Ajouter une machine* : son nom, et si elle garde aussi des
+   [copies des bases](storage.md) (Docker y est alors installé, et la moitié de la machine leur
+   est donnée).
+3. Lancez la ligne donnée sur la nouvelle machine, en root : dans la console de son
+   fournisseur, ou comme script de démarrage à sa création (`cloud-init`). La page dit
+   quand elle est là.
+
+La ligne marche une fois, pendant une heure, et vaut une clé : gardez-la pour vous. La
+machine est neuve, avec le même type de processeur que le serveur. Rien ne s'ouvre, ni
+sur elle ni sur le serveur : elle l'appelle sur le port 443, en TLS mutuel, et se
+reconnecte toute seule. Avec `certificates = "local"`, la machine doit d'abord faire
+confiance à l'autorité du serveur (`<data_dir>/ssl/local-authority.pem`).
+
+Depuis un terminal :
+
+```sh
+hostrix api POST /v1/nodes/invitations --data '{"name":"node-1"}'   # la ligne
+hostrix nodes
+```
+
+| Pour | Commande |
+| --- | --- |
+| Le mettre à l'écart, avant un arrêt | `hostrix api POST /v1/nodes/node-1/drain` |
+| Le reprendre, aussi après une perte | `hostrix api POST /v1/nodes/node-1/reintegrate` |
+| Dire ce qu'il est | `hostrix api PUT /v1/nodes/node-1/labels --data '{"labels":{"disk":"nvme"}}'` |
+| Le retirer | `hostrix api DELETE /v1/nodes/node-1` |
+
+Son nom peut ensuite servir à une autre machine, sauf s'il gardait le volume d'une
+application.
+
+Un nœud silencieux depuis 30 secondes est perdu : une alerte le dit. Les
+[mises à jour](operations.md#mises-à-jour) prennent les nœuds un par un, avant le
+serveur. Réglages : [`[cluster]`](configuration.md#cluster).
+
+### Sans adresse en `https://`
+
+Les nœuds se connectent alors à un port à eux. Sur le serveur, dans `hostrix.toml`, puis
+redémarrez hostrixd et faites `systemctl reload hostrix-agent` :
 
 ```toml
 [cluster]
@@ -52,8 +92,8 @@ Le pare-feu que le serveur avait avant HOSTRIX doit aussi la laisser entrer :
    ```sh
    hostrix api POST /v1/nodes --data '{"name":"node-1"}' > node.json
    ```
-2. Sur la machine, de la même architecture, avec `hostrix-node` et son service
-   tirés de l'archive de HOSTRIX, en root :
+2. Sur la machine, avec `hostrix-node` et son service tirés de l'archive de HOSTRIX, en
+   root :
 
    ```sh
    useradd --system --home-dir /var/lib/hostrix-node --create-home hostrix
@@ -67,25 +107,11 @@ Le pare-feu que le serveur avait avant HOSTRIX doit aussi la laisser entrer :
    END
    systemctl daemon-reload && systemctl enable --now hostrix-node
    ```
-3. `hostrix nodes` dit `online`.
-
-Il n'ouvre aucun port : il appelle le serveur, en TLS mutuel, et se reconnecte
-tout seul.
-
-| Pour | Commande |
-| --- | --- |
-| Le mettre à l'écart, avant un arrêt | `hostrix api POST /v1/nodes/node-1/drain` |
-| Le reprendre, aussi après une perte | `hostrix api POST /v1/nodes/node-1/reintegrate` |
-| Dire ce qu'il est | `hostrix api PUT /v1/nodes/node-1/labels --data '{"labels":{"disk":"nvme"}}'` |
-| Le révoquer, pour de bon | `hostrix api DELETE /v1/nodes/node-1` |
-
-Un nœud silencieux depuis 30 secondes est perdu : une alerte le dit. Les
-[mises à jour](operations.md#mises-à-jour) prennent les nœuds un par un, avant le
-serveur. Réglages : [`[cluster]`](configuration.md#cluster).
 
 ### Une application sur les nœuds
 
-Son `hostrix.toml` le demande ; sans cela, elle reste sur le serveur :
+Dans ses *Réglages*, *Où elle tourne* → *Aussi sur les nœuds*, puis un déploiement. Ou
+son `hostrix.toml` le demande ; sans cela, elle reste sur le serveur :
 
 ```toml
 [run]

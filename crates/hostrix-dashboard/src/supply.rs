@@ -25,7 +25,7 @@ const PATIENCE: f64 = 120.0;
 /// `GET /v1/server/services`, one of them.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Service {
-    /// `databases` or `objects`.
+    /// `databases`, `objects`, `cluster` or `vulnerabilities`.
     pub name: String,
     /// Whether it is on.
     pub enabled: bool,
@@ -107,6 +107,12 @@ impl Dashboard {
         }
         let path = format!("{PATH}/{}", encode(name));
         self.supply_asked(name, enabled, "PUT", path, Some(body.to_string()));
+    }
+
+    /// Whether the server said it has the service `name`.
+    pub(crate) fn has(&self, name: &str) -> bool {
+        matches!(&self.supply.all, Load::Loaded(all)
+            if all.iter().any(|one| one.name == name && one.enabled))
     }
 
     /// Whether the server said it goes without the service `name`.
@@ -263,6 +269,8 @@ pub(crate) fn part(d: &mut Dashboard, ui: &mut egui::Ui, name: &str, how: &str) 
     let ready = one.room.as_ref().is_none_or(|room| sizes(d, ui, room)) && !d.supply.sending;
     let (on, off) = match name {
         "databases" => (t("Run databases here"), t("No longer run databases here")),
+        "cluster" => (t("Have nodes"), t("No longer have nodes")),
+        "vulnerabilities" => (t("Look them up"), t("No longer look them up")),
         _ => (t("Have buckets here"), t("No longer have buckets here")),
     };
     let restarts = t(

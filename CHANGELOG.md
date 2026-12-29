@@ -26,6 +26,17 @@ it publishes it as a GitHub release of this repository only when
 - **A backup is restored on a server just installed**, even started once: `--restore-backup`
   refused it, or found the wrong key after `--list-backups`. What the new server had is set
   aside; one that is used is refused, and says why.
+- **A second server joins with one line**: *Nodes → Add a machine* gives it, to run once on the
+  new machine, in the console of its provider or as its start-up script. The installer makes it a
+  node (`HOSTRIX_JOIN`). Nothing to open: the nodes call the server on the port of HTTPS
+  (`[cluster] enabled = true`, chosen from that page too). `POST /v1/nodes/invitations`,
+  `POST /v1/nodes/join`.
+- **An application goes on the nodes from its settings**, without changing its repository
+  (*Where it runs*). `GET` and `PUT /v1/apps/:id/nodes`.
+- **A node is removed from the dashboard**, and its name can be used again: once revoked, no
+  other machine could have it.
+- **The vulnerabilities are looked up as soon as asked for** on the page of an application,
+  without editing the configuration of the server.
 - **A node that stops answering no longer keeps the visitors waiting**: after five seconds, they
   go to the other instances, long before the node is said lost. A request that only reads
   (`GET`, `HEAD`, `OPTIONS`) goes once to another instance when the first one ends without a word.
@@ -215,6 +226,9 @@ it publishes it as a GitHub release of this repository only when
   with a real certificate for that address (Let's Encrypt, six days, renewed by itself); on a server already
   installed without an address too, and a server that moves follows its new one. Certificates are
   renewed by the share of their life that is left, ready for the shorter ones to come.
+- **The data of an application brought back from the phone**: its page of the backups restores
+  one, of its own or of the whole server, and says how often it is backed up and for how long.
+  Both needed the command line.
 - **The name of HOSTRIX, chosen from the phone**: the page Server puts the dashboard at a name of
   one's own, once it leads there and has its certificate, and keeps the address before too.
   `GET`, `PUT`, `DELETE /v1/server/address`.

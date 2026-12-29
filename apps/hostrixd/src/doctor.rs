@@ -1211,7 +1211,7 @@ fn agents(
         notes.say(AREA, "nodes", Verdict::Ok, "none: one server".into());
         return;
     }
-    if config.cluster.listen.is_none() {
+    if !config.cluster.is_on() {
         notes.advise(
             AREA,
             "nodes",
@@ -1220,7 +1220,7 @@ fn agents(
                 "{} node(s) registered and nothing listens for them",
                 nodes.len()
             ),
-            "set [cluster] listen",
+            "set [cluster] enabled = true, or turn it on in the page Nodes",
         );
     }
     let late = i64::from(config.cluster.heartbeat_timeout_secs);

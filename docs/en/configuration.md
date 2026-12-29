@@ -226,7 +226,7 @@ On the machine of a node, `hostrix-node` (in the archive, with
 `hostrix-node.service`) runs with the enrollment saved as
 `/etc/hostrix/node.json` and `/etc/hostrix/node.env` holding
 `HOSTRIX_NODE_ENROLLMENT=/etc/hostrix/node.json` and
-`HOSTRIX_NODE_CONTROL=<host>:7443`. It runs instances with the same runtime
+`HOSTRIX_NODE_CONTROL=<host>:443`. It runs instances with the same runtime
 as hostrixd, sends a heartbeat every 10 seconds, connects again by itself, and
 stops (code 3) when the Control Plane refuses it.
 Alone, a node goes on: the instances the Control Plane validated are kept in
@@ -246,7 +246,8 @@ they could not.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `listen` | none | Where the nodes connect (`0.0.0.0:7443`); none: no cluster |
+| `enabled` | `false` | Nodes connect, on the HTTPS port of HOSTRIX: it needs an `https://` address. Chosen in the page *Nodes* too |
+| `listen` | none | A port of their own as well (`0.0.0.0:7443`), for a server without that address |
 | `heartbeat_timeout_secs` | `30` | A node not heard from for this long is lost |
 
 ## `[region]`

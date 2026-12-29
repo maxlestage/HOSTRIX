@@ -608,3 +608,7 @@ Objectif : prouver, puis publier.
 - [x] 48.49 Qui est prévenu se choisit depuis la page Alertes, sans terminal ni redémarrage : Slack, Discord, ntfy, Telegram, e-mail ou webhook, essayé avant d'être gardé ; un budget dépassé arrive enfin aux canaux
 - [x] 48.50 Un serveur sans nom de domaine s'ouvre depuis un téléphone : tableau de bord en HTTPS à son adresse IP, avec un vrai certificat (Let's Encrypt, renouvelé seul), dès l'installation
 - [x] 48.51 Le nom de HOSTRIX se choisit depuis la page Serveur : vérifié, son certificat obtenu avant de changer, l'adresse d'avant gardée ; un domaine d'application se vérifie sur un serveur tout juste installé, sans rien régler
+- [x] 48.52 Les données d'une application se ramènent depuis le téléphone, d'une de ses sauvegardes ou d'une du serveur ; son rythme de sauvegarde et sa durée de garde s'y choisissent aussi
+- [x] 48.53 Un deuxième serveur rejoint le premier avec une seule ligne, donnée par la page Nœuds : à usage unique, valable une heure ; les nœuds passent par le port 443, rien à ouvrir
+- [x] 48.54 Les nœuds et la recherche des vulnérabilités s'activent depuis leurs pages ; un nœud se retire depuis la sienne et son nom peut resservir
+- [x] 48.55 Une application va sur les nœuds depuis ses réglages, sans changer son dépôt
