@@ -833,7 +833,7 @@ fn variables(dir: &Path, files: &[String]) -> HostrixResult<Vec<EnvNeed>> {
             for (name, value) in text.lines().filter_map(example_line) {
                 if variable_name(name) {
                     let asked = value.is_empty() || stands_for(value);
-                    note(name, asked, Some(value).filter(|_| !asked), file);
+                    note(name, asked, (!asked).then_some(value), file);
                 }
             }
         }

@@ -99,8 +99,37 @@ impl Caches {
     }
 }
 
+/// What of a plan makes no difference to what is built: what explains it, and
+/// what is only read to put a release online and to keep it there. A setting
+/// that is not said here shapes the build.
+const NOT_BUILT: &[&str] = &[
+    "origins",
+    "warnings",
+    "confidence",
+    "instances",
+    "health",
+    "build_limits",
+    "run_limits",
+    "volumes",
+    "before",
+    "workers",
+    "in_previews",
+    "expected_env",
+    "deploy_branch",
+    "auto_deploy",
+    "strategy",
+    "routing",
+    "edge",
+    "access",
+    "placement",
+    "triggers",
+    "sleep_after_secs",
+    "canary",
+    "migrations",
+];
+
 /// What a build is made from, as a SHA-256: the `tree` of its commit, the
-/// `plan` (but what only explains it: origins, warnings, confidence), the
+/// `plan` (but [what makes no difference](NOT_BUILT) to what is built), the
 /// `mode`, the `runtimes` it uses, the `secrets` it sees (names and
 /// versions, never values) and the version of HOSTRIX.
 pub fn fingerprint(
@@ -112,8 +141,8 @@ pub fn fingerprint(
 ) -> String {
     let mut shaping = serde_json::to_value(plan).unwrap_or_default();
     if let Some(fields) = shaping.as_object_mut() {
-        for explaining in ["origins", "warnings", "confidence"] {
-            fields.remove(explaining);
+        for other in NOT_BUILT {
+            fields.remove(*other);
         }
     }
     let mut hasher = Sha256::new();
@@ -174,7 +203,17 @@ mod tests {
             of(&tree, &plan, ExecutionMode::Native, "python 3.13", &secrets)
         );
 
+        // Each is a setting of the plan: one renamed would shape it again.
+        let fields = serde_json::to_value(&plan).unwrap();
+        for name in NOT_BUILT {
+            assert!(fields.get(name).is_some(), "{name}");
+        }
         let mut explained = plan.clone();
+        // A secret accepted and given to the instances alone, a volume, a
+        // worker, another instance: nothing to build again.
+        explained.expected_env.insert("APP_KEYS".into());
+        explained.instances = 3;
+        explained.sleep_after_secs = Some(900);
         explained.warnings.push("a note".into());
         explained.confidence = 3;
         explained.origins.clear();

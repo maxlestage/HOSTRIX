@@ -206,6 +206,9 @@ it publishes it as a GitHub release of this repository only when
   secrets, from the phone; `POST /v1/apps/:id/needs/keys`. A deployment that fails because the
   application stops at its start says what it still asks for. Strapi is known: its keys, its
   uploads and its SQLite database.
+- **Nothing is built twice for a setting that changes nothing to it**: a key or a volume accepted,
+  another instance, a worker or the sleep of an application no longer build it again; its
+  artifact is reused, and the deployment takes seconds.
 - **Several applications in one repository** (`backend/` and `frontend/`): the folder of each is
   chosen in its settings, from the phone, or with `PUT /v1/apps/:id/needs/app.root`. Before, only
   one `app.root` could be said for all of them. A folder may have its own `hostrix.toml`, read
