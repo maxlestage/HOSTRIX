@@ -126,6 +126,16 @@ twice at once, and each has 30 seconds to end its task. One that stops is starte
 again; one that keeps stopping raises an alert, and the site stays up. They always run
 on the server of `hostrixd`, even in a cluster, and go on while the application sleeps.
 
+A command may run once with each new release, before its instances start and while those
+of the release before serve: a migration. It is the `release` process of the
+`Procfile`, or `command` of `[deploy]`. When it fails, or takes more than
+`command_timeout_secs`, the deployment stops there and nothing changes for the
+visitors. It does not run when a release is started again, scaled or gone back to.
+
+The preview of a pull request runs neither this command nor the background processes,
+since it often has the database and the queues of production: once it has its own
+(`DATABASE_URL@preview-42`), `[deploy] in_previews = true` runs them.
+
 In a container, PHP 8.2 or later is served by [FrankenPHP](https://frankenphp.dev),
 several visitors at a time, and Laravel Octane uses it; errors go to the log,
 not to the visitors; hidden files (`.env`), `composer.json` and `hostrix.toml`
@@ -189,8 +199,8 @@ Rails does not start without its key: put `RAILS_MASTER_KEY` (the content of
 with a database, for `DATABASE_URL`. It is given its domain in `PHX_HOST`,
 without which it sends its visitors to `example.com`: the one that has a
 certificate, else the oldest; a `PHX_HOST` of yours wins. Deploy again after
-changing the domain. HOSTRIX does not run its migrations: say it in
-`run.command`, `mix ecto.migrate && mix phx.server`. An umbrella is built and
+changing the domain. Its migrations run when you ask for
+them: `[deploy] command = "mix ecto.migrate"`. An umbrella is built and
 started from its root. The version of Elixir comes from `.tool-versions`,
 `mise.toml` or `elixir_buildpack.config`, else the newest that `mix.exs` accepts.
 
@@ -249,6 +259,9 @@ unhealthy_threshold = 3
 branch = "main"
 auto = true
 strategy = "zero_downtime" # standard, zero_downtime (default)
+command = "npx prisma migrate deploy"   # once, before the instances of a new release
+command_timeout_secs = 900
+in_previews = false        # true: the previews run it, and [workers]
 
 [routing]
 balance = "round_robin"     # or "least_connections", "latency"
@@ -358,8 +371,8 @@ in the journal.
 
 ## Database migrations and going back
 
-HOSTRIX does not run the migrations of an application, it reads them: at each
-deployment, those that are new since the release running. One that drops or
+HOSTRIX runs the migrations of an application only when told how (`[deploy]
+command`, or `release` in a `Procfile`), and always reads them: at each deployment, those that are new since the release running. One that drops or
 renames a table or a column, changes the type of a column, or deletes rows is
 **destructive**: the release before could not live with it. The release that
 makes it is marked `"reversible": false`, an alert says so, and:

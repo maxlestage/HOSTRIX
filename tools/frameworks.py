@@ -262,18 +262,19 @@ PROJECTS = {
     # A process beside the site, that writes what the site shows.
     "workers": Project(
         files={"package.json": '{"name": "app"}\n',
-               "Procfile": "web: node web.js\nworker: node worker.js\n",
+               "Procfile": "release: echo \"First, the $HOSTRIX_PROCESS. \" > /data/said\n"
+                           "web: node web.js\nworker: node worker.js\n",
                "hostrix.toml": '[run]\nvolumes = { data = "/data" }\n',
                "web.js": 'const fs = require("fs");\n'
                          'const said = "/data/said";\n'
                          'require("http").createServer((_, response) => {\n'
-                         '  response.end(fs.existsSync(said) ? fs.readFileSync(said) : "nothing yet");\n'
+                         '  response.end(fs.readFileSync(said, "utf8").replace("\\n", ""));\n'
                          "}).listen(process.env.PORT);\n",
                # It ends well, and is started again: it writes more the second time.
                "worker.js": 'const fs = require("fs");\n'
                             'fs.appendFileSync("/data/said", "Hello from the " + process.env.HOSTRIX_PROCESS + ". ");\n'
-                            "setTimeout(() => {}, fs.statSync(\"/data/said\").size > 30 ? 1e8 : 1000);\n"},
-        says="Hello from the worker. Hello from the worker.", modes=("container",)),
+                            "setTimeout(() => {}, fs.statSync(\"/data/said\").size > 50 ? 1e8 : 1000);\n"},
+        says="First, the release. Hello from the worker. Hello from the worker.", modes=("container",)),
     # Ruby.
     # Its gems come ready for the Ruby of their time only.
     "sinatra-pinned": Project(

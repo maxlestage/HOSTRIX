@@ -243,6 +243,19 @@ impl DataPlane for LocalNode {
         }
     }
 
+    async fn run_to_end(&self, spec: &InstanceSpec, within: Duration) -> HostrixResult<()> {
+        match self.instances.run_to_end(spec, &NullLogs, within).await? {
+            Some(true) => Ok(()),
+            Some(false) => Err(HostrixError::Conflict(
+                "it ended with an error (its logs say why)".into(),
+            )),
+            None => Err(HostrixError::Conflict(format!(
+                "it still ran after {} s",
+                within.as_secs()
+            ))),
+        }
+    }
+
     fn keep_process(&self, spec: InstanceSpec) {
         // It is well as long as it runs.
         let _ = self.instances.health(spec.instance, true);

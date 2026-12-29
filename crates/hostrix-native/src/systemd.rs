@@ -22,7 +22,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
-use hostrix_contracts::model::{ExecutionMode, InstanceSpec, InstanceState, InstanceStatus};
+use hostrix_contracts::model::{
+    BEFORE_RELEASE, ExecutionMode, InstanceSpec, InstanceState, InstanceStatus,
+};
 use hostrix_contracts::ports::{Left, LogSink, Runtime};
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::clock::Clock;
@@ -229,7 +231,12 @@ pub fn unit(spec: &InstanceSpec, settings: &UnitSettings) -> HostrixResult<Strin
     }
     let _ = writeln!(text, "EnvironmentFile={}", env.display());
     let _ = writeln!(text, "ExecStart=/bin/sh -c {}", exec_quote(command));
-    let _ = writeln!(text, "Restart=on-failure");
+    // A command run once is not run again: it says whether it failed.
+    let again = match spec.process() == Some(BEFORE_RELEASE) {
+        true => "no",
+        false => "on-failure",
+    };
+    let _ = writeln!(text, "Restart={again}");
     let _ = writeln!(text, "RestartSec=2");
     let _ = writeln!(text, "KillMode=control-group");
     let _ = writeln!(text, "KillSignal=SIGTERM");

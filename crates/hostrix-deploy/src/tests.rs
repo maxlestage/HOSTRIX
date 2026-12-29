@@ -3636,6 +3636,58 @@ async fn background_processes_follow_the_release_that_serves() {
     assert!(live(&world).is_empty());
 }
 
+#[tokio::test]
+async fn the_command_of_a_release_runs_once_before_its_instances() {
+    let mut world = world().await;
+    let mut deployer = world.deployer.clone();
+    deployer.previews = hostrix_deploy_previews();
+    let ran = world._dir.path().join("ran.txt");
+    let command = |last: &str| {
+        let ran = ran.display();
+        format!("web: false\nrelease: echo $HOSTRIX_PROCESS $HOSTRIX_RELEASE >> {ran}; {last}\n")
+    };
+    let said = || std::fs::read_to_string(&ran).unwrap_or_default();
+    let commit = world.origin.commit("Procfile", &command("exit 0"));
+    let v1 = deployer.deploy(world.app, &commit, Trigger::Manual).await;
+    let v1 = v1.unwrap();
+    assert_eq!(said(), "release v1\n");
+    let started = v1.steps.iter().find(|s| s.step == 13).unwrap();
+    let note = started.note.clone().unwrap_or_default();
+    assert!(note.contains("ran first"), "{note}");
+    assert_eq!(live(&world).len(), 1, "nothing is left of it");
+    // The same again, or gone back to: it ran already.
+    deployer.restart(world.app).await.unwrap();
+    assert_eq!(said(), "release v1\n");
+
+    // It fails: the release before goes on.
+    let running = live(&world)[0].id;
+    let commit = world.origin.commit("Procfile", &command("exit 4"));
+    let error = deployer.deploy(world.app, &commit, Trigger::Manual).await;
+    let error = error.unwrap_err().to_string();
+    assert!(error.contains("ended with an error"), "{error}");
+    assert_eq!(live(&world).len(), 1);
+    assert_eq!(live(&world)[0].id, running);
+    // It takes too long.
+    let commit = world.origin.commit("Procfile", &command("sleep 60"));
+    let manifest = format!("{MANIFEST}\n[deploy]\ncommand_timeout_secs = 1\n");
+    assert_ne!(world.origin.commit("hostrix.toml", &manifest), commit);
+    let commit = world.origin.commits.last().unwrap().clone();
+    let error = deployer.deploy(world.app, &commit, Trigger::Manual).await;
+    let error = error.unwrap_err().to_string();
+    assert!(error.contains("still ran after 1 s"), "{error}");
+    assert_eq!(live(&world).len(), 1);
+
+    // A preview may have the database of production.
+    std::fs::remove_file(&ran).unwrap();
+    let preview = deployer.preview(world.app, 7, "feature", &commit).await;
+    let preview = preview.unwrap();
+    assert_eq!(said(), "");
+    let started = preview.steps.iter().find(|s| s.step == 13).unwrap();
+    let note = started.note.clone().unwrap_or_default();
+    assert!(note.contains("not run in a preview"), "{note}");
+    deployer.retire_app(world.app).await.unwrap();
+}
+
 /// An application whose answers say its version, and fail when it is `bad`.
 const CANARY_SERVER: &str = r#"
 import http.server, os

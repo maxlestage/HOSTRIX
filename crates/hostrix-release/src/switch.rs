@@ -107,6 +107,8 @@ mod tests {
 
     fn release(mode: ExecutionMode, stack: Stack, volumes: &[&str]) -> ReleaseConfig {
         ReleaseConfig {
+            before: None,
+            in_previews: false,
             workers: Default::default(),
             placement: Default::default(),
             schema: 1,

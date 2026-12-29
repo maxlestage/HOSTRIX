@@ -672,6 +672,25 @@ mod workers {
     }
 
     #[test]
+    fn one_command_runs_before_a_release() {
+        let command = |manifest: &'static [u8]| {
+            let plan = planned(&[PROJECT, PROCFILE, ("hostrix.toml", manifest)]).unwrap();
+            let before = plan.before.as_ref();
+            before.map(|before| (before.command.clone(), before.limits.timeout_secs))
+        };
+        assert_eq!(command(b""), Some(("./migrate".into(), Some(900))));
+        assert_eq!(command(b"[deploy]\ncommand = \"\"\n"), None);
+        assert_eq!(
+            command(b"[deploy]\ncommand = \"flask db upgrade\"\ncommand_timeout_secs = 60\n"),
+            Some(("flask db upgrade".into(), Some(60)))
+        );
+        let plan = planned(&[PROJECT, PROCFILE]).unwrap();
+        assert!(!plan.in_previews);
+        assert!(plan.explain().contains("Before each release: ./migrate"));
+        assert!(!plan.warnings.join(" ").contains("release"));
+    }
+
+    #[test]
     fn what_cannot_run_is_said() {
         let error = planned(&[
             PROJECT,

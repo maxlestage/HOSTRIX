@@ -32,7 +32,9 @@ use bollard::query_parameters::{
     ListNetworksOptionsBuilder, RemoveContainerOptionsBuilder, StopContainerOptionsBuilder,
 };
 use futures_util::StreamExt as _;
-use hostrix_contracts::model::{ExecutionMode, InstanceSpec, InstanceState, InstanceStatus};
+use hostrix_contracts::model::{
+    BEFORE_RELEASE, ExecutionMode, InstanceSpec, InstanceState, InstanceStatus,
+};
 use hostrix_contracts::ports::{CommandCheck, Left, LogSink, Runtime};
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::clock::Clock;
@@ -1741,7 +1743,8 @@ impl ContainerRuntime {
                 (LABEL_PORT.to_owned(), spec.port.to_string()),
             ]),
             network: Some(self.network().to_owned()),
-            restart_on_failure: true,
+            // A migration half done is not done again by itself.
+            restart_on_failure: spec.process() != Some(BEFORE_RELEASE),
             user: user.clone(),
             group: None,
             memory_mib: spec.limits.memory_mib,

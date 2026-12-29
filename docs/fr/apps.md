@@ -134,6 +134,17 @@ finir sa tâche. Celui qui s'arrête est relancé ; celui qui s'arrête sans ces
 déclenche une alerte, et le site reste en ligne. Ils tournent toujours sur le serveur
 de `hostrixd`, même dans un cluster, et continuent quand l'application dort.
 
+Une commande peut s'exécuter une fois à chaque nouvelle version, avant le démarrage de
+ses instances et pendant que celles de la version d'avant répondent : une migration.
+C'est le processus `release` du `Procfile`, ou `command` de `[deploy]`. Si elle échoue,
+ou dure plus que `command_timeout_secs`, le déploiement s'arrête là et rien ne change
+pour les visiteurs. Elle ne s'exécute pas quand une version est relancée, mise à
+l'échelle ou reprise.
+
+La préversion d'une pull request n'exécute ni cette commande ni les processus de fond,
+car elle a souvent la base et les files de la production : quand elle a les siennes
+(`DATABASE_URL@preview-42`), `[deploy] in_previews = true` les exécute.
+
 Dans un conteneur, PHP 8.2 ou plus récent est servi par
 [FrankenPHP](https://frankenphp.dev), à plusieurs visiteurs à la fois, et
 Laravel Octane l'utilise ; les erreurs vont dans le journal, pas aux visiteurs ;
@@ -202,8 +213,8 @@ démarre pas sans sa clé : mettez `RAILS_MASTER_KEY` (le contenu de
 avec une base de données, `DATABASE_URL`. Il reçoit son domaine dans `PHX_HOST`,
 sans quoi il envoie ses visiteurs vers `example.com` : celui qui a un
 certificat, sinon le plus ancien ; votre `PHX_HOST` l'emporte. Déployez de
-nouveau après avoir changé de domaine. HOSTRIX n'exécute pas ses migrations :
-dites-le dans `run.command`, `mix ecto.migrate && mix phx.server`. Un projet
+nouveau après avoir changé de domaine. Ses migrations s'exécutent quand vous le
+demandez : `[deploy] command = "mix ecto.migrate"`. Un projet
 « umbrella » est construit et démarré depuis sa racine. La version d'Elixir vient
 de `.tool-versions`, `mise.toml` ou `elixir_buildpack.config`, sinon c'est la plus
 récente que `mix.exs` accepte.
@@ -264,6 +275,9 @@ unhealthy_threshold = 3
 branch = "main"
 auto = true
 strategy = "zero_downtime" # standard, zero_downtime (défaut)
+command = "npx prisma migrate deploy"   # une fois, avant les instances d'une nouvelle version
+command_timeout_secs = 900
+in_previews = false        # true : les préversions l'exécutent, et [workers]
 
 [routing]
 balance = "round_robin"     # ou "least_connections", "latency"
@@ -379,7 +393,8 @@ dans le journal.
 
 ## Migrations de base de données et retour arrière
 
-HOSTRIX n'exécute pas les migrations d'une application, il les lit : à chaque
+HOSTRIX n'exécute les migrations d'une application que si on lui dit comment
+(`[deploy] command`, ou `release` dans un `Procfile`), et les lit toujours : à chaque
 déploiement, celles qui sont nouvelles depuis la version en service. Une
 migration qui supprime ou renomme une table ou une colonne, change le type d'une
 colonne ou efface des lignes est **destructive** : la version d'avant ne pourrait

@@ -1282,6 +1282,19 @@ async fn what_a_container_writes_is_kept_until_it_is_gone() {
     runtime.stop(spec.instance, 1).await.unwrap();
 }
 
+#[tokio::test]
+async fn a_command_run_once_is_not_run_again() {
+    let engine = MemoryEngine::new();
+    let runtime = ContainerRuntime::new(engine.clone(), Arc::new(ManualClock::default()));
+    let mut spec = spec("ghcr.io/acme/shop:v3", 41064);
+    let name = hostrix_contracts::model::PROCESS_VARIABLE.to_owned();
+    let once = hostrix_contracts::model::BEFORE_RELEASE.to_owned();
+    spec.env.insert(name, once);
+    let started = runtime.start(&spec, &NullLogs).await.unwrap();
+    let created = engine.spec_of(&started.handle.unwrap()).unwrap();
+    assert!(!created.restart_on_failure);
+}
+
 /// hostrixd restarts: a container that never stopped is tracked again, unless
 /// it would not be made the same now.
 #[tokio::test]

@@ -68,6 +68,13 @@ pub struct ReleaseConfig {
     pub port: Option<u16>,
     /// How many instances run.
     pub instances: u16,
+    /// The command run once before they start, when it is new.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<Worker>,
+    /// Whether the previews of its pull requests run it, and the processes
+    /// beside the web instances.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub in_previews: bool,
     /// The processes that run beside them.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub workers: BTreeMap<String, Worker>,
@@ -157,6 +164,8 @@ impl ReleaseConfig {
             framework: plan.framework.clone(),
             port: plan.port,
             instances: plan.instances,
+            before: plan.before.clone(),
+            in_previews: plan.in_previews,
             workers: plan.workers.clone(),
             health: plan.health.clone(),
             limits: plan.run_limits,

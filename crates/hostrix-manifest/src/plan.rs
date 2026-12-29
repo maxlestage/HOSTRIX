@@ -19,7 +19,9 @@ use std::path::Path;
 
 use hostrix_contracts::execution::Triggers;
 use hostrix_contracts::function::FunctionSpec;
-use hostrix_contracts::model::{ExecutionMode, HealthCheck, ResourceLimits, Stack, Worker};
+use hostrix_contracts::model::{
+    BEFORE_RELEASE, ExecutionMode, HealthCheck, ResourceLimits, Stack, Worker,
+};
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_detector::packages::{BROWSERS, PackageNeed};
 use hostrix_detector::{Analysis, Candidate, Hints};
@@ -142,6 +144,13 @@ pub struct Plan {
     pub volumes: Vec<hostrix_contracts::model::VolumeMount>,
     /// The version of the runtime the project asks for.
     pub runtime_version: Option<String>,
+    /// The command run once before the instances of a new release start.
+    #[serde(default)]
+    pub before: Option<Worker>,
+    /// Whether the previews of its pull requests run it, and the processes
+    /// beside the web instances.
+    #[serde(default)]
+    pub in_previews: bool,
     /// The processes that run beside its web instances.
     #[serde(default)]
     pub workers: BTreeMap<String, Worker>,
@@ -406,14 +415,13 @@ pub fn plan(manifest: Option<&Manifest>, analysis: &Analysis) -> HostrixResult<P
 
     let packages = packages(m, candidate, analysis);
     // Nothing of the project runs, or HOSTRIX runs it itself.
-    let workers = match serve_static || function.is_some() {
-        true => BTreeMap::new(),
-        false => workers(
-            m,
-            &analysis.needs.processes,
-            member.as_deref(),
-            &mut warnings,
-        )?,
+    let named = &analysis.needs.processes;
+    let (before, workers) = match serve_static || function.is_some() {
+        true => (None, BTreeMap::new()),
+        false => (
+            before(m, named, member.as_deref()),
+            workers(m, named, member.as_deref(), &mut warnings)?,
+        ),
     };
 
     if m.placement.nodes && mode == ExecutionMode::Container {
@@ -467,6 +475,8 @@ pub fn plan(manifest: Option<&Manifest>, analysis: &Analysis) -> HostrixResult<P
             })
             .collect(),
         runtime_version: hints.runtime_version.clone(),
+        before,
+        in_previews: m.deploy.in_previews,
         workers,
         packages,
         env: m.env.clone(),
@@ -495,6 +505,30 @@ const USUAL: &[&str] = &[
     "worker", "job", "queue", "sched", "clock", "cron", "beat", "sidekiq", "celery", "resque",
     "horizon", "consumer",
 ];
+
+/// How long the command run before a release may take, when nothing says so.
+const BEFORE_WITHIN: u32 = 900;
+
+/// The command run once before the instances of a release start: that of `m`,
+/// or of the `Procfile` (`named`).
+fn before(m: &Manifest, named: &BTreeMap<String, String>, member: Option<&str>) -> Option<Worker> {
+    let command = (m.deploy.command.as_ref()).or_else(|| named.get(BEFORE_RELEASE))?;
+    if command.trim().is_empty() {
+        return None;
+    }
+    Some(Worker {
+        command: match member {
+            Some(member) => hostrix_detector::workspace::start_in(member, command),
+            None => command.clone(),
+        },
+        instances: 1,
+        limits: ResourceLimits {
+            cpu_millis: m.run.cpu_millis,
+            memory_mib: m.run.memory_mib,
+            timeout_secs: Some(m.deploy.command_timeout_secs.unwrap_or(BEFORE_WITHIN)),
+        },
+    })
+}
 
 /// The processes that run beside the web instances: those `m` names, and
 /// those of the `Procfile` (`named`).
@@ -536,12 +570,8 @@ fn workers(
         };
         workers.insert((*name).clone(), worker);
     }
-    for name in named.keys().filter(|name| !all.contains(name)) {
-        // Run once at each release, elsewhere: it is no process.
-        if name == "release" {
-            warnings.push("the `release` command of the Procfile is not run".to_owned());
-            continue;
-        }
+    let others = named.keys().filter(|name| *name != BEFORE_RELEASE);
+    for name in others.filter(|name| !all.contains(name)) {
         warnings.push(format!(
             "the Procfile names {name} too: [workers.{name}] in hostrix.toml starts it"
         ));
@@ -782,6 +812,9 @@ impl Plan {
                 health.interval_secs,
                 self.origin("health")
             );
+        }
+        if let Some(before) = &self.before {
+            let _ = writeln!(text, "Before each release: {}.", before.command);
         }
         for (name, worker) in &self.workers {
             let _ = writeln!(

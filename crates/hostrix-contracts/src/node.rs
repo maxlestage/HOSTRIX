@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use hostrix_core::error::HostrixResult;
+use hostrix_core::error::{HostrixError, HostrixResult};
 use hostrix_core::id::{AppId, InstanceId, ReleaseId};
 use serde::{Deserialize, Serialize};
 
@@ -135,6 +135,15 @@ pub trait DataPlane: Send + Sync {
     /// Keeps a live instance: its health checked all along, and restarted if
     /// it crashes.
     fn keep(&self, spec: InstanceSpec, watch: HealthWatch);
+
+    /// Runs the command of `spec` to its end; an error when it fails, or is
+    /// still running after `within`.
+    async fn run_to_end(&self, spec: &InstanceSpec, within: Duration) -> HostrixResult<()> {
+        let _ = (spec, within);
+        Err(HostrixError::NotImplemented(
+            "this node runs no command to its end".into(),
+        ))
+    }
 
     /// Keeps a background process, that answers nobody: restarted when it
     /// stops.

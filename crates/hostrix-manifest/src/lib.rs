@@ -306,6 +306,15 @@ pub struct DeploySection {
     /// How a release replaces the one before: `standard`, `zero_downtime`
     /// (the default), `blue_green`, `canary`.
     pub strategy: Option<hostrix_contracts::model::Strategy>,
+    /// The command run once with each new release, before its instances start:
+    /// a migration. Its failure stops the deployment. That of the `Procfile`
+    /// (`release`) when it is not said; empty, none.
+    pub command: Option<String>,
+    /// How long it may take.
+    pub command_timeout_secs: Option<u32>,
+    /// Whether the previews of the pull requests run it, and the background
+    /// processes: they often have the variables of production.
+    pub in_previews: bool,
 }
 
 impl Manifest {
@@ -419,11 +428,12 @@ impl Manifest {
             ("build.command", &self.build.command),
             ("build.test", &self.build.test),
             ("run.command", &self.run.command),
+            ("deploy.command", &self.deploy.command),
         ];
         let commands = commands.map(|(name, command)| (name.to_owned(), command));
         for (name, command) in commands.into_iter().chain(workers) {
             if let Some(command) = command {
-                if command.trim().is_empty() {
+                if command.trim().is_empty() && name != "deploy.command" {
                     out.push(format!("{name} is empty"));
                 } else if command.len() > MAX_COMMAND {
                     out.push(format!("{name} is longer than {MAX_COMMAND} characters"));
@@ -492,6 +502,11 @@ impl Manifest {
             ("run.memory_mib", self.run.memory_mib, 16),
             ("run.cpu_millis", self.run.cpu_millis, 10),
             ("build.timeout_secs", self.build.timeout_secs, 10),
+            (
+                "deploy.command_timeout_secs",
+                self.deploy.command_timeout_secs,
+                1,
+            ),
             ("health.interval_secs", self.health.interval_secs, 1),
             ("health.timeout_secs", self.health.timeout_secs, 1),
         ] {
