@@ -188,6 +188,17 @@ Un repositorio Nx se lee igual: sus aplicaciones son las de `project.json` (o de
 (`dist/apps/tienda`…) se lee en su configuración: Angular con o sin servidor,
 Next.js, Vite, NestJS, Express, Fastify.
 
+Un repositorio puede tener varias aplicaciones (`backend/` y `frontend/`, `apps/*`): cree una
+en HOSTRIX para cada una, con el mismo repositorio, y elija su carpeta en sus ajustes (*Lo que
+pide*), desde el teléfono; o `PUT /v1/apps/:id/needs/app.root` con
+`{"choice": "modified", "value": "frontend"}`, también antes del primer despliegue. Esta
+elección pasa antes que `app.root`. Cada carpeta puede tener su `hostrix.toml`: se lee el más
+cercano a la aplicación; el de la raíz sirve para las carpetas que no tienen, salvo que nombre
+otra carpeta. Un envío que solo cambia las carpetas de las otras aplicaciones no despliega de
+nuevo esta; sí lo hace cuando el repositorio instala sus paquetes juntos, o cuando un archivo
+de su carpeta lleva a las de al lado (`../comun`). Su registro de auditoría dice por qué un
+envío no desplegó nada (`push.left_aside`).
+
 Un proyecto de simples archivos, escritos tal cual o producidos por una
 construcción (Vite, Astro, Hugo…), lo sirve el propio HOSTRIX, de forma nativa:
 
@@ -256,8 +267,8 @@ test = "cargo test --release --locked"   # un fallo detiene el despliegue
 dockerfile = "docker/Dockerfile"         # cuando no está en la raíz del proyecto
 target = "production"                    # su etapa, cuando no es la última
 output = "target/release/api"
-memory_mib = 4096
-timeout_secs = 1800
+memory_mib = 4096        # el menor entre este y builds.memory_mib
+timeout_secs = 1800      # lo mismo con el plazo del servidor
 env = { RUSTFLAGS = "-C target-cpu=native" }
 
 [run]
@@ -285,8 +296,8 @@ healthy_threshold = 1
 unhealthy_threshold = 3
 
 [deploy]
-branch = "main"
-auto = true
+branch = "main"            # un envío a otra rama no se despliega
+auto = true                # false: solo cuando se pide
 strategy = "zero_downtime" # standard, zero_downtime (por defecto)
 command = "npx prisma migrate deploy"   # una vez, antes de las instancias de una nueva versión
 command_timeout_secs = 900

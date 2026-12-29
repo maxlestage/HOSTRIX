@@ -733,6 +733,15 @@ impl Jailer {
 }
 
 impl Confiner for Jailer {
+    fn within(&self, memory_mib: u32) -> Option<std::sync::Arc<dyn Confiner>> {
+        let most = self.limits.memory_mib.unwrap_or(u32::MAX);
+        (memory_mib < most).then(|| {
+            let mut less = self.clone();
+            less.limits.memory_mib = Some(memory_mib);
+            std::sync::Arc::new(less) as std::sync::Arc<dyn Confiner>
+        })
+    }
+
     fn confine(
         &self,
         build: BuildId,

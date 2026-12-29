@@ -321,11 +321,19 @@ async fn the_manifest_is_read_from_the_cached_repository() {
         "hostrix.toml",
         "[run]\nport = 3000\n[deploy]\nbranch = \"main\"\n",
     );
+    let port = |port: u16| format!("[run]\nport = {port}\n");
+    let whole = format!("[app]\nroot = \"api\"\n{}", port(3001));
+    let root = origin.commit("hostrix.toml", &whole);
+    let own = origin.commit("api/hostrix.toml", &port(3002));
     let broken = origin.commit("hostrix.toml", "[run]\nprot = 3000\n");
     let dir = tempfile::tempdir().unwrap();
     let (cache, _) = cache(dir.path());
     assert_eq!(
-        cache.manifest("acme/shop", &with).await.unwrap_err().kind(),
+        cache
+            .manifest("acme/shop", &with, None)
+            .await
+            .unwrap_err()
+            .kind(),
         ErrorKind::NotFound,
         "nothing fetched yet"
     );
@@ -335,11 +343,34 @@ async fn the_manifest_is_read_from_the_cached_repository() {
         .checkout("acme/shop", request, dir.path().join("b1"))
         .await
         .unwrap();
-    let manifest = cache.manifest("acme/shop", &with).await.unwrap().unwrap();
+    // That of the folder of the application comes first.
+    for (commit, folder, port) in [
+        (&root, None, Some(3001)),
+        (&root, Some("./api/"), Some(3001)),
+        (&root, Some("web"), None),
+        (&own, None, Some(3002)),
+        (&own, Some("api"), Some(3002)),
+        (&own, Some("web"), None),
+        (&with, Some("web"), Some(3000)),
+    ] {
+        let read = cache.manifest("acme/shop", commit, folder).await.unwrap();
+        assert_eq!(read.and_then(|read| read.run.port), port, "{folder:?}");
+    }
+    let manifest = cache
+        .manifest("acme/shop", &with, None)
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(manifest.run.port, Some(3000));
     assert_eq!(manifest.deploy.branch.as_deref(), Some("main"));
-    assert_eq!(cache.manifest("acme/shop", &plain).await.unwrap(), None);
-    let error = cache.manifest("acme/shop", &broken).await.unwrap_err();
+    assert_eq!(
+        cache.manifest("acme/shop", &plain, None).await.unwrap(),
+        None
+    );
+    let error = cache
+        .manifest("acme/shop", &broken, None)
+        .await
+        .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::InvalidInput);
     assert!(error.to_string().contains("prot"), "{error}");
 }

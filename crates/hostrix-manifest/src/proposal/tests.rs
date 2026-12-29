@@ -255,12 +255,14 @@ fn decisions_read_and_written() {
     let json = serde_json::to_string(&Decision::Modified { value: "2".into() }).unwrap();
     assert_eq!(json, r#"{"choice":"modified","value":"2"}"#);
     let proposal = Proposal {
+        apart: false,
         items: vec![Proposed {
             key: "env.A".into(),
             area: Area::Env,
             value: String::new(),
             required: true,
             reason: "read in a.js".into(),
+            choices: Vec::new(),
         }],
     };
     let back: Proposal = serde_json::from_str(&serde_json::to_string(&proposal).unwrap()).unwrap();

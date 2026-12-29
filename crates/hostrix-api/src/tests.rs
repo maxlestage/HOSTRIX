@@ -5042,6 +5042,25 @@ async fn needs_are_shown_then_accepted_modified_refused_and_forgotten() {
     let res = decide("env.A", serde_json::json!({ "choice": "accepted" })).await;
     assert_eq!(res.status(), 404);
 
+    // But where it is in its repository.
+    let folder = |folder: &str| serde_json::json!({ "choice": "modified", "value": folder });
+    let res = decide("app.root", folder("../elsewhere")).await;
+    assert_eq!(res.status(), 400, "{}", res.text());
+    let res = decide("app.root", folder("apps/web")).await;
+    assert_eq!(res.status(), 200, "{}", res.text());
+    let shown: Value = client
+        .get("/v1/apps/shop/needs")
+        .header("authorization", &token)
+        .await
+        .json();
+    assert_eq!(shown["items"][0]["area"], "folder");
+    assert_eq!(shown["items"][0]["decision"]["value"], "apps/web");
+    let res = client
+        .delete("/v1/apps/shop/needs/app.root")
+        .header("authorization", &token)
+        .await;
+    assert_eq!(res.status(), 204);
+
     // A deployment proposed these.
     let item = |key: &str, area, value: &str, required| Proposed {
         key: key.into(),
@@ -5049,8 +5068,10 @@ async fn needs_are_shown_then_accepted_modified_refused_and_forgotten() {
         value: value.into(),
         required,
         reason: "read in server.js".into(),
+        choices: Vec::new(),
     };
     let proposal = Proposal {
+        apart: false,
         items: vec![
             item("env.LOG_LEVEL", Area::Env, "info", false),
             item("env.API_TOKEN", Area::Secret, "", true),
@@ -5164,6 +5185,7 @@ async fn needs_are_shown_then_accepted_modified_refused_and_forgotten() {
     // The next proposal no longer has the level: its decision is kept
     // aside.
     let next = Proposal {
+        apart: false,
         items: proposal.items[1..].to_vec(),
     };
     stores

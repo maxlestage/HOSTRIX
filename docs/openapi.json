@@ -6709,9 +6709,17 @@
               "cpu",
               "release",
               "worker",
-              "hour"
+              "hour",
+              "folder"
             ],
             "type": "string"
+          },
+          "choices": {
+            "description": "The values that are likely, when they are known: the folders of the applications of the repository.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "decision": {
             "description": "Null while nobody decided.",
@@ -6757,7 +6765,7 @@
             ]
           },
           "key": {
-            "description": "`env.NAME`, `storage.NAME`, `service.NAME`, `resources.memory_mib` or `resources.cpu_millis`.",
+            "description": "`env.NAME`, `storage.NAME`, `service.NAME`, `resources.memory_mib`, `resources.cpu_millis`, `deploy.command`, `workers.NAME`, `hours.NAME` or `app.root`.",
             "type": "string"
           },
           "reason": {
@@ -20346,7 +20354,7 @@
         ]
       },
       "put": {
-        "description": "From the next deployment: an accepted variable with a value is set, a required one (or a secret) is checked to be given; a volume is mounted; a service's variable is expected; resources become the limits of an instance. A modified value must fit its item (a path, a variable name, MiB, thousandths of a CPU); a secret is never given a value here. Audited.",
+        "description": "From the next deployment: an accepted variable with a value is set, a required one (or a secret) is checked to be given; a volume is mounted; a service's variable is expected; resources become the limits of an instance. A modified value must fit its item (a path, a variable name, MiB, thousandths of a CPU); a secret is never given a value here. `app.root` is the folder of the application in its repository, and is decided before the first deployment too. Audited.",
         "operationId": "decideNeed",
         "parameters": [
           {

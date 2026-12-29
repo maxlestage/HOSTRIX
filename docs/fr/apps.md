@@ -191,6 +191,17 @@ Un dépôt Nx est lu de même : ses applications sont celles de `project.json` (
 font (`dist/apps/boutique`…) est lu dans leur configuration : Angular avec ou sans
 serveur, Next.js, Vite, NestJS, Express, Fastify.
 
+Un dépôt peut porter plusieurs applications (`backend/` et `frontend/`, `apps/*`) : créez-en
+une dans HOSTRIX pour chacune, avec le même dépôt, et choisissez son dossier dans ses
+réglages (*Ce qu'elle demande*), depuis le téléphone ; ou `PUT /v1/apps/:id/needs/app.root`
+avec `{"choice": "modified", "value": "frontend"}`, avant le premier déploiement aussi. Ce
+choix passe avant `app.root`. Chaque dossier peut avoir son `hostrix.toml` : le plus proche
+de l'application est lu ; celui de la racine l'est pour les dossiers qui n'en ont pas, sauf
+s'il désigne un autre dossier. Un envoi qui ne change que les dossiers des autres
+applications ne redéploie pas celle-ci ; il la redéploie si le dépôt installe ses paquets
+ensemble, ou si un fichier de son dossier mène à ceux d'à côté (`../commun`). Son journal dit pourquoi un
+envoi n'a rien déployé (`push.left_aside`).
+
 Un projet de simples fichiers, écrits tels quels ou produits par une
 construction (Vite, Astro, Hugo…), est servi par HOSTRIX lui-même, nativement :
 
@@ -259,8 +270,8 @@ test = "cargo test --release --locked"   # un échec arrête le déploiement
 dockerfile = "docker/Dockerfile"         # quand il n'est pas à la racine du projet
 target = "production"                    # son étape, quand ce n'est pas la dernière
 output = "target/release/api"
-memory_mib = 4096
-timeout_secs = 1800
+memory_mib = 4096        # le plus petit de ce nombre et de builds.memory_mib
+timeout_secs = 1800      # de même avec le délai du serveur
 env = { RUSTFLAGS = "-C target-cpu=native" }
 
 [run]
@@ -288,8 +299,8 @@ healthy_threshold = 1
 unhealthy_threshold = 3
 
 [deploy]
-branch = "main"
-auto = true
+branch = "main"            # un envoi à une autre branche n'est pas déployé
+auto = true                # false : seulement à la demande
 strategy = "zero_downtime" # standard, zero_downtime (défaut)
 command = "npx prisma migrate deploy"   # une fois, avant les instances d'une nouvelle version
 command_timeout_secs = 900

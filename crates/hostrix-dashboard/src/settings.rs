@@ -70,6 +70,9 @@ pub struct Need {
     pub value: String,
     /// Whether it fails without it.
     pub required: bool,
+    /// What is likely, when that is known.
+    #[serde(default)]
+    pub choices: Vec<String>,
     /// What was decided.
     pub decision: Option<Decision>,
 }
@@ -87,6 +90,7 @@ impl Need {
             "cpu" => t("CPU of an instance, in thousandths"),
             "release" => t("Before each release"),
             "worker" => t("In the background: {}"),
+            "folder" => t("Folder of the application in its repository"),
             "hour" => t("At fixed hours (UTC): {}"),
             _ => return self.key.clone(),
         };
@@ -323,6 +327,8 @@ fn needs(d: &mut Dashboard, ui: &mut egui::Ui, app: &str) {
                 None if need.required => {
                     ui.label(RichText::new(t("it fails without it")).color(red()));
                 }
+                // It is found where it usually is.
+                None if need.area == "folder" => {}
                 None => {
                     ui.label(RichText::new(t("to decide")).color(amber()));
                 }
@@ -379,6 +385,23 @@ fn need_choices(d: &mut Dashboard, ui: &mut egui::Ui, app: &str, need: &Need) {
         if !cancel {
             d.settings.typed = typed;
         }
+        return;
+    }
+    if need.area == "folder" {
+        ui.horizontal_wrapped(|ui| {
+            for folder in &need.choices {
+                let usual = *folder == need.value;
+                let button = egui::Button::new(RichText::new(folder).monospace()).selected(usual);
+                if ui.add_enabled(ready, button).clicked() {
+                    let body = serde_json::json!({ "choice": "modified", "value": folder });
+                    d.decide_need(app, &need.key, Some(body));
+                }
+            }
+            let another = egui::Button::new(t("Change"));
+            if ui.add_enabled(ready, another).clicked() {
+                d.settings.typed = Some((need.key.clone(), need.value.clone()));
+            }
+        });
         return;
     }
     let secret = need.area == "secret";

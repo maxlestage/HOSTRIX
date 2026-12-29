@@ -667,7 +667,9 @@ pub async fn build(
     .await
     .map_err(|e| HostrixError::other(e.to_string()))??;
     logs.line(&format!("sending a context of {} KiB", tar.len() / 1024));
-    engine.build(tar, &dockerfile, image, logs).await?;
+    engine
+        .build_within(tar, &dockerfile, image, plan.build_limits, logs)
+        .await?;
     if own && engine.user_of(image).await?.is_none() {
         logs.line(&format!(
             "it would run as root: HOSTRIX runs it as {DEFAULT_USER}, who may write to its folder"

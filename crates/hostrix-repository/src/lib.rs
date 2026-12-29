@@ -197,8 +197,18 @@ impl RepositoryCache {
     /// Fetches the tip of `branch` of `repository` (at `url`) into its
     /// cache, and answers its commit.
     pub async fn tip(&self, repository: &str, url: &str, branch: &str) -> HostrixResult<String> {
+        self.fetch(repository, FetchRequest::branch(url, branch))
+            .await
+    }
+
+    /// Fetches `request` for `repository` into its cache, and answers its
+    /// commit.
+    pub async fn fetch(
+        &self,
+        repository: &str,
+        mut request: FetchRequest,
+    ) -> HostrixResult<String> {
         let repo_dir = self.git.repo_dir(repository)?;
-        let mut request = FetchRequest::branch(url, branch);
         if let Some(credentials) = &self.credentials {
             request.token = credentials.token_for(repository).await?;
         }
@@ -215,30 +225,74 @@ impl RepositoryCache {
         Ok(fetched.commit)
     }
 
-    /// The `hostrix.toml` of `commit`, fetched before into the cache of
-    /// `repository`; `None` when the commit has none.
-    pub async fn manifest(
+    /// What `read` finds in the cache of `repository`, fetched before.
+    async fn cached<T: Send + 'static>(
         &self,
         repository: &str,
-        commit: &str,
-    ) -> HostrixResult<Option<Manifest>> {
+        read: impl FnOnce(PathBuf) -> HostrixResult<T> + Send + 'static,
+    ) -> HostrixResult<T> {
         let repo_dir = self.git.repo_dir(repository)?;
         let _guard = self.lock(repository).await?;
         if !repo_dir.exists() {
             return Err(HostrixError::not_found("cached repository", repository));
         }
+        tokio::task::spawn_blocking(move || read(repo_dir))
+            .await
+            .map_err(|e| HostrixError::other(format!("reading the repository failed: {e}")))?
+    }
+
+    /// The `hostrix.toml` of `commit`, fetched before into the cache of
+    /// `repository`, for the application in `folder`: that of the folder, else
+    /// that of the root unless it is about another; `None` when there is none.
+    pub async fn manifest(
+        &self,
+        repository: &str,
+        commit: &str,
+        folder: Option<&str>,
+    ) -> HostrixResult<Option<Manifest>> {
         let commit = commit.to_owned();
-        let bytes = tokio::task::spawn_blocking(move || {
-            hostrix_git::read_file(
-                &repo_dir,
-                &commit,
-                hostrix_manifest::FILE_NAME,
-                hostrix_manifest::MAX_BYTES,
-            )
+        let tidy = |folder: &str| match folder.trim_start_matches("./").trim_matches('/') {
+            "" | "." => None,
+            folder => Some(folder.to_owned()),
+        };
+        let folder = folder.map(tidy);
+        self.cached(repository, move |repo_dir| {
+            let read = |path: &str| {
+                hostrix_git::read_file(&repo_dir, &commit, path, hostrix_manifest::MAX_BYTES)?
+                    .map(|bytes| Manifest::from_bytes(&bytes))
+                    .transpose()
+            };
+            let root = hostrix_manifest::FILE_NAME;
+            let whole = read(root)?;
+            let said = (whole.as_ref())
+                .and_then(|manifest| manifest.app.root.as_deref())
+                .map(tidy);
+            let asked = folder.clone().or(said.clone()).flatten();
+            if let Some(asked) = asked
+                && let Some(own) = read(&format!("{asked}/{root}"))?
+            {
+                return Ok(Some(own));
+            }
+            let another = folder.is_some() && said.is_some() && folder != said;
+            Ok(whole.filter(|_| !another))
         })
         .await
-        .map_err(|e| HostrixError::other(format!("reading the manifest failed: {e}")))??;
-        bytes.map(|bytes| Manifest::from_bytes(&bytes)).transpose()
+    }
+
+    /// Whether the commits `before` and `after` of `repository`, fetched
+    /// before, have different files elsewhere than in the folders `aside`.
+    pub async fn differ(
+        &self,
+        repository: &str,
+        before: &str,
+        after: &str,
+        aside: Vec<String>,
+    ) -> HostrixResult<bool> {
+        let (before, after) = (before.to_owned(), after.to_owned());
+        self.cached(repository, move |repo_dir| {
+            hostrix_git::differ(&repo_dir, &before, &after, &aside)
+        })
+        .await
     }
 
     async fn mark_used(&self, repo_dir: &Path) -> HostrixResult<()> {

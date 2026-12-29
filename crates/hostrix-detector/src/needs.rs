@@ -90,9 +90,26 @@ const DEPENDENCY_FILES: &[&str] = &[
     "build.gradle.kts",
 ];
 
+/// Where the applications of a repository that holds several are.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Folders {
+    /// The one taken when nobody chooses.
+    pub usual: String,
+    /// All of them, sorted.
+    pub all: Vec<String>,
+    /// Whether this one is made of its folder alone: a change in the folders of
+    /// the others is nothing to it.
+    #[serde(default)]
+    pub apart: bool,
+}
+
 /// What a project needs around it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Needs {
+    /// The folders of the applications of its repository, when it holds
+    /// several.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folders: Option<Folders>,
     /// The variables it expects, by name.
     pub env: Vec<EnvNeed>,
     /// The data it keeps, which a release must not lose.
@@ -341,6 +358,7 @@ pub fn detect(
     let files = sources(dir);
     let deps = dependencies(dir)?;
     let mut needs = Needs {
+        folders: None,
         env: variables(dir, &files)?,
         storage: storage(dir, detection, &deps)?,
         services: services(&deps),

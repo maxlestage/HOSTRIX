@@ -2605,6 +2605,83 @@ async fn what_the_project_needs_is_proposed_then_applies_once_decided() {
 }
 
 #[tokio::test]
+async fn two_applications_of_one_repository_have_each_their_folder() {
+    let mut world = world().await;
+    world.origin.commit("backend/VERSION", "of the backend");
+    let starts = r#"{"scripts":{"start":"node a.js"}}"#;
+    world.origin.commit("backend/package.json", starts);
+    world.origin.commit("frontend/package.json", starts);
+    let own = MANIFEST.replace("built from", "backend, built from");
+    let commit = world.origin.commit("backend/hostrix.toml", &own);
+    let new = NewApp::new("backend")
+        .repository("acme/shop")
+        .branch("main");
+    let backend = world.stores.apps().create(new).await.unwrap();
+    world.stores.apps().give_repository(&backend).await.unwrap();
+    let needs = world.stores.needs();
+    needs
+        .decide(backend.id, "app.root", "modified", Some("backend"), None)
+        .await
+        .unwrap();
+
+    for (app, says) in [
+        (backend.id, "backend, built from of the backend"),
+        (world.app, "built from 1"),
+        (backend.id, "backend, built from of the backend"),
+    ] {
+        let deployed = world
+            .deployer
+            .deploy(app, &commit, Trigger::Manual)
+            .await
+            .unwrap();
+        let port = deployed.url.rsplit(':').next().unwrap().parse().unwrap();
+        assert!(get(port, "/built.txt").await.contains(says), "{says}");
+    }
+    let proposal = needs.proposal(backend.id).await.unwrap().unwrap();
+    assert!(proposal.body.contains("app.root"), "{}", proposal.body);
+
+    // What is pushed for one is nothing to the other.
+    let site = world.origin.commit("frontend/new.html", "new");
+    let kept = world.deployer.clone();
+    let aside = |app, commit: String| {
+        let deployer = kept.clone();
+        async move {
+            let aside = deployer.left_aside(app, "production", Some("main"), &commit);
+            aside.await.unwrap()
+        }
+    };
+    let why = aside(backend.id, site.clone()).await.unwrap();
+    assert!(why.contains("nothing changed for backend"), "{why}");
+    assert_eq!(aside(world.app, site).await, None, "it has the root");
+    let leaves = |commit| kept.leaves(backend.id, "production", None, commit);
+    let last = world.origin.commits.last().unwrap().clone();
+    assert!(leaves(&last).await);
+    let unknown = "0".repeat(40);
+    assert!(!leaves(&unknown).await, "not known: it is deployed");
+    let shared = world.origin.commit("shared/words.txt", "new");
+    assert_eq!(aside(backend.id, shared).await, None);
+
+    // Nor what its own file does not want.
+    for (said, why) in [
+        ("auto = false", "auto = false"),
+        ("branch = \"prod\"", "prod"),
+    ] {
+        let text = format!("{own}[deploy]\n{said}\n");
+        let commit = world.origin.commit("backend/hostrix.toml", &text);
+        let told = aside(backend.id, commit.clone()).await.unwrap();
+        assert!(told.contains(why), "{told}");
+        assert_eq!(aside(world.app, commit).await, None);
+    }
+    for app in [backend.id, world.app] {
+        world
+            .instances
+            .stop_app(app, Duration::from_secs(5))
+            .await
+            .unwrap();
+    }
+}
+
+#[tokio::test]
 async fn the_same_files_with_the_same_settings_are_built_once() {
     let mut world = world().await;
     let step = |deployed: &Deployed, n: usize| deployed.steps[n - 1].clone();

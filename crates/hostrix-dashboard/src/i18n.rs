@@ -410,6 +410,11 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
         "En segundo plano: {}",
     ),
     (
+        "Folder of the application in its repository",
+        "Dossier de l'application dans son dépôt",
+        "Carpeta de la aplicación en su repositorio",
+    ),
+    (
         "At fixed hours (UTC): {}",
         "À heure fixe (UTC) : {}",
         "A horas fijas (UTC): {}",

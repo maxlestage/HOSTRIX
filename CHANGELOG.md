@@ -201,6 +201,14 @@ it publishes it as a GitHub release of this repository only when
 - Java is read in `jvmToolchain(17)` and `JavaVersion.VERSION_1_8`.
 - **A Java project that does not say its version** is built in a container: the image asked for
   did not exist; nor did that of an exact version of Java (`21.0.5`), of Deno `2.5` or of .NET `10`.
+- **Several applications in one repository** (`backend/` and `frontend/`): the folder of each is
+  chosen in its settings, from the phone, or with `PUT /v1/apps/:id/needs/app.root`. Before, only
+  one `app.root` could be said for all of them. A folder may have its own `hostrix.toml`, read
+  rather than that of the root. A push that only changes the folders of the others does not
+  deploy it again.
+- **Settings of `hostrix.toml` that did nothing** now do what the documentation says:
+  `[deploy] auto = false` (a push is not deployed) and `branch` (nor is one to another branch),
+  `[build] memory_mib` and `timeout_secs`, within what the server allows.
 - **Nx repositories**: an application described by its `project.json`, or by the `nx` of its
   `package.json`, is built by Nx from the root and started from what it makes, though it has no
   script: Angular with or without a server, Next.js, Vite, NestJS, Express, Fastify.

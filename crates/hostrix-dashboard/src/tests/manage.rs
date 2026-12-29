@@ -628,7 +628,11 @@ fn an_application_is_set_and_deleted_once_its_name_is_typed() {
             { "key": "hours.clean", "area": "hour", "reason": "clean in render.yaml",
               "value": "0 3 * * * python manage.py clean --everything --of-the-last-month",
               "required": false, "decision": { "choice": "modified",
-                "value": "0 4 * * * python manage.py clean" } }
+                "value": "0 4 * * * python manage.py clean" } },
+            { "key": "app.root", "area": "folder", "value": "applications/shop-frontend",
+              "reason": "the repository holds several applications", "required": false,
+              "choices": ["applications/shop-backend", "applications/shop-frontend", "workers"],
+              "decision": null }
         ]}),
     );
     fake.ok(
@@ -665,6 +669,8 @@ fn an_application_is_set_and_deleted_once_its_name_is_typed() {
     let titles: Vec<String> = needs.items.iter().map(|need| need.title()).collect();
     assert_eq!(titles[1], "Variable LOG_LEVEL");
     assert_eq!(titles[4], "At fixed hours (UTC): clean");
+    assert_eq!(titles[5], "Folder of the application in its repository");
+    assert_eq!(needs.items[5].choices.len(), 3);
     // Another value than the one proposed, then the first question again.
     let path = "/v1/apps/shop/needs/env.LOG_LEVEL";
     fake.ok(path, serde_json::json!({}));

@@ -66,6 +66,8 @@ const WORKSPACE_FILES: &[&str] = &[
 ];
 /// How many members of a workspace are looked at.
 const MAX_MEMBERS: usize = 60;
+/// What is less sure than this is not proposed as an application of its own.
+const WORTH_ALONE: u8 = 60;
 /// Two candidates closer than this are about as likely as each other.
 const AMBIGUITY_GAP: u8 = 10;
 /// How much an ambiguity costs the confidence of the choice.
@@ -322,6 +324,41 @@ fn as_nx_says(dir: &Path, all: &mut Vec<Candidate>, built: Candidate) -> Hostrix
     Ok(())
 }
 
+/// What is found in the folders of `dir`: those where a monorepo keeps its
+/// applications, else each of them.
+fn below(dir: &Path) -> HostrixResult<Vec<Candidate>> {
+    let mut nested = Vec::new();
+    for folder in APP_FOLDERS {
+        for sub in subfolders(&dir.join(folder)) {
+            nested.extend(at(dir, &format!("{folder}/{sub}"))?);
+        }
+    }
+    if nested.is_empty() {
+        for sub in subfolders(dir) {
+            if !APP_FOLDERS.contains(&sub.as_str()) {
+                nested.extend(at(dir, &sub)?);
+            }
+        }
+    }
+    Ok(nested)
+}
+
+/// The folders of `dir` whose projects may be deployed alone, also when its
+/// root is a project too.
+pub fn folders(dir: &Path) -> HostrixResult<std::collections::BTreeSet<String>> {
+    Ok(alone(&below(dir)?))
+}
+
+/// The folders of those of `candidates` that may be deployed alone.
+fn alone<'a>(
+    candidates: impl IntoIterator<Item = &'a Candidate>,
+) -> std::collections::BTreeSet<String> {
+    (candidates.into_iter())
+        .filter(|c| c.finding.detection.confidence >= WORTH_ALONE)
+        .map(|c| c.root.clone())
+        .collect()
+}
+
 /// Analyzes the repository checked out in `dir`; `root` (from `app.root`)
 /// says where the project is when the repository holds several.
 pub fn analyze(dir: &Path, root: Option<&str>) -> HostrixResult<Analysis> {
@@ -370,19 +407,7 @@ pub fn analyze(dir: &Path, root: Option<&str>) -> HostrixResult<Analysis> {
     let descend = workspace || best_root < 50;
     let mut monorepo = false;
     if descend {
-        let mut nested = Vec::new();
-        for folder in APP_FOLDERS {
-            for sub in subfolders(&dir.join(folder)) {
-                nested.extend(at(dir, &format!("{folder}/{sub}"))?);
-            }
-        }
-        if nested.is_empty() {
-            for sub in subfolders(dir) {
-                if !APP_FOLDERS.contains(&sub.as_str()) {
-                    nested.extend(at(dir, &sub)?);
-                }
-            }
-        }
+        let mut nested = below(dir)?;
         let space = crate::workspace::read(dir)?;
         if let Some(space) = &space {
             // Wherever the workspace says they are.
@@ -506,6 +531,11 @@ fn describe(candidate: &Candidate) -> String {
 }
 
 impl Analysis {
+    /// The folders of the projects that may be deployed alone, sorted.
+    pub fn folders(&self) -> std::collections::BTreeSet<String> {
+        alone(self.chosen.iter().chain(&self.alternatives))
+    }
+
     /// The choice, in plain words, for people to read.
     pub fn explain(&self) -> String {
         let Some(chosen) = &self.chosen else {
@@ -535,7 +565,7 @@ impl Analysis {
             let _ = writeln!(text, "Port: {port}");
         }
         if self.ambiguous {
-            text.push_str("Another project is about as likely: say which one with app.root in hostrix.toml.\n");
+            text.push_str("Another project is about as likely: choose the folder of the application in its settings, or say it with app.root in hostrix.toml.\n");
         }
         if !self.alternatives.is_empty() {
             let others: Vec<String> = self

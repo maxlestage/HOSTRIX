@@ -653,3 +653,39 @@ fn the_same_files_have_the_same_tree_whatever_the_commit() {
     );
     assert!(tree_of(&repo, &"0".repeat(40)).is_err());
 }
+
+#[test]
+fn what_changed_in_the_folders_set_aside_is_left() {
+    let mut origin = origin();
+    origin.commit("api/main.py", "a\n");
+    let first = origin.commit("apps/web/index.html", "a\n");
+    let web = origin.commit("apps/web/index.html", "b\n");
+    let new = origin.commit("apps/web/deep/style.css", "b\n");
+    let shared = origin.commit("apps/shared.css", "b\n");
+    let gone = {
+        git(&origin.work, &["rm", "-q", "-r", "apps/web"]);
+        git(&origin.work, &["commit", "-q", "-m", "no site"]);
+        git(&origin.work, &["rev-parse", "HEAD"])
+    };
+    let api = origin.commit("api/main.py", "b\n");
+    let cache = tempfile::tempdir().unwrap();
+    let repo = cache.path().join("app.git");
+    let whole = FetchRequest::branch(&origin.url, "main").with_depth(0);
+    fetch(&repo, &whole, &AtomicBool::new(false)).unwrap();
+    let web_aside = ["apps/web".to_owned()];
+    let api_aside = ["api".to_owned()];
+    for (before, after, but_web, but_api) in [
+        (&first, &first, false, false),
+        (&first, &web, false, true),
+        (&first, &new, false, true),
+        (&first, &shared, true, true),
+        (&shared, &gone, false, true),
+        (&gone, &api, true, false),
+    ] {
+        let one = differ(&repo, before, after, &web_aside).unwrap();
+        let other = differ(&repo, before, after, &api_aside).unwrap();
+        assert_eq!((one, other), (but_web, but_api), "{before} {after}");
+    }
+    assert!(differ(&repo, &first, &first, &[]).is_ok_and(|differ| !differ));
+    assert!(differ(&repo, &"0".repeat(40), &first, &[]).is_err());
+}

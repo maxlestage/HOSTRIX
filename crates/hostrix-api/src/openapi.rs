@@ -2108,9 +2108,10 @@ fn schemas(spec: OpenApi) -> OpenApi {
         object(
             &["key", "area", "value", "required", "reason", "decision"],
             json!({
-                "key": { "type": "string", "description": "`env.NAME`, `storage.NAME`, `service.NAME`, `resources.memory_mib` or `resources.cpu_millis`." },
-                "area": { "type": "string", "enum": ["env", "secret", "storage", "service", "memory", "cpu", "release", "worker", "hour"] },
+                "key": { "type": "string", "description": "`env.NAME`, `storage.NAME`, `service.NAME`, `resources.memory_mib`, `resources.cpu_millis`, `deploy.command`, `workers.NAME`, `hours.NAME` or `app.root`." },
+                "area": { "type": "string", "enum": ["env", "secret", "storage", "service", "memory", "cpu", "release", "worker", "hour", "folder"] },
                 "value": { "type": "string", "description": "What is proposed: an example value (empty when none), a path, a variable name, a number." },
+                "choices": { "type": "array", "items": { "type": "string" }, "description": "The values that are likely, when they are known: the folders of the applications of the repository." },
                 "required": { "type": "boolean", "description": "Whether the application fails without it (variables)." },
                 "reason": { "type": "string" },
                 "decision": {
@@ -7050,7 +7051,8 @@ fn describe(method: &str, path: &str) -> Operation {
                          a service's variable is expected; resources become the limits of an \
                          instance. A modified value must fit its item (a path, a variable name, \
                          MiB, thousandths of a CPU); a secret is never given a value here. \
-                         Audited.",
+                         `app.root` is the folder of the application in its repository, and is \
+                         decided before the first deployment too. Audited.",
                     )
                     .tag("apps")
                     .operation_id("decideNeed")

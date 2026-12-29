@@ -21,7 +21,11 @@
 //! - **worker** (`workers.NAME`): accepted, what does its background work
 //!   runs beside the web instances (modified: another command);
 //! - **hour** (`hours.NAME`): accepted, the line of `cron` proposed runs its
-//!   command at its hours, in UTC (modified: another line).
+//!   command at its hours, in UTC (modified: another line);
+//! - **folder** (`app.root`): of a repository that holds several
+//!   applications, the folder of this one; modified, it is that one,
+//!   whatever the `hostrix.toml` of the root says. It is chosen before the
+//!   rest is read ([`crate::plan::read`]).
 //!
 //! What `hostrix.toml` already says is not proposed: it was decided there.
 //! An item nobody decided yet does not apply, and the plan says so.
@@ -59,7 +63,12 @@ pub enum Area {
     Worker,
     /// A command run at an hour: a line of `cron`, in UTC.
     Hour,
+    /// The folder of the application in its repository.
+    Folder,
 }
+
+/// What the folder of an application is decided by.
+pub const FOLDER: &str = "app.root";
 
 /// One thing proposed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -77,6 +86,9 @@ pub struct Proposed {
     pub required: bool,
     /// Why it is proposed, for people to read.
     pub reason: String,
+    /// The values that are likely, when they are known.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<String>,
 }
 
 /// Everything proposed for a project.
@@ -84,6 +96,10 @@ pub struct Proposed {
 pub struct Proposal {
     /// The items, by area then key.
     pub items: Vec<Proposed>,
+    /// Whether what changes in the folders of the other applications of the
+    /// repository is nothing to this one.
+    #[serde(default)]
+    pub apart: bool,
 }
 
 /// What people decided about an item.
@@ -156,7 +172,18 @@ fn variable_name(name: &str) -> bool {
 /// What `plan`, made from `hostrix.toml` and the detection, leaves to
 /// propose of `needs`.
 pub fn propose(plan: &Plan, needs: &Needs) -> Proposal {
+    let apart = needs.folders.as_ref().is_some_and(|folders| folders.apart);
     let mut items = Vec::new();
+    if let Some(folders) = &needs.folders {
+        items.push(Proposed {
+            key: FOLDER.to_owned(),
+            area: Area::Folder,
+            value: folders.usual.clone(),
+            required: false,
+            reason: "the repository holds several applications".to_owned(),
+            choices: folders.all.clone(),
+        });
+    }
     for env in &needs.env {
         if plan.env.contains_key(&env.name) || !variable_name(&env.name) {
             continue;
@@ -171,6 +198,7 @@ pub fn propose(plan: &Plan, needs: &Needs) -> Proposal {
             value: env.example.clone().unwrap_or_default(),
             required: env.required,
             reason,
+            choices: Vec::new(),
         });
     }
     for storage in &needs.storage {
@@ -187,6 +215,7 @@ pub fn propose(plan: &Plan, needs: &Needs) -> Proposal {
             value: storage.path.clone(),
             required: false,
             reason: storage.reason.clone(),
+            choices: Vec::new(),
         });
     }
     for service in &needs.services {
@@ -196,6 +225,7 @@ pub fn propose(plan: &Plan, needs: &Needs) -> Proposal {
             value: service.variable.clone(),
             required: false,
             reason: format!("{}: {} gives its address", service.reason, service.variable),
+            choices: Vec::new(),
         });
     }
     if let Some(resources) = &needs.resources {
@@ -206,6 +236,7 @@ pub fn propose(plan: &Plan, needs: &Needs) -> Proposal {
                 value: resources.memory_mib.to_string(),
                 required: false,
                 reason: resources.reason.clone(),
+                choices: Vec::new(),
             });
         }
         if plan.run_limits.cpu_millis.is_none() {
@@ -215,6 +246,7 @@ pub fn propose(plan: &Plan, needs: &Needs) -> Proposal {
                 value: resources.cpu_millis.to_string(),
                 required: false,
                 reason: resources.reason.clone(),
+                choices: Vec::new(),
             });
         }
     }
@@ -226,11 +258,12 @@ pub fn propose(plan: &Plan, needs: &Needs) -> Proposal {
             value: found.command.clone(),
             required: false,
             reason: found.reason.clone(),
+            choices: Vec::new(),
         });
     };
     // Files alone run nothing.
     if plan.run.is_none() {
-        return Proposal { items };
+        return Proposal { items, apart };
     }
     if let Some(found) = &needs.migration
         && plan.before.is_none()
@@ -252,7 +285,7 @@ pub fn propose(plan: &Plan, needs: &Needs) -> Proposal {
             }
         }
     }
-    Proposal { items }
+    Proposal { items, apart }
 }
 
 /// `command`, run where the project of `plan` is, with its limits.
@@ -300,6 +333,24 @@ impl Proposal {
         self.items.iter().find(|i| i.key == key)
     }
 
+    /// The same, where the folder of the application can be chosen: before its
+    /// first deployment too.
+    #[must_use]
+    pub fn with_folder(mut self) -> Self {
+        if self.item(FOLDER).is_none() {
+            let item = Proposed {
+                key: FOLDER.to_owned(),
+                area: Area::Folder,
+                value: ".".to_owned(),
+                required: false,
+                reason: "where the application is in its repository".to_owned(),
+                choices: Vec::new(),
+            };
+            self.items.insert(0, item);
+        }
+        self
+    }
+
     /// Checks `decision` about `key`: the item exists and a modified value
     /// fits it.
     pub fn check(&self, key: &str, decision: &Decision) -> HostrixResult<()> {
@@ -332,6 +383,11 @@ impl Proposal {
                     && !value.chars().any(char::is_control)
             }
             Area::Hour => hour(value).is_some(),
+            Area::Folder => {
+                let mut problems = Vec::new();
+                crate::check_relative(FOLDER, value, &mut problems);
+                value.len() <= 1024 && problems.is_empty()
+            }
             Area::Memory => value
                 .parse::<u32>()
                 .is_ok_and(|mib| (16..=1024 * 1024).contains(&mib)),
@@ -347,6 +403,7 @@ impl Proposal {
                 Area::Service => "a variable name (letters, digits and _)",
                 Area::Release | Area::Worker => "a command, on one line",
                 Area::Hour => "a line of cron, in UTC (`0 3 * * * a command`)",
+                Area::Folder => "a folder of the repository",
                 Area::Memory => "MiB, from 16 to 1048576",
                 _ => "thousandths of a CPU, from 10 to 1024000",
             };
@@ -365,6 +422,11 @@ impl Proposal {
     ) -> HostrixResult<Applied> {
         let mut done = Applied::default();
         for item in &self.items {
+            // Chosen already, or taken as it is: the plan says when it may be
+            // another.
+            if item.area == Area::Folder {
+                continue;
+            }
             let Some(decision) = decisions.get(&item.key) else {
                 done.pending.push(item.key.clone());
                 continue;
@@ -405,6 +467,7 @@ impl Proposal {
                     plan.workers.insert(name.to_owned(), worker);
                 }
                 Area::Hour => plan.triggers.triggers.extend(hour(&value)),
+                Area::Folder => {}
                 Area::Memory => {
                     plan.run_limits.memory_mib = value.parse().ok();
                     plan.origins.insert("memory".to_owned(), Origin::Accepted);

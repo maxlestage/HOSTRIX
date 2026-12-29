@@ -10,13 +10,16 @@
 //! - `DELETE /v1/apps/:id/needs/:key`: forgets the decision: the item is
 //!   proposed again.
 //!
+//! The folder of the application in its repository (`app.root`) is decided the
+//! same way, before the first deployment too.
+//!
 //! Both changes are audited. A secret is never given a value here: it goes
 //! in the secrets, and accepting it makes the deployments check it is set.
 
 use chrono::{DateTime, Utc};
 use hostrix_contracts::prelude::*;
 use hostrix_database::models::NeedDecision;
-use hostrix_manifest::proposal::{Decision, Proposal, Proposed};
+use hostrix_manifest::proposal::{Decision, FOLDER, Proposal, Proposed};
 use hostrix_permissions::Permission;
 use paquets::vitesse::{App, Json, Request, Response};
 use serde::{Deserialize, Serialize};
@@ -84,6 +87,12 @@ async fn list_needs(req: Request) -> Result<Json<Needs>, ApiError> {
         Some((proposal, commit, at)) => (proposal, Some(commit), Some(at)),
         None => (Proposal::default(), None, None),
     };
+    // Chosen before the first deployment.
+    let proposal = if decisions.iter().any(|d| d.key == FOLDER) {
+        proposal.with_folder()
+    } else {
+        proposal
+    };
     let items = proposal
         .items
         .into_iter()
@@ -116,9 +125,11 @@ async fn decide(req: Request) -> Result<Json<NeedView>, ApiError> {
     let key = req.param("key").unwrap_or_default().to_string();
     let input: Decide = body(&req).await?;
     let decision = Decision::from_parts(&input.choice, input.value.as_deref())?;
-    let Some((proposal, _, _)) = latest(&req, app.id).await? else {
-        return Err(HostrixError::not_found("proposed item", key).into());
+    let proposal = match latest(&req, app.id).await? {
+        Some((proposal, _, _)) => proposal,
+        None => Proposal::default(),
     };
+    let proposal = proposal.with_folder();
     proposal.check(&key, &decision)?;
     let item = proposal
         .item(&key)

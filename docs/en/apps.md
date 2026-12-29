@@ -179,6 +179,17 @@ An Nx repository is read likewise: its applications are those of `project.json`
 they make (`dist/apps/shop`…) is read in their configuration: Angular with or
 without a server, Next.js, Vite, NestJS, Express, Fastify.
 
+A repository may hold several applications (`backend/` and `frontend/`, `apps/*`): make one
+in HOSTRIX for each, with the same repository, and choose its folder in its settings (*What
+it asks for*), from the phone; or `PUT /v1/apps/:id/needs/app.root` with
+`{"choice": "modified", "value": "frontend"}`, before the first deployment too. This choice
+comes before `app.root`. Each folder may have its own `hostrix.toml`: the nearest to the
+application is read; that of the root is for the folders that have none, unless it names
+another folder. A push that only changes the folders of the other applications does not
+deploy this one again; it does when the repository installs its packages together, or when a
+file of its folder leads to those beside it (`../shared`). Its audit log says why a push
+deployed nothing (`push.left_aside`).
+
 A project of plain files, written so or made by a build (Vite, Astro, Hugo…),
 is served by HOSTRIX itself, natively:
 
@@ -243,8 +254,8 @@ test = "cargo test --release --locked"   # a failure stops the deployment
 dockerfile = "docker/Dockerfile"         # when it is not at the root of the project
 target = "production"                    # its stage, when it is not the last one
 output = "target/release/api"
-memory_mib = 4096
-timeout_secs = 1800
+memory_mib = 4096        # the least of this and builds.memory_mib
+timeout_secs = 1800      # the same with the time limit of the server
 env = { RUSTFLAGS = "-C target-cpu=native" }
 
 [run]
@@ -272,8 +283,8 @@ healthy_threshold = 1
 unhealthy_threshold = 3
 
 [deploy]
-branch = "main"
-auto = true
+branch = "main"            # a push to another branch is not deployed
+auto = true                # false: only when asked
 strategy = "zero_downtime" # standard, zero_downtime (default)
 command = "npx prisma migrate deploy"   # once, before the instances of a new release
 command_timeout_secs = 900
