@@ -5,7 +5,8 @@
 //!   leaving out `.git` and what `.dockerignore` lists;
 //! - [`generate`] writes a Dockerfile from the plan: the official image of
 //!   the runtime at the version the project asks for, the build command,
-//!   the start command; plain files are served by a tiny web server;
+//!   the start command; plain files are served by a tiny web server, and PHP
+//!   by FrankenPHP;
 //! - [`build`] chooses the Dockerfile, sends the context to the engine
 //!   and follows the build in the log; the image is tagged
 //!   `hostrix/<app>:<build>`.
@@ -19,7 +20,7 @@ use hostrix_contracts::ports::LogSink;
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::id::{AppId, BuildId};
 use hostrix_core::programs::PYTHON;
-use hostrix_dependency::choice::image_of;
+use hostrix_dependency::choice::{FRANKENPHP, image_of};
 use hostrix_dependency::{Runtime, RuntimeRequest};
 use hostrix_manifest::Plan;
 
@@ -189,6 +190,10 @@ fn exec_form(command: &str) -> String {
 fn beside(build: &str, requests: &[RuntimeRequest]) -> String {
     let mut text = String::new();
     let first = requests.first().map(|r| r.runtime);
+    let frankenphp = requests
+        .first()
+        .and_then(image_of)
+        .is_some_and(|image| image.starts_with(FRANKENPHP));
     if let Some(node) = requests.iter().skip(1).find(|r| r.runtime == Runtime::Node)
         && let Some(image) = image_of(node)
     {
@@ -221,6 +226,15 @@ fn beside(build: &str, requests: &[RuntimeRequest]) -> String {
             "RUN docker-php-ext-install -j\"$(nproc)\" mysqli pdo_mysql\n"
         });
     }
+    if frankenphp && calls("composer") {
+        // The Dockerfile is there with them, whether or not they are: from
+        // nothing, nothing is copied.
+        let _ = writeln!(
+            text,
+            "COPY {GENERATED} composer.* /tmp/needs/\n\
+             RUN set -- $(php -r '{EXTENSIONS}'); [ $# = 0 ] || install-php-extensions \"$@\""
+        );
+    }
     if first == Some(Runtime::Java) {
         for (tool, image, home) in [
             ("mvn", "docker.io/library/maven:3", "/usr/share/maven"),
@@ -246,6 +260,86 @@ const SITE: &str = "RUN find /www -mindepth 1 -name '.*' ! -name .well-known -pr
     if [ -f /www/404.html ]; then echo E404:/www/404.html; \
     elif [ \"$(find /www -name '*.html')\" = /www/index.html ]; then echo E404:/www/index.html; \
     fi > /etc/httpd.conf\n";
+
+/// How FrankenPHP serves a folder of the application (`FOLDER`): the pages of
+/// PHP, else the files, else its `index.php`; never a hidden file, nor those
+/// that say how the project is built.
+const PHP_SERVER: &str = r#"{
+	admin off
+	auto_https off
+	persist_config off
+	log {
+		level WARN
+	}
+	servers {
+		protocols h1
+	}
+	frankenphp {
+		num_threads 4
+		max_threads 16
+	}
+}
+
+:{$PORT} {
+	root FOLDER
+	@hidden {
+		path_regexp (?i)/(\.|(hostrix\.toml|composer\.(json|lock)|Dockerfile)(/|$))
+		not path /.well-known/*
+	}
+	respond @hidden "Not Found" 404
+	php_server {
+		try_files {path} {path}/index.php {path}/index.html index.php
+	}
+}"#;
+
+/// The folder that `run` serves with the small server of PHP, as the
+/// detection writes it: `php -S 0.0.0.0:$PORT -t public`.
+fn served_by_php(run: &str) -> Option<&str> {
+    let folder = run.strip_prefix("php -S 0.0.0.0:$PORT -t ")?;
+    let folder = folder.strip_suffix(" .hostrix-guard.php").unwrap_or(folder);
+    folder
+        .chars()
+        .all(|c| c.is_alphanumeric() || "-_./".contains(c))
+        .then_some(folder)
+}
+
+/// Prints the extensions of PHP that a project and its packages ask for
+/// (`ext-redis`) and that the image lacks.
+const EXTENSIONS: &str = r#"$read = fn($f) => json_decode((string) @file_get_contents("/tmp/needs/composer.$f"), true) ?: []; $all = [$read("json"), ...($read("lock")["packages"] ?? [])]; $found = []; foreach ($all as $one) foreach ($one["require"] ?? [] as $name => $_) if (preg_match("/^ext-([a-z0-9_-]+)$/i", $name, $m) && !extension_loaded($m[1]) && !extension_loaded(strtr($m[1], "-", " "))) $found[strtolower($m[1])] = 1; echo implode(" ", array_keys($found));"#;
+
+/// What an image of PHP needs once: the settings of production (its errors
+/// are for the log, not for the visitors) and, for FrankenPHP, a program that
+/// starts without any privilege and the way it serves `folder`.
+fn php(frankenphp: bool, folder: Option<&str>) -> String {
+    let mut text =
+        String::from("RUN cp \"$PHP_INI_DIR/php.ini-production\" \"$PHP_INI_DIR/php.ini\"\n");
+    if !frankenphp {
+        return text;
+    }
+    // Let to listen under the port 1024, it would not start in a container
+    // without that right.
+    text.push_str(
+        "RUN setcap -r /usr/local/bin/frankenphp\n\
+         ENV XDG_CONFIG_HOME=/tmp XDG_DATA_HOME=/tmp OCTANE_SERVER=frankenphp\n",
+    );
+    if let Some(folder) = folder {
+        let root = match folder {
+            "." => "/app".to_owned(),
+            folder => format!("/app/{folder}"),
+        };
+        let lines: Vec<String> = PHP_SERVER
+            .replace("FOLDER", &root)
+            .lines()
+            .map(|line| format!("'{line}'"))
+            .collect();
+        let _ = writeln!(
+            text,
+            "RUN printf '%s\\n' {} > /etc/frankenphp/Caddyfile",
+            lines.join(" ")
+        );
+    }
+    text
+}
 
 /// A Dockerfile for `plan`, with the runtimes of `requests`.
 pub fn generate(plan: &Plan, requests: &[RuntimeRequest]) -> HostrixResult<String> {
@@ -305,6 +399,15 @@ pub fn generate(plan: &Plan, requests: &[RuntimeRequest]) -> HostrixResult<Strin
         ))
     })?;
     let _ = writeln!(text, "FROM {image}");
+    let mut run = run;
+    if request.runtime == Runtime::Php {
+        let frankenphp = image.starts_with(FRANKENPHP);
+        let folder = served_by_php(run).filter(|_| frankenphp);
+        text.push_str(&php(frankenphp, folder));
+        if folder.is_some() {
+            run = "exec frankenphp run --config /etc/frankenphp/Caddyfile";
+        }
+    }
     // Before the project: kept from a build to the next.
     text.push_str(&beside(plan.build.as_deref().unwrap_or_default(), requests));
     // The application writes to its own folder: Laravel, Rails, Next.js… do

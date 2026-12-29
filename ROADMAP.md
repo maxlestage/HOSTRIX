@@ -574,3 +574,4 @@ Objectif : prouver, puis publier.
 - [x] 48.15 Rust et .NET installés par HOSTRIX lui-même, comme Node.js, Python, Go et Java : leurs projets n'ont plus besoin de Docker
 - [x] 48.16 Un projet fait pour Docker Compose dit de quoi il a besoin : variables, volumes, port et bases lus dans son `compose.yaml`, et proposés
 - [x] 48.17 Deno et Fresh reconnus, installés et déployés, en natif et en conteneur
+- [x] 48.18 PHP servi par FrankenPHP dans ses conteneurs, avec les extensions que demandent le projet et ses paquets

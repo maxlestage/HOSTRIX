@@ -77,8 +77,15 @@ reused. A release keeps them first in its `PATH`; restored on a new server, it
 is built again. Another runtime missing (PHP, Ruby): a container
 ([`[runtimes]`](configuration.md#runtimes)), from the official image of the
 language. That of PHP is given what reaches MySQL and, with a `composer.json`,
-PostgreSQL, `bcmath`, `intl`, `pcntl` and `zip`; for another extension, bring a
-`Dockerfile`.
+PostgreSQL, `bcmath`, `intl`, `pcntl` and `zip`, and the extensions that it or
+its packages ask for (`"ext-redis": "*"`).
+
+In a container, PHP 8.2 or later is served by [FrankenPHP](https://frankenphp.dev),
+several visitors at a time, and Laravel Octane uses it; errors go to the log,
+not to the visitors; hidden files (`.env`), `composer.json` and `hostrix.toml`
+are never served. Natively, where PHP is installed on the server, it is served
+by the small server of PHP: for a site with many visitors, prefer the container
+(`mode = "container"`).
 
 Rust links its programs with the C compiler of the server: without one, a Rust
 project goes in a container, and without a container engine either, HOSTRIX says

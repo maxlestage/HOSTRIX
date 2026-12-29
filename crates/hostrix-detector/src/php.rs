@@ -108,7 +108,7 @@ pub fn detect(dir: &Path) -> HostrixResult<Option<Finding>> {
         "php artisan octane:start --host=0.0.0.0 --port=$PORT".to_owned()
     } else {
         reasons.push(format!(
-            "served from {docroot}/ by the PHP server (add laravel/octane or FrankenPHP for heavy traffic)"
+            "served from {docroot}/: by FrankenPHP in a container, natively by the server of PHP"
         ));
         if docroot == "." {
             build.push(format!("printf '%s' '{GUARD}' > {GUARD_FILE}"));

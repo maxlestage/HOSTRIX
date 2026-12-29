@@ -495,6 +495,7 @@ versions = [
       ["48.15" true false "Rust et .NET installés par HOSTRIX lui-même, comme Node.js, Python, Go et Java : leurs projets n'ont plus besoin de Docker"]
       ["48.16" true false "Un projet fait pour Docker Compose dit de quoi il a besoin : variables, volumes, port et bases lus dans son `compose.yaml`, et proposés"]
       ["48.17" true false "Deno et Fresh reconnus, installés et déployés, en natif et en conteneur"]
+      ["48.18" true false "PHP servi par FrankenPHP dans ses conteneurs, avec les extensions que demandent le projet et ses paquets"]
     ]]
   ]]
 ]

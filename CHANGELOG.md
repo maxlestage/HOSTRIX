@@ -129,6 +129,9 @@ it publishes it as a GitHub release of this repository only when
   installed for themself alone (rustup, nvm) is no longer taken for a runtime of the server.
 - **A `compose.yaml` is read**: the variables, the volumes and the port of the project, and the
   databases beside it, are proposed as what it needs. It is not run itself.
+- **PHP is served by FrankenPHP** in its containers (PHP 8.2 and later), in place of the server
+  that PHP keeps for development, with the settings of production: errors no longer reach the
+  visitors. The extensions asked for by `composer.json` or a package are installed.
 - **Deno** is recognized: its `start` task, or the file it starts from, on the port HOSTRIX
   gives, with its packages kept in the release; Fresh too. HOSTRIX installs it.
 - **A program compiled from Rust or Go runs without its compiler**: a node no longer downloads

@@ -76,8 +76,22 @@ pub struct Decision {
     pub reasons: Vec<String>,
 }
 
+/// The image of FrankenPHP: PHP, and the server its foundation supports.
+pub const FRANKENPHP: &str = "docker.io/dunglas/frankenphp";
+
 /// The official image of `runtime` at `version` (or its newest).
 pub fn image_for(runtime: Runtime, version: Option<&str>) -> Option<String> {
+    // PHP with a server made to answer visitors, for the versions it has.
+    if runtime == Runtime::Php {
+        let asked: Option<Version> = version.and_then(|v| v.parse().ok());
+        match asked.map(|v| (v.major, v.minor)) {
+            None | Some((8, None)) => return Some(format!("{FRANKENPHP}:1-php8")),
+            Some((8, Some(minor))) if minor >= 2 => {
+                return Some(format!("{FRANKENPHP}:1-php8.{minor}"));
+            }
+            _ => {}
+        }
+    }
     let (name, variant) = match runtime {
         Runtime::Node => ("docker.io/library/node", "slim"),
         Runtime::Bun => ("docker.io/oven/bun", "slim"),

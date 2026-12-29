@@ -81,8 +81,16 @@ puis les réutilise. Une version les garde en tête de son `PATH` ; restaurée s
 un serveur neuf, elle est reconstruite. Un autre environnement manque (PHP,
 Ruby) : un conteneur ([`[runtimes]`](configuration.md#runtimes)), depuis
 l'image officielle du langage. Celle de PHP reçoit de quoi joindre MySQL et,
-avec un `composer.json`, PostgreSQL, `bcmath`, `intl`, `pcntl` et `zip` ; pour
-une autre extension, apportez un `Dockerfile`.
+avec un `composer.json`, PostgreSQL, `bcmath`, `intl`, `pcntl` et `zip`, ainsi
+que les extensions que lui ou ses paquets demandent (`"ext-redis": "*"`).
+
+Dans un conteneur, PHP 8.2 ou plus récent est servi par
+[FrankenPHP](https://frankenphp.dev), à plusieurs visiteurs à la fois, et
+Laravel Octane l'utilise ; les erreurs vont dans le journal, pas aux visiteurs ;
+les fichiers cachés (`.env`), `composer.json` et `hostrix.toml` ne sont jamais
+servis. En natif, là où PHP est installé sur le serveur, c'est le petit serveur
+de PHP qui répond : pour un site très visité, préférez le conteneur
+(`mode = "container"`).
 
 Rust lie ses programmes avec le compilateur C du serveur : sans lui, un projet
 Rust va dans un conteneur, et sans moteur de conteneurs non plus, HOSTRIX dit

@@ -550,7 +550,7 @@ mod images {
         assert_eq!(plan.stack, Stack::Php, "not a site made with Vite");
         let text = generate(&plan, &requests(dir.path(), plan.stack)).unwrap();
         for expected in [
-            "FROM docker.io/library/php:cli\n",
+            "FROM docker.io/dunglas/frankenphp:1-php8\n",
             "COPY --from=docker.io/library/node:lts-slim /usr/local/bin/node ",
             "COPY --from=docker.io/library/composer:2 ",
             " pdo_mysql pdo_pgsql ",
@@ -572,6 +572,52 @@ mod images {
         let plan = plan_for(dir.path()).unwrap();
         let text = generate(&plan, &requests(dir.path(), plan.stack)).unwrap();
         assert!(!text.contains("--from"), "{text}");
+    }
+
+    #[test]
+    fn php_is_served_by_a_real_server() {
+        let image = |files: &[(&str, &str)]| {
+            let dir = project(files);
+            let plan = plan_for(dir.path()).unwrap();
+            generate(&plan, &requests(dir.path(), plan.stack)).unwrap()
+        };
+        let symfony = image(&[
+            ("composer.json", r#"{"require":{"php":">=8.2.1 <8.5"}}"#),
+            ("public/index.php", ""),
+        ]);
+        for expected in [
+            "FROM docker.io/dunglas/frankenphp:1-php8.4\n",
+            // Without it, it does not start without any privilege.
+            "RUN setcap -r /usr/local/bin/frankenphp\n",
+            "php.ini-production",
+            " ':{$PORT} {' '\troot /app/public' '\t@hidden {' ",
+            "exec frankenphp run",
+        ] {
+            assert!(symfony.contains(expected), "{expected} in {symfony}");
+        }
+        let plain = image(&[("index.php", "")]);
+        assert!(plain.contains(" '\troot /app' "), "{plain}");
+        // A command of the project stays its own.
+        let own = image(&[
+            ("index.php", ""),
+            (
+                "hostrix.toml",
+                "[run]\ncommand = \"php -S 0.0.0.0:$PORT -t . router.php\"\n",
+            ),
+        ]);
+        assert!(own.contains("-t . router.php"), "{own}");
+        assert!(!own.contains("Caddyfile"), "{own}");
+        // What its packages ask of PHP, read before the rest is copied.
+        let at = |what: &str| symfony.find(what).unwrap();
+        assert!(at("COPY Dockerfile.hostrix composer.* ") < at("WORKDIR /app"));
+        assert!(!plain.contains("composer.*"), "{plain}");
+        // Too old for it.
+        let old = image(&[
+            ("composer.json", r#"{"require":{"php":"~7.4.0"}}"#),
+            ("index.php", ""),
+        ]);
+        assert!(old.contains("library/php:7.4-cli\n"), "{old}");
+        assert!(old.contains("php -S ") && !old.contains("setcap"), "{old}");
     }
 
     #[test]
