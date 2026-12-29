@@ -621,6 +621,9 @@ pub struct Alerts {
     /// The channels configured.
     #[serde(default)]
     pub channels: Vec<String>,
+    /// Those added from here; `None` when none can be.
+    #[serde(default)]
+    pub added: Option<Vec<crate::channels::Added>>,
     /// The last deliveries, the newest first.
     #[serde(default)]
     pub deliveries: Vec<Delivery>,

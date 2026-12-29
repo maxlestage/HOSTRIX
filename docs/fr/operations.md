@@ -4,10 +4,20 @@
 
 ## Sauvegardes
 
+La page **Sauvegardes** dit où elles vont, ce que chaque endroit en garde et de quand est la plus
+récente. Sans destination dans `[backups]`, un propriétaire en choisit une là, sans terminal : un
+bucket chez n'importe quel fournisseur S3 (Cloudflare R2, OVHcloud, Scaleway, Backblaze, AWS), son
+adresse, l'identifiant de sa clé et la clé. HOSTRIX y écrit d'abord un petit fichier, le relit et
+l'efface, puis redémarre avec, quelques secondes. Une phrase secrète est alors affichée, une seule
+fois : **gardez-la ailleurs que sur ce serveur** ; avec le bucket, elle suffit à tout ramener sur un
+serveur neuf. Les bases, les buckets et les disques des machines y sont copiés aussi. Un bucket
+peut recevoir plusieurs serveurs, chacun dans son dossier. *Sauvegarder maintenant* en fait une tout
+de suite.
+
 Une sauvegarde contient la base et tous les volumes, chiffrés avec la clé de
 `data_dir/secrets/backup.key` (**gardez-en une copie ailleurs** : sans elle, une
 sauvegarde est illisible). Elle est envoyée à chaque destination de
-`[backups]` (un dossier, un bucket compatible S3), toutes les `every_hours` ;
+`[backups]` (un dossier, un bucket compatible S3), toutes les `every_hours` depuis la dernière, même si HOSTRIX a redémarré entre-temps ;
 les `keep` plus récentes sont gardées, ainsi que la dernière de chacun des
 `keep_daily` jours, `keep_weekly` semaines et `keep_monthly` mois. Chaque sauvegarde programmée est
 restaurée à part juste après sa création, pour prouver qu'elle peut l'être (un
@@ -354,9 +364,17 @@ région tués pendant que les visiteurs demandent :
 - `GET /v1/metrics` : le serveur, processeur, mémoire, disque, réseau.
 - Les alertes (un déploiement qui échoue, une application qui plante en boucle,
   un certificat qui expire, une sauvegarde en retard, un disque presque plein,
-  un volume au-delà de 90 % de son quota…) vont aux canaux de `[alerts]` :
-  e-mail, Slack, Discord, un webhook signé. `POST /v1/alerts/test` envoie un
+  un volume au-delà de 90 % de son quota, un budget dépassé…) vont aux canaux
+  de `[alerts]` et à ceux ajoutés depuis le tableau de bord : e-mail, Slack,
+  Discord, ntfy, Telegram, un webhook signé. `POST /v1/alerts/test` envoie un
   essai à chaque canal.
+- **Un canal sans terminal** : page *Alertes*, *Prévenir ailleurs aussi*. Un
+  essai part d'abord : un canal qu'il n'atteint pas n'est pas gardé. Rien à
+  redémarrer. L'adresse est en `https://` et mène à Internet ; un service chez
+  vous se nomme dans `plugins.private_hosts`. Les e-mails partent toujours en
+  TLS. Ces canaux sont gardés dans `secrets/alerts.toml`, que lui seul lit, et
+  suivent les sauvegardes, chiffrés. Ceux de la configuration se changent
+  toujours là-bas.
 - **Sur votre téléphone** : dans le tableau de bord, *Mon compte →
   Notifications → Les afficher sur cet appareil*. Sur un iPhone ou un iPad,
   d'abord *Partager → Sur l'écran d'accueil*, puis ouvrez HOSTRIX depuis là ;

@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 
 use hostrix_config::GivenSettings;
 use hostrix_core::error::ErrorKind;
+use hostrix_core::net::public;
 use hostrix_core::secret::Secret;
 use hostrix_plugin_protocol::{Ask, MAX_BODY, Manifest, Method, Package};
 use hostrix_update::{Keys, ReleaseKey};
@@ -9,7 +10,7 @@ use reqwest::header::HeaderMap;
 use serde_json::{Value, json};
 
 use super::{TOKEN, USER, pack, pushover};
-use crate::broker::{Grants, WebAnswer, public};
+use crate::broker::{Grants, WebAnswer};
 
 fn manifest(https: Value, secrets: Value) -> Manifest {
     let mut description = pushover("1.0.0");

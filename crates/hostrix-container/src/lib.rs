@@ -287,6 +287,19 @@ pub trait ContainerEngine: Send + Sync + std::fmt::Debug {
         tag: &str,
         logs: &dyn LogSink,
     ) -> HostrixResult<()>;
+    /// The same, within `limits` too: what the project asks for, when it is
+    /// less than what the engine allows.
+    async fn build_within(
+        &self,
+        context: Vec<u8>,
+        dockerfile: &str,
+        tag: &str,
+        limits: hostrix_contracts::model::ResourceLimits,
+        logs: &dyn LogSink,
+    ) -> HostrixResult<()> {
+        let _ = limits;
+        self.build(context, dockerfile, tag, logs).await
+    }
     /// Adds the instructions `more` to the image `tag`, that is there.
     async fn add_to(&self, tag: &str, more: &str) -> HostrixResult<()> {
         let _ = (tag, more);
@@ -369,6 +382,20 @@ pub struct BuildLimits {
     pub cgroups: Option<std::path::PathBuf>,
     /// Its commands reach no network.
     pub offline: bool,
+}
+
+impl BuildLimits {
+    /// These, and those of `asked` when they are less.
+    #[must_use]
+    fn within(mut self, asked: hostrix_contracts::model::ResourceLimits) -> Self {
+        fn least<T: Ord>(one: Option<T>, other: Option<T>) -> Option<T> {
+            one.into_iter().chain(other).min()
+        }
+        let secs = |secs: u32| std::time::Duration::from_secs(secs.into());
+        self.memory_mib = least(self.memory_mib, asked.memory_mib);
+        self.timeout = least(self.timeout, asked.timeout_secs.map(secs));
+        self
+    }
 }
 
 impl DockerEngine {
@@ -1095,6 +1122,19 @@ impl ContainerEngine for DockerEngine {
                 .await;
         }
         self.build_from(context, dockerfile, tag, true, logs).await
+    }
+
+    async fn build_within(
+        &self,
+        context: Vec<u8>,
+        dockerfile: &str,
+        tag: &str,
+        limits: hostrix_contracts::model::ResourceLimits,
+        logs: &dyn LogSink,
+    ) -> HostrixResult<()> {
+        let mut less = self.clone();
+        less.builds = less.builds.within(limits);
+        less.build(context, dockerfile, tag, logs).await
     }
 
     async fn add_to(&self, tag: &str, more: &str) -> HostrixResult<()> {

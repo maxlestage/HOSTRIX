@@ -9,7 +9,12 @@ by name for any program that speaks S3.
 PostgreSQL, MariaDB, MySQL, Valkey and Redis, as their publishers make them, on your server.
 HOSTRIX makes them, gives them to your applications, starts them again and watches them.
 
-In `/etc/hostrix/hostrix.toml` ([Docker](install.md) is needed):
+The installer turns them on in a new configuration when [Docker](install.md) is
+there. Otherwise, the **Databases** page offers it to an administrator: *Run databases here*,
+with the memory and the disk they have all together. HOSTRIX starts again with it, a few seconds;
+when it does not start with that choice, it takes it back at the next start. They are turned off at
+the same place, once the last one is deleted. This choice goes before the file. Or, in
+`/etc/hostrix/hostrix.toml`:
 
 ```toml
 [databases]
@@ -17,7 +22,13 @@ enabled = true
 memory_mib = 2048   # what they have, all together
 ```
 
-then `systemctl restart hostrixd`. Then, from the **Databases** page or a terminal:
+then `systemctl restart hostrixd`.
+
+The simplest: in the settings of an application that asks for one, *Make its PostgreSQL
+database* (or MariaDB, or Valkey) makes it, gives it to the application and says when it is
+ready; all that is left is to deploy. A database is of an organisation: an application of none
+is put in the one you choose, or in `home`, made for it, when there is none.
+`POST /v1/apps/:id/needs/database` does the same. Then, from the **Databases** page or a terminal:
 
 ```bash
 hostrix databases create shop-db postgresql --app shop   # made, and given to the application shop
@@ -138,7 +149,9 @@ A bucket is a store of files (*objects*), each with its key: `photos/2026/cat.jp
 programs that write to Amazon S3 write to it the same way, with another address: nothing
 leaves your server.
 
-In `/etc/hostrix/hostrix.toml`:
+From the **Buckets** page, an administrator chooses *Have buckets here*, as for the
+[databases](#databases): they then answer on this server. To publish them at a name of their own
+too, in `/etc/hostrix/hostrix.toml`:
 
 ```toml
 [objects]

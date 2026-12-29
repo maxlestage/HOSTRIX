@@ -48,6 +48,9 @@ pub struct Policy {
     pub healthy_threshold: u32,
     /// Failures in a row before unhealthy.
     pub unhealthy_threshold: u32,
+    /// Whether one that has only to open its port is also asked something at
+    /// its start.
+    pub asked: bool,
 }
 
 impl From<&HealthPlan> for Policy {
@@ -59,6 +62,7 @@ impl From<&HealthPlan> for Policy {
             grace: Duration::from_secs(u64::from(plan.grace_secs)),
             healthy_threshold: plan.healthy_threshold.max(1),
             unhealthy_threshold: plan.unhealthy_threshold.max(1),
+            asked: false,
         }
     }
 }
@@ -73,6 +77,7 @@ impl Policy {
             grace,
             healthy_threshold: 1,
             unhealthy_threshold: 3,
+            asked: false,
         }
     }
 }
@@ -160,6 +165,34 @@ async fn tcp(port: u16, container: bool) -> Result<(), String> {
                 .to_owned(),
         ),
     }
+}
+
+/// How long an application that opened its port has to say something.
+const SAYS: Duration = Duration::from_secs(5);
+/// How many times in a row it may hang up instead: some speak otherwise.
+const HANGS: u32 = 10;
+
+/// Whether an application that opened its port hangs up when it is asked `/`.
+/// A server opens its port, then loads the application, and stops when it
+/// cannot: whoever is asking then waits, and is cut. One that says nothing for
+/// long speaks otherwise, or is slow: nothing is held against it.
+async fn hangs_up(port: u16) -> bool {
+    let asking = async {
+        let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port)).await?;
+        let request = format!(
+            "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: HOSTRIX-health\r\nConnection: close\r\n\r\n"
+        );
+        stream.write_all(request.as_bytes()).await?;
+        stream.read_u8().await?;
+        // Read aside, as for a check.
+        tokio::spawn(async move {
+            let (mut rest, mut nowhere) = (stream.take(REST), tokio::io::sink());
+            let reading = tokio::io::copy(&mut rest, &mut nowhere);
+            let _ = tokio::time::timeout(REST_TIME, reading).await;
+        });
+        std::io::Result::Ok(())
+    };
+    matches!(tokio::time::timeout(SAYS, asking).await, Ok(Err(_)))
 }
 
 /// Why a check did not pass.
@@ -306,6 +339,8 @@ pub async fn wait_until_healthy(
     };
     let mut in_a_row = 0;
     let mut last = None;
+    let mut hung_up = 0;
+    let asked = policy.asked && policy.check == HealthCheck::Tcp;
     loop {
         let (report, again) = tried(&policy.check, port, policy.timeout, context).await;
         if !again {
@@ -316,7 +351,11 @@ pub async fn wait_until_healthy(
         if report.healthy {
             in_a_row += 1;
             if in_a_row >= policy.healthy_threshold && started.elapsed() >= steady {
-                return Ok(started.elapsed());
+                if !asked || hung_up >= HANGS || !hangs_up(port).await {
+                    return Ok(started.elapsed());
+                }
+                hung_up += 1;
+                last = Some("it opens its port, and hangs up".to_owned());
             }
         } else {
             in_a_row = 0;

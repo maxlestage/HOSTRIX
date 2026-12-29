@@ -40,6 +40,11 @@ pub trait Resolve: Send + Sync {
 
     /// The texts (TXT) of `host`; none when it does not exist.
     async fn texts(&self, host: &str) -> HostrixResult<Vec<String>>;
+
+    /// The addresses this server has on the Internet, when it knows them.
+    fn own(&self) -> Vec<IpAddr> {
+        Vec::new()
+    }
 }
 
 /// The resolver of the system.
@@ -48,6 +53,10 @@ pub struct SystemResolver;
 
 #[async_trait]
 impl Resolve for SystemResolver {
+    fn own(&self) -> Vec<IpAddr> {
+        hostrix_core::net::own()
+    }
+
     async fn addresses(&self, host: &str) -> HostrixResult<Vec<IpAddr>> {
         match tokio::net::lookup_host((host, 0)).await {
             Ok(found) => {
@@ -217,20 +226,26 @@ impl Domains {
             .filter(|hostname| !self.homes.contains(hostname))
     }
 
-    /// The addresses of the server: those configured, or else those of
-    /// the base domain's wildcard.
+    /// The addresses of the server: those configured, or else its own and
+    /// those of the names that lead to it: the base domain's wildcard,
+    /// HOSTRIX itself.
     async fn expected(&self) -> HostrixResult<Vec<IpAddr>> {
         if !self.addresses.is_empty() {
             return Ok(self.addresses.clone());
         }
-        if let Some(base) = &self.base {
-            let found = self
-                .resolver
-                .addresses(&format!("hostrix-check.{base}"))
-                .await?;
-            if !found.is_empty() {
-                return Ok(found);
+        let mut all = self.resolver.own();
+        let base = self.base.as_ref();
+        let base = base.map(|base| format!("hostrix-check.{base}"));
+        for name in base.iter().chain(&self.homes) {
+            match name.parse() {
+                Ok(address) => all.push(address),
+                Err(_) => all.extend(self.resolver.addresses(name).await?),
             }
+        }
+        all.sort();
+        all.dedup();
+        if !all.is_empty() {
+            return Ok(all);
         }
         Err(HostrixError::Config(
             "the addresses of the server are unknown: set domains.server_addresses (or a base domain whose wildcard points here)".into(),

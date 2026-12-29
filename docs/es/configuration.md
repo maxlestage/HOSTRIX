@@ -12,6 +12,12 @@ archivo vacío funciona. El ejemplo comentado es
   (`HOSTRIX_API__LISTEN=127.0.0.1:9000`,
   `HOSTRIX_BACKUPS__S3__SECRET_ACCESS_KEY=…`). Los secretos se dan mejor
   así.
+- **Lo que se elige desde el panel**: las bases de datos y los buckets de este servidor
+  (`PUT /v1/server/services/:service`). La elección se guarda en `/var/lib/hostrix/chosen.toml`, va
+  antes que `hostrix.toml` y sigue al servidor en sus copias. La variable
+  `HOSTRIX_DATABASES__ENABLED` (o `HOSTRIX_OBJECTS__ENABLED`) la reserva a quien administra el
+  sistema. También el destino de las copias (`PUT /v1/server/backups`), cuando `[backups]` no tiene
+  ninguno: se guarda con sus claves en `secrets/backups.toml`.
 - `hostrix.env`, junto a `hostrix.toml`, admite los mismos ajustes, uno por
   línea: es el lugar de los secretos. Las variables del proceso tienen prioridad
   sobre él. Para crearlo:
@@ -35,7 +41,7 @@ archivo vacío funciona. El ejemplo comentado es
 | --- | --- | --- |
 | `listen` | `127.0.0.1:7070` | Dónde escuchan la API y el panel |
 | `dashboard_dir` | `/usr/share/hostrix/dashboard` | El panel servido en `/` |
-| `public_url` | ninguna | La dirección del panel. En `https://`, en cuanto hay certificados (`proxy.acme_email`), HOSTRIX lo publica allí por sí mismo, con la API y los webhooks ([cómo](install.md#el-panel)) |
+| `public_url` | ninguna | La dirección del panel. En `https://`, en cuanto hay certificados (`proxy.acme_email`), HOSTRIX lo publica allí por sí mismo, en un nombre o en la dirección IPv4 pública del servidor, con la API y los webhooks ([cómo](install.md#el-panel)). Un nombre elegido desde la página Servidor va delante, sin sustituirla |
 | `rate_limit_per_second`, `rate_limit_burst` | `20`, `50` | Peticiones permitidas por dirección |
 | `trust_proxy` | `false` | Leer la dirección del cliente en `X-Forwarded-For` (solo cuando otro proxy, que la escribe, publica la API en lugar de HOSTRIX) |
 
@@ -45,7 +51,7 @@ archivo vacío funciona. El ejemplo comentado es
 | --- | --- | --- |
 | `http_port`, `https_port` | `80`, `443` | Los puertos del proxy (también en `hostrixd.socket`) |
 | `certificates` | `acme` | `acme`: Let's Encrypt (con `acme_email`); `local`: una autoridad del servidor (servidores internos o de preproducción), su raíz a aceptar en `data_dir/ssl/local-authority.pem` |
-| `acme_email` | ninguna | Con ella, cada dominio de una aplicación recibe un certificado de Let's Encrypt, renovado 30 días antes de caducar; HTTP redirige entonces a HTTPS |
+| `acme_email` | ninguna | Con ella, cada dominio de una aplicación recibe un certificado de Let's Encrypt, renovado 30 días antes de caducar (antes en su vida si es corto); HTTP redirige entonces a HTTPS |
 | `app_port_start`, `app_port_end` | `41000`, `41999` | Los puertos locales dados a las instancias |
 | `max_body_mib` | `100` | El cuerpo de petición más grande |
 | `max_connections` | `10000` | Conexiones de clientes simultáneas; las siguientes esperan |
@@ -93,7 +99,7 @@ archivo vacío funciona. El ejemplo comentado es
 | Clave | Por defecto | Significado |
 | --- | --- | --- |
 | `base` | ninguna | Cada aplicación recibe `<nombre>.<base>`; el comodín `*.<base>` debe apuntar al servidor |
-| `server_addresses` | ninguna | Las direcciones públicas del servidor: un dominio propio se verifica cuando solo resuelve hacia ellas |
+| `server_addresses` | halladas solas | Las direcciones públicas del servidor, a decir cuando está detrás de un router que las traduce: un dominio propio se verifica cuando solo resuelve hacia ellas |
 
 ## `[network]`
 
@@ -187,7 +193,7 @@ Vea [Operaciones](operations.md#copias-de-seguridad).
 | `push` | `true` | Cada persona puede recibir avisos en sus propios dispositivos (*Mi cuenta → Notificaciones*); necesita `api.public_url` en `https://` |
 | `push_services` | ninguno | Servicios de notificación de navegadores además de los de Apple, Google, Mozilla y Microsoft (`push.example.com`, `*.example.com`) |
 | `smtp.host`, `smtp.port`, `smtp.security`, `smtp.username`, `smtp.password`, `smtp.from` | ninguno | El servidor de correo de los canales de e-mail (`starttls`, `tls` o `none`) |
-| `[[alerts.channels]]` | ninguno | `name`, `kind` (`email`, `slack`, `discord`, `webhook`, `plugin`), `to`, `url` o `plugin` (el nombre de un [plugin](#plugins) instalado), `secret` para los webhooks firmados |
+| `[[alerts.channels]]` | ninguno | `name`, `kind` (`email`, `slack`, `discord`, `ntfy`, `telegram`, `webhook`, `plugin`), `to` (las direcciones, o el identificador del chat de Telegram), `url` o `plugin` (el nombre de un [plugin](#plugins) instalado), `secret` para los webhooks firmados, el token de ntfy o el del bot de Telegram. Otros se añaden sin reiniciar desde la página [Alertas](operations.md#vigilancia-y-alertas) |
 | `[[alerts.rules]]` | ninguna | `min_severity` y `channels`; sin reglas, avisos y alertas críticas van a todos |
 | `[[alerts.thresholds]]` | ninguna | Sus propias alertas sobre una duración: `name`, `on` (`server` por defecto, `apps`, o el nombre de una aplicación), `metric`, `above`, `for_minutes` (1 a 1440), `severity` (`warning` por defecto, o `critical`); vea [Operaciones](operations.md) |
 

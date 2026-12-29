@@ -71,6 +71,13 @@ pub trait Confiner: Send + Sync + std::fmt::Debug {
         dir: &Path,
         writable: &[PathBuf],
     ) -> HostrixResult<Arc<dyn Isolation>>;
+
+    /// The same, for commands that take `memory_mib` at most; `None` when it
+    /// allows no more already, or limits nothing.
+    fn within(&self, memory_mib: u32) -> Option<Arc<dyn Confiner>> {
+        let _ = memory_mib;
+        None
+    }
 }
 
 /// Runs `command` with `sh -c`.

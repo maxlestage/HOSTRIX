@@ -152,6 +152,7 @@ fn health(state: &str) -> (&'static str, egui::Color32) {
 impl Dashboard {
     /// Asks the backups of `name`, and how far it is from its objectives.
     pub(crate) fn ask_backups(&mut self, name: &str) {
+        self.backups_off = false;
         self.backups = Load::Loading;
         self.ask(
             Key::Backups(name.to_owned()),
@@ -191,7 +192,10 @@ impl Dashboard {
     pub(crate) fn backups_data(&mut self, key: Key, answer: &Answer) {
         let here = |name: &str| self.screen == Screen::App(name.to_owned());
         match key {
-            Key::Backups(name) if here(&name) => self.backups = parse(answer),
+            Key::Backups(name) if here(&name) => {
+                self.backups_off = matches!(answer, Err(Failure { status: 503, .. }));
+                self.backups = parse(answer);
+            }
             Key::Recovery(name) if here(&name) => {
                 self.recovery = match answer {
                     // Said by the backups already.
@@ -222,6 +226,13 @@ impl Dashboard {
 pub(crate) fn page(d: &mut Dashboard, ui: &mut egui::Ui) {
     if title(ui, t("Backups")) {
         d.open_tab(AppTab::Backups);
+        return;
+    }
+    if d.backups_off {
+        ui.label(RichText::new(t("The backups of this server go nowhere yet.")).color(amber()));
+        if ui.button(t("Say where")).clicked() {
+            d.open(Screen::Backups);
+        }
         return;
     }
     if loading(ui, &d.backups) {

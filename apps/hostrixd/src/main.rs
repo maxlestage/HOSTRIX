@@ -20,9 +20,11 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
+mod address;
 mod certify;
 mod copies;
 mod databases;
+mod destination;
 mod doctor;
 mod home;
 #[cfg(all(test, unix))]
@@ -33,6 +35,8 @@ mod objects;
 mod plugins;
 mod quorum;
 mod repair;
+mod services;
+mod told;
 
 use clap::Parser;
 use hostrix_api::ApiState;
@@ -51,6 +55,8 @@ use hostrix_tasks::{MemoryTaskStore, TaskQueue};
 use tokio::sync::watch;
 
 /// The default place of the configuration.
+/// Why hostrixd stops, for a choice made from the dashboard.
+const AGAIN: &str = "another choice of services";
 const DEFAULT_CONFIG: &str = "/etc/hostrix/hostrix.toml";
 /// The folder of the configuration, hidden from builds.
 const DEFAULT_CONFIG_DIR: &str = "/etc/hostrix";
@@ -183,8 +189,23 @@ fn main() -> ExitCode {
         let default = PathBuf::from(DEFAULT_CONFIG);
         default.exists().then_some(default)
     });
-    let config = match HostrixConfig::load(path.as_deref()) {
-        Ok(config) => config,
+    let chosen = |file: &HostrixConfig| -> HostrixResult<HostrixConfig> {
+        let vars = hostrix_config::variables(path.as_deref())?;
+        let chosen = hostrix_config::Chosen::read(&file.paths.data_dir)?;
+        let config = file.with(&chosen, &vars);
+        config.validate().with_context(|| {
+            let file = file.chosen_file();
+            format!(
+                "with what was chosen from the dashboard ({})",
+                file.display()
+            )
+        })?;
+        Ok(config)
+    };
+    let loaded =
+        HostrixConfig::load(path.as_deref()).and_then(|written| Ok((chosen(&written)?, written)));
+    let (mut config, written) = match loaded {
+        Ok(loaded) => loaded,
         Err(e) => {
             eprintln!("hostrixd: {e}");
             return ExitCode::from(2);
@@ -275,6 +296,20 @@ fn main() -> ExitCode {
     }
     if cli.suspend_access_rules {
         return suspend_access_rules(&config);
+    }
+    // The last choice made from the dashboard, when hostrixd did not start
+    // with it.
+    match hostrix_config::Chosen::taken_back(&config.paths.data_dir) {
+        Ok(true) => {
+            tracing::error!(
+                "hostrixd did not start with what was last chosen from the dashboard: taken back"
+            );
+            if let Ok(before) = chosen(&written) {
+                config = before;
+            }
+        }
+        Ok(false) => {}
+        Err(error) => tracing::warn!(%error, "what was last chosen is not followed"),
     }
     // Allowed by an owner before hostrixd stopped for it. It is not tried
     // twice: refused, hostrixd starts on the database as it is.
@@ -1500,11 +1535,28 @@ fn runtimes(config: &HostrixConfig) -> HostrixResult<hostrix_dependency::Install
     }
 }
 
+/// Whether systemd started this very process: what a service starts has its
+/// variables too, with the number of another process.
+fn by_systemd(invocation: Option<&std::ffi::OsStr>, started: Option<&str>) -> bool {
+    invocation.is_some() && started.is_none_or(|pid| pid == std::process::id().to_string())
+}
+
+/// [`by_systemd`], from the variables of this process.
+fn started_by_systemd() -> bool {
+    let started = std::env::var("SYSTEMD_EXEC_PID").ok();
+    by_systemd(
+        std::env::var_os("INVOCATION_ID").as_deref(),
+        started.as_deref(),
+    )
+}
+
 /// The cgroup systemd delegated to the service (`Delegate=`), where the
 /// builds and the plugins are limited; none when systemd did not start
 /// hostrixd. To be asked for once: hostrixd moves to a cgroup of its own.
 fn cgroups() -> Option<PathBuf> {
-    std::env::var_os("INVOCATION_ID")?;
+    if !started_by_systemd() {
+        return None;
+    }
     match hostrix_build_isolation::Delegated::detect() {
         Ok(delegated) => {
             tracing::info!(cgroup = %delegated.root().display(), "builds limited in their cgroups");
@@ -2885,6 +2937,8 @@ async fn run(
     let plugins = plugins::open(&config, cgroups.clone(), stores.clone()).await?;
     api_state.plugins = Some(Arc::clone(&plugins));
     let following_plugins = tokio::spawn(Arc::clone(&plugins).follow(stopped.clone()));
+    // What the configuration says, without what was chosen from the dashboard.
+    let file = HostrixConfig::load(config_file.as_deref())?;
     // The persistent volumes: folders of the server, given to the user of
     // the containers (10001).
     let storage = storage_of(&config);
@@ -2908,6 +2962,7 @@ async fn run(
             config.domains.base.as_deref(),
         )?
         .with_home(config.home())
+        .with_home(file.home())
         .with_home(config.objects_home()),
     );
     // Certificates from Let's Encrypt, once an address is given for it; or
@@ -3049,6 +3104,7 @@ async fn run(
         },
     )?;
     // The backups of the whole server, when a destination is configured.
+    let mut server_backups = None;
     let mut backed_up: Option<Arc<dyn hostrix_monitor::BackupSource>> = None;
     let mut app_backups: Option<hostrix_backup::AppBackups> = None;
     let mut audit_copy = hostrix_backup::AuditCopy::new(
@@ -3079,6 +3135,7 @@ async fn run(
         )?
         .with_every(every);
         backed_up = Some(Arc::new(backups.clone()));
+        server_backups = Some((backups.clone(), Arc::clone(&database)));
         // The applications that have a policy of their own.
         let own = hostrix_backup::AppBackups::new(
             &backups,
@@ -3328,11 +3385,13 @@ async fn run(
     let monitor = Arc::new(monitor);
     api_state.monitor = Some(Arc::clone(&monitor));
     // Who is told what happens.
-    if !config.alerts.channels.is_empty() {
-        let alerter = Arc::new(alerter(&config, Arc::clone(&plugins))?.with_stores(stores.clone()));
-        Arc::clone(&alerter).follow(&events, stopped.clone());
-        api_state.alerts = Some(alerter);
-    }
+    let alerter = Arc::new(alerter(&config, Arc::clone(&plugins))?.with_stores(stores.clone()));
+    api_state.channels = Some(Arc::new(told::Told::read(
+        config.clone(),
+        Arc::clone(&alerter),
+    )?));
+    Arc::clone(&alerter).follow(&events, stopped.clone());
+    api_state.alerts = Some(alerter);
     let certifier = certificates.clone().map(|certificates| certify::Certifier {
         certificates,
         stores: stores.clone(),
@@ -3379,6 +3438,25 @@ async fn run(
         deciding: tokio::sync::Mutex::default(),
     });
     api_state.advisor = Some(Arc::clone(&advisor));
+    // The databases and the buckets, turned on from the dashboard. systemd
+    // starts hostrixd again; without it, a person does.
+    let again = Arc::new(tokio::sync::Notify::new());
+    api_state.services = Some(Arc::new(services::Decided {
+        config: config.clone(),
+        file: file.clone(),
+        certificates: certificates.clone(),
+        sent: destination::Sent {
+            by: server_backups,
+            running: Arc::default(),
+        },
+        vars: hostrix_config::variables(config_file.as_deref())?,
+        again: started_by_systemd().then(|| Arc::clone(&again)),
+        probe: std::sync::Mutex::new(hostrix_metrics::SystemProbe::new()),
+        docker: || {
+            let docker = hostrix_container::DockerEngine::connect(hostrix_container::DOCKER_SOCKET);
+            Some(Arc::new(docker.ok()?) as Arc<dyn hostrix_container::ContainerEngine>)
+        },
+    }));
     api_state.first_account = Some(Arc::new(first_account(&config)));
     tokio::spawn(advising(advisor, config.healing.advice, stopped.clone()));
     // And what went wrong is kept, with what was measured and said then.
@@ -3580,6 +3658,12 @@ async fn run(
         _ => None,
     };
     api_state.proxy_proof = at_home.as_ref().map(|(_, proof, _)| proof.clone());
+    // Another name was chosen since: who has the one of the configuration, or
+    // the name no longer being theirs, still comes in there.
+    let also = file
+        .home()
+        .filter(|host| Some(host) != config.home().as_ref());
+    api_state.also_at = also.iter().map(|host| format!("https://{host}")).collect();
     // Who comes in to the applications that ask it.
     if let Some(url) = &api_state.public_url {
         let issuer = hostrix_api::keys::issuer(&secrets, url, clock.clone()).await?;
@@ -3594,15 +3678,17 @@ async fn run(
     let server = hostrix_api::bind(hostrix_api::app(api_state), config.api.listen).await?;
     let api_addr = server.local_addr();
     if let Some((host, proof, certificates)) = at_home {
-        proxy.publish_home(&host, home::reached_at(api_addr), proof.expose())?;
-        tracing::info!(%host, "HOSTRIX itself is published there, in HTTPS");
-        tokio::spawn(home::keep_certificate(
-            certificates,
-            host,
-            events.clone(),
-            Arc::clone(&clock),
-            stopped.clone(),
-        ));
+        for host in std::iter::once(host).chain(also) {
+            proxy.publish_home(&host, home::reached_at(api_addr), proof.expose())?;
+            tracing::info!(%host, "HOSTRIX itself is published there, in HTTPS");
+            tokio::spawn(home::keep_certificate(
+                certificates.clone(),
+                host,
+                events.clone(),
+                Arc::clone(&clock),
+                stopped.clone(),
+            ));
+        }
     }
     let api = tokio::spawn(server.with_graceful_shutdown(async move {
         let _ = api_stopped.wait_for(|stopped| *stopped).await;
@@ -3665,10 +3751,12 @@ async fn run(
         resumed_tasks = resumed,
         "hostrixd is ready"
     );
+    hostrix_config::Chosen::works(&paths.data_dir)?;
 
     let (signal, restoring) = tokio::select! {
         signal = shutdown.asked() => (signal?, false),
         () = restarting.notified() => ("restore of the database", true),
+        () = again.notified() => (AGAIN, false),
     };
     tracing::info!(signal, "stopping: the running tasks finish first");
     stop.send_replace(true);
@@ -3741,6 +3829,11 @@ async fn run(
         // An error for systemd, which starts hostrixd again.
         return Err(HostrixError::Unavailable(
             "stopped to put the database back from its snapshot, at the next start".into(),
+        ));
+    }
+    if signal == AGAIN {
+        return Err(HostrixError::Unavailable(
+            "stopped to start again with the services chosen from the dashboard".into(),
         ));
     }
     tracing::info!("hostrixd stopped");
@@ -3981,6 +4074,17 @@ mod tests {
     use hostrix_database::stores::NewApp;
 
     use super::*;
+
+    #[test]
+    fn systemd_starts_again_the_process_it_started_and_no_other() {
+        let given = Some(std::ffi::OsStr::new("0123456789abcdef"));
+        let own = std::process::id().to_string();
+        assert!(by_systemd(given, Some(&own)));
+        // An older systemd does not say which one.
+        assert!(by_systemd(given, None));
+        assert!(!by_systemd(given, Some("1")), "a child of a service");
+        assert!(!by_systemd(None, None));
+    }
 
     #[test]
     fn the_cache_policy_follows_the_configuration() {

@@ -742,6 +742,12 @@ async fn a_build_out_of_memory_is_told_so() {
         isolation.failure().as_deref(),
         Some("the build ran out of memory (512 MiB) (builds.memory_mib)")
     );
+    // A project may ask for less, not for more.
+    assert!(jailer.within(4096).is_none());
+    let less = jailer.within(256).unwrap();
+    let isolation = less.confine(BuildId::new(), dir.path(), &[]).unwrap();
+    let notes = isolation.notes().join(", ");
+    assert!(notes.contains("256 MiB of memory"), "{notes}");
 }
 
 /// The limits for real, in a cgroup delegated by systemd as in production:

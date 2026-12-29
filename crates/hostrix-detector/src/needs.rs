@@ -90,9 +90,26 @@ const DEPENDENCY_FILES: &[&str] = &[
     "build.gradle.kts",
 ];
 
+/// Where the applications of a repository that holds several are.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Folders {
+    /// The one taken when nobody chooses.
+    pub usual: String,
+    /// All of them, sorted.
+    pub all: Vec<String>,
+    /// Whether this one is made of its folder alone: a change in the folders of
+    /// the others is nothing to it.
+    #[serde(default)]
+    pub apart: bool,
+}
+
 /// What a project needs around it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Needs {
+    /// The folders of the applications of its repository, when it holds
+    /// several.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folders: Option<Folders>,
     /// The variables it expects, by name.
     pub env: Vec<EnvNeed>,
     /// The data it keeps, which a release must not lose.
@@ -151,6 +168,10 @@ pub struct EnvNeed {
     /// Whether its name looks like a secret (a key, a token, a password,
     /// the address of a database): it belongs in the secrets.
     pub secret: bool,
+    /// Whether it is a key that this application alone uses (it signs its
+    /// sessions…): any long value drawn at random does.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own: bool,
     /// The value of the example file, never for a secret.
     pub example: Option<String>,
     /// Where it was found (`.env.example`, `src/db.js`), at most five.
@@ -254,6 +275,18 @@ impl Service {
                 "org.postgresql",
                 "npgsql",
                 "postgrex",
+                "@prisma/adapter-pg",
+                "@prisma/orm-postgres",
+                "@db/postgres",
+                "psycopg2cffi",
+                "github.com/jackc/pgx",
+                "gorm.io/driver/postgres",
+                "ext-pgsql",
+                "ext-pdo_pgsql",
+                "npgsql.entityframeworkcore.postgresql",
+                "r2dbc-postgresql",
+                "quarkus-jdbc-postgresql",
+                "sqlx-postgres",
             ],
             Service::Mysql => &[
                 "mysql",
@@ -265,6 +298,19 @@ impl Service {
                 "mysql-connector-j",
                 "mariadb",
                 "myxql",
+                "@prisma/adapter-mariadb",
+                "aiomysql",
+                "asyncmy",
+                "gorm.io/driver/mysql",
+                "ext-mysqli",
+                "ext-pdo_mysql",
+                "mysql-connector-java",
+                "mariadb-java-client",
+                "mysqlconnector",
+                "mysql.data",
+                "pomelo.entityframeworkcore.mysql",
+                "quarkus-jdbc-mysql",
+                "sqlx-mysql",
             ],
             Service::Redis => &[
                 "redis",
@@ -275,9 +321,28 @@ impl Service {
                 "stackexchange.redis",
                 "valkey",
                 "redix",
+                "bull",
+                "bullmq",
+                "connect-redis",
+                "@redis/client",
+                "@keyv/redis",
+                "django-redis",
+                "channels-redis",
+                "channels_redis",
+                "rq",
+                "sidekiq",
+                "resque",
+                "laravel/horizon",
+                "ext-redis",
+                "github.com/redis/go-redis",
+                "github.com/go-redis/redis/v8",
+                "jedis",
+                "lettuce-core",
+                "microsoft.extensions.caching.stackexchangeredis",
             ],
             Service::Mongodb => &[
                 "mongodb",
+                "@prisma/orm-mongo",
                 "mongoose",
                 "pymongo",
                 "motor",
@@ -285,6 +350,12 @@ impl Service {
                 "mongodb/mongodb",
                 "mongodb_driver",
                 "spring-boot-starter-data-mongodb",
+                "@nestjs/mongoose",
+                "mongoengine",
+                "beanie",
+                "mongoid",
+                "mongodb.driver",
+                "mongodb-driver-sync",
             ],
             Service::Rabbitmq => &[
                 "amqplib",
@@ -294,6 +365,10 @@ impl Service {
                 "bunny",
                 "amqp",
                 "spring-boot-starter-amqp",
+                "amqp-connection-manager",
+                "aio-pika",
+                "rabbitmq.client",
+                "php-amqplib/php-amqplib",
             ],
             Service::Smtp => &[
                 "nodemailer",
@@ -340,10 +415,12 @@ pub fn detect(
 ) -> HostrixResult<Needs> {
     let files = sources(dir);
     let deps = dependencies(dir)?;
+    let env = variables(dir, &files)?;
     let mut needs = Needs {
-        env: variables(dir, &files)?,
+        folders: None,
+        services: services::services(dir, &deps, &env)?,
+        env,
         storage: storage(dir, detection, &deps)?,
-        services: services(&deps),
         packages: crate::packages::read(dir)?,
         processes: processes(dir)?,
         migration: crate::beside::migration(dir, &deps, &crate::migrations::files(dir, &[]))?,
@@ -398,6 +475,7 @@ fn add(needs: &mut Needs, around: &Compose) {
                 // With a value there, it may have another in the code.
                 required: !matches!(given, Given::Value(_)),
                 secret: looks_secret(name),
+                own: own_key(name),
                 example: None,
                 found_in: Vec::new(),
             });
@@ -462,6 +540,7 @@ fn rails_key(dir: &Path, detection: &Detection) -> Option<EnvNeed> {
         name: name.to_owned(),
         required: true,
         secret: true,
+        own: own_key(name),
         example: None,
         found_in: vec![place.to_owned()],
     })
@@ -614,6 +693,58 @@ pub fn looks_secret(name: &str) -> bool {
             && ADDRESSES.iter().any(|a| name.contains(a)))
 }
 
+/// Whether `name` is that of a key an application keeps for itself: nobody
+/// gives it, it only has to be long, and to stay the same.
+pub fn own_key(name: &str) -> bool {
+    const NAMES: &[&str] = &[
+        "APP_KEY",
+        "APP_KEYS",
+        "APP_SECRET",
+        "CRON_SECRET",
+        "PAYLOAD_SECRET",
+        "SECRET",
+        "SECRET_KEY",
+        "SECRET_KEY_BASE",
+        "DJANGO_SECRET_KEY",
+        "FLASK_SECRET_KEY",
+    ];
+    const ENDS: &[&str] = &[
+        "AUTH_SECRET",
+        "COOKIE_KEY",
+        "COOKIE_SECRET",
+        "ENCRYPTION_KEY",
+        "JWT_KEY",
+        "JWT_SECRET",
+        "JWT_REFRESH_SECRET",
+        "SALT",
+        "SESSION_KEY",
+        "SESSION_SECRET",
+    ];
+    // Those of the providers people sign in with come from them.
+    let given = ["OAUTH", "CLIENT", "PUBLIC"];
+    NAMES.contains(&name)
+        || ENDS.iter().any(|end| name.ends_with(end)) && !given.iter().any(|g| name.contains(g))
+}
+
+/// Whether the value of an example only stands for the one to give.
+fn stands_for(value: &str) -> bool {
+    let value = value.to_ascii_lowercase();
+    let value: String = value
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect();
+    [
+        "tobemodified",
+        "changeme",
+        "changethis",
+        "replaceme",
+        "replacewith",
+        "yoursecret",
+    ]
+    .iter()
+    .any(|word| value.contains(word))
+}
+
 /// The name in quotes at the start of `text`, and what follows it.
 fn quoted(text: &str) -> Option<(&str, &str)> {
     let text = text.trim_start();
@@ -740,6 +871,7 @@ fn variables(dir: &Path, files: &[String]) -> HostrixResult<Vec<EnvNeed>> {
             name: name.to_owned(),
             required: false,
             secret: looks_secret(name),
+            own: own_key(name),
             example: None,
             found_in: Vec::new(),
         });
@@ -755,7 +887,8 @@ fn variables(dir: &Path, files: &[String]) -> HostrixResult<Vec<EnvNeed>> {
         if let Some(text) = read_text(dir, file)? {
             for (name, value) in text.lines().filter_map(example_line) {
                 if variable_name(name) {
-                    note(name, value.is_empty(), Some(value), file);
+                    let asked = value.is_empty() || stands_for(value);
+                    note(name, asked, (!asked).then_some(value), file);
                 }
             }
         }
@@ -909,23 +1042,6 @@ pub(crate) fn processes(dir: &Path) -> HostrixResult<BTreeMap<String, String>> {
     Ok(all.filter(|(name, _)| name != "web").collect())
 }
 
-fn services(deps: &BTreeMap<String, String>) -> Vec<ServiceNeed> {
-    Service::ALL
-        .into_iter()
-        .filter_map(|service| {
-            let (package, file) = service
-                .packages()
-                .iter()
-                .find_map(|p| deps.get(*p).map(|file| (*p, file)))?;
-            Some(ServiceNeed {
-                service,
-                variable: service.variable().to_owned(),
-                reason: format!("{package} in {file}"),
-            })
-        })
-        .collect()
-}
-
 fn storage(
     dir: &Path,
     detection: &Detection,
@@ -981,7 +1097,16 @@ fn storage(
         } else {
             sqlite_file.map(|file| format!("{file} in the repository"))
         };
-    if let Some(why) = sqlite_reason {
+    // It has its own folders for them.
+    let strapi = deps.contains_key("@strapi/strapi");
+    if strapi {
+        let uploads = "Strapi keeps the files people send in public/uploads/".to_owned();
+        add("uploads", "/app/public/uploads", uploads);
+    }
+    if let Some(why) = sqlite_reason.as_ref().filter(|_| strapi) {
+        let why = format!("Strapi keeps its SQLite database ({why}) in .tmp/");
+        add("data", "/app/.tmp", why);
+    } else if let Some(why) = sqlite_reason {
         add(
             "data",
             "/app/data",
@@ -1141,5 +1266,6 @@ fn resources(detection: &Detection, hints: &Hints) -> Option<ResourceNeed> {
     })
 }
 
+mod services;
 #[cfg(test)]
 mod tests;

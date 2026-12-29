@@ -227,6 +227,59 @@ pub fn tree_of(repo_dir: &Path, commit: &str) -> HostrixResult<String> {
     Ok(tree.to_string())
 }
 
+/// Whether the commits `before` and `after` of the repository at `repo_dir`
+/// have different files elsewhere than in the folders `aside`.
+pub fn differ(repo_dir: &Path, before: &str, after: &str, aside: &[String]) -> HostrixResult<bool> {
+    let repo = gix::open_opts(repo_dir, gix::open::Options::isolated())
+        .map_err(|e| failed("cannot open the repository", e))?;
+    let tree = |commit: &str| -> HostrixResult<gix::ObjectId> {
+        gix::ObjectId::from_hex(tree_of(repo_dir, commit)?.as_bytes())
+            .map_err(|e| failed("cannot read the commit", e))
+    };
+    let entries = |id: gix::ObjectId| -> HostrixResult<Entries> {
+        let tree = repo
+            .find_tree(id)
+            .map_err(|e| failed("cannot read a folder", e))?;
+        tree.iter()
+            .map(|entry| {
+                let entry = entry.map_err(|e| failed("cannot read a folder", e))?;
+                let mode = entry.mode();
+                let name = entry.filename().to_string();
+                Ok((name, (mode.value(), mode.is_tree(), entry.object_id())))
+            })
+            .collect()
+    };
+    let mut left = vec![(String::new(), tree(before)?, tree(after)?)];
+    while let Some((folder, before, after)) = left.pop() {
+        if before == after {
+            continue;
+        }
+        let (mut old, new) = (entries(before)?, entries(after)?);
+        for (name, now) in new {
+            let path = format!("{folder}{name}");
+            let was = old.remove(&name);
+            if was == Some(now) || aside.contains(&path) {
+                continue;
+            }
+            let inside = format!("{path}/");
+            match was {
+                // One of those set aside may be all that changed in it.
+                Some(was) if was.1 && now.1 && aside.iter().any(|a| a.starts_with(&inside)) => {
+                    left.push((inside, was.2, now.2));
+                }
+                _ => return Ok(true),
+            }
+        }
+        if (old.keys()).any(|name| !aside.contains(&format!("{folder}{name}"))) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// The names of a folder: their mode, whether each is a folder, their object.
+type Entries = std::collections::BTreeMap<String, (u16, bool, gix::ObjectId)>;
+
 /// Fetches what `request` asks for into the bare repository at
 /// `repo_dir` (created when missing), and answers the commit to build.
 ///

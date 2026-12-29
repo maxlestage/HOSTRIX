@@ -69,14 +69,13 @@ impl Apps {
         units: impl Into<PathBuf>,
         user_prefix: &str,
     ) -> Self {
-        let mut guarded = vec![
+        let guarded = vec![
             config.proxy.app_port_start..=config.proxy.app_port_end,
             config.network.service_port_start..=config.network.service_port_end,
+            // The databases: reached through the internal network only. Always:
+            // they may be turned on without the agent.
+            config.databases.port_start..=config.databases.port_end,
         ];
-        if config.databases.enabled {
-            // Reached through the internal network only.
-            guarded.push(config.databases.port_start..=config.databases.port_end);
-        }
         let base = Segments {
             guarded,
             trusted_users: BTreeSet::from([hostrixd]),
@@ -471,7 +470,8 @@ mod tests {
         let table = w.kernel.table(APPS_TABLE).await.unwrap().unwrap();
         let key = key_of(shop);
         for line in [
-            "add element inet hostrix_apps guarded { 41000-41999, 40000-40999 }".to_owned(),
+            "add element inet hostrix_apps guarded { 41000-41999, 40000-40999, 43000-43099 }"
+                .to_owned(),
             "add rule inet hostrix_apps out meta skuid { 0, 997 } accept".to_owned(),
             format!("add element inet hostrix_apps own_{key} {{ 41007 }}"),
             format!("add element inet hostrix_apps reach_{key} {{ 40002 }}"),

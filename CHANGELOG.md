@@ -201,6 +201,55 @@ it publishes it as a GitHub release of this repository only when
 - Java is read in `jvmToolchain(17)` and `JavaVersion.VERSION_1_8`.
 - **A Java project that does not say its version** is built in a container: the image asked for
   did not exist; nor did that of an exact version of Java (`21.0.5`), of Deno `2.5` or of .NET `10`.
+- **The database of an application, in one tap**: when the project talks to PostgreSQL, MySQL or
+  Redis, its settings offer to make it, give it and follow it until it is ready, from the phone;
+  an application of no organisation is put in one. `POST /v1/apps/:id/needs/database`. The
+  installer turns the databases on when Docker is there.
+- **Backups sent to a bucket from the phone**: the new page Backups takes a bucket of any S3
+  provider, tries it, gives the passphrase that brings the server back, shows what is kept there and
+  makes one now. `GET`, `PUT`, `DELETE`, `POST /v1/server/backups`. A backup is due from the last one
+  kept, no longer from the last start: a server started again every day was never backed up; one
+  that failed is tried again within the hour.
+- **A server without a domain is reached from a phone**: with `HOSTRIX_DOMAIN=ip` and
+  `HOSTRIX_EMAIL`, the installer publishes the dashboard at the address of the server, in HTTPS,
+  with a real certificate for that address (Let's Encrypt, six days, renewed by itself); on a server already
+  installed without an address too, and a server that moves follows its new one. Certificates are
+  renewed by the share of their life that is left, ready for the shorter ones to come.
+- **The name of HOSTRIX, chosen from the phone**: the page Server puts the dashboard at a name of
+  one's own, once it leads there and has its certificate, and keeps the address before too.
+  `GET`, `PUT`, `DELETE /v1/server/address`.
+- **A domain is verified on a server just installed**: it knows its own addresses;
+  `domains.server_addresses` had to be written first.
+- **Who is told, chosen from the phone**: the page Alerts adds a channel, tried before it is
+  kept, without a restart: Slack, Discord, e-mail, a webhook, and now ntfy and Telegram, which
+  the configuration knows too. `PUT`, `DELETE /v1/alerts/channels/:channel`. The alerts of the
+  budgets, and what is recommended, now reach the channels: they never did.
+- **Databases and buckets turned on from the phone**: their pages do it, with the memory and the
+  disk databases have; HOSTRIX starts again by itself, and takes the choice back when it could not
+  start with it. `GET`, `PUT /v1/server/services`. Without Docker, a server that had databases
+  starts all the same, and says it.
+- **More databases recognised**: Prisma 7 and 8 (`prisma db migrate`), the addresses given in
+  `.env.example`, `DB_CONNECTION` of Laravel, the usual libraries of each language, and the
+  variable the code really reads. A Django project that starts is proposed `migrate` too.
+- **A release that opens its port and stops is no longer put online**: when only its port is
+  checked, a new release is also asked something; one that stops instead of answering fails its
+  deployment, and the one before goes on.
+- **The keys of an application, made for you**: *Make its keys*, in its settings, draws at random
+  those that only it uses (`APP_KEYS`, `JWT_SECRET`, `SECRET_KEY_BASE`…) and keeps them in its
+  secrets, from the phone; `POST /v1/apps/:id/needs/keys`. A deployment that fails because the
+  application stops at its start says what it still asks for. Strapi is known: its keys, its
+  uploads and its SQLite database.
+- **Nothing is built twice for a setting that changes nothing to it**: a key or a volume accepted,
+  another instance, a worker or the sleep of an application no longer build it again; its
+  artifact is reused, and the deployment takes seconds.
+- **Several applications in one repository** (`backend/` and `frontend/`): the folder of each is
+  chosen in its settings, from the phone, or with `PUT /v1/apps/:id/needs/app.root`. Before, only
+  one `app.root` could be said for all of them. A folder may have its own `hostrix.toml`, read
+  rather than that of the root. A push that only changes the folders of the others does not
+  deploy it again.
+- **Settings of `hostrix.toml` that did nothing** now do what the documentation says:
+  `[deploy] auto = false` (a push is not deployed) and `branch` (nor is one to another branch),
+  `[build] memory_mib` and `timeout_secs`, within what the server allows.
 - **Nx repositories**: an application described by its `project.json`, or by the `nx` of its
   `package.json`, is built by Nx from the root and started from what it makes, though it has no
   script: Angular with or without a server, Next.js, Vite, NestJS, Express, Fastify.

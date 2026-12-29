@@ -630,11 +630,19 @@ pub fn pipeline(
             cache: toolbox.cache.clone(),
             owner: owner.clone(),
         });
+    // What the project asks for, within what the server allows.
+    let asked = plan.build_limits;
+    let timeout = asked.timeout_secs.map_or(toolbox.build_timeout, |secs| {
+        toolbox.build_timeout.min(Duration::from_secs(secs.into()))
+    });
+    let confiner = toolbox.confiner.clone().map(|confiner| {
+        let less = asked.memory_mib.and_then(|mib| confiner.within(mib));
+        less.unwrap_or(confiner)
+    });
     pipeline = match &plan.build {
-        Some(command) => pipeline.then(
-            CommandStep::new("build", command.clone(), toolbox.build_timeout)
-                .confined(toolbox.confiner.clone()),
-        ),
+        Some(command) => {
+            pipeline.then(CommandStep::new("build", command.clone(), timeout).confined(confiner))
+        }
         None => pipeline.then(NothingToBuild),
     };
     Ok(pipeline

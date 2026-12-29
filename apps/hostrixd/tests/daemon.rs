@@ -922,10 +922,7 @@ url = "{address}"
     writeln!(owner.stdin.take().unwrap(), "{password}").unwrap();
     assert!(owner.wait().unwrap().success());
 
-    // As started by hand, wherever the tests run.
-    let mut command = common::hostrixd(&file);
-    command.env_remove("INVOCATION_ID");
-    let (guard, api) = common::start_command(command);
+    let (guard, api) = common::start(&file);
     let ask = |method: &str, path: &str, token: &str, body: &serde_json::Value| {
         let headers = [("authorization", token)];
         let (status, text) = common::api(&api, method, path, &headers, &body.to_string());

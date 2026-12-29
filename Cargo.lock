@@ -5389,6 +5389,7 @@ dependencies = [
  "chrono",
  "clap",
  "command-fds",
+ "futures-util",
  "getrandom 0.4.4",
  "hostrix-agent-protocol",
  "hostrix-alerts",

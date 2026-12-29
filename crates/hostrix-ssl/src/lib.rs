@@ -16,6 +16,7 @@
 //!   day while the current certificate still serves.
 
 use std::collections::HashMap;
+use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
@@ -38,6 +39,20 @@ pub use local::LocalIssuer;
 
 /// How long before it expires a certificate is renewed.
 pub const RENEW_BEFORE: Duration = Duration::from_secs(30 * 24 * 3600);
+
+/// How long before its end a certificate valid for `lifetime` is renewed,
+/// `most` at most: a third of it, and half of one that lives a few days
+/// (those for an address live six).
+fn renewed_before(lifetime: chrono::Duration, most: Duration) -> chrono::Duration {
+    let share = if lifetime < chrono::Duration::days(10) {
+        2
+    } else {
+        3
+    };
+    chrono::Duration::from_std(most)
+        .unwrap_or(lifetime)
+        .min(lifetime / share)
+}
 
 /// The crypto of HOSTRIX (aws-lc-rs).
 pub fn provider() -> Arc<CryptoProvider> {
@@ -319,6 +334,20 @@ impl Resolver {
         })
     }
 
+    /// The certificate of the address of this server, if it has one.
+    fn of_an_address(&self) -> Option<Arc<CertifiedKey>> {
+        let keys = self
+            .keys
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let found = keys
+            .iter()
+            .filter(|(name, _)| name.parse::<Ipv4Addr>().is_ok());
+        found
+            .min_by_key(|(name, _)| *name)
+            .map(|(_, key)| key.clone())
+    }
+
     /// The domains served.
     pub fn domains(&self) -> Vec<String> {
         let mut domains: Vec<String> = self
@@ -347,7 +376,11 @@ impl Resolver {
 
 impl ResolvesServerCert for Resolver {
     fn resolve(&self, client_hello: ClientHello<'_>) -> Option<Arc<CertifiedKey>> {
-        client_hello.server_name().and_then(|name| self.find(name))
+        match client_hello.server_name() {
+            Some(name) => self.find(name),
+            // Who asks for an address says no name.
+            None => self.of_an_address(),
+        }
     }
 }
 
@@ -479,8 +512,8 @@ impl Certificates {
     }
 
     fn due(&self, info: &CertificateInfo, now: DateTime<Utc>) -> bool {
-        let before = chrono::Duration::from_std(self.renew_before).unwrap_or_default();
-        info.not_after - before <= now
+        let lifetime = info.not_after - info.not_before;
+        info.not_after - renewed_before(lifetime, self.renew_before) <= now
     }
 
     /// Whether a certificate for `domain` is on this server (on a server

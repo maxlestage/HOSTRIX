@@ -179,6 +179,17 @@ An Nx repository is read likewise: its applications are those of `project.json`
 they make (`dist/apps/shop`…) is read in their configuration: Angular with or
 without a server, Next.js, Vite, NestJS, Express, Fastify.
 
+A repository may hold several applications (`backend/` and `frontend/`, `apps/*`): make one
+in HOSTRIX for each, with the same repository, and choose its folder in its settings (*What
+it asks for*), from the phone; or `PUT /v1/apps/:id/needs/app.root` with
+`{"choice": "modified", "value": "frontend"}`, before the first deployment too. This choice
+comes before `app.root`. Each folder may have its own `hostrix.toml`: the nearest to the
+application is read; that of the root is for the folders that have none, unless it names
+another folder. A push that only changes the folders of the other applications does not
+deploy this one again; it does when the repository installs its packages together, or when a
+file of its folder leads to those beside it (`../shared`). Its audit log says why a push
+deployed nothing (`push.left_aside`).
+
 A project of plain files, written so or made by a build (Vite, Astro, Hugo…),
 is served by HOSTRIX itself, natively:
 
@@ -225,6 +236,10 @@ that nothing is answered twice. It is started again when it stops. The preview o
 request is built and not started, unless `[deploy] in_previews = true`. If it serves pages too,
 give it `health.path`, or `health.tcp = true`.
 
+Without `health.path`, opening the port is what counts. A new release is also asked something
+(`GET /`), whatever it answers: a server that opens its port and then stops, because it lacks a
+variable or its database, is not put online.
+
 ## `hostrix.toml` of a repository
 
 Optional, at the root of the repository, to say what detection cannot guess.
@@ -243,8 +258,8 @@ test = "cargo test --release --locked"   # a failure stops the deployment
 dockerfile = "docker/Dockerfile"         # when it is not at the root of the project
 target = "production"                    # its stage, when it is not the last one
 output = "target/release/api"
-memory_mib = 4096
-timeout_secs = 1800
+memory_mib = 4096        # the least of this and builds.memory_mib
+timeout_secs = 1800      # the same with the time limit of the server
 env = { RUSTFLAGS = "-C target-cpu=native" }
 
 [run]
@@ -272,8 +287,8 @@ healthy_threshold = 1
 unhealthy_threshold = 3
 
 [deploy]
-branch = "main"
-auto = true
+branch = "main"            # a push to another branch is not deployed
+auto = true                # false: only when asked
 strategy = "zero_downtime" # standard, zero_downtime (default)
 command = "npx prisma migrate deploy"   # once, before the instances of a new release
 command_timeout_secs = 900
@@ -626,6 +641,14 @@ with a value is set; a required one, or a secret, accepted is checked: the
 deployment stops before building, naming what is missing, until it is in the
 secrets or in `[env]`. A secret is never given a value here.
 
+The keys that only the application uses (`APP_KEYS`, `JWT_SECRET`, `SECRET_KEY_BASE`…, that
+sign its sessions or encrypt its data) come from nobody: *Make its keys*, in its settings, or
+`POST /v1/apps/:id/needs/keys`, draws them at random, keeps them in the secrets and accepts
+them. An example value that only holds the place (`tobemodified`, `changeme`) is asked for. An
+application that stops at its start says, in the error of the deployment, what it still
+expects. **Strapi** keeps its files in `public/uploads` and its SQLite database in `.tmp`: both
+volumes are proposed.
+
 The dashboard shows all this in the settings of the application: accept, change, refuse or decide
 again, then deploy.
 
@@ -637,7 +660,7 @@ again, then deploy.
 - A custom domain: add it (`POST /v1/apps/:id/domains`, `{"hostname":
   "shop.example.com"}`), point it to the server, then verify it
   (`POST /v1/apps/:id/domains/:hostname/verify`): it must resolve only to the
-  addresses of `domains.server_addresses`. For an application of an
+  addresses of the server (found by itself, or `domains.server_addresses`). For an application of an
   organisation, it is also proved to be the organisation's, once: a record
   `TXT _hostrix.shop.example.com` (or of a domain above, `_hostrix.example.com`)
   with the value that the answer gives. Until then it is not served; once it

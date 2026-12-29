@@ -11,6 +11,12 @@ défaut : un fichier vide fonctionne. L'exemple commenté est
   deux tirets bas entre section et clé (`HOSTRIX_API__LISTEN=127.0.0.1:9000`,
   `HOSTRIX_BACKUPS__S3__SECRET_ACCESS_KEY=…`). Les secrets sont mieux
   donnés ainsi.
+- **Ce qui se choisit depuis le tableau de bord** : les bases de données et les buckets de ce
+  serveur (`PUT /v1/server/services/:service`). Le choix est gardé dans
+  `/var/lib/hostrix/chosen.toml`, passe avant `hostrix.toml` et suit le serveur dans ses
+  sauvegardes. La variable `HOSTRIX_DATABASES__ENABLED` (ou `HOSTRIX_OBJECTS__ENABLED`) le réserve
+  à qui administre le système. De même la destination des sauvegardes (`PUT /v1/server/backups`),
+  quand `[backups]` n'en a pas : elle est gardée avec ses clés dans `secrets/backups.toml`.
 - `hostrix.env`, à côté de `hostrix.toml`, prend les mêmes réglages, un par
   ligne : c'est la place des secrets. Les variables du processus passent avant
   lui. Pour le créer :
@@ -33,7 +39,7 @@ défaut : un fichier vide fonctionne. L'exemple commenté est
 | --- | --- | --- |
 | `listen` | `127.0.0.1:7070` | Où écoutent l'API et le tableau de bord |
 | `dashboard_dir` | `/usr/share/hostrix/dashboard` | Le tableau de bord servi sur `/` |
-| `public_url` | aucune | L'adresse du tableau de bord. En `https://`, dès qu'il y a des certificats (`proxy.acme_email`), HOSTRIX l'y publie lui-même, avec l'API et les webhooks ([comment](install.md#le-tableau-de-bord)) |
+| `public_url` | aucune | L'adresse du tableau de bord. En `https://`, dès qu'il y a des certificats (`proxy.acme_email`), HOSTRIX l'y publie lui-même, à un nom ou à l'adresse IPv4 publique du serveur, avec l'API et les webhooks ([comment](install.md#le-tableau-de-bord)). Un nom choisi depuis la page Serveur passe devant, sans la remplacer |
 | `rate_limit_per_second`, `rate_limit_burst` | `20`, `50` | Requêtes permises par adresse |
 | `trust_proxy` | `false` | Lire l'adresse du client dans `X-Forwarded-For` (seulement quand un autre proxy, qui l'écrit, publie l'API à la place de HOSTRIX) |
 
@@ -43,7 +49,7 @@ défaut : un fichier vide fonctionne. L'exemple commenté est
 | --- | --- | --- |
 | `http_port`, `https_port` | `80`, `443` | Les ports du proxy (aussi dans `hostrixd.socket`) |
 | `certificates` | `acme` | `acme` : Let's Encrypt (avec `acme_email`) ; `local` : une autorité du serveur (serveurs internes ou de préproduction), sa racine à approuver dans `data_dir/ssl/local-authority.pem` |
-| `acme_email` | aucune | Avec elle, chaque domaine d'une application reçoit un certificat Let's Encrypt, renouvelé 30 jours avant son expiration ; HTTP redirige alors vers HTTPS |
+| `acme_email` | aucune | Avec elle, chaque domaine d'une application reçoit un certificat Let's Encrypt, renouvelé 30 jours avant son expiration (plus tôt dans sa vie s'il est court) ; HTTP redirige alors vers HTTPS |
 | `app_port_start`, `app_port_end` | `41000`, `41999` | Les ports locaux donnés aux instances |
 | `max_body_mib` | `100` | Le plus grand corps de requête |
 | `max_connections` | `10000` | Connexions clientes simultanées ; les suivantes attendent |
@@ -91,7 +97,7 @@ défaut : un fichier vide fonctionne. L'exemple commenté est
 | Clé | Par défaut | Sens |
 | --- | --- | --- |
 | `base` | aucune | Chaque application reçoit `<nom>.<base>` ; le joker `*.<base>` doit pointer vers le serveur |
-| `server_addresses` | aucune | Les adresses publiques du serveur : un domaine personnalisé est vérifié s'il ne résout que vers elles |
+| `server_addresses` | trouvées seules | Les adresses publiques du serveur, à dire quand il est derrière un routeur qui les traduit : un domaine personnalisé est vérifié s'il ne résout que vers elles |
 
 ## `[network]`
 
@@ -185,7 +191,7 @@ Voir [Exploitation](operations.md#sauvegardes).
 | `push` | `true` | Chacun peut être prévenu sur ses propres appareils (*Mon compte → Notifications*) ; demande `api.public_url` en `https://` |
 | `push_services` | aucun | Services de notification de navigateurs en plus de ceux d'Apple, Google, Mozilla et Microsoft (`push.example.com`, `*.example.com`) |
 | `smtp.host`, `smtp.port`, `smtp.security`, `smtp.username`, `smtp.password`, `smtp.from` | aucune | Le serveur de courrier des canaux e-mail (`starttls`, `tls` ou `none`) |
-| `[[alerts.channels]]` | aucun | `name`, `kind` (`email`, `slack`, `discord`, `webhook`, `plugin`), `to`, `url` ou `plugin` (le nom d'un [plugin](#plugins) installé), `secret` pour les webhooks signés |
+| `[[alerts.channels]]` | aucun | `name`, `kind` (`email`, `slack`, `discord`, `ntfy`, `telegram`, `webhook`, `plugin`), `to` (les adresses, ou l'identifiant du chat Telegram), `url` ou `plugin` (le nom d'un [plugin](#plugins) installé), `secret` pour les webhooks signés, le jeton de ntfy ou celui du robot Telegram. D'autres s'ajoutent sans redémarrer depuis la page [Alertes](operations.md#surveillance-et-alertes) |
 | `[[alerts.rules]]` | aucune | `min_severity` et `channels` ; sans règle, avertissements et alertes critiques vont partout |
 | `[[alerts.thresholds]]` | aucune | Vos propres alertes sur une durée : `name`, `on` (`server` par défaut, `apps`, ou le nom d'une application), `metric`, `above`, `for_minutes` (1 à 1440), `severity` (`warning` par défaut, ou `critical`) ; voir [Exploitation](operations.md) |
 

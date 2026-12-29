@@ -90,6 +90,7 @@ pub mod leak;
 pub mod mode;
 pub mod node;
 pub mod previews;
+mod pushes;
 pub mod repairs;
 pub mod room;
 pub mod sleep;
@@ -580,11 +581,41 @@ impl Deployer {
         let result = self
             .run(&mut tracker, environment.id, &deployment.commit)
             .await;
+        let result = match result {
+            Err(HostrixError::Unavailable(why)) if why.contains(node::STOPPED) => {
+                let asked = self.not_given(app).await.unwrap_or_default();
+                Err(HostrixError::Unavailable(if asked.is_empty() {
+                    why
+                } else {
+                    format!("{why}; it asks for {}, not given yet", asked.join(", "))
+                }))
+            }
+            result => result,
+        };
         let outcome = self.conclude(tracker, result).await;
         if outcome.is_err() {
             self.recover_after_failure(app, environment.id).await;
         }
         outcome
+    }
+
+    /// The variables that `app` needs, that nobody gave nor decided.
+    async fn not_given(&self, app: AppId) -> HostrixResult<Vec<String>> {
+        let Some(proposal) = self.stores.needs().proposal(app).await? else {
+            return Ok(Vec::new());
+        };
+        let proposal: hostrix_manifest::proposal::Proposal =
+            serde_json::from_str(&proposal.body).unwrap_or_default();
+        let decided = self.stores.needs().decisions(app).await?;
+        let secrets = match &self.secrets {
+            Some(vault) => vault.list(app).await?,
+            None => Vec::new(),
+        };
+        Ok((proposal.items.into_iter())
+            .filter(|item| item.required && !decided.iter().any(|d| d.key == item.key))
+            .filter_map(|item| Some(item.key.strip_prefix("env.")?.to_owned()))
+            .filter(|name| !secrets.iter().any(|secret| secret.name == *name))
+            .collect())
     }
 
     /// `release` is live: when it is in production, `app` is no longer in
@@ -744,6 +775,7 @@ impl Deployer {
 
         // 3. Read the manifest.
         t.begin().await?;
+        let folder = self.folder_of(app).await?;
         let manifest = {
             let dir = checkout.path.clone();
             tokio::task::spawn_blocking(move || Manifest::read(&dir))
@@ -752,26 +784,26 @@ impl Deployer {
         };
         match &manifest {
             Some(_) => t.done(),
-            None => t.skip("no hostrix.toml: detection decides"),
+            None => t.skip("no hostrix.toml at its root: detection decides"),
         }
 
         // 4. Analyze the project.
         t.begin().await?;
-        // The same files make the same plan: read once per tree.
-        let (mut plan, needs): (Plan, _) = match self.caches.detection(&checkout.tree) {
+        // The same files make the same plan: read once per tree and folder.
+        let key = match &folder {
+            Some(folder) if !checkout.tree.is_empty() => format!("{} {folder}", checkout.tree),
+            _ => checkout.tree.clone(),
+        };
+        let (mut plan, needs): (Plan, _) = match self.caches.detection(&key) {
             Some(known) => known,
             None => {
                 let dir = checkout.path.clone();
-                let manifest = manifest.clone();
                 let (plan, needs) = tokio::task::spawn_blocking(move || {
-                    let root = manifest.as_ref().and_then(|m| m.app.root.as_deref());
-                    let analysis = hostrix_detector::analyze(&dir, root)?;
-                    let plan = hostrix_manifest::plan::plan(manifest.as_ref(), &analysis)?;
-                    HostrixResult::Ok((plan, analysis.needs))
+                    hostrix_manifest::plan::read(&dir, folder.as_deref())
                 })
                 .await
                 .map_err(|e| HostrixError::other(e.to_string()))??;
-                self.caches.remember(&checkout.tree, &plan, &needs);
+                self.caches.remember(&key, &plan, &needs);
                 (plan, needs)
             }
         };
@@ -1377,6 +1409,15 @@ impl Deployer {
         Ok((release.id, new, url))
     }
 
+    /// The folder chosen for `app` in its repository, when one was.
+    async fn folder_of(&self, app: AppId) -> HostrixResult<Option<String>> {
+        let decisions = self.stores.needs().decisions(app).await?;
+        Ok(decisions
+            .into_iter()
+            .find(|decision| decision.key == hostrix_manifest::proposal::FOLDER)
+            .and_then(|decision| decision.value))
+    }
+
     /// Keeps what `needs` proposes for `app` (read from `commit`), and
     /// applies to `plan` what people decided about it.
     async fn apply_needs(
@@ -1780,6 +1821,8 @@ impl Deployer {
                 env.extend(secrets.iter().map(|(k, v)| (k.clone(), v.clone())));
                 env
             },
+            // A function runs for whoever asks.
+            asked: kind == Placed::New && frozen.stack != hostrix_contracts::model::Stack::Wasm,
         };
 
         // 12. Reserve a port for each instance: those that never stopped, in
@@ -3693,7 +3736,11 @@ impl Deployer {
                             for name in names {
                                 let deployer = self.clone();
                                 let commit = commit.clone();
+                                let branch = branch.clone();
                                 tokio::spawn(async move {
+                                    if deployer.leaves(app, &name, Some(&branch), &commit).await {
+                                        return;
+                                    }
                                     if let Err(error) =
                                         deployer.deploy_to(app, &name, &commit, Trigger::Push).await
                                     {
@@ -3709,8 +3756,12 @@ impl Deployer {
                 }
                 if *deploy {
                     let deployer = self.clone();
-                    let commit = commit.clone();
+                    let (commit, branch) = (commit.clone(), branch.clone());
                     queues.push(app, async move {
+                        let branch = branch.as_deref();
+                        if deployer.leaves(app, "production", branch, &commit).await {
+                            return;
+                        }
                         if let Err(error) = deployer.deploy(app, &commit, Trigger::Push).await {
                             tracing::warn!(%app, %error, "the deployment failed");
                         }

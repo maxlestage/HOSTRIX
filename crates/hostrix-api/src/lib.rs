@@ -70,6 +70,7 @@ pub const SUPPORTED_VERSIONS: &[&str] = &["v1", "v2"];
 pub const VERSION_HEADER: &str = "hostrix-api-version";
 
 pub mod access;
+pub mod address;
 pub mod advice;
 pub mod alerts;
 pub mod approvals;
@@ -83,6 +84,7 @@ pub mod clusters;
 pub mod copies;
 pub mod dashboard;
 pub mod databases;
+pub mod destination;
 pub mod disks;
 pub mod domains;
 pub mod doors;
@@ -118,6 +120,7 @@ pub mod reports;
 pub mod rules;
 pub mod secrets;
 pub mod security;
+pub mod services;
 pub mod setup;
 pub mod status;
 pub mod templates;
@@ -698,6 +701,16 @@ pub const ROUTES: &[RouteSpec] = &[
     route(
         "POST",
         "/v1/alerts/test",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
+        "PUT",
+        "/v1/alerts/channels/:channel",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
+        "DELETE",
+        "/v1/alerts/channels/:channel",
         Access::Needs(Permission::ManageSettings),
     ),
     route(
@@ -1472,6 +1485,51 @@ pub const ROUTES: &[RouteSpec] = &[
     ),
     route(
         "GET",
+        "/v1/server/address",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
+        "PUT",
+        "/v1/server/address",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
+        "DELETE",
+        "/v1/server/address",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
+        "GET",
+        "/v1/server/backups",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
+        "PUT",
+        "/v1/server/backups",
+        Access::Needs(Permission::ManageOwners),
+    ),
+    route(
+        "DELETE",
+        "/v1/server/backups",
+        Access::Needs(Permission::ManageOwners),
+    ),
+    route(
+        "POST",
+        "/v1/server/backups",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
+        "GET",
+        "/v1/server/services",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
+        "PUT",
+        "/v1/server/services/:service",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
+        "GET",
         "/v1/updates",
         Access::Needs(Permission::ManageSettings),
     ),
@@ -1531,6 +1589,16 @@ pub const ROUTES: &[RouteSpec] = &[
         "GET",
         "/v1/apps/:id/needs",
         Access::Needs(Permission::ViewApps),
+    ),
+    route(
+        "POST",
+        "/v1/apps/:id/needs/keys",
+        Access::Needs(Permission::ManageSecrets),
+    ),
+    route(
+        "POST",
+        "/v1/apps/:id/needs/database",
+        Access::Needs(Permission::ManageSecrets),
     ),
     route(
         "PUT",
@@ -1742,6 +1810,12 @@ pub struct ApiState {
     pub copies: Option<hostrix_backup::Copies>,
     /// What prepares the updates of HOSTRIX itself.
     pub updates: Option<updates::Updates>,
+    /// The other addresses this HOSTRIX is at, beside `public_url`.
+    pub also_at: Vec<String>,
+    /// What keeps the channels of the alerts added from the dashboard.
+    pub channels: Option<Arc<dyn alerts::Channels>>,
+    /// What decides of the services of this server.
+    pub services: Option<Arc<dyn services::Services>>,
     /// The external plugins, when the server holds some or may.
     pub plugins: Option<Arc<hostrix_plugins::Plugins>>,
     /// The logs of the applications.
@@ -1834,6 +1908,9 @@ impl ApiState {
             buckets: None,
             copies: None,
             updates: None,
+            also_at: Vec::new(),
+            channels: None,
+            services: None,
             plugins: None,
             logs: None,
             metrics: None,
@@ -2248,6 +2325,9 @@ pub fn app(state: ApiState) -> App {
     quorum::routes(&mut app);
     regions::routes(&mut app);
     updates::routes(&mut app);
+    services::routes(&mut app);
+    address::routes(&mut app);
+    destination::routes(&mut app);
     plugins::routes(&mut app);
     network::routes(&mut app);
     logs::routes(&mut app);

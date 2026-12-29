@@ -25,16 +25,19 @@ use std::sync::{Arc, Mutex, PoisonError};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+pub mod address;
 pub mod advice;
 pub mod approvals;
 pub mod backups;
 pub mod bills;
 pub mod buckets;
+pub mod channels;
 pub mod cluster;
 pub mod connect;
 pub mod copies;
 pub mod databases;
 pub mod deploy;
+pub mod destination;
 pub mod disks;
 pub mod edge;
 pub mod executions;
@@ -58,6 +61,7 @@ pub mod regions;
 pub mod security;
 pub mod services;
 pub mod settings;
+pub mod supply;
 mod ui;
 mod ui_more;
 mod ui_pages;
@@ -327,6 +331,8 @@ pub enum Screen {
     Advice,
     /// The buckets.
     Buckets,
+    /// The backups of the whole server.
+    Backups,
     /// What waits for the answer of the person.
     Approvals,
     /// One incident, by number.
@@ -442,6 +448,12 @@ pub(crate) enum Key {
     /// Of the disks and buckets of an organisation, elsewhere.
     Copies(String),
     CopyAsked,
+    /// What the server gives beside the applications.
+    Supply,
+    SupplyChosen,
+    /// The backups of the server, and one asked now.
+    Destination,
+    DestinationAsked,
     DatabaseOrganizations,
     DatabaseEngines,
     /// Those of an organisation.
@@ -523,6 +535,11 @@ pub(crate) enum Key {
     AppDeleted,
     Alerts,
     AlertsTested,
+    /// Where HOSTRIX itself is.
+    Address,
+    /// A channel added, or removed.
+    ChannelAdded,
+    ChannelRemoved,
     Runtimes,
     Database,
     Github,
@@ -666,6 +683,8 @@ pub struct Dashboard {
     pub app_usage: Load<model::Usage>,
     /// The backups of the application shown.
     pub backups: Load<backups::Backups>,
+    /// Whether those of the server go nowhere.
+    pub backups_off: bool,
     /// What would be lost of it, and how long it would take to be back.
     pub recovery: Load<backups::Recovery>,
     /// What answers before the instances of the application shown.
@@ -749,6 +768,14 @@ pub struct Dashboard {
     pub buckets: buckets::Buckets,
     /// What is copied elsewhere.
     pub copies: copies::Copies,
+    /// Where HOSTRIX itself is.
+    pub address: address::Place,
+    /// A channel of the alerts being typed.
+    pub channel: channels::Form,
+    /// What the server gives beside the applications.
+    pub supply: supply::Supply,
+    /// The backups of the server.
+    pub destination: destination::Destination,
     /// The incidents, the newest first.
     pub incidents: Load<Vec<model::Incident>>,
     /// The one shown whole.
@@ -820,10 +847,15 @@ fn parse<T: DeserializeOwned>(answer: &Answer) -> Load<T> {
 /// The message of a problem the API answered (`{"detail": …}`), or the
 /// failure as it is.
 pub fn problem(failure: &Failure) -> String {
-    serde_json::from_str::<serde_json::Value>(&failure.message)
+    let said = serde_json::from_str::<serde_json::Value>(&failure.message)
         .ok()
         .and_then(|v| v.get("detail").and_then(|d| d.as_str()).map(str::to_owned))
-        .unwrap_or_else(|| failure.message.clone())
+        .unwrap_or_else(|| failure.message.clone());
+    // For a person, what is wrong is enough: not the kind of the error.
+    match said.strip_prefix("invalid input: ") {
+        Some(why) => why.to_owned(),
+        None => said,
+    }
 }
 
 impl Dashboard {
@@ -854,6 +886,10 @@ impl Dashboard {
             advice: advice::Advice::default(),
             buckets: buckets::Buckets::default(),
             copies: copies::Copies::default(),
+            address: address::Place::default(),
+            channel: channels::Form::default(),
+            supply: supply::Supply::default(),
+            destination: destination::Destination::default(),
             incidents: Load::NotAsked,
             incident: incident::Shown::default(),
             approvals: approvals::Approvals::default(),
@@ -903,6 +939,7 @@ impl Dashboard {
             app_traffic: Load::NotAsked,
             app_usage: Load::NotAsked,
             backups: Load::NotAsked,
+            backups_off: false,
             recovery: Load::NotAsked,
             app_edge: Load::NotAsked,
             vulnerabilities: Load::NotAsked,
@@ -1174,6 +1211,10 @@ impl Dashboard {
         self.advice = advice::Advice::default();
         self.buckets = buckets::Buckets::default();
         self.copies = copies::Copies::default();
+        self.address = address::Place::default();
+        self.channel = channels::Form::default();
+        self.supply = supply::Supply::default();
+        self.destination = destination::Destination::default();
         self.incidents = Load::NotAsked;
         self.incident = incident::Shown::default();
         self.approvals = approvals::Approvals::default();
@@ -1220,6 +1261,8 @@ impl Dashboard {
                     "/v1/metrics?window=1h".into(),
                     None,
                 );
+                self.address.seen = Load::Loading;
+                self.ask_address();
             }
             Screen::Users => {
                 self.users = Load::Loading;
@@ -1295,6 +1338,10 @@ impl Dashboard {
             Screen::Cluster(name) => {
                 self.said = None;
                 self.ask_cluster(name);
+            }
+            Screen::Backups => {
+                self.said = None;
+                self.ask_destination();
             }
             Screen::Buckets => {
                 self.said = None;
@@ -1632,6 +1679,9 @@ impl Dashboard {
             || self.advice.waiting()
             || self.buckets.waiting()
             || self.copies.sending
+            || self.channel.sending
+            || self.supply.sending
+            || matches!(self.destination.seen, Load::Loading)
             || self.approvals.sending
             || matches!(self.approvals.waiting, Load::Loading)
             || self.acting.sending

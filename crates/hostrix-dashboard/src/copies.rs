@@ -7,7 +7,7 @@ use serde::Deserialize;
 use crate::i18n::{fill, t, tw};
 use crate::model::{bytes, day_time};
 use crate::ui::{accent, amber, loading, muted, red};
-use crate::{Answer, Dashboard, Failure, Key, Load, model, parse, problem};
+use crate::{Answer, Dashboard, Failure, Key, Load, Screen, model, parse, problem};
 
 /// How long between two readings while something is being done, in seconds.
 const AGAIN: f64 = 3.0;
@@ -136,8 +136,13 @@ pub(crate) fn part(d: &mut Dashboard, ui: &mut egui::Ui, kinds: &[&str]) {
     ui.add_space(12.0);
     ui.label(RichText::new(t("Copies elsewhere")).strong());
     if d.copies.off {
-        let text = t("Nothing is copied away from this server: to, in [copies], says where.");
+        let text = t(
+            "Nothing is copied away from this server: a bucket chosen for its backups takes that too; or to, in [copies], says where.",
+        );
         ui.label(RichText::new(text).color(amber()));
+        if ui.button(t("The backups of this server")).clicked() {
+            d.open(Screen::Backups);
+        }
         return;
     }
     if loading(ui, &d.copies.all) {

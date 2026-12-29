@@ -312,6 +312,8 @@ fn calls(code: &str) -> Option<String> {
             | "removereference" | "removebelongsto" | "removetimestamps" => Some("drops a column"),
             "renametable" | "renamemodel" => Some("renames a table"),
             "renamecolumn" | "renamefield" => Some("renames a column"),
+            // Prisma 8.
+            "altercolumntype" => Some("changes the type of a column"),
             "changecolumn" => Some("changes the type of a column"),
             // Alembic and Entity Framework use it for a default value too.
             "altercolumn" => {

@@ -273,6 +273,7 @@ async fn nodes_are_updated_one_by_one_and_a_bad_program_goes_back() {
         unhealthy_threshold: 5,
         dir: None,
         env: BTreeMap::new(),
+        asked: false,
     };
     world
         .ask("node-a", NodeCommand::Start { spec: spec.clone() })

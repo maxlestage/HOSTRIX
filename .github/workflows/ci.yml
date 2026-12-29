@@ -182,6 +182,9 @@ jobs:
       - name: The databases (PostgreSQL, MariaDB, MySQL, Valkey, Redis, in their containers)
         if: matrix.arch == 'x86_64'
         run: HOSTRIX_DATABASES=all cargo test --locked -p hostrix-databases --test engines -- --nocapture
+      - name: A certificate for the address of a server without a domain (Pebble, the ACME authority of tests)
+        if: matrix.arch == 'x86_64'
+        run: ./scripts/test-acme.sh
       - name: An application and its volume (a real container, hostrixd without any privilege)
         if: matrix.arch == 'x86_64'
         run: HOSTRIX_DOCKER=1 cargo test --locked -p hostrix-container --test docker

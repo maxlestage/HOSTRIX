@@ -88,6 +88,18 @@ fn backups_open_only_whole_and_with_their_key() {
 }
 
 #[test]
+fn a_backup_is_due_from_the_last_one_kept_not_from_the_start() {
+    let now = Utc::now();
+    let (hour, day) = (Duration::from_secs(3600), Duration::from_secs(86_400));
+    let ago = |hours| Some(now - chrono::Duration::hours(hours));
+    assert_eq!(until_due(ago(5), now, day), hour * 19);
+    assert_eq!(until_due(ago(30), now, day), SOON);
+    assert_eq!(until_due(None, now, day), SOON);
+    // A clock put back.
+    assert_eq!(until_due(ago(-2), now, day), day);
+}
+
+#[test]
 fn the_backup_key_is_kept_in_a_private_file() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("secrets/backup.key");

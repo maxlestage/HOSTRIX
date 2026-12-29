@@ -188,6 +188,17 @@ Un repositorio Nx se lee igual: sus aplicaciones son las de `project.json` (o de
 (`dist/apps/tienda`…) se lee en su configuración: Angular con o sin servidor,
 Next.js, Vite, NestJS, Express, Fastify.
 
+Un repositorio puede tener varias aplicaciones (`backend/` y `frontend/`, `apps/*`): cree una
+en HOSTRIX para cada una, con el mismo repositorio, y elija su carpeta en sus ajustes (*Lo que
+pide*), desde el teléfono; o `PUT /v1/apps/:id/needs/app.root` con
+`{"choice": "modified", "value": "frontend"}`, también antes del primer despliegue. Esta
+elección pasa antes que `app.root`. Cada carpeta puede tener su `hostrix.toml`: se lee el más
+cercano a la aplicación; el de la raíz sirve para las carpetas que no tienen, salvo que nombre
+otra carpeta. Un envío que solo cambia las carpetas de las otras aplicaciones no despliega de
+nuevo esta; sí lo hace cuando el repositorio instala sus paquetes juntos, o cuando un archivo
+de su carpeta lleva a las de al lado (`../comun`). Su registro de auditoría dice por qué un
+envío no desplegó nada (`push.left_aside`).
+
 Un proyecto de simples archivos, escritos tal cual o producidos por una
 construcción (Vite, Astro, Hugo…), lo sirve el propio HOSTRIX, de forma nativa:
 
@@ -237,6 +248,10 @@ lleva a él, nunca se duerme, y la versión anterior se detiene antes de que arr
 una pull request se construye sin arrancarla, salvo con `[deploy] in_previews = true`. Si también
 sirve páginas, dele `health.path`, o `health.tcp = true`.
 
+Sin `health.path`, lo que cuenta es que se abra el puerto. A una versión nueva se le pregunta
+además algo (`GET /`), responda lo que responda: un servidor que abre su puerto y luego se
+detiene, porque le falta una variable o su base, no se pone en línea.
+
 ## El `hostrix.toml` de un repositorio
 
 Opcional, en la raíz del repositorio, para decir lo que la detección no puede
@@ -256,8 +271,8 @@ test = "cargo test --release --locked"   # un fallo detiene el despliegue
 dockerfile = "docker/Dockerfile"         # cuando no está en la raíz del proyecto
 target = "production"                    # su etapa, cuando no es la última
 output = "target/release/api"
-memory_mib = 4096
-timeout_secs = 1800
+memory_mib = 4096        # el menor entre este y builds.memory_mib
+timeout_secs = 1800      # lo mismo con el plazo del servidor
 env = { RUSTFLAGS = "-C target-cpu=native" }
 
 [run]
@@ -285,8 +300,8 @@ healthy_threshold = 1
 unhealthy_threshold = 3
 
 [deploy]
-branch = "main"
-auto = true
+branch = "main"            # un envío a otra rama no se despliega
+auto = true                # false: solo cuando se pide
 strategy = "zero_downtime" # standard, zero_downtime (por defecto)
 command = "npx prisma migrate deploy"   # una vez, antes de las instancias de una nueva versión
 command_timeout_secs = 900
@@ -648,6 +663,14 @@ con un valor se define; una obligatoria, o un secreto, aceptada se comprueba:
 el despliegue se detiene antes de compilar, nombrando lo que falta, hasta que
 esté en los secretos o en `[env]`. Un secreto nunca recibe un valor aquí.
 
+Las claves que solo utiliza la aplicación (`APP_KEYS`, `JWT_SECRET`, `SECRET_KEY_BASE`…, que
+firman sus sesiones o cifran sus datos) no vienen de nadie: *Crear sus claves*, en sus ajustes,
+o `POST /v1/apps/:id/needs/keys`, las saca al azar, las guarda en los secretos y las acepta. Un
+valor de ejemplo que solo ocupa el lugar (`tobemodified`, `changeme`) se pide. Una aplicación
+que se detiene al arrancar dice, en el error del despliegue, lo que todavía espera. **Strapi**
+guarda sus archivos en `public/uploads` y su base SQLite en `.tmp`: se proponen los dos
+volúmenes.
+
 El panel muestra todo esto en los ajustes de la aplicación: aceptar, cambiar, rechazar o decidir
 de nuevo, y luego desplegar.
 
@@ -659,7 +682,7 @@ de nuevo, y luego desplegar.
 - Un dominio propio: añádalo (`POST /v1/apps/:id/domains`,
   `{"hostname": "tienda.example.com"}`), apúntelo al servidor, y verifíquelo
   (`POST /v1/apps/:id/domains/:hostname/verify`): solo debe resolver hacia las
-  direcciones de `domains.server_addresses`. Para una aplicación de una
+  direcciones del servidor (halladas solas, o `domains.server_addresses`). Para una aplicación de una
   organización, hay que probar además, una vez, que es suyo: un registro
   `TXT _hostrix.tienda.example.com` (o de un dominio superior,
   `_hostrix.example.com`) con el valor que da la respuesta. Hasta entonces no

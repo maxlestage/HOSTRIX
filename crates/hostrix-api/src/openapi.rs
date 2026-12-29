@@ -1868,6 +1868,82 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ),
     )
     .schema(
+        "ServerService",
+        object(
+            &["name", "enabled", "why_not", "room"],
+            json!({
+                "name": { "type": "string", "enum": ["databases", "objects"] },
+                "enabled": { "type": "boolean" },
+                "why_not": { "type": ["string", "null"], "description": "Why it cannot be turned on, or decided here." },
+                "room": { "oneOf": [{ "type": "null" }, object(
+                    &["memory_mib", "disk_mib", "server_memory_mib", "free_disk_mib"],
+                    json!({
+                        "memory_mib": { "type": "integer", "description": "What it has; while it is off, what is proposed." },
+                        "disk_mib": { "type": "integer" },
+                        "server_memory_mib": { "type": "integer", "description": "What the server has." },
+                        "free_disk_mib": { "type": "integer" }
+                    }),
+                )] }
+            }),
+        ),
+    )
+    .schema(
+        "AlertChannel",
+        object(
+            &["name", "kind", "to"],
+            json!({
+                "name": { "type": "string" },
+                "kind": { "type": "string" },
+                "to": { "type": "string", "description": "The host of its address, or the addresses of its e-mails: never a secret." }
+            }),
+        ),
+    )
+    .schema(
+        "ServerAddress",
+        object(
+            &["at", "also", "ip", "why_not"],
+            json!({
+                "at": { "type": ["string", "null"], "description": "Where its dashboard, its API and its webhooks are." },
+                "also": { "type": ["string", "null"], "description": "The address of its configuration, where it is too when `at` was chosen from the dashboard." },
+                "ip": { "type": ["string", "null"], "description": "The address of the server on the Internet, for the DNS of a name." },
+                "why_not": { "type": ["string", "null"], "description": "Why it is not decided here." }
+            }),
+        ),
+    )
+    .schema(
+        "ServerBackups",
+        object(
+            &["why_not", "bucket", "places", "every_hours", "sealed", "running", "last_error"],
+            json!({
+                "why_not": { "type": ["string", "null"], "description": "Why where they go is not decided here." },
+                "bucket": { "oneOf": [{ "type": "null" }, object(
+                    &["endpoint", "bucket", "prefix", "region", "access_key_id"],
+                    json!({
+                        "endpoint": { "type": "string" },
+                        "bucket": { "type": "string" },
+                        "prefix": { "type": "string", "description": "The folder in it; empty: none." },
+                        "region": { "type": "string" },
+                        "access_key_id": { "type": "string" }
+                    }),
+                )], "description": "The bucket chosen from the dashboard. Its key is never answered." },
+                "places": { "type": "array", "items": object(
+                    &["name", "at", "kept", "newest_at", "error"],
+                    json!({
+                        "name": { "type": "string" },
+                        "at": { "type": "string" },
+                        "kept": { "type": "integer", "description": "How many backups it holds." },
+                        "newest_at": { "type": ["string", "null"], "format": "date-time" },
+                        "error": { "type": ["string", "null"], "description": "Why it does not answer." }
+                    }),
+                ) },
+                "every_hours": { "type": "integer" },
+                "sealed": { "type": "boolean", "description": "Whether the keys of the server go with them, sealed under the passphrase: a new server restores nothing without." },
+                "running": { "type": "boolean" },
+                "last_error": { "type": ["string", "null"] }
+            }),
+        ),
+    )
+    .schema(
         "Updates",
         object(
             &["version", "signed", "preparation"],
@@ -2108,9 +2184,18 @@ fn schemas(spec: OpenApi) -> OpenApi {
         object(
             &["key", "area", "value", "required", "reason", "decision"],
             json!({
-                "key": { "type": "string", "description": "`env.NAME`, `storage.NAME`, `service.NAME`, `resources.memory_mib` or `resources.cpu_millis`." },
-                "area": { "type": "string", "enum": ["env", "secret", "storage", "service", "memory", "cpu", "release", "worker", "hour"] },
+                "key": { "type": "string", "description": "`env.NAME`, `storage.NAME`, `service.NAME`, `resources.memory_mib`, `resources.cpu_millis`, `deploy.command`, `workers.NAME`, `hours.NAME` or `app.root`." },
+                "area": { "type": "string", "enum": ["env", "secret", "storage", "service", "memory", "cpu", "release", "worker", "hour", "folder"] },
                 "value": { "type": "string", "description": "What is proposed: an example value (empty when none), a path, a variable name, a number." },
+                "database": object(&["engine", "name", "ready"], json!({
+                    "engine": { "type": "string", "enum": ["postgresql", "mariadb", "mysql", "valkey", "redis"] },
+                    "name": { "type": ["string", "null"], "description": "The one given to it; null while it can be made." },
+                    "ready": { "type": "boolean", "description": "Whether the application has its address." },
+                    "off": { "type": "boolean", "description": "Whether this server runs no databases, until it is told to (`PUT /v1/server/services/databases`)." },
+                    "organizations": { "type": "array", "items": { "type": "string" }, "description": "For an application of no organisation, those it may be put in to have one." }
+                })),
+                "own": { "type": "boolean", "description": "Whether it is a key that only the application uses, that HOSTRIX can make." },
+                "choices": { "type": "array", "items": { "type": "string" }, "description": "The values that are likely, when they are known: the folders of the applications of the repository." },
                 "required": { "type": "boolean", "description": "Whether the application fails without it (variables)." },
                 "reason": { "type": "string" },
                 "decision": {
@@ -5364,15 +5449,16 @@ fn describe(method: &str, path: &str) -> Operation {
         ("GET", "/v1/alerts") => ok(
             op.summary("The channels of the alerts and the last deliveries")
                 .description(
-                    "The newest first (200 kept), each with why it failed if it did. Answers 503 \
-                     when no channel is configured.",
+                    "The newest first (200 kept), each with why it failed if it did. `added`: the \
+                     channels added from the dashboard.",
                 )
                 .tag("system")
                 .operation_id("listAlerts")
                 .response_json(503, "No alert channel is configured", schema("Problem")),
             "The channels and the deliveries",
-            object(&["channels", "deliveries"], json!({
+            object(&["channels", "added", "deliveries"], json!({
                 "channels": { "type": "array", "items": { "type": "string" } },
+                "added": { "oneOf": [{ "type": "null" }, list_of("AlertChannel")], "description": "`null` when none can be added from here." },
                 "deliveries": list_of("Delivery")
             })),
         ),
@@ -5385,6 +5471,47 @@ fn describe(method: &str, path: &str) -> Operation {
             "One delivery per channel",
             list_of("Delivery"),
         ),
+        ("PUT", "/v1/alerts/channels/:channel") => invalid(ok(
+            op.summary("Adds a channel to the alerts, or changes one added so")
+                .description(
+                    "Once a test reached it. `slack`, `discord`, `ntfy` and `webhook` have a \
+                     `url` in HTTPS that leads to the Internet; `ntfy` may have an access token \
+                     and `webhook` a key signing its JSON, in `secret`; `telegram` has the token \
+                     of the bot in `secret` and the id of the chat in `to`; `email` has its \
+                     addresses in `to`, and `smtp` unless the configuration gives one. What is in \
+                     the configuration is changed there: 409. Audited.",
+                )
+                .tag("system")
+                .operation_id("addAlertChannel")
+                .body(body(&["kind"], json!({
+                    "kind": { "type": "string", "enum": ["email", "slack", "discord", "ntfy", "telegram", "webhook"] },
+                    "url": { "type": ["string", "null"] },
+                    "secret": { "type": ["string", "null"] },
+                    "to": { "type": "array", "items": { "type": "string" } },
+                    "smtp": { "oneOf": [{ "type": "null" }, object(
+                        &["host", "port", "username", "password", "from"],
+                        json!({
+                            "host": { "type": "string" },
+                            "port": { "type": "integer", "enum": [465, 587, 2525, 25], "description": "465: TLS from the start; else STARTTLS, always." },
+                            "username": { "type": "string" },
+                            "password": { "type": "string" },
+                            "from": { "type": "string" }
+                        }),
+                    )] }
+                })))
+                .response_json(409, "It is in the configuration, or there are too many", schema("Problem"))
+                .response_json(503, "None is added from here", schema("Problem")),
+            "The channel",
+            schema("AlertChannel"),
+        )),
+        ("DELETE", "/v1/alerts/channels/:channel") => op
+            .summary("Removes a channel added from the dashboard")
+            .description("Audited.")
+            .tag("system")
+            .operation_id("removeAlertChannel")
+            .response(204, "Removed")
+            .response_json(404, "No such channel added so", schema("Problem"))
+            .response_json(503, "None is added from here", schema("Problem")),
         ("GET", "/v1/status") => ok(
             op.summary("The state of the whole server")
                 .description(
@@ -6699,6 +6826,136 @@ fn describe(method: &str, path: &str) -> Operation {
                     .response_json(200, "Chosen", schema("DeployStrategy")),
             ),
         )),
+        ("GET", "/v1/server/backups") => ok(
+            op.summary("The backups of the whole server")
+                .description(
+                    "Where they go and what each place holds, asked of it now; the bucket \
+                     chosen from the dashboard, when it is.",
+                )
+                .tag("nodes")
+                .operation_id("getServerBackups")
+                .response_json(503, "This server does not decide of them", schema("Problem")),
+            "The backups",
+            schema("ServerBackups"),
+        ),
+        ("GET", "/v1/server/address") => ok(
+            op.summary("Where HOSTRIX itself is")
+                .description("The address of its dashboard, its API and its webhooks.")
+                .tag("nodes")
+                .operation_id("getServerAddress")
+                .response_json(503, "This server does not decide of it", schema("Problem")),
+            "The address",
+            schema("ServerAddress"),
+        ),
+        ("PUT", "/v1/server/address") => invalid(
+            op.summary("Puts HOSTRIX at a name")
+                .description(
+                    "The name must lead to this server, and has its certificate before it is \
+                     taken. hostrixd starts again with it, and stays at the address of its \
+                     configuration too: 409 while something is deployed, when an application is \
+                     at this name, or when it is not decided here. Audited.",
+                )
+                .tag("nodes")
+                .operation_id("setServerAddress")
+                .body(body(&["name"], json!({
+                    "name": { "type": "string", "description": "`hostrix.example.com`, or `https://` with it." }
+                })))
+                .response_json(202, "Kept", object(&["restarts"], json!({
+                    "restarts": { "type": "boolean", "description": "Whether hostrixd starts again with it now; else at its next start." }
+                })))
+                .response_json(409, "Not now, or not here", schema("Problem"))
+                .response_json(503, "The authority of the certificates did not give one, or this server does not decide of it", schema("Problem")),
+        ),
+        ("DELETE", "/v1/server/address") => op
+            .summary("Puts HOSTRIX back at the address of its configuration")
+            .description("hostrixd starts again. Audited.")
+            .tag("nodes")
+            .operation_id("removeServerAddress")
+            .response_json(202, "Kept", object(&["restarts"], json!({
+                "restarts": { "type": "boolean" }
+            })))
+            .response_json(409, "Not now, or not here", schema("Problem"))
+            .response_json(503, "This server does not decide of it", schema("Problem")),
+        ("PUT", "/v1/server/backups") => invalid(
+            op.summary("Sends the backups of the server to a bucket")
+                .description(
+                    "A small file is written there, read back, listed and deleted first. The \
+                     databases, the buckets and the disks of the machines are copied there too, \
+                     unless `[copies]` says where. hostrixd starts again with it: 409 while \
+                     something is deployed, when the configuration file says where they go, or \
+                     when backups are there already and `mine` is not said. Audited.",
+                )
+                .tag("nodes")
+                .operation_id("sendServerBackups")
+                .body(body(&["endpoint", "access_key_id", "secret_access_key"], json!({
+                    "endpoint": { "type": "string", "description": "Its address, the bucket in its path or not." },
+                    "bucket": { "type": "string" },
+                    "prefix": { "type": "string", "description": "A folder in it: one a server." },
+                    "region": { "type": "string", "description": "Without it, the one its address says, or `auto`." },
+                    "access_key_id": { "type": "string" },
+                    "secret_access_key": { "type": "string" },
+                    "passphrase": { "type": ["string", "null"], "description": "What seals the keys of the server with each backup, 12 characters or more; without it, the one there is, or a new one." },
+                    "mine": { "type": "boolean", "description": "The backups found there are those of this server." }
+                })))
+                .response_json(202, "Kept", object(&["restarts"], json!({
+                    "restarts": { "type": "boolean", "description": "Whether hostrixd starts again with it now; else at its next start." },
+                    "passphrase": { "type": "string", "description": "The passphrase made for it, said once: a new server needs it." }
+                })))
+                .response_json(409, "Not now, or not here", schema("Problem"))
+                .response_json(503, "This server does not decide of them", schema("Problem")),
+        ),
+        ("DELETE", "/v1/server/backups") => op
+            .summary("No longer sends the backups to the bucket chosen")
+            .description("What is there stays there. hostrixd starts again. Audited.")
+            .tag("nodes")
+            .operation_id("stopServerBackups")
+            .response_json(202, "Kept", object(&["restarts"], json!({
+                "restarts": { "type": "boolean" }
+            })))
+            .response_json(409, "Not now, or not here", schema("Problem"))
+            .response_json(503, "This server does not decide of them", schema("Problem")),
+        ("POST", "/v1/server/backups") => op
+            .summary("Backs the whole server up now")
+            .description("In the background: `running`, then what each place holds, say how it goes. Audited.")
+            .tag("nodes")
+            .operation_id("backServerUp")
+            .response_json(202, "It is being made", object(&[], json!({})))
+            .response_json(409, "One is being made, or they go nowhere", schema("Problem"))
+            .response_json(503, "This server does not decide of them", schema("Problem")),
+        ("GET", "/v1/server/services") => ok(
+            op.summary("What this server gives beside the applications")
+                .description(
+                    "The databases and the buckets: whether each is on, what it has, and why it \
+                     cannot be turned on.",
+                )
+                .tag("nodes")
+                .operation_id("listServerServices")
+                .response_json(503, "This server does not decide of them", schema("Problem")),
+            "Each of them",
+            list_of("ServerService"),
+        ),
+        ("PUT", "/v1/server/services/:service") => invalid(
+            op.summary("Turns a service of the server on or off")
+                .description(
+                    "`databases` or `objects`. hostrixd starts again with it, a few seconds: 409 \
+                     while something is deployed, when it is turned off with something in it, or \
+                     when this server cannot (Docker is missing, a variable decides of it). A \
+                     choice hostrixd does not start with is taken back. Audited.",
+                )
+                .tag("nodes")
+                .operation_id("chooseServerService")
+                .body(body(&["enabled"], json!({
+                    "enabled": { "type": "boolean" },
+                    "memory_mib": { "type": "integer", "description": "The memory of the databases, all together; as it is without it." },
+                    "disk_mib": { "type": "integer", "description": "Their disk, all together." }
+                })))
+                .response_json(202, "Kept", object(&["restarts"], json!({
+                    "restarts": { "type": "boolean", "description": "Whether hostrixd starts again with it now; else at its next start." }
+                })))
+                .response_json(404, "No such service", schema("Problem"))
+                .response_json(409, "Not now, or not on this server", schema("Problem"))
+                .response_json(503, "This server does not decide of them", schema("Problem")),
+        ),
         ("GET", "/v1/updates") => ok(
             op.summary("The updates of HOSTRIX itself")
                 .description(
@@ -7041,6 +7298,46 @@ fn describe(method: &str, path: &str) -> Operation {
             "The proposal and the decisions",
             schema("Needs"),
         )),
+        ("POST", "/v1/apps/:id/needs/keys") => missing(ok(
+            app_id(
+                op.summary("Makes the keys that only the application uses")
+                    .description(
+                        "Those of the proposal said `own` and not decided yet, that sign its \
+                         sessions or encrypt its data (`APP_KEYS`, `JWT_SECRET`, \
+                         `SECRET_KEY_BASE`…): each is drawn at random, kept as a secret and \
+                         accepted, for the next deployment. One that is set already is only \
+                         accepted. Their values are never answered. Audited.",
+                    )
+                    .tag("apps")
+                    .operation_id("makeKeys"),
+            ),
+            "The names of those made",
+            object(&["made"], json!({
+                "made": { "type": "array", "items": { "type": "string" } }
+            })),
+        )),
+        ("POST", "/v1/apps/:id/needs/database") => missing(invalid(
+            app_id(
+                op.summary("Makes the database that a service of the proposal asks for")
+                    .description(
+                        "`service.postgresql`, `service.mysql` (MariaDB) or `service.redis` \
+                         (Valkey): the database is made in the organisation of the application, \
+                         given to it, and the item accepted. `database.ready` of the item says \
+                         when the application has its address, for the next deployment. Its size \
+                         changes at any time. Needs `manage_apps` on the organisation too, and \
+                         `[databases] enabled` (`503`). Audited.",
+                    )
+                    .tag("apps")
+                    .operation_id("makeNeedDatabase")
+                    .body(body(&["key"], json!({
+                        "key": { "type": "string", "description": "The item: `service.NAME`." },
+                        "organization": { "type": "string", "description": "For an application of no organisation, the one to put it in, among `database.organizations` of the item, in the project of its name. None when the server has none: `home` is made." }
+                    }))),
+            )
+.response_json(202, "It is being made", object(&["variable"], json!({
+                "variable": { "type": "string", "description": "The variable that gives its address." }
+            })),
+        ))),
         ("PUT", "/v1/apps/:id/needs/:key") => missing(invalid(ok(
             need_key(app_id(
                 op.summary("Accepts, modifies or refuses what was proposed")
@@ -7050,7 +7347,8 @@ fn describe(method: &str, path: &str) -> Operation {
                          a service's variable is expected; resources become the limits of an \
                          instance. A modified value must fit its item (a path, a variable name, \
                          MiB, thousandths of a CPU); a secret is never given a value here. \
-                         Audited.",
+                         `app.root` is the folder of the application in its repository, and is \
+                         decided before the first deployment too. Audited.",
                     )
                     .tag("apps")
                     .operation_id("decideNeed")

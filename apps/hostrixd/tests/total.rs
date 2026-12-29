@@ -34,6 +34,7 @@ const FILES: &[(&str, &str)] = &[
     ("region", "in the backup"),
     ("ssl", "in the backup"),
     ("network", "in the backup"),
+    ("chosen.toml", "in the backup"),
     (
         "plugins",
         "in the backup, but for what waits to be approved",
@@ -66,6 +67,8 @@ const MOVING: &[&str] = &[
     "last_used_at",
     "now_secs",
     "reported_at",
+    // What the server has for a service: its free disk moves.
+    "room",
     "started_at",
     "uptime_secs",
     "worst_secs",

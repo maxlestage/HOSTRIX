@@ -60,7 +60,8 @@ to log in banned, for longer each time). Its rules: `hostrix-agent
 ports 80 and 443 open (`hostrixd.socket`: no client refused), and put back if
 it does not answer (`[updates] auto = true` to do it by itself).
 With `HOSTRIX_DOMAIN=hostrix.example.com`, the dashboard is at that name, in
-HTTPS (its DNS pointing to the server); without, through an SSH tunnel:
+HTTPS (its DNS pointing to the server); with `HOSTRIX_DOMAIN=ip`, at the address
+of the server, in HTTPS too, without a domain; with neither, through an SSH tunnel:
 `ssh -L 7070:127.0.0.1:7070 root@server`, then http://127.0.0.1:7070/. The settings are listed at the top of
 [`scripts/install.sh`](scripts/install.sh).
 

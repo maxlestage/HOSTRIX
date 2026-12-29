@@ -288,6 +288,20 @@ fn private(folder: &Path) -> HostrixResult<()> {
     Ok(())
 }
 
+/// How long after a start the first backup may be made, and how long before
+/// one that failed is tried again.
+const SOON: Duration = Duration::from_secs(60);
+const AGAIN: Duration = Duration::from_secs(3600);
+
+/// How long before the next backup, the last one kept being of `last`.
+fn until_due(last: Option<DateTime<Utc>>, now: DateTime<Utc>, every: Duration) -> Duration {
+    let left = last.map_or(Duration::ZERO, |last| {
+        let since = (now - last).to_std().unwrap_or(Duration::ZERO);
+        every.saturating_sub(since)
+    });
+    left.max(SOON)
+}
+
 impl Backups {
     /// Backups of `snapshots`, encrypted with `key`, sent to `targets`,
     /// prepared in `work`; the newest `keep` kept on each destination.
@@ -738,6 +752,22 @@ impl Backups {
         Ok(old.len())
     }
 
+    /// When the last one kept was taken: known again after a start.
+    async fn last_kept(&self) -> Option<DateTime<Utc>> {
+        let kept = self.list().await.ok()?;
+        let newest = kept.first()?;
+        let at = taken_at(&newest.name)?;
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if state.last_success_at.is_none() {
+            state.last_success_at = Some(at);
+            state.last_name = Some(newest.name.clone());
+        }
+        Some(at)
+    }
+
     /// The backups on the first destination that answers, the newest first.
     pub async fn list(&self) -> HostrixResult<Vec<Stored>> {
         let mut last_error = None;
@@ -962,8 +992,8 @@ impl Backups {
         })
     }
 
-    /// Backs up every `every` until `stop` turns true (the first one after
-    /// `every`).
+    /// Backs up every `every` until `stop` turns true: the first one that
+    /// long after the last one that is kept, whenever hostrixd started.
     pub async fn run_every(
         mut self,
         database: Arc<Database>,
@@ -971,21 +1001,22 @@ impl Backups {
         mut stop: tokio::sync::watch::Receiver<bool>,
     ) {
         self.every = every;
-        let start = tokio::time::Instant::now() + every;
-        let mut tick = tokio::time::interval_at(start, every);
-        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let last = self.last_kept().await;
+        let mut wait = until_due(last, self.clock.now(), every);
         loop {
             let stopping = tokio::select! {
-                _ = tick.tick() => false,
+                () = tokio::time::sleep(wait) => false,
                 _ = stop.wait_for(|s| *s) => true,
             };
             if stopping {
                 break;
             }
+            wait = every;
             let report = match self.run(&database).await {
                 Ok(report) => report,
                 Err(error) => {
                     tracing::error!(%error, "the backup failed");
+                    wait = every.min(AGAIN);
                     continue;
                 }
             };

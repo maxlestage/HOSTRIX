@@ -1,5 +1,6 @@
 //! Let's Encrypt, over ACME (RFC 8555), with the HTTP-01 challenge.
 
+use std::net::Ipv4Addr;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -17,6 +18,10 @@ pub const LETS_ENCRYPT: &str = "https://acme-v02.api.letsencrypt.org/directory";
 /// The directory of the staging Let's Encrypt (untrusted certificates,
 /// generous limits).
 pub const LETS_ENCRYPT_STAGING: &str = "https://acme-staging-v02.api.letsencrypt.org/directory";
+
+/// The profile Let's Encrypt has for the certificates of addresses: they are
+/// valid for six days.
+const FOR_ADDRESSES: &str = "shortlived";
 
 /// Issues certificates from an ACME authority.
 #[derive(Debug, Clone)]
@@ -106,11 +111,16 @@ impl Issuer for AcmeIssuer {
             ));
         }
         let account = self.account().await?;
-        let identifiers = [Identifier::Dns(domain.to_owned())];
-        let mut order = account
-            .new_order(&NewOrder::new(&identifiers))
-            .await
-            .map_err(acme_error)?;
+        let address = domain.parse::<Ipv4Addr>().ok();
+        let identifiers = [match address {
+            Some(address) => Identifier::Ip(address.into()),
+            None => Identifier::Dns(domain.to_owned()),
+        }];
+        let mut wanted = NewOrder::new(&identifiers);
+        if address.is_some() {
+            wanted = wanted.profile(FOR_ADDRESSES);
+        }
+        let mut order = account.new_order(&wanted).await.map_err(acme_error)?;
         let mut tokens = Vec::new();
         let mut authorizations = order.authorizations();
         while let Some(authorization) = authorizations.next().await {

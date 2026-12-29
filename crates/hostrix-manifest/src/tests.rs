@@ -1,5 +1,7 @@
 use super::*;
 
+mod folders;
+
 const FULL: &str = r#"
 [app]
 stack = "rust"

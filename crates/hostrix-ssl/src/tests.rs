@@ -153,8 +153,8 @@ async fn ensure_issues_once_then_keeps() {
 #[tokio::test]
 async fn certificates_are_renewed_before_they_expire() {
     let dir = tempfile::tempdir().unwrap();
-    // Valid 10 days, renewed 30 days before: always due.
-    let issuer = counting(10 * DAY);
+    // Valid since a minute, for half a minute more: always due.
+    let issuer = counting(Duration::from_secs(30));
     let certificates = Certificates::new(CertificateStore::new(dir.path()), issuer.clone());
     certificates.ensure("a.example.com").await.unwrap();
     certificates.ensure("b.example.com").await.unwrap();
@@ -178,9 +178,9 @@ async fn certificates_are_renewed_before_they_expire() {
         &certificates.resolver().find("a.example.com").unwrap()
     ));
 
-    // Renewed 5 days before instead: nothing is due.
+    // Renewed a second before instead: nothing is due.
     issuer.fail.store(false, Ordering::Relaxed);
-    let patient = certificates.clone().renewing_before(5 * DAY);
+    let patient = certificates.clone().renewing_before(Duration::from_secs(1));
     assert_eq!(patient.renew_due().await.unwrap(), Renewal::default());
 
     certificates.remove("a.example.com").unwrap();
@@ -327,4 +327,72 @@ async fn the_local_authority_of_the_server_keeps_its_root() {
     // Another authority's root does not vouch for it.
     let stranger = LocalIssuer::new().unwrap();
     assert!(!trusted(stranger.root_pem(), &issued, "shop.example.com"));
+}
+
+#[test]
+fn a_certificate_is_renewed_early_enough_whatever_it_lives() {
+    let day = chrono::Duration::days;
+    for (lifetime, before) in [
+        (day(398), day(30)),
+        (day(90), day(30)),
+        // Those Let's Encrypt gives from 2028.
+        (day(45), day(15)),
+        // Those of an address.
+        (chrono::Duration::hours(160), chrono::Duration::hours(80)),
+    ] {
+        assert_eq!(renewed_before(lifetime, RENEW_BEFORE), before, "{lifetime}");
+    }
+}
+
+#[tokio::test]
+async fn a_server_without_a_name_has_a_certificate_for_its_address() {
+    let dir = tempfile::tempdir().unwrap();
+    let issuer = counting(6 * DAY);
+    let root = issuer.inner.root_pem().to_owned();
+    let certificates = Certificates::new(CertificateStore::new(dir.path()), issuer);
+    assert!(certificates.resolver().of_an_address().is_none());
+    certificates.ensure("shop.example.com").await.unwrap();
+    assert!(certificates.resolver().of_an_address().is_none());
+    certificates.ensure("203.0.113.7").await.unwrap();
+    let (_, issued) = certificates.store().load("203.0.113.7").unwrap().unwrap();
+    assert!(trusted(&root, &issued, "203.0.113.7"));
+    assert!(!trusted(&root, &issued, "203.0.113.8"));
+    assert_eq!(certificates.renew_due().await.unwrap(), Renewal::default());
+
+    // Asked for without a name, as an address is, by a real client.
+    use rustls::pki_types::ServerName;
+    let seen = |name: &'static str| {
+        let mut roots = rustls::RootCertStore::empty();
+        for one in CertificateDer::pem_slice_iter(root.as_bytes()) {
+            roots.add(one.unwrap()).unwrap();
+        }
+        let client = rustls::ClientConfig::builder_with_provider(provider())
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        let name = ServerName::try_from(name).unwrap();
+        let mut client = rustls::ClientConnection::new(Arc::new(client), name).unwrap();
+        let config = certificates.resolver().server_config().unwrap();
+        let mut server = rustls::ServerConnection::new(config).unwrap();
+        for _ in 0..4 {
+            let mut wire = Vec::new();
+            client.write_tls(&mut wire).unwrap();
+            server.read_tls(&mut wire.as_slice()).unwrap();
+            if server.process_new_packets().is_err() {
+                return false;
+            }
+            let mut wire = Vec::new();
+            while server.wants_write() {
+                server.write_tls(&mut wire).unwrap();
+            }
+            client.read_tls(&mut wire.as_slice()).unwrap();
+            if client.process_new_packets().is_err() {
+                return false;
+            }
+        }
+        !client.is_handshaking()
+    };
+    assert!(seen("203.0.113.7") && seen("shop.example.com"));
+    assert!(!seen("203.0.113.8") && !seen("other.example.com"));
 }

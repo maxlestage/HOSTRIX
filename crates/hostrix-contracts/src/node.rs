@@ -58,6 +58,10 @@ pub struct HealthWatch {
     pub dir: Option<PathBuf>,
     /// The variables of a command check (`PORT` is added).
     pub env: BTreeMap<String, String>,
+    /// Whether one that has only to open its port is also asked something: a
+    /// new release, that may open it and stop at once.
+    #[serde(default)]
+    pub asked: bool,
 }
 
 /// An instance, as its node knows it.

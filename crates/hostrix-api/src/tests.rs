@@ -5042,6 +5042,25 @@ async fn needs_are_shown_then_accepted_modified_refused_and_forgotten() {
     let res = decide("env.A", serde_json::json!({ "choice": "accepted" })).await;
     assert_eq!(res.status(), 404);
 
+    // But where it is in its repository.
+    let folder = |folder: &str| serde_json::json!({ "choice": "modified", "value": folder });
+    let res = decide("app.root", folder("../elsewhere")).await;
+    assert_eq!(res.status(), 400, "{}", res.text());
+    let res = decide("app.root", folder("apps/web")).await;
+    assert_eq!(res.status(), 200, "{}", res.text());
+    let shown: Value = client
+        .get("/v1/apps/shop/needs")
+        .header("authorization", &token)
+        .await
+        .json();
+    assert_eq!(shown["items"][0]["area"], "folder");
+    assert_eq!(shown["items"][0]["decision"]["value"], "apps/web");
+    let res = client
+        .delete("/v1/apps/shop/needs/app.root")
+        .header("authorization", &token)
+        .await;
+    assert_eq!(res.status(), 204);
+
     // A deployment proposed these.
     let item = |key: &str, area, value: &str, required| Proposed {
         key: key.into(),
@@ -5049,8 +5068,11 @@ async fn needs_are_shown_then_accepted_modified_refused_and_forgotten() {
         value: value.into(),
         required,
         reason: "read in server.js".into(),
+        own: false,
+        choices: Vec::new(),
     };
     let proposal = Proposal {
+        apart: false,
         items: vec![
             item("env.LOG_LEVEL", Area::Env, "info", false),
             item("env.API_TOKEN", Area::Secret, "", true),
@@ -5164,6 +5186,7 @@ async fn needs_are_shown_then_accepted_modified_refused_and_forgotten() {
     // The next proposal no longer has the level: its decision is kept
     // aside.
     let next = Proposal {
+        apart: false,
         items: proposal.items[1..].to_vec(),
     };
     stores
@@ -10776,6 +10799,387 @@ mod machines {
         documented::conforms(&doc, "GET", "/v1/plugin-offers", 200, &offers);
     }
 
+    /// A server that decides of its services, and what it was told.
+    #[derive(Default)]
+    struct Deciding(std::sync::Mutex<Vec<(String, crate::services::Wanted)>>);
+
+    #[async_trait::async_trait]
+    impl crate::services::Services for Deciding {
+        async fn all(&self) -> Vec<crate::services::Service> {
+            let room = crate::services::Room {
+                memory_mib: 2048,
+                disk_mib: 20_480,
+                server_memory_mib: 8192,
+                free_disk_mib: 90_000,
+            };
+            let one = |name, enabled, room| crate::services::Service {
+                name,
+                enabled,
+                why_not: None,
+                room,
+            };
+            let databases = one("databases", false, Some(room));
+            vec![databases, one("objects", true, None)]
+        }
+
+        async fn choose(&self, name: &str, wanted: crate::services::Wanted) -> HostrixResult<bool> {
+            self.0.lock().unwrap().push((name.to_owned(), wanted));
+            Ok(true)
+        }
+
+        async fn backups(&self) -> crate::destination::ServerBackups {
+            let bucket = crate::destination::Bucket {
+                endpoint: "https://s3.example.com".into(),
+                bucket: "kept".into(),
+                prefix: String::new(),
+                region: "auto".into(),
+                access_key_id: "AKIA".into(),
+            };
+            let place = crate::destination::Place {
+                name: "bucket".into(),
+                at: "bucket kept at s3.example.com".into(),
+                kept: 3,
+                newest_at: Some(chrono::Utc::now()),
+                error: None,
+            };
+            crate::destination::ServerBackups {
+                bucket: Some(bucket),
+                places: vec![place],
+                every_hours: 24,
+                sealed: true,
+                ..Default::default()
+            }
+        }
+
+        async fn send_backups(
+            &self,
+            to: Option<crate::destination::NewBucket>,
+        ) -> HostrixResult<crate::destination::Kept> {
+            Ok(crate::destination::Kept {
+                restarts: true,
+                passphrase: to.map(|_| "said once".into()),
+            })
+        }
+
+        async fn back_up(&self) -> HostrixResult<()> {
+            Ok(())
+        }
+
+        async fn address(&self) -> crate::address::Address {
+            crate::address::Address {
+                at: Some("https://203.0.113.5".into()),
+                ip: Some("203.0.113.5".into()),
+                ..Default::default()
+            }
+        }
+
+        async fn move_to(&self, _name: Option<String>) -> HostrixResult<bool> {
+            Ok(true)
+        }
+    }
+
+    #[tokio::test]
+    async fn the_address_of_hostrix_is_chosen_by_who_manages_the_server() {
+        use serde_json::json;
+        let w = world_with(|state, _| {
+            state.services = Some(Arc::new(Deciding::default()));
+        })
+        .await;
+        let doc: Value = w.client.get(openapi::PATH).await.json();
+        let (admin, developer) = (w.of(Role::Admin), w.of(Role::Developer));
+        let path = "/v1/server/address";
+        assert_eq!(w.status("GET", path, developer, Value::Null).await, 403);
+        let (status, seen) = w.get(path, admin).await;
+        assert_eq!(status, 200, "{seen}");
+        documented::conforms(&doc, "GET", path, 200, &seen);
+        let named = |name: &str| json!({ "name": name });
+        let new = named("https://hostrix.example.com/");
+        assert_eq!(w.status("PUT", path, developer, new.clone()).await, 403);
+        assert_eq!(
+            w.status("PUT", path, admin, named("203.0.113.5")).await,
+            400
+        );
+        let (status, kept) = w.call("PUT", path, admin, new).await;
+        assert_eq!(status, 202, "{kept}");
+        documented::conforms(&doc, "PUT", path, 202, &kept);
+        let (status, kept) = w.call("DELETE", path, admin, Value::Null).await;
+        assert_eq!(status, 202, "{kept}");
+        documented::conforms(&doc, "DELETE", path, 202, &kept);
+        let entries = w.get("/v1/audit?limit=100", admin).await.1.to_string();
+        assert!(
+            entries.contains("server.address_removed")
+                && entries.contains("\"hostrix.example.com\"")
+        );
+
+        // An application is there.
+        let stores = &w.stores;
+        let environment = stores.environments().production(w.shop).await.unwrap().id;
+        stores
+            .domains()
+            .add(environment, "taken.example.com")
+            .await
+            .unwrap();
+        let taken = named("taken.example.com");
+        assert_eq!(w.status("PUT", path, admin, taken).await, 409);
+    }
+
+    /// Keeps the names of the channels added.
+    #[derive(Default)]
+    struct Keeping(std::sync::Mutex<Vec<crate::alerts::Added>>);
+
+    #[async_trait::async_trait]
+    impl crate::alerts::Channels for Keeping {
+        fn added(&self) -> Vec<crate::alerts::Added> {
+            self.0.lock().unwrap().clone()
+        }
+
+        async fn add(
+            &self,
+            name: &str,
+            new: crate::alerts::NewChannel,
+        ) -> HostrixResult<crate::alerts::Added> {
+            let one = crate::alerts::Added {
+                name: name.to_owned(),
+                kind: new.kind,
+                to: "ntfy.sh".into(),
+            };
+            self.0.lock().unwrap().push(one.clone());
+            Ok(one)
+        }
+
+        async fn remove(&self, name: &str) -> HostrixResult<bool> {
+            let mut all = self.0.lock().unwrap();
+            let before = all.len();
+            all.retain(|one| one.name != name);
+            Ok(all.len() < before)
+        }
+    }
+
+    #[tokio::test]
+    async fn a_channel_of_the_alerts_is_added_by_who_manages_the_server() {
+        use serde_json::json;
+        let w = world_with(|state, _| {
+            state.channels = Some(Arc::new(Keeping::default()));
+            let none = std::time::Duration::ZERO;
+            let alerter = hostrix_alerts::Alerter::new("vps-1", vec![], vec![], none);
+            state.alerts = Some(Arc::new(alerter.unwrap()));
+        })
+        .await;
+        let doc: Value = w.client.get(openapi::PATH).await.json();
+        let (admin, developer) = (w.of(Role::Admin), w.of(Role::Developer));
+        let (route, path) = ("/v1/alerts/channels/:channel", "/v1/alerts/channels/phone");
+        let new = json!({ "kind": "ntfy", "url": "https://ntfy.sh/t0p1c", "secret": "tk_s3cr3t" });
+        assert_eq!(w.status("PUT", path, developer, new.clone()).await, 403);
+        let (status, added) = w.call("PUT", path, admin, new).await;
+        assert_eq!(status, 200, "{added}");
+        documented::conforms(&doc, "PUT", route, 200, &added);
+        let (_, seen) = w.get("/v1/alerts", admin).await;
+        documented::conforms(&doc, "GET", "/v1/alerts", 200, &seen);
+        assert_eq!(seen["added"][0]["name"], "phone");
+        assert_eq!(w.status("DELETE", path, developer, Value::Null).await, 403);
+        assert_eq!(w.status("DELETE", path, admin, Value::Null).await, 204);
+        assert_eq!(w.status("DELETE", path, admin, Value::Null).await, 404);
+        let entries = w.get("/v1/audit?limit=100", admin).await.1.to_string();
+        assert!(
+            entries.contains("alerts.channel_add") && entries.contains("alerts.channel_remove")
+        );
+        assert!(!entries.contains("t0p1c") && !entries.contains("tk_s3cr3t"));
+    }
+
+    #[tokio::test]
+    async fn only_an_owner_says_where_the_backups_of_the_server_go() {
+        use serde_json::json;
+        let told: Arc<dyn crate::services::Services> = Arc::new(Deciding::default());
+        let w = world_with(|state, _| state.services = Some(Arc::clone(&told))).await;
+        let doc: Value = w.client.get(openapi::PATH).await.json();
+        let (owner, admin) = (w.of(Role::Owner), w.of(Role::Admin));
+        let path = "/v1/server/backups";
+        let (status, seen) = w.get(path, admin).await;
+        assert_eq!(status, 200, "{seen}");
+        documented::conforms(&doc, "GET", path, 200, &seen);
+        let none = Value::Null;
+        assert_eq!(
+            w.status("GET", path, w.of(Role::Developer), none.clone())
+                .await,
+            403
+        );
+        assert_eq!(w.status("POST", path, admin, none.clone()).await, 202);
+        let bucket = json!({
+            "endpoint": "https://s3.example.com", "bucket": "kept",
+            "access_key_id": "AKIA", "secret_access_key": "s3cr3t-key",
+        });
+        assert_eq!(w.status("PUT", path, admin, bucket.clone()).await, 403);
+        assert_eq!(w.status("DELETE", path, admin, none.clone()).await, 403);
+        let (status, kept) = w.call("PUT", path, owner, bucket).await;
+        assert_eq!(status, 202, "{kept}");
+        documented::conforms(&doc, "PUT", path, 202, &kept);
+        let (status, kept) = w.call("DELETE", path, owner, none).await;
+        assert_eq!((status, kept), (202, json!({ "restarts": true })));
+        let entries = w.get("/v1/audit?limit=100", owner).await.1.to_string();
+        assert!(entries.contains("server.backups_sent") && !entries.contains("s3cr3t"));
+    }
+
+    #[tokio::test]
+    async fn the_services_of_the_server_are_turned_on_by_who_manages_it() {
+        use serde_json::json;
+        let told = Arc::new(Deciding::default());
+        let mut stores = None;
+        let w = world_with(|state, _| {
+            state.services = Some(Arc::clone(&told) as _);
+            stores = Some(state.stores.clone());
+        })
+        .await;
+        let stores = stores.unwrap();
+        let doc: Value = w.client.get(openapi::PATH).await.json();
+        let (admin, developer) = (w.of(Role::Admin), w.of(Role::Developer));
+        let all = "/v1/server/services";
+        assert_eq!(w.status("GET", all, developer, Value::Null).await, 403);
+        let (_, services) = w.get(all, admin).await;
+        documented::conforms(&doc, "GET", all, 200, &services);
+        assert_eq!(services[0]["room"]["memory_mib"], 2048);
+
+        let databases = "/v1/server/services/databases";
+        let on = json!({ "enabled": true, "memory_mib": 1024 });
+        assert_eq!(w.status("PUT", databases, developer, on.clone()).await, 403);
+        let (status, kept) = w.call("PUT", databases, admin, on.clone()).await;
+        assert_eq!(status, 202, "{kept}");
+        documented::conforms(&doc, "PUT", "/v1/server/services/:service", 202, &kept);
+        let wrong = json!({ "enabled": true, "listen": "0.0.0.0" });
+        assert_eq!(w.status("PUT", databases, admin, wrong).await, 400);
+        let other = "/v1/server/services/compute";
+        assert_eq!(w.status("PUT", other, admin, on.clone()).await, 404);
+
+        // Not while something is deployed.
+        let new = json!({ "name": "desk" });
+        let (_, app) = w.call("POST", "/v1/apps", admin, new).await;
+        let app = app["id"].as_str().unwrap().parse().unwrap();
+        let environment = stores.environments().production(app).await.unwrap().id;
+        let deployment = stores.deployments();
+        let push = hostrix_database::models::Trigger::Push;
+        let commit = "a".repeat(40);
+        let asked = deployment.create(environment, &commit, push, None);
+        let running = asked.await.unwrap().id;
+        assert_eq!(w.status("PUT", databases, admin, on.clone()).await, 409);
+        let done = hostrix_database::models::RunStatus::Failed;
+        let over = deployment.finish(running, done, None, Some("stopped"));
+        over.await.unwrap();
+        assert_eq!(w.status("PUT", databases, admin, on).await, 202);
+        let told = told.0.lock().unwrap().clone();
+        assert_eq!(told.len(), 2, "{told:?}");
+        assert_eq!(
+            (told[0].0.as_str(), told[0].1.memory_mib),
+            ("databases", Some(1024))
+        );
+    }
+
+    #[tokio::test]
+    async fn an_application_is_made_the_database_it_asks_for() {
+        use hostrix_databases::simulated::SimulatedServer;
+        use hostrix_databases::{Databases, Parts};
+        use serde_json::json;
+        let server = SimulatedServer::new(Capacity {
+            cpu_millis: 4000,
+            memory_mib: 4096,
+            disk_mib: 40_000,
+            gpus: 0,
+        });
+        let mut made = None;
+        let w = world_with(|state, dir| {
+            let secrets = dir.join("keys");
+            std::fs::create_dir_all(&secrets).unwrap();
+            let keyring = hostrix_secrets::Keyring::open(&secrets).unwrap();
+            let vault = hostrix_secrets::Vault::new(state.stores.clone(), keyring);
+            let databases = Databases::new(Parts {
+                store: Arc::new(state.stores.resources()),
+                hosts: [("server".to_owned(), Arc::new(server.clone()) as _)].into(),
+                others: None,
+                vault: vault.clone(),
+                network: None,
+                keep_days: 7,
+                events: Arc::clone(&state.events) as _,
+                clock: Arc::clone(state.stores.clock()),
+            });
+            state.secrets = Some(vault);
+            state.databases = Some(databases.clone());
+            made = Some((databases, state.stores.clone()));
+        })
+        .await;
+        let (databases, stores) = made.unwrap();
+        let doc: Value = w.client.get(openapi::PATH).await.json();
+        let (admin, developer) = (w.of(Role::Admin), w.of(Role::Developer));
+        let project = |items: Value| json!({ "items": items }).to_string();
+        let item = |key: &str, area: &str, value: &str| {
+            json!({ "key": key, "area": area, "value": value, "required": area == "secret",
+                    "reason": "the code says so" })
+        };
+        for app in ["desk", "diary"] {
+            let new = json!({ "name": app });
+            let (status, new) = w.call("POST", "/v1/apps", admin, new).await;
+            assert_eq!(status, 201, "{new}");
+            let id = new["id"].as_str().unwrap().parse().unwrap();
+            let body = project(json!([
+                item("env.DATABASE_URL", "secret", ""),
+                item("service.postgresql", "service", "DATABASE_URL"),
+                item("service.redis", "service", "REDIS_URL"),
+                item("service.smtp", "service", "SMTP_URL"),
+            ]));
+            stores
+                .needs()
+                .propose(id, &"a".repeat(40), &body)
+                .await
+                .unwrap();
+        }
+        let (needs, make) = ("/v1/apps/desk/needs", "/v1/apps/desk/needs/database");
+        let (_, all) = w.get(needs, admin).await;
+        documented::conforms(&doc, "GET", "/v1/apps/:id/needs", 200, &all);
+        let offer = json!({ "engine": "postgresql", "name": null, "ready": false });
+        assert_eq!(all["items"][1]["database"], offer);
+        assert!(all["items"][3]["database"].is_null(), "{all}");
+
+        // The first organisation is made for it, by who may.
+        let asked = json!({ "key": "service.postgresql" });
+        assert_eq!(w.status("POST", make, developer, asked.clone()).await, 403);
+        for wrong in ["service.smtp", "env.DATABASE_URL"] {
+            let wrong = json!({ "key": wrong });
+            assert_eq!(w.status("POST", make, admin, wrong).await, 400);
+        }
+        let none = json!({ "key": "service.mongodb" });
+        assert_eq!(w.status("POST", make, admin, none).await, 404);
+        assert!(stores.organizations().list().await.unwrap().is_empty());
+        let (status, done) = w.call("POST", make, admin, asked.clone()).await;
+        assert_eq!(status, 202, "{done}");
+        documented::conforms(&doc, "POST", "/v1/apps/:id/needs/database", 202, &done);
+        let (_, all) = w.get(needs, admin).await;
+        assert_eq!(all["items"][1]["database"]["name"], "desk-db");
+        assert_eq!(all["items"][1]["decision"]["choice"], "accepted");
+        assert_eq!(all["items"][0]["decision"]["choice"], "accepted");
+        assert_eq!(w.status("POST", make, admin, asked.clone()).await, 409);
+        databases.settle().await.unwrap();
+        let (_, all) = w.get(needs, admin).await;
+        assert_eq!(all["items"][1]["database"]["ready"], true, "{all}");
+        let (_, secrets) = w.get("/v1/apps/desk/secrets", admin).await;
+        assert!(secrets.to_string().contains("DATABASE_URL"), "{secrets}");
+        let cache = json!({ "key": "service.redis" });
+        assert_eq!(w.status("POST", make, admin, cache).await, 202);
+        let (_, all) = w.get(needs, admin).await;
+        assert_eq!(all["items"][2]["database"]["name"], "desk-cache");
+
+        // Another application of none is put where it is said.
+        let make = "/v1/apps/diary/needs/database";
+        let (_, all) = w.get("/v1/apps/diary/needs", admin).await;
+        assert_eq!(
+            all["items"][1]["database"]["organizations"],
+            json!(["home"])
+        );
+        assert_eq!(w.status("POST", make, admin, asked).await, 400);
+        for (organization, answer) in [("nowhere", 404), ("home", 202)] {
+            let asked = json!({ "key": "service.postgresql", "organization": organization });
+            assert_eq!(w.status("POST", make, admin, asked).await, answer);
+        }
+        let (_, list) = w.get("/v1/organizations/home/databases", admin).await;
+        assert_eq!(list.as_array().map(Vec::len), Some(3), "{list}");
+    }
+
     #[tokio::test]
     async fn a_database_is_made_given_and_taken_back() {
         use hostrix_databases::simulated::SimulatedServer;
@@ -13443,4 +13847,83 @@ async fn a_security_incident_is_contained_by_who_may_and_closed() {
     assert_eq!(written("security_incident.open"), 2);
     assert_eq!(written("security_incident.answer"), 2);
     assert_eq!(written("security_incident.close"), 1);
+}
+
+#[tokio::test]
+async fn the_keys_of_an_application_are_made_once_and_never_shown() {
+    use hostrix_database::stores::NewApp;
+    use hostrix_manifest::proposal::{Area, Proposal, Proposed};
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut o = DatabaseOptions::new(dir.path().join("db"), dir.path().join("key"));
+    o.sync = false;
+    let db = Database::open(o).unwrap();
+    migrations::migrate(&db).await.unwrap();
+    let stores = Stores::new(Arc::new(db), Arc::new(ManualClock::default()));
+    let mut state = ApiState::new(stores.clone());
+    let keyring = hostrix_secrets::Keyring::open(&dir.path().join("secrets")).unwrap();
+    let vault = hostrix_secrets::Vault::new(stores.clone(), keyring);
+    state.secrets = Some(vault.clone());
+    let (_, developer) = signed_as(&state, "dev@example.com", Role::Developer).await;
+    let (_, viewer) = signed_as(&state, "viv@example.com", Role::Viewer).await;
+    let client = TestClient::new(app(state));
+    let shop = stores.apps().create(NewApp::new("shop")).await.unwrap().id;
+    let make = |auth: &str| {
+        let asked = client.post("/v1/apps/shop/needs/keys");
+        let asked = asked.header("authorization", auth);
+        async move {
+            let res = asked.await;
+            (res.status().as_u16(), res.json::<Value>())
+        }
+    };
+    assert_eq!(make(&viewer).await.0, 403);
+    let (status, none) = make(&developer).await;
+    assert_eq!((status, &none["made"]), (200, &serde_json::json!([])));
+
+    let item = |name: &str, own| Proposed {
+        key: format!("env.{name}"),
+        area: Area::Secret,
+        value: String::new(),
+        required: true,
+        reason: "read in .env.example".into(),
+        own,
+        choices: Vec::new(),
+    };
+    let proposal = Proposal {
+        items: vec![
+            item("APP_KEY", true),
+            item("JWT_SECRET", true),
+            item("SESSION_SECRET", true),
+            item("STRIPE_SECRET_KEY", false),
+        ],
+        apart: false,
+    };
+    let body = serde_json::to_string(&proposal).unwrap();
+    let commit = "a".repeat(40);
+    stores.needs().propose(shop, &commit, &body).await.unwrap();
+    let mine = Secret::new("of-my-own-0001".to_owned());
+    vault
+        .set(shop, "SESSION_SECRET", &mine, None)
+        .await
+        .unwrap();
+
+    let doc: Value = client.get(openapi::PATH).await.json();
+    let (status, made) = make(&developer).await;
+    documented::conforms(&doc, "POST", "/v1/apps/:id/needs/keys", status, &made);
+    assert_eq!(
+        made,
+        serde_json::json!({ "made": ["APP_KEY", "JWT_SECRET"] })
+    );
+    let (_, again) = make(&developer).await;
+    assert_eq!(again["made"], serde_json::json!([]));
+    // One is not that of another, the one there is kept, and the key of the
+    // payments is asked for still.
+    let held = vault.list(shop).await.unwrap();
+    let held: Vec<(&str, i64)> = held.iter().map(|s| (s.name.as_str(), s.version)).collect();
+    assert_eq!(
+        held,
+        [("APP_KEY", 1), ("JWT_SECRET", 1), ("SESSION_SECRET", 1)]
+    );
+    let decided = stores.needs().decisions(shop).await.unwrap();
+    assert_eq!(decided.len(), 3, "{decided:?}");
 }

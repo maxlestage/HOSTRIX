@@ -21,7 +21,7 @@ fn the_adapters_are_those_the_configuration_knows() {
     let all = adapters();
     let apart: BTreeSet<_> = all.iter().map(|a| (a.kind, a.name)).collect();
     assert_eq!(apart.len(), all.len(), "no name is there twice");
-    assert_eq!(all.len(), 9);
+    assert_eq!(all.len(), 11);
     assert!(all.iter().all(|a| !a.about.is_empty()));
 }
 
@@ -41,7 +41,7 @@ fn a_name_that_is_not_there_is_refused() {
         assert!(
             error
                 .to_string()
-                .contains("(email, webhook, slack, discord, plugin)"),
+                .contains("(email, webhook, slack, discord, ntfy, telegram, plugin)"),
             "{error}"
         );
     }
@@ -186,4 +186,74 @@ async fn a_plugin_is_a_channel_like_any_other() {
         error.to_string(),
         "unavailable: the plugin pushover failed: the token was refused"
     );
+}
+
+#[test]
+fn a_channel_added_leads_to_the_internet_only() {
+    let config = config("[alerts.smtp]\nhost = \"smtp.example.org\"\nfrom = \"a@example.org\"\n");
+    let one = |kind: &str, url: &str| hostrix_config::ChannelSettings {
+        name: "a".into(),
+        kind: kind.into(),
+        to: vec!["me@example.org".into()],
+        url: Some(url.into()),
+        secret: None,
+        plugin: None,
+    };
+    for kind in ["webhook", "slack", "discord", "ntfy", "email"] {
+        let made = crate::channel_added(&one(kind, "https://hooks.example.org/x"), &config);
+        assert!(made.is_ok(), "{kind}: {made:?}");
+    }
+    for url in [
+        "http://hooks.example.org/x",
+        "https://127.0.0.1/x",
+        "https://[::1]/x",
+        "https://localhost/x",
+        "https://me@hooks.example.org/x",
+        "file:///etc/passwd",
+        "",
+    ] {
+        assert!(
+            crate::channel_added(&one("webhook", url), &config).is_err(),
+            "{url}"
+        );
+    }
+    for kind in ["plugin", "sms", "telegram"] {
+        let url = "https://hooks.example.org/x";
+        assert!(
+            crate::channel_added(&one(kind, url), &config).is_err(),
+            "{kind}"
+        );
+    }
+    let mut bot = one("telegram", "");
+    bot.secret = Some(hostrix_core::secret::Secret::new("123:abc_D-e".into()));
+    crate::channel_added(&bot, &config).unwrap();
+    bot.secret = Some(hostrix_core::secret::Secret::new("123/../x".into()));
+    assert!(crate::channel_added(&bot, &config).is_err());
+}
+
+#[tokio::test]
+async fn a_name_that_leads_to_this_server_is_refused_when_it_is_told() {
+    // `localhost.` has a dot, and is this very server.
+    let config = config("");
+    let one = hostrix_config::ChannelSettings {
+        name: "a".into(),
+        kind: "webhook".into(),
+        to: Vec::new(),
+        url: Some("https://localhost./x".into()),
+        secret: None,
+        plugin: None,
+    };
+    let Ok(made) = crate::channel_added(&one, &config) else {
+        return;
+    };
+    let told = hostrix_alerts::Notification {
+        at: chrono::Utc::now(),
+        severity: Severity::Info,
+        title: "Test".into(),
+        message: "test".into(),
+        app: None,
+        app_name: None,
+        server: "vps-1".into(),
+    };
+    assert!(made.send(&told).await.is_err());
 }

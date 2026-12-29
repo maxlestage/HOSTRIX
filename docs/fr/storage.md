@@ -9,7 +9,12 @@ elles ; les buckets rangent des fichiers par nom pour tout programme qui parle S
 PostgreSQL, MariaDB, MySQL, Valkey et Redis, tels que leurs éditeurs les font, sur votre
 serveur. HOSTRIX les crée, les donne à vos applications, les redémarre et les surveille.
 
-Dans `/etc/hostrix/hostrix.toml` ([Docker](install.md) est nécessaire) :
+L'installateur les permet dans une nouvelle configuration quand
+[Docker](install.md) est là. Sinon, la page **Bases de données** le propose à un
+administrateur : *Faire tourner des bases ici*, avec la mémoire et le disque qu'elles ont toutes
+ensemble. HOSTRIX redémarre avec, quelques secondes ; s'il ne démarre pas avec ce choix, il le
+retire au démarrage suivant. Elles se coupent au même endroit, une fois la dernière supprimée.
+Ce choix passe avant le fichier. Ou bien, dans `/etc/hostrix/hostrix.toml` :
 
 ```toml
 [databases]
@@ -17,7 +22,13 @@ enabled = true
 memory_mib = 2048   # ce qu'elles ont, toutes ensemble
 ```
 
-puis `systemctl restart hostrixd`. Ensuite, depuis la page **Bases de données** ou un terminal :
+puis `systemctl restart hostrixd`.
+
+Le plus simple : dans les réglages d'une application qui en demande une, *Créer sa base
+PostgreSQL* (ou MariaDB, ou Valkey) la crée, la lui donne et dit quand elle est prête ; il ne
+reste qu'à déployer. Une base est d'une organisation : une application qui n'est d'aucune est
+rangée dans celle que vous choisissez, ou dans `home`, créée pour elle, s'il n'y en a pas.
+`POST /v1/apps/:id/needs/database` fait de même. Ensuite, depuis la page **Bases de données** ou un terminal :
 
 ```bash
 hostrix databases create shop-db postgresql --app shop   # créée, et donnée à l'application shop
@@ -143,7 +154,9 @@ Un bucket est une réserve de fichiers (des *objets*), chacun avec sa clé :
 `photos/2026/chat.jpg`. Les programmes qui écrivent dans Amazon S3 y écrivent de la même façon,
 à une autre adresse : rien ne quitte votre serveur.
 
-Dans `/etc/hostrix/hostrix.toml` :
+Depuis la page **Buckets**, un administrateur choisit *Avoir des buckets ici*, comme pour les
+[bases de données](#bases-de-données) : ils répondent alors sur ce serveur. Pour les publier aussi à un
+nom à eux, dans `/etc/hostrix/hostrix.toml` :
 
 ```toml
 [objects]

@@ -624,11 +624,15 @@ fn an_application_is_set_and_deleted_once_its_name_is_typed() {
             need("env.LOG_LEVEL", "info", false, serde_json::Value::Null),
             need("env.PORT", "8080", true, decided),
             { "key": "secret.API_KEY", "area": "secret", "reason": "read by src/pay.rs",
-              "value": "", "required": true, "decision": null },
+              "value": "", "required": true, "decision": null, "own": true },
             { "key": "hours.clean", "area": "hour", "reason": "clean in render.yaml",
               "value": "0 3 * * * python manage.py clean --everything --of-the-last-month",
               "required": false, "decision": { "choice": "modified",
-                "value": "0 4 * * * python manage.py clean" } }
+                "value": "0 4 * * * python manage.py clean" } },
+            { "key": "app.root", "area": "folder", "value": "applications/shop-frontend",
+              "reason": "the repository holds several applications", "required": false,
+              "choices": ["applications/shop-backend", "applications/shop-frontend", "workers"],
+              "decision": null }
         ]}),
     );
     fake.ok(
@@ -665,6 +669,8 @@ fn an_application_is_set_and_deleted_once_its_name_is_typed() {
     let titles: Vec<String> = needs.items.iter().map(|need| need.title()).collect();
     assert_eq!(titles[1], "Variable LOG_LEVEL");
     assert_eq!(titles[4], "At fixed hours (UTC): clean");
+    assert_eq!(titles[5], "Folder of the application in its repository");
+    assert_eq!(needs.items[5].choices.len(), 3);
     // Another value than the one proposed, then the first question again.
     let path = "/v1/apps/shop/needs/env.LOG_LEVEL";
     fake.ok(path, serde_json::json!({}));
@@ -673,6 +679,41 @@ fn an_application_is_set_and_deleted_once_its_name_is_typed() {
     assert_eq!(sent(&fake, "PUT", path), debug);
     frame(&ctx, &mut d);
     assert!(d.settings.decided && d.settings.typed.is_none());
+    // Its database, made from here, then followed until it is ready.
+    let made = "/v1/apps/shop/needs/database";
+    fake.ok(made, serde_json::json!({ "variable": "DATABASE_URL" }));
+    d.make_database("shop", "service.postgresql", Some("acme"));
+    assert_eq!(count(&fake, "POST", made), 1);
+    frame(&ctx, &mut d);
+    let before = count(&fake, "GET", "/v1/apps/shop/needs");
+    let own = |ready: bool| {
+        serde_json::json!({ "commit": null, "proposed_at": null, "unused": [], "items": [
+            { "key": "service.postgresql", "area": "service", "reason": "pg is a dependency",
+              "value": "DATABASE_URL", "required": false, "decision": null, "database":
+                { "engine": "postgresql", "name": "shop-db", "ready": ready } }] })
+    };
+    fake.ok("/v1/apps/shop/needs", own(false));
+    d.ask_settings("shop");
+    for _ in 0..4 {
+        d.settings.asked_at = -10.0;
+        frame(&ctx, &mut d);
+    }
+    assert!(count(&fake, "GET", "/v1/apps/shop/needs") > before + 1);
+    fake.ok("/v1/apps/shop/needs", own(true));
+    d.settings.asked_at = -10.0;
+    frame(&ctx, &mut d);
+    frame(&ctx, &mut d);
+    let settled = count(&fake, "GET", "/v1/apps/shop/needs");
+    d.settings.asked_at = -10.0;
+    frame(&ctx, &mut d);
+    assert_eq!(count(&fake, "GET", "/v1/apps/shop/needs"), settled);
+    assert!(d.settings.decided, "it may be deployed");
+    let keys = "/v1/apps/shop/needs/keys";
+    fake.ok(keys, serde_json::json!({ "made": ["API_KEY"] }));
+    d.make_keys("shop");
+    assert_eq!(count(&fake, "POST", keys), 1);
+    frame(&ctx, &mut d);
+    assert!(d.settings.decided);
     d.decide_need("shop", "env.LOG_LEVEL", None);
     assert_eq!(count(&fake, "DELETE", path), 1);
     frame(&ctx, &mut d);
@@ -896,4 +937,275 @@ fn the_copies_open_without_a_session_until_the_server_answers() {
     d.sign_in();
     frame(&ctx, &mut d);
     assert!(!fake.kept(COPIES).unwrap().contains("Max"));
+}
+
+#[test]
+fn the_databases_of_a_server_are_turned_on_from_its_page() {
+    let fake = server();
+    let (mut d, ctx) = with_apps(&fake);
+    let all = "/v1/server/services";
+    let services = |on: bool, why: Option<&str>| {
+        serde_json::json!([
+            { "name": "databases", "enabled": on, "why_not": why, "room": {
+                "memory_mib": 2048, "disk_mib": 5731,
+                "server_memory_mib": 3900, "free_disk_mib": 11462 } },
+            { "name": "objects", "enabled": false, "why_not": null, "room": null }
+        ])
+    };
+    let off = Failure {
+        status: 503,
+        message: "this server runs no databases".into(),
+    };
+    let databases = "/v1/organizations/acme/databases";
+    fake.ok(
+        "/v1/organizations",
+        serde_json::json!([{ "id": "org_1", "name": "acme", "title": "Acme",
+            "created_at": "2026-12-23T18:00:00Z", "quotas": {} }]),
+    );
+    fake.answer(databases, Err(off.clone()));
+    fake.answer("/v1/database-engines", Err(off));
+    fake.ok(all, services(false, Some("Docker does not answer")));
+    d.open(Screen::Databases);
+    for _ in 0..8 {
+        narrow(&mut d, &ctx);
+    }
+    assert!(d.databases.off, "{:?}", d.databases.all);
+    assert!(d.goes_without("databases") && d.goes_without("objects"));
+    assert!(d.supply.typed.is_none(), "it cannot: nothing to type");
+
+    fake.ok(all, services(false, None));
+    d.supply = crate::supply::Supply::default();
+    for _ in 0..8 {
+        narrow(&mut d, &ctx);
+    }
+    let typed = d.supply.typed.clone().unwrap();
+    assert_eq!(typed, ("2".to_owned(), "5.5".to_owned()));
+
+    // Refused: said, and asked again.
+    let one = "/v1/server/services/databases";
+    let busy = Failure {
+        status: 409,
+        message: "something is being deployed".into(),
+    };
+    fake.answer(one, Err(busy));
+    d.turn_service("databases", true);
+    narrow(&mut d, &ctx);
+    assert!(d.supply.coming.is_none() && matches!(d.said, Some((false, _))));
+
+    // Taken: hostrixd starts again, then is there with them.
+    fake.ok(one, serde_json::json!({ "restarts": true }));
+    d.turn_service("databases", true);
+    let body = serde_json::json!({ "enabled": true, "memory_mib": 2048, "disk_mib": 5632 });
+    assert_eq!(sent(&fake, "PUT", one), body);
+    let away = Failure {
+        status: 0,
+        message: "nothing answers".into(),
+    };
+    fake.answer(all, Err(away));
+    for _ in 0..8 {
+        narrow(&mut d, &ctx);
+    }
+    assert!(d.supply.coming.is_some(), "waited for");
+    fake.ok(all, services(true, None));
+    fake.ok(databases, serde_json::json!([]));
+    fake.ok("/v1/database-engines", serde_json::json!([]));
+    for _ in 0..200 {
+        narrow(&mut d, &ctx);
+        if d.supply.coming.is_none() {
+            break;
+        }
+    }
+    assert!(d.supply.coming.is_none() && !d.goes_without("databases"));
+    assert!(matches!(d.said, Some((true, _))), "{:?}", d.said);
+}
+
+#[test]
+fn the_backups_of_the_server_are_sent_to_a_bucket_from_their_page() {
+    let fake = server();
+    let (mut d, ctx) = with_apps(&fake);
+    let path = "/v1/server/backups";
+    let sent_to = |bucket: bool, running: bool| {
+        let place = serde_json::json!({ "name": "bucket", "at": "bucket kept at s3.example.com",
+            "kept": 2, "newest_at": "2026-12-29T03:00:00Z", "error": null });
+        let chosen = serde_json::json!({ "endpoint": "https://s3.example.com", "bucket": "kept",
+            "prefix": "", "region": "auto", "access_key_id": "AKIA" });
+        serde_json::json!({
+            "why_not": null, "every_hours": 24, "sealed": bucket, "running": running,
+            "last_error": null,
+            "bucket": if bucket { chosen } else { serde_json::Value::Null },
+            "places": if bucket { vec![place] } else { vec![] },
+        })
+    };
+    // An application says there is nowhere for them.
+    let none = Failure {
+        status: 503,
+        message: "no backup destination is configured".into(),
+    };
+    fake.answer("/v1/apps/shop/backups", Err(none));
+    d.open(Screen::App("shop".into()));
+    d.open_tab(AppTab::Backups);
+    narrow(&mut d, &ctx);
+    assert!(d.backups_off);
+
+    fake.ok(path, sent_to(false, false));
+    d.open(Screen::Backups);
+    for _ in 0..4 {
+        narrow(&mut d, &ctx);
+    }
+    d.destination.form = crate::destination::Form {
+        endpoint: " s3.example.com ".into(),
+        bucket: "kept".into(),
+        id: "AKIA".into(),
+        key: "s3cr3t-key".into(),
+        ..Default::default()
+    };
+    fake.ok(
+        path,
+        serde_json::json!({ "restarts": true, "passphrase": "abcdef-ghjkmn-pqrstu-vwxyz2" }),
+    );
+    d.send_backups();
+    let body = sent(&fake, "PUT", path);
+    assert_eq!(body["endpoint"], "s3.example.com");
+    assert!(body.get("passphrase").is_none());
+    narrow(&mut d, &ctx);
+    assert_eq!(d.destination.form, Default::default(), "no key stays here");
+    for _ in 0..200 {
+        fake.ok(path, sent_to(true, true));
+        narrow(&mut d, &ctx);
+        if d.supply.coming.is_none() {
+            break;
+        }
+    }
+    assert!(d.supply.coming.is_none(), "{:?}", d.supply);
+    assert!(matches!(d.said, Some((true, _))), "{:?}", d.said);
+    // Until it is put away, whatever starts again.
+    assert!(d.destination.passphrase.is_some());
+    for _ in 0..4 {
+        fake.ok(path, sent_to(true, true));
+        narrow(&mut d, &ctx);
+    }
+    let seen = &d.destination.seen;
+    assert!(
+        matches!(seen, Load::Loaded(seen) if seen.places.len() == 1),
+        "{seen:?}"
+    );
+    d.back_server_up();
+    narrow(&mut d, &ctx);
+    d.stop_backups();
+    assert_eq!(sent(&fake, "DELETE", path), serde_json::Value::Null);
+}
+
+#[test]
+fn a_channel_of_the_alerts_is_added_from_their_page() {
+    let fake = server();
+    let (mut d, ctx) = with_apps(&fake);
+    let alerts = |names: &[&str]| {
+        let added: Vec<_> = names
+            .iter()
+            .map(|name| serde_json::json!({ "name": name, "kind": "ntfy", "to": "ntfy.sh" }))
+            .collect();
+        serde_json::json!({ "channels": names, "added": added, "deliveries": [] })
+    };
+    fake.ok("/v1/incidents?limit=50", serde_json::json!([]));
+    fake.ok("/v1/alerts", alerts(&[]));
+    d.open(Screen::Alerts);
+    // Every kind, on a phone.
+    for (kind, _) in crate::channels::KINDS {
+        d.channel.kind = kind.into();
+        narrow(&mut d, &ctx);
+        assert_eq!(d.channel.body(), None, "{kind}: nothing typed");
+    }
+
+    d.channel.kind = "email".into();
+    d.channel.to = "a@example.com, b@example.com".into();
+    d.channel.host = "smtp.example.com".into();
+    d.channel.account = "me@example.com".into();
+    d.channel.password = "pa55".into();
+    let body = d.channel.body().unwrap();
+    assert_eq!(body["to"][1], "b@example.com");
+    assert_eq!(
+        (&body["smtp"]["port"], &body["smtp"]["from"]),
+        (&587.into(), &"me@example.com".into())
+    );
+    d.channel.port = "mail".into();
+    assert_eq!(d.channel.body(), None);
+
+    d.channel = crate::channels::Form {
+        kind: "ntfy".into(),
+        url: " https://ntfy.sh/kj3h4 ".into(),
+        ..Default::default()
+    };
+    let path = "/v1/alerts/channels/ntfy";
+    let refused = Failure {
+        status: 400,
+        message: "the test did not reach it".into(),
+    };
+    fake.answer(path, Err(refused));
+    d.add_channel();
+    narrow(&mut d, &ctx);
+    assert!(matches!(d.said, Some((false, _))) && !d.channel.url.is_empty());
+    fake.ok(
+        path,
+        serde_json::json!({ "name": "ntfy", "kind": "ntfy", "to": "ntfy.sh" }),
+    );
+    fake.ok("/v1/alerts", alerts(&["ntfy"]));
+    d.add_channel();
+    let body = serde_json::json!({ "kind": "ntfy", "url": "https://ntfy.sh/kj3h4" });
+    assert_eq!(sent(&fake, "PUT", path), body);
+    for _ in 0..4 {
+        narrow(&mut d, &ctx);
+    }
+    assert!(matches!(d.said, Some((true, _))) && d.channel.url.is_empty());
+    assert!(matches!(&d.alerts, Load::Loaded(alerts) if alerts.channels == ["ntfy"]));
+    d.remove_channel("ntfy");
+    assert_eq!(count(&fake, "DELETE", path), 1);
+}
+
+#[test]
+fn hostrix_goes_to_a_name_from_the_page_of_the_server() {
+    let fake = server();
+    let (mut d, ctx) = with_apps(&fake);
+    let path = "/v1/server/address";
+    let at = |at: &str, also: Option<&str>| serde_json::json!({ "at": at, "also": also, "ip": "203.0.113.5", "why_not": null });
+    let ip = "https://203.0.113.5";
+    fake.ok(path, at(ip, None));
+    d.open(Screen::Server);
+    narrow(&mut d, &ctx);
+    narrow(&mut d, &ctx);
+    assert!(matches!(&d.address.seen, Load::Loaded(seen) if seen.at.as_deref() == Some(ip)));
+
+    d.address.name = " https://Hostrix.example.com/ ".into();
+    let refused = Failure {
+        status: 400,
+        message: "hostrix.example.com leads nowhere yet".into(),
+    };
+    fake.answer(path, Err(refused));
+    d.take_name();
+    let body = serde_json::json!({ "name": "hostrix.example.com" });
+    assert_eq!(sent(&fake, "PUT", path), body);
+    narrow(&mut d, &ctx);
+    assert!(matches!(&d.said, Some((false, why)) if why.contains("leads nowhere")));
+    assert!(!d.address.name.is_empty() && d.supply.coming.is_none());
+
+    // It starts again, and is there once it says so.
+    fake.ok(path, serde_json::json!({ "restarts": true }));
+    d.take_name();
+    narrow(&mut d, &ctx);
+    assert!(d.supply.coming.is_some());
+    narrow(&mut d, &ctx);
+    fake.ok(path, at("https://hostrix.example.com", Some(ip)));
+    let answer = Ok(at(ip, None).to_string());
+    d.supply_data(&Key::Supply, &answer);
+    assert!(d.supply.coming.is_some(), "the one before still answers");
+    let answer = Ok(at("https://hostrix.example.com", Some(ip)).to_string());
+    d.supply_data(&Key::Supply, &answer);
+    assert!(d.supply.coming.is_none());
+    assert!(matches!(d.said, Some((true, _))));
+    narrow(&mut d, &ctx);
+    narrow(&mut d, &ctx);
+
+    fake.ok(path, serde_json::json!({ "restarts": false }));
+    d.leave_name();
+    narrow(&mut d, &ctx);
+    assert_eq!(count(&fake, "DELETE", path), 1);
 }

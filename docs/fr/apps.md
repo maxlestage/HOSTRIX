@@ -191,6 +191,17 @@ Un dépôt Nx est lu de même : ses applications sont celles de `project.json` (
 font (`dist/apps/boutique`…) est lu dans leur configuration : Angular avec ou sans
 serveur, Next.js, Vite, NestJS, Express, Fastify.
 
+Un dépôt peut porter plusieurs applications (`backend/` et `frontend/`, `apps/*`) : créez-en
+une dans HOSTRIX pour chacune, avec le même dépôt, et choisissez son dossier dans ses
+réglages (*Ce qu'elle demande*), depuis le téléphone ; ou `PUT /v1/apps/:id/needs/app.root`
+avec `{"choice": "modified", "value": "frontend"}`, avant le premier déploiement aussi. Ce
+choix passe avant `app.root`. Chaque dossier peut avoir son `hostrix.toml` : le plus proche
+de l'application est lu ; celui de la racine l'est pour les dossiers qui n'en ont pas, sauf
+s'il désigne un autre dossier. Un envoi qui ne change que les dossiers des autres
+applications ne redéploie pas celle-ci ; il la redéploie si le dépôt installe ses paquets
+ensemble, ou si un fichier de son dossier mène à ceux d'à côté (`../commun`). Son journal dit pourquoi un
+envoi n'a rien déployé (`push.left_aside`).
+
 Un projet de simples fichiers, écrits tels quels ou produits par une
 construction (Vite, Astro, Hugo…), est servi par HOSTRIX lui-même, nativement :
 
@@ -240,6 +251,10 @@ démarre (`strategy = "standard"`), pour ne pas répondre deux fois. Il est rela
 La préversion d'une pull request est construite sans être démarrée, sauf avec
 `[deploy] in_previews = true`. S'il sert aussi des pages, donnez-lui `health.path`, ou `health.tcp = true`.
 
+Sans `health.path`, c'est l'ouverture du port qui compte. Une nouvelle version reçoit en plus une
+question (`GET /`), quelle que soit sa réponse : un serveur qui ouvre son port puis s'arrête, parce
+qu'il lui manque une variable ou sa base, n'est pas mis en ligne.
+
 ## Le `hostrix.toml` d'un dépôt
 
 Facultatif, à la racine du dépôt, pour dire ce que la détection ne peut
@@ -259,8 +274,8 @@ test = "cargo test --release --locked"   # un échec arrête le déploiement
 dockerfile = "docker/Dockerfile"         # quand il n'est pas à la racine du projet
 target = "production"                    # son étape, quand ce n'est pas la dernière
 output = "target/release/api"
-memory_mib = 4096
-timeout_secs = 1800
+memory_mib = 4096        # le plus petit de ce nombre et de builds.memory_mib
+timeout_secs = 1800      # de même avec le délai du serveur
 env = { RUSTFLAGS = "-C target-cpu=native" }
 
 [run]
@@ -288,8 +303,8 @@ healthy_threshold = 1
 unhealthy_threshold = 3
 
 [deploy]
-branch = "main"
-auto = true
+branch = "main"            # un envoi à une autre branche n'est pas déployé
+auto = true                # false : seulement à la demande
 strategy = "zero_downtime" # standard, zero_downtime (défaut)
 command = "npx prisma migrate deploy"   # une fois, avant les instances d'une nouvelle version
 command_timeout_secs = 900
@@ -664,6 +679,14 @@ vérifiée : le déploiement s'arrête avant la compilation, en nommant ce qui
 manque, tant qu'elle n'est pas dans les secrets ou dans `[env]`. Un secret ne
 reçoit jamais de valeur ici.
 
+Les clés que seule l'application utilise (`APP_KEYS`, `JWT_SECRET`, `SECRET_KEY_BASE`…, qui
+signent ses sessions ou chiffrent ses données) ne viennent de personne : *Fabriquer ses clés*,
+dans ses réglages, ou `POST /v1/apps/:id/needs/keys`, les tire au hasard, les range dans les
+secrets et les accepte. Une valeur d'exemple qui ne fait que tenir la place (`tobemodified`,
+`changeme`) est demandée. Une application qui s'arrête à son démarrage dit, dans l'erreur du
+déploiement, ce qu'elle attend encore. **Strapi** garde ses fichiers dans `public/uploads` et sa
+base SQLite dans `.tmp` : les deux volumes sont proposés.
+
 Le tableau de bord montre tout cela dans les réglages de l'application : accepter, modifier,
 refuser ou revenir dessus, puis déployer.
 
@@ -675,7 +698,7 @@ refuser ou revenir dessus, puis déployer.
 - Un domaine personnalisé : ajoutez-le (`POST /v1/apps/:id/domains`,
   `{"hostname": "boutique.example.com"}`), faites-le pointer vers le serveur,
   puis vérifiez-le (`POST /v1/apps/:id/domains/:hostname/verify`) : il ne doit
-  résoudre que vers les adresses de `domains.server_addresses`. Pour une
+  résoudre que vers les adresses du serveur (trouvées seules, ou `domains.server_addresses`). Pour une
   application d'une organisation, il faut aussi prouver, une fois, qu'il est à
   elle : un enregistrement `TXT _hostrix.boutique.example.com` (ou d'un domaine
   au-dessus, `_hostrix.example.com`) avec la valeur que donne la réponse.

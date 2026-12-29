@@ -14,6 +14,9 @@
 //! assert_eq!(config.proxy.https_port, 443);
 //! ```
 
+mod added;
+mod chosen;
+
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -22,6 +25,11 @@ use hostrix_contracts::prelude::*;
 use hostrix_core::names::{is_dns_name, is_slug};
 use hostrix_core::secret::MIN_MASKED;
 use serde::{Deserialize, Serialize};
+
+pub use added::{ADDED_CHANNELS, AddedChannel};
+pub use chosen::{
+    CHOSEN, CHOSEN_BACKUPS, Chosen, ChosenBackups, ChosenDatabases, ChosenObjects, fixed,
+};
 
 /// The prefix of the environment variables read.
 pub const ENV_PREFIX: &str = "HOSTRIX_";
@@ -473,7 +481,9 @@ fn starttls() -> String {
 
 /// The kinds a channel may be of: those built in, then `plugin`, an external
 /// program ([`PluginsSettings`]).
-pub const CHANNEL_KINDS: [&str; 5] = ["email", "webhook", "slack", "discord", "plugin"];
+pub const CHANNEL_KINDS: [&str; 7] = [
+    "email", "webhook", "slack", "discord", "ntfy", "telegram", "plugin",
+];
 
 /// A channel of notifications.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -483,13 +493,14 @@ pub struct ChannelSettings {
     pub name: String,
     /// One of [`CHANNEL_KINDS`].
     pub kind: String,
-    /// The addresses of an e-mail channel.
+    /// The addresses of an e-mail channel; the id of the chat, of Telegram.
     #[serde(default)]
     pub to: Vec<String>,
     /// The address of a webhook.
     #[serde(default)]
     pub url: Option<String>,
-    /// The secret signing the JSON of a webhook.
+    /// The secret signing the JSON of a webhook; the token of ntfy, if the
+    /// topic asks for one; that of the bot, of Telegram.
     #[serde(default)]
     pub secret: Option<Secret<String>>,
     /// The name of the plugin, of a channel of the kind `plugin`.
@@ -1878,6 +1889,30 @@ impl GitHub {
     }
 }
 
+/// The settings of the file in `.env` beside `path`, when there is one.
+fn beside(path: Option<&Path>) -> HostrixResult<Option<(PathBuf, BTreeMap<String, String>)>> {
+    let Some(file) = path.map(|p| p.with_extension("env")) else {
+        return Ok(None);
+    };
+    let reading = || format!("reading {}", file.display());
+    match std::fs::read_to_string(&file) {
+        Ok(text) => {
+            let given = parse_env(&text).with_context(reading)?;
+            Ok(Some((file, given)))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e).with_context(reading),
+    }
+}
+
+/// The settings given as variables to a server configured by `path`: those of
+/// the file in `.env` beside it, and those of the process.
+pub fn variables(path: Option<&Path>) -> HostrixResult<BTreeMap<String, String>> {
+    let mut all = beside(path)?.map(|(_, given)| given).unwrap_or_default();
+    all.extend(settings_vars(std::env::vars()));
+    Ok(all)
+}
+
 impl HostrixConfig {
     /// Reads `path`, then the file of the same name in `.env` beside it when
     /// there is one, then the `HOSTRIX_*` variables of the process, then
@@ -1902,16 +1937,9 @@ impl HostrixConfig {
             }
             None => toml::Table::new(),
         };
-        if let Some(beside) = path.map(|p| p.with_extension("env")) {
-            match std::fs::read_to_string(&beside) {
-                Ok(text) => parse_env(&text)
-                    .and_then(|given| apply_env(&mut table, &given))
-                    .with_context(|| format!("reading {}", beside.display()))?,
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => {
-                    return Err(e).with_context(|| format!("reading {}", beside.display()));
-                }
-            }
+        if let Some((beside, given)) = beside(path)? {
+            apply_env(&mut table, &given)
+                .with_context(|| format!("reading {}", beside.display()))?;
         }
         apply_env(&mut table, vars)?;
         let config = from_table(table)?;
@@ -1928,7 +1956,8 @@ impl HostrixConfig {
 
     /// The name HOSTRIX publishes its own dashboard and API at, through its
     /// proxy: that of `api.public_url`, in `https://`, once there are
-    /// certificates (`proxy.acme_email`, or the local authority). None when
+    /// certificates (`proxy.acme_email`, or the local authority); or its
+    /// public IPv4 address, for a server without a name. None when
     /// another proxy does it (`api.trust_proxy`).
     pub fn home(&self) -> Option<String> {
         let url = self.api.public_url.as_deref()?;
@@ -1942,12 +1971,21 @@ impl HostrixConfig {
             .map_or(authority, |(host, _)| host)
             .trim_end_matches('.')
             .to_ascii_lowercase();
+        if let Ok(address) = host.parse::<std::net::Ipv4Addr>() {
+            // Its own authority certifies any; Let's Encrypt, those it reaches.
+            let local = self.proxy.certificates == "local";
+            return (local || hostrix_core::net::public(address.into())).then_some(host);
+        }
         let name = host.contains('.')
-            && host.parse::<std::net::IpAddr>().is_err()
             && host
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.');
         name.then_some(host)
+    }
+
+    /// The address of [`HostrixConfig::home`] when it has no name.
+    pub fn home_address(&self) -> Option<std::net::Ipv4Addr> {
+        self.home()?.parse().ok()
     }
 
     /// Whether its proxy has certificates, and nothing else is in front.
@@ -2061,7 +2099,17 @@ impl HostrixConfig {
                         out.push(format!("alerts channel {}: nobody in `to`", channel.name));
                     }
                 }
-                "webhook" | "slack" | "discord" => {
+                "telegram" => {
+                    let chat = channel.to.len() == 1 && !channel.to[0].trim().is_empty();
+                    if !chat || channel.secret.is_none() {
+                        out.push(format!(
+                            "alerts channel {}: `secret` must be the token of the bot, and `to` \
+                             the id of one chat",
+                            channel.name
+                        ));
+                    }
+                }
+                "webhook" | "slack" | "discord" | "ntfy" => {
                     if !channel
                         .url
                         .as_deref()
@@ -3528,15 +3576,26 @@ mod tests {
                 "{url}"
             );
         }
+        // Without a name: its address, when everybody reaches it.
+        let at = |address: &str| format!("public_url = \"https://{address}\"");
+        assert_eq!(home(&at("51.38.1.7/"), mail).as_deref(), Some("51.38.1.7"));
+        let local = "certificates = \"local\"";
+        assert_eq!(
+            home(&at("192.168.1.10"), local).as_deref(),
+            Some("192.168.1.10")
+        );
         let url = "public_url = \"https://hostrix.example.com\"";
-        assert!(home(url, "certificates = \"local\"").is_some());
+        assert!(home(url, local).is_some());
         // No certificate, another proxy, no name, in the clear.
         assert_eq!(home(url, ""), None);
         assert_eq!(home(&format!("{url}\ntrust_proxy = true"), mail), None);
         assert_eq!(home("", mail), None);
         for url in [
             "http://hostrix.example.com",
-            "https://203.0.113.7",
+            "https://192.168.1.10",
+            "https://100.64.0.1",
+            "https://127.0.0.1",
+            "https://[2001:db8::1]",
             "https://localhost",
         ] {
             assert_eq!(

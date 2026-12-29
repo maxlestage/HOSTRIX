@@ -2605,6 +2605,83 @@ async fn what_the_project_needs_is_proposed_then_applies_once_decided() {
 }
 
 #[tokio::test]
+async fn two_applications_of_one_repository_have_each_their_folder() {
+    let mut world = world().await;
+    world.origin.commit("backend/VERSION", "of the backend");
+    let starts = r#"{"scripts":{"start":"node a.js"}}"#;
+    world.origin.commit("backend/package.json", starts);
+    world.origin.commit("frontend/package.json", starts);
+    let own = MANIFEST.replace("built from", "backend, built from");
+    let commit = world.origin.commit("backend/hostrix.toml", &own);
+    let new = NewApp::new("backend")
+        .repository("acme/shop")
+        .branch("main");
+    let backend = world.stores.apps().create(new).await.unwrap();
+    world.stores.apps().give_repository(&backend).await.unwrap();
+    let needs = world.stores.needs();
+    needs
+        .decide(backend.id, "app.root", "modified", Some("backend"), None)
+        .await
+        .unwrap();
+
+    for (app, says) in [
+        (backend.id, "backend, built from of the backend"),
+        (world.app, "built from 1"),
+        (backend.id, "backend, built from of the backend"),
+    ] {
+        let deployed = world
+            .deployer
+            .deploy(app, &commit, Trigger::Manual)
+            .await
+            .unwrap();
+        let port = deployed.url.rsplit(':').next().unwrap().parse().unwrap();
+        assert!(get(port, "/built.txt").await.contains(says), "{says}");
+    }
+    let proposal = needs.proposal(backend.id).await.unwrap().unwrap();
+    assert!(proposal.body.contains("app.root"), "{}", proposal.body);
+
+    // What is pushed for one is nothing to the other.
+    let site = world.origin.commit("frontend/new.html", "new");
+    let kept = world.deployer.clone();
+    let aside = |app, commit: String| {
+        let deployer = kept.clone();
+        async move {
+            let aside = deployer.left_aside(app, "production", Some("main"), &commit);
+            aside.await.unwrap()
+        }
+    };
+    let why = aside(backend.id, site.clone()).await.unwrap();
+    assert!(why.contains("nothing changed for backend"), "{why}");
+    assert_eq!(aside(world.app, site).await, None, "it has the root");
+    let leaves = |commit| kept.leaves(backend.id, "production", None, commit);
+    let last = world.origin.commits.last().unwrap().clone();
+    assert!(leaves(&last).await);
+    let unknown = "0".repeat(40);
+    assert!(!leaves(&unknown).await, "not known: it is deployed");
+    let shared = world.origin.commit("shared/words.txt", "new");
+    assert_eq!(aside(backend.id, shared).await, None);
+
+    // Nor what its own file does not want.
+    for (said, why) in [
+        ("auto = false", "auto = false"),
+        ("branch = \"prod\"", "prod"),
+    ] {
+        let text = format!("{own}[deploy]\n{said}\n");
+        let commit = world.origin.commit("backend/hostrix.toml", &text);
+        let told = aside(backend.id, commit.clone()).await.unwrap();
+        assert!(told.contains(why), "{told}");
+        assert_eq!(aside(world.app, commit).await, None);
+    }
+    for app in [backend.id, world.app] {
+        world
+            .instances
+            .stop_app(app, Duration::from_secs(5))
+            .await
+            .unwrap();
+    }
+}
+
+#[tokio::test]
 async fn the_same_files_with_the_same_settings_are_built_once() {
     let mut world = world().await;
     let step = |deployed: &Deployed, n: usize| deployed.steps[n - 1].clone();
@@ -3771,6 +3848,45 @@ async fn a_bot_that_goes_on_running_is_in_service() {
     let error = deployer.deploy(world.app, &commit, Trigger::Manual).await;
     let error = error.unwrap_err().to_string();
     assert!(error.contains("it stopped at its start"), "{error}");
+    deployer.retire_app(world.app).await.unwrap();
+}
+
+/// Opens its port, then loads the application: a server that forks, as many do.
+const LATE_SERVER: &str = r#"
+import os, socket, sys, time
+held = socket.create_server(("127.0.0.1", int(os.environ["PORT"])))
+time.sleep(1.2)
+if os.environ.get("WHOLE") != "yes":
+    sys.exit("DATABASE_URL is not set")
+while True:
+    asking, _ = held.accept()
+    if asking.recv(1024):
+        asking.sendall(b"HTTP/1.1 404 No\\r\\nContent-Length: 0\\r\\n\\r\\n")
+    asking.close()
+"#;
+
+#[tokio::test]
+async fn a_release_that_opens_its_port_and_stops_is_not_put_online() {
+    let mut world = world().await;
+    let deployer = world.deployer.clone();
+    world.origin.commit("late.py", LATE_SERVER);
+    let manifest = |whole: &str| {
+        format!(
+            "[app]\nstack = \"python\"\n[build]\ncommand = \"true\"\n[run]\n\
+             command = \"exec python3 late.py\"\n[env]\nWHOLE = \"{whole}\"\n\
+             [health]\ntcp = true\ngrace_secs = 20\n"
+        )
+    };
+    let commit = (world.origin).commit("hostrix.toml", &manifest("yes"));
+    let v1 = deployer.deploy(world.app, &commit, Trigger::Manual).await;
+    let v1 = v1.unwrap();
+    let commit = (world.origin).commit("hostrix.toml", &manifest("no"));
+    let error = deployer.deploy(world.app, &commit, Trigger::Manual).await;
+    let error = error.unwrap_err().to_string();
+    assert!(error.contains("it stopped at its start"), "{error}");
+    let running = live(&world);
+    assert_eq!(running.len(), 1);
+    assert_eq!(running[0].id, v1.instance, "the one before serves still");
     deployer.retire_app(world.app).await.unwrap();
 }
 

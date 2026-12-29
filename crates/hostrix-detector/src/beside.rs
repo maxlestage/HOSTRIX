@@ -157,8 +157,14 @@ pub(crate) fn migration(
     deps: &BTreeMap<String, String>,
     files: &[String],
 ) -> HostrixResult<Option<Command>> {
-    if files.is_empty() || run_already(dir)? {
+    let own = files.is_empty() && deps.contains_key("django") && tables_of_django(dir)?;
+    if files.is_empty() && !own || run_already(dir)? {
         return Ok(None);
+    }
+    if own {
+        let reason = "the tables of Django itself (accounts, sessions…), that nothing makes";
+        let command = "python manage.py migrate --noinput";
+        return Ok(Some(Command::new(command, reason.to_owned())));
     }
     let has = |path: &str| dir.join(path).is_file();
     let under = |folder: &str| files.iter().any(|file| file.contains(folder));
@@ -174,6 +180,9 @@ pub(crate) fn migration(
             "Doctrine",
             "php bin/console doctrine:migrations:migrate --no-interaction --allow-no-migration",
         )
+    } else if npm("prisma") && prisma_8(dir)? {
+        // The repository says where the database is, not the server.
+        ("Prisma", "npx prisma db migrate --no-advance-ref")
     } else if under("prisma/migrations/") && npm("prisma") {
         ("Prisma", "npx prisma migrate deploy")
     } else if has("migrations/alembic.ini") {
@@ -195,6 +204,61 @@ pub(crate) fn migration(
     };
     let reason = format!("{many} of {tool}, that nothing runs");
     Ok(Some(Command::new(command, reason)))
+}
+
+/// Whether the settings that `manage.py` names use what Django keeps in the
+/// database by itself: every project starts so, before its first model.
+fn tables_of_django(dir: &Path) -> HostrixResult<bool> {
+    const KEPT: &[&str] = &[
+        "django.contrib.admin",
+        "django.contrib.auth",
+        "django.contrib.contenttypes",
+        "django.contrib.sessions",
+        "django.contrib.sites",
+    ];
+    let manage = read_text(dir, "manage.py")?.unwrap_or_default();
+    // os.environ.setdefault("DJANGO_SETTINGS_MODULE", "shop.settings")
+    let named = manage
+        .split_once("DJANGO_SETTINGS_MODULE")
+        .and_then(|(_, after)| after.split(['"', '\'']).nth(2));
+    let Some(module) = named else {
+        return Ok(false);
+    };
+    let word = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '.';
+    if module.is_empty() || module.contains("..") || !module.chars().all(word) {
+        return Ok(false);
+    }
+    let path = module.replace('.', "/");
+    // `shop.settings.production` starts from `shop/settings/base.py`.
+    let beside = match path.rsplit_once('/') {
+        Some((folder, _)) => format!("{folder}/base.py"),
+        None => "base.py".to_owned(),
+    };
+    for file in [
+        format!("{path}.py"),
+        format!("{path}/__init__.py"),
+        format!("{path}/base.py"),
+        beside,
+    ] {
+        let text = read_text(dir, &file)?.unwrap_or_default();
+        let said = |line: &str| {
+            !line.trim_start().starts_with('#') && KEPT.iter().any(|kept| line.contains(kept))
+        };
+        if text.lines().any(said) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Whether the project is one of Prisma 8, that calls everything otherwise.
+fn prisma_8(dir: &Path) -> HostrixResult<bool> {
+    for file in ["prisma.config.ts", "prisma.config.js", "prisma.config.mjs"] {
+        if let Some(text) = read_text(dir, file)? {
+            return Ok(text.contains("@prisma/orm-") || text.contains("definePrismaConfig"));
+        }
+    }
+    Ok(false)
 }
 
 fn run_already(dir: &Path) -> HostrixResult<bool> {
@@ -352,6 +416,62 @@ mod tests {
         }
         // No migration, no command.
         assert_eq!(run(&django[..2]), None);
+        // But the tables of Django itself, in a project that starts.
+        let names = |module: &str| {
+            format!("import os\nos.environ.setdefault('DJANGO_SETTINGS_MODULE', '{module}')\n")
+        };
+        for (module, file, text, seen) in [
+            (
+                "shop.settings",
+                "shop/settings.py",
+                "INSTALLED_APPS = ['django.contrib.auth']",
+                true,
+            ),
+            (
+                "shop.settings.live",
+                "shop/settings/base.py",
+                "    \"django.contrib.sessions\",",
+                true,
+            ),
+            (
+                "shop.settings",
+                "shop/settings.py",
+                "# 'django.contrib.auth'\nINSTALLED_APPS = []",
+                false,
+            ),
+            (
+                "../shop.settings",
+                "shop/settings.py",
+                "'django.contrib.auth'",
+                false,
+            ),
+        ] {
+            let manage = names(module);
+            let project = [
+                ("manage.py", manage.as_str()),
+                ("requirements.txt", "Django\n"),
+                (file, text),
+            ];
+            assert_eq!(run(&project).is_some(), seen, "{module} {text}");
+        }
+
+        // Prisma 8 has other words, and other folders.
+        let eight = [
+            (
+                "package.json",
+                r#"{"dependencies":{"@prisma/orm-postgres":"^8.0.1"},"devDependencies":{"prisma":"^8.0.1"}}"#,
+            ),
+            (
+                "prisma.config.ts",
+                "import { definePrismaConfig } from 'prisma/config';",
+            ),
+            ("migrations/app/20261229T1451_first/migration.ts", ""),
+        ];
+        assert_eq!(
+            run(&eight).as_deref(),
+            Some("npx prisma db migrate --no-advance-ref")
+        );
+        assert_eq!(run(&eight[..2]), None);
 
         let prisma = |scripts: &str| {
             run(&[

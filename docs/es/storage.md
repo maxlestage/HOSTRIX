@@ -9,7 +9,12 @@ buckets guardan archivos por nombre para cualquier programa que hable S3.
 PostgreSQL, MariaDB, MySQL, Valkey y Redis, tal como los hacen sus editores, en su servidor.
 HOSTRIX las crea, las da a sus aplicaciones, las reinicia y las vigila.
 
-En `/etc/hostrix/hostrix.toml` (hace falta [Docker](install.md)):
+El instalador las permite en una configuración nueva cuando [Docker](install.md) está.
+Si no, la página **Bases de datos** se lo propone a un administrador: *Hacer funcionar bases
+aquí*, con la memoria y el disco que tienen todas juntas. HOSTRIX se reinicia con ello, unos
+segundos; si no arranca con esa elección, la retira en el arranque siguiente. Se desactivan en el
+mismo sitio, una vez borrada la última. Esta elección va antes que el archivo. O bien, en
+`/etc/hostrix/hostrix.toml`:
 
 ```toml
 [databases]
@@ -17,7 +22,13 @@ enabled = true
 memory_mib = 2048   # lo que tienen, todas juntas
 ```
 
-y luego `systemctl restart hostrixd`. Después, desde la página **Bases de datos** o una terminal:
+y luego `systemctl restart hostrixd`.
+
+Lo más sencillo: en los ajustes de una aplicación que pide una, *Crear su base PostgreSQL* (o
+MariaDB, o Valkey) la crea, se la da y dice cuándo está lista; solo queda desplegar. Una base
+es de una organización: una aplicación que no es de ninguna se pone en la que usted elija, o
+en `home`, creada para ella, si no hay ninguna. `POST /v1/apps/:id/needs/database` hace lo
+mismo. Después, desde la página **Bases de datos** o una terminal:
 
 ```bash
 hostrix databases create shop-db postgresql --app shop   # creada, y dada a la aplicación shop
@@ -140,7 +151,9 @@ Un bucket es un almacén de archivos (*objetos*), cada uno con su clave: `fotos/
 Los programas que escriben en Amazon S3 escriben en él de la misma forma, con otra dirección:
 nada sale de su servidor.
 
-En `/etc/hostrix/hostrix.toml`:
+Desde la página **Buckets**, un administrador elige *Tener buckets aquí*, como para las
+[bases de datos](#bases-de-datos): entonces responden en este servidor. Para publicarlos además con
+un nombre propio, en `/etc/hostrix/hostrix.toml`:
 
 ```toml
 [objects]

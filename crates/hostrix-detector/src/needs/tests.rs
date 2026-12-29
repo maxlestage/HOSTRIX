@@ -104,7 +104,7 @@ fn a_node_api_and_what_it_expects() {
             (Service::Redis, "REDIS_URL")
         ]
     );
-    assert_eq!(needs.services[0].reason, "pg in package.json");
+    assert_eq!(needs.services[0].reason, "DATABASE_URL in .env.example");
     assert!(needs.storage.is_empty());
 
     let resources = needs.resources.as_ref().unwrap();
@@ -482,4 +482,54 @@ fn a_folder_is_found_in_the_compose_file_above() {
         env(&analysis.needs, "MODE").found_in,
         ["docker-compose.yml"]
     );
+}
+
+#[test]
+fn the_keys_of_the_application_alone_are_told_from_those_given() {
+    for own in [
+        "APP_KEYS",
+        "ADMIN_JWT_SECRET",
+        "API_TOKEN_SALT",
+        "SECRET_KEY_BASE",
+        "NEXTAUTH_SECRET",
+        "ENCRYPTION_KEY",
+    ] {
+        assert!(own_key(own) && looks_secret(own), "{own}");
+    }
+    for given in [
+        "STRIPE_SECRET_KEY",
+        "GITHUB_CLIENT_SECRET",
+        "GOOGLE_OAUTH_SECRET",
+        "RAILS_MASTER_KEY",
+        "OPENAI_API_KEY",
+        "WEBHOOK_SECRET",
+        "DATABASE_PASSWORD",
+        "FACEBOOK_APP_SECRET",
+    ] {
+        assert!(!own_key(given), "{given}");
+    }
+}
+
+#[test]
+fn strapi_asks_for_its_keys_and_keeps_its_data() {
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "package.json",
+        r#"{"name":"cms","scripts":{"build":"strapi build","start":"strapi start"},
+            "dependencies":{"@strapi/strapi":"5.68.0","better-sqlite3":"12.11.1"}}"#,
+    );
+    let example = "HOST=0.0.0.0\nPORT=1337\nAPP_KEYS=\"toBeModified1,toBeModified2\"\n\
+                   JWT_SECRET=tobemodified\nTITLE=changeme\nLANGUAGE=fr\n";
+    write(dir.path(), ".env.example", example);
+    let needs = analyze(dir.path(), None).unwrap().needs;
+    for name in ["APP_KEYS", "JWT_SECRET"] {
+        let key = env(&needs, name);
+        assert!(key.required && key.secret && key.own, "{key:?}");
+    }
+    let title = env(&needs, "TITLE");
+    assert!(title.required && !title.own && title.example.is_none());
+    assert_eq!(env(&needs, "LANGUAGE").example.as_deref(), Some("fr"));
+    let kept: Vec<&str> = needs.storage.iter().map(|s| s.path.as_str()).collect();
+    assert_eq!(kept, ["/app/public/uploads", "/app/.tmp"]);
 }

@@ -1089,6 +1089,19 @@ async fn an_image_is_built_within_the_limits_of_builds() {
     ] {
         assert!(asked.contains(wanted), "{wanted}: {asked}");
     }
+
+    // The project may ask for less, not for more.
+    for (memory_mib, wanted) in [(256, "memory=268435456"), (4096, "memory=536870912")] {
+        let context = tar::Builder::new(Vec::new()).into_inner().unwrap();
+        let limits = hostrix_contracts::model::ResourceLimits {
+            memory_mib: Some(memory_mib),
+            ..Default::default()
+        };
+        let built = engine.build_within(context, "Dockerfile", "shop:1", limits, &NullLogs);
+        built.await.unwrap();
+        let asked = api.lock().unwrap().build_queries.last().unwrap().clone();
+        assert!(asked.contains(wanted), "{wanted}: {asked}");
+    }
 }
 
 #[tokio::test]

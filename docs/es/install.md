@@ -33,10 +33,11 @@ Ajustes, dados como variables antes de `bash`:
 | Variable | Efecto |
 | --- | --- |
 | `HOSTRIX_EMAIL=usted@example.com` | Crea también la cuenta propietaria; se pide la contraseña (vacía: elegida en un navegador, con el enlace dado al final) |
-| `HOSTRIX_DOMAIN=hostrix.example.com` | Publica el panel en este nombre, en HTTPS (con `HOSTRIX_EMAIL`, dada a Let's Encrypt; en una configuración nueva) |
+| `HOSTRIX_DOMAIN=hostrix.example.com` | Publica el panel en este nombre, en HTTPS (con `HOSTRIX_EMAIL`, dada a Let's Encrypt; una dirección ya configurada se conserva) |
+| `HOSTRIX_DOMAIN=ip` | Lo mismo sin dominio: en la dirección del servidor, `https://203.0.113.5` |
 | `HOSTRIX_PASSWORD=…` | La contraseña, dada de antemano (12 caracteres o más) |
 | `HOSTRIX_NAME="Su nombre"` | El nombre del propietario (`Owner` por defecto) |
-| `HOSTRIX_DOCKER=1` | Instala también Docker, para aplicaciones en contenedores |
+| `HOSTRIX_DOCKER=1` | Instala también Docker, para aplicaciones en contenedores y para las [bases de datos](storage.md#bases-de-datos), que una configuración nueva permite entonces |
 | `HOSTRIX_MACHINES=1` | Instala también QEMU y passt, para las [máquinas virtuales](servers.md#máquinas-virtuales), y las activa en una configuración nueva |
 | `HOSTRIX_FIREWALL=1` | Activa el cortafuegos en una configuración nueva, con los puertos en los que escucha el servidor SSH |
 | `HOSTRIX_ARCHIVE=/ruta.tar.gz` | Instala este archivo (hecho con `scripts/package.sh`) en lugar de descargar |
@@ -112,7 +113,21 @@ propio proxy, con un certificado que renueva; en HTTP solo envía hacia HTTPS.
 Ninguna aplicación puede tomar ese nombre. Mientras el DNS no apunte todavía al
 servidor, HOSTRIX lo intenta de nuevo por sí solo.
 
-**Sin nombre**, hostrixd solo escucha en `127.0.0.1:7070`, fuera del alcance del
+**Sin dominio**, en la dirección IPv4 pública del servidor, con un certificado
+de verdad de Let's Encrypt (vive seis días, HOSTRIX lo renueva mucho antes):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/maxlestage/HOSTRIX/master/scripts/install.sh |
+  HOSTRIX_DOMAIN=ip HOSTRIX_EMAIL=usted@example.com bash
+```
+
+La misma línea lo hace en un servidor ya instalado que no tiene dirección. Un
+nombre se elige más tarde desde el teléfono, en *Menú → Servidor → Su dirección*:
+HOSTRIX comprueba que lleva a este servidor, obtiene su certificado y se reinicia
+con él, y sigue también en la dirección de antes. Sus aplicaciones siguen
+necesitando sus nombres.
+
+**Sin decir nada**, hostrixd solo escucha en `127.0.0.1:7070`, fuera del alcance del
 exterior. Desde su ordenador:
 
 ```sh

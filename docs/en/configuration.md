@@ -11,6 +11,12 @@ file works. The commented example is
   two underscores between section and key (`HOSTRIX_API__LISTEN=127.0.0.1:9000`,
   `HOSTRIX_BACKUPS__S3__SECRET_ACCESS_KEY=…`). Secrets are better given
   this way.
+- **What is chosen from the dashboard**: the databases and the buckets of this server
+  (`PUT /v1/server/services/:service`). The choice is kept in `/var/lib/hostrix/chosen.toml`, goes
+  before `hostrix.toml` and follows the server in its backups. The variable
+  `HOSTRIX_DATABASES__ENABLED` (or `HOSTRIX_OBJECTS__ENABLED`) keeps it for who administers the
+  system. So is the destination of the backups (`PUT /v1/server/backups`), when `[backups]` has
+  none: it is kept with its keys in `secrets/backups.toml`.
 - `hostrix.env`, beside `hostrix.toml`, takes the same settings, one a line: it
   is the place of the secrets. The variables of the process win over it. To
   make it: `sudo install -m 0640 -g hostrix /dev/null /etc/hostrix/hostrix.env`.
@@ -32,7 +38,7 @@ file works. The commented example is
 | --- | --- | --- |
 | `listen` | `127.0.0.1:7070` | Where the API and the dashboard listen |
 | `dashboard_dir` | `/usr/share/hostrix/dashboard` | The dashboard served at `/` |
-| `public_url` | none | The address of the dashboard. In `https://`, once there are certificates (`proxy.acme_email`), HOSTRIX publishes it there itself, with the API and the webhooks ([how](install.md#the-dashboard)) |
+| `public_url` | none | The address of the dashboard. In `https://`, once there are certificates (`proxy.acme_email`), HOSTRIX publishes it there itself, at a name or at the public IPv4 address of the server, with the API and the webhooks ([how](install.md#the-dashboard)). A name chosen from the page Server goes before it, without replacing it |
 | `rate_limit_per_second`, `rate_limit_burst` | `20`, `50` | Requests allowed per address |
 | `trust_proxy` | `false` | Read the client address from `X-Forwarded-For` (only when another proxy, that sets it, publishes the API instead of HOSTRIX) |
 
@@ -42,7 +48,7 @@ file works. The commented example is
 | --- | --- | --- |
 | `http_port`, `https_port` | `80`, `443` | The ports of the proxy (also in `hostrixd.socket`) |
 | `certificates` | `acme` | `acme`: Let's Encrypt (with `acme_email`); `local`: an authority of the server (internal or staging servers), its root to trust in `data_dir/ssl/local-authority.pem` |
-| `acme_email` | none | With it, every domain of an application gets a Let's Encrypt certificate, renewed 30 days before it expires; HTTP then redirects to HTTPS |
+| `acme_email` | none | With it, every domain of an application gets a Let's Encrypt certificate, renewed 30 days before it expires (sooner in its life when it is short); HTTP then redirects to HTTPS |
 | `app_port_start`, `app_port_end` | `41000`, `41999` | The local ports given to the instances |
 | `max_body_mib` | `100` | The largest request body |
 | `max_connections` | `10000` | Client connections at once; the next ones wait |
@@ -90,7 +96,7 @@ file works. The commented example is
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `base` | none | Each application gets `<name>.<base>`; the wildcard `*.<base>` must point to the server |
-| `server_addresses` | none | The public addresses of the server: a custom domain is verified when it resolves only to them |
+| `server_addresses` | found by itself | The public addresses of the server, to say when it is behind a router that translates them: a custom domain is verified when it resolves only to them |
 
 ## `[network]`
 
@@ -183,7 +189,7 @@ See [Operations](operations.md#backups).
 | `push` | `true` | Each person may be told on their own devices (*My account → Notifications*); needs `api.public_url` in `https://` |
 | `push_services` | none | Push services of browsers beside those of Apple, Google, Mozilla and Microsoft (`push.example.com`, `*.example.com`) |
 | `smtp.host`, `smtp.port`, `smtp.security`, `smtp.username`, `smtp.password`, `smtp.from` | none | The mail server for e-mail channels (`starttls`, `tls` or `none`) |
-| `[[alerts.channels]]` | none | `name`, `kind` (`email`, `slack`, `discord`, `webhook`, `plugin`), `to`, `url` or `plugin` (the name of an installed [plugin](#plugins)), `secret` for signed webhooks |
+| `[[alerts.channels]]` | none | `name`, `kind` (`email`, `slack`, `discord`, `ntfy`, `telegram`, `webhook`, `plugin`), `to` (the addresses, or the id of the Telegram chat), `url` or `plugin` (the name of an installed [plugin](#plugins)), `secret` for signed webhooks, the token of ntfy or that of the Telegram bot. Others are added without a restart from the page [Alerts](operations.md#monitoring-and-alerts) |
 | `[[alerts.rules]]` | none | `min_severity` and `channels`; without rules, warnings and critical alerts go everywhere |
 | `[[alerts.thresholds]]` | none | Alerts of your own over a duration: `name`, `on` (`server` by default, `apps`, or the name of an application), `metric`, `above`, `for_minutes` (1 to 1440), `severity` (`warning` by default, or `critical`); see [Operations](operations.md) |
 

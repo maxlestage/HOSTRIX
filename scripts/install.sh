@@ -22,11 +22,14 @@
 #                                   makes it in a browser, on a phone too)
 #   HOSTRIX_DOMAIN=hostrix.you.com  publishes the dashboard there, in HTTPS
 #                                   (its DNS points to this server; needs
-#                                   HOSTRIX_EMAIL, given to Let's Encrypt):
-#                                   in a new configuration
+#                                   HOSTRIX_EMAIL, given to Let's Encrypt);
+#                                   an address already configured is kept
+#   HOSTRIX_DOMAIN=ip               the same without a domain: at the address
+#                                   of this server (https://203.0.113.5)
 #   HOSTRIX_NAME="Your name"        its name (Owner by default)
 #   HOSTRIX_DOCKER=1                also installs Docker, for applications
-#                                   in containers
+#                                   in containers and for databases, which a
+#                                   new configuration then turns on
 #   HOSTRIX_MACHINES=1              also installs what virtual machines need
 #                                   (QEMU and passt), and turns them on in a
 #                                   new configuration
@@ -116,6 +119,10 @@ check_system() {
   if [ -n "$DOMAIN" ]; then
     DOMAIN="${DOMAIN#https://}"
     DOMAIN="${DOMAIN%/}"
+    if [ "$DOMAIN" = ip ]; then
+      DOMAIN=$(own_address) ||
+        die "this server does not know the address everybody reaches it at: your provider shows it; give it, HOSTRIX_DOMAIN=<address>"
+    fi
     [[ "$DOMAIN" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?\.[A-Za-z0-9-]+$ ]] ||
       die "HOSTRIX_DOMAIN is a name like hostrix.example.com, not $DOMAIN"
     [[ "$EMAIL" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$ ]] ||
@@ -539,6 +546,10 @@ install_files() {
   install -m 0644 "$from/hostrix.example.toml" "$SHARE/hostrix.example.toml"
   if [ -f "$ETC/hostrix.toml" ]; then
     say "configuration kept: /etc/hostrix/hostrix.toml"
+    # Given its address later: nothing said yet is changed.
+    if [ -n "$DOMAIN" ] && ! grep -Eq '^ *(public_url|acme_email) *=' "$ETC/hostrix.toml"; then
+      publish_at
+    fi
   else
     install -m 0640 "$from/hostrix.example.toml" "$ETC/hostrix.toml"
     NEW_CONFIG=1
@@ -548,6 +559,9 @@ install_files() {
     fi
     if [ "$WITH_MACHINES" = 1 ]; then
       machines_on
+    fi
+    if [ "$WITH_DOCKER" = 1 ] || { real && command -v docker >/dev/null 2>&1; }; then
+      databases_on
     fi
     if [ -n "$DOMAIN" ]; then
       publish_at
@@ -570,15 +584,48 @@ install_files() {
   fi
 }
 
-# Publishes the dashboard at $DOMAIN in the configuration just made.
+# The address of this server, when it is one that everybody reaches.
+own_address() {
+  local own
+  own=$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -n 1) || true
+  case "$own" in
+    "" | 10.* | 127.* | 169.254.* | 192.168.* | 172.1[6-9].* | 172.2[0-9].* | 172.3[01].* | \
+      100.6[4-9].* | 100.[7-9][0-9].* | 100.1[01][0-9].* | 100.12[0-7].*) return 1 ;;
+  esac
+  echo "$own"
+}
+
+# Publishes the dashboard at $DOMAIN, in a configuration that says no address.
 publish_at() {
   sed -i -e "/^\[api\]/,/^\[/ s|^# public_url = .*|public_url = \"https://$DOMAIN\"|" \
     -e "/^\[proxy\]/,/^\[/ s|^# acme_email = .*|acme_email = \"$EMAIL\"|" "$ETC/hostrix.toml"
-  say "dashboard: https://$DOMAIN, once its DNS points to this server"
+  if [[ "$DOMAIN" =~ ^[0-9.]+$ ]]; then
+    say "dashboard: https://$DOMAIN"
+  else
+    say "dashboard: https://$DOMAIN, once its DNS points to this server"
+  fi
 }
 
 machines_on() {
   sed -i '/^\[compute\]/,/^\[/ s/^enabled *= *false/enabled = true/' "$ETC/hostrix.toml"
+}
+
+# Lets this server run databases, in at most half of its memory and of its
+# free disk: one is only made when somebody asks for it.
+databases_on() {
+  local memory disk
+  memory=$(awk '$1 == "MemTotal:" { print int($2 / 2048) }' /proc/meminfo)
+  disk=$(df -Pm "$DATA" | awk 'NR == 2 { print int($4 / 2) }')
+  [ "${memory:-0}" -le 2048 ] || memory=2048
+  [ "${disk:-0}" -le 20480 ] || disk=20480
+  if [ "${memory:-0}" -lt 384 ] || [ "${disk:-0}" -lt 4096 ]; then
+    warn "too little memory or disk for a database: [databases] stays off"
+    return 0
+  fi
+  sed -i -e '/^\[databases\]/,/^\[/ s/^enabled = false/enabled = true/' \
+    -e "/^\[databases\]/,/^\[/ s/^memory_mib = .*/memory_mib = $memory/" \
+    -e "/^\[databases\]/,/^\[/ s/^disk_mib = .*/disk_mib = $disk/" "$ETC/hostrix.toml"
+  say "databases on: $memory MiB of memory and $disk MiB of disk for them all"
 }
 
 # Turns the firewall on in the configuration just made, with the ports the
@@ -662,6 +709,16 @@ move_in() {
     if [ -f "$key" ] && [[ "$key_path" == /* ]] && [ ! -e "$ROOT$key_path" ]; then
       mkdir -p "$(dirname "$ROOT$key_path")"
       put_secret "$key" "$ROOT$key_path"
+    fi
+    # Without a name, it is at the address of this server now.
+    local own
+    if grep -Eq '^ *public_url *= *"https://[0-9.]+/?"' "$ETC/hostrix.toml"; then
+      if own=$(own_address); then
+        sed -i -E "s|^ *public_url *= *\"https://[0-9.]+/?\"|public_url = \"https://$own\"|" "$ETC/hostrix.toml"
+        say "dashboard: https://$own, no longer at the address of the old server"
+      else
+        warn "public_url, in /etc/hostrix/hostrix.toml, is the address of the old server: put that of this one"
+      fi
     fi
     if grep -Eq '^ *server_addresses *= *\[ *"' "$ETC/hostrix.toml"; then
       warn "server_addresses, in /etc/hostrix/hostrix.toml, still says the addresses of the old server: put those of this one"
@@ -749,6 +806,7 @@ dashboard_at() {
     echo "$url"
   else
     echo "from your computer: ssh -L 7070:127.0.0.1:7070 <server>, then http://localhost:7070"
+    echo "                 from a phone: this again, with HOSTRIX_DOMAIN=ip and HOSTRIX_EMAIL=you@example.com"
   fi
 }
 

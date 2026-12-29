@@ -15,7 +15,7 @@ dashboard_dir = "/usr/share/hostrix/dashboard"
 # Its address, its DNS pointing to this server: once [proxy] acme_email is
 # given too, HOSTRIX publishes itself there in HTTPS, for a phone and for the
 # webhooks of GitHub (https://hostrix.example.com/v1/webhooks/github).
-# public_url = "https://hostrix.example.com"
+# public_url = "https://hostrix.example.com"   # or its public address: "https://203.0.113.5"
 # Requests allowed per second from one address, and the burst above it.
 rate_limit_per_second = 20
 rate_limit_burst = 50
@@ -105,7 +105,8 @@ rythme_facile_url = "https://pub-557c67d3ac8344c8a14acaf22f106562.r2.dev"
 # server), routed and given a certificate once live.
 # base = "apps.example.com"
 # The public addresses of the server: a custom domain is verified when every
-# address it resolves to is one of these.
+# address it resolves to is one of these. Without them: those the server finds
+# (its own; those of the names above and of api.public_url).
 # server_addresses = ["203.0.113.7", "2001:db8::7"]
 
 [network]
@@ -252,7 +253,7 @@ push = true
 # to = ["ops@example.com"]
 # [[alerts.channels]]
 # name = "chat"
-# kind = "slack"             # or discord, or webhook (JSON signed with `secret`)
+# kind = "slack"             # or discord, ntfy, telegram, or webhook (JSON signed with `secret`)
 # url = "https://hooks.slack.com/services/…"
 # [[alerts.channels]]
 # name = "phone"

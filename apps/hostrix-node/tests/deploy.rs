@@ -266,6 +266,7 @@ impl World {
             unhealthy_threshold: 3,
             dir: Some(location),
             env: Default::default(),
+            asked: false,
         };
         self.node.start(&spec).await.unwrap();
         if let Err(error) = self.node.wait_healthy(instance, port, &watch).await {

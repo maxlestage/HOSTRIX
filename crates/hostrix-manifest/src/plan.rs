@@ -23,6 +23,7 @@ use hostrix_contracts::model::{
     BEFORE_RELEASE, ExecutionMode, HealthCheck, ResourceLimits, Stack, Strategy, Worker,
 };
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
+use hostrix_detector::needs::{Folders, Needs};
 use hostrix_detector::packages::{BROWSERS, PackageNeed};
 use hostrix_detector::{Analysis, Candidate, Hints};
 use serde::{Deserialize, Serialize};
@@ -446,7 +447,8 @@ pub fn plan(manifest: Option<&Manifest>, analysis: &Analysis) -> HostrixResult<P
     let confidence = if settled { 100 } else { analysis.confidence };
     if analysis.ambiguous && m.app.root.is_none() {
         warnings.push(
-            "another project of the repository is about as likely: set app.root in hostrix.toml"
+            "another project of the repository is about as likely: choose the folder of this \
+                 application in its settings, or set app.root in hostrix.toml"
                 .to_owned(),
         );
     }
@@ -667,10 +669,128 @@ fn edge_of(m: &Manifest) -> hostrix_contracts::edge::EdgePolicy {
 /// Reads `hostrix.toml` in the checkout at `dir`, analyzes the project it
 /// points to, and puts both together.
 pub fn plan_for(dir: &Path) -> HostrixResult<Plan> {
-    let manifest = Manifest::read(dir)?;
-    let root = manifest.as_ref().and_then(|m| m.app.root.as_deref());
-    let analysis = hostrix_detector::analyze(dir, root)?;
-    plan(manifest.as_ref(), &analysis)
+    Ok(read(dir, None)?.0)
+}
+
+/// `folder`, written as [`Candidate`]s are.
+///
+/// [`Candidate`]: hostrix_detector::analysis::Candidate
+fn tidy(folder: &str) -> &str {
+    match folder.trim_start_matches("./").trim_matches('/') {
+        "" => ".",
+        folder => folder,
+    }
+}
+
+/// What says, at the root of a repository, that its folders use one another.
+const TOGETHER: &[&str] = &[
+    "Cargo.toml",
+    "build.gradle",
+    "build.gradle.kts",
+    "global.json",
+    "go.work",
+    "lerna.json",
+    "nx.json",
+    "pnpm-workspace.yaml",
+    "pom.xml",
+    "rush.json",
+    "settings.gradle",
+    "settings.gradle.kts",
+    "turbo.json",
+    "uv.lock",
+];
+
+/// Whether the application in `folder` of the checkout at `dir` uses nothing
+/// of the folders beside it: the repository is no workspace, and no file at the
+/// root of its folder leads out of it.
+fn apart(dir: &Path, folder: &str) -> HostrixResult<bool> {
+    let workspace = std::fs::read_to_string(dir.join("package.json"))
+        .is_ok_and(|text| text.contains("\"workspaces\""));
+    if folder == "." || workspace || TOGETHER.iter().any(|name| dir.join(name).exists()) {
+        return Ok(false);
+    }
+    let Some(at) = hostrix_core::tree::inside(dir, folder)? else {
+        return Ok(false);
+    };
+    for entry in std::fs::read_dir(at)? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        let leads_out = kind.is_symlink()
+            || kind.is_file()
+                && (entry.metadata()?.len() > 4 * 1024 * 1024
+                    || std::fs::read(entry.path())?
+                        .windows(3)
+                        .any(|part| part == b"../" || part == b"..\\"));
+        if leads_out {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// The plan of one application of the checkout at `dir`, and what it needs.
+/// It is in `folder` when that was chosen for it, else where `app.root` of
+/// `hostrix.toml` says, else where the detection finds it.
+///
+/// Its folder may have a `hostrix.toml` of its own, that is then read in the
+/// place of the one of the root; so is one that is about another folder left.
+pub fn read(dir: &Path, folder: Option<&str>) -> HostrixResult<(Plan, Needs)> {
+    let mut manifest = Manifest::read(dir)?;
+    let folder = folder.map(tidy);
+    let said = manifest.as_ref().and_then(|m| m.app.root.as_deref());
+    let said = said.map(|root| tidy(root).to_owned());
+    if folder.is_some() && said.is_some() && said.as_deref() != folder {
+        manifest = None;
+    }
+    let asked = folder.or(said.as_deref());
+    let mut analysis = hostrix_detector::analyze(dir, asked)?;
+    let found = match (asked, &analysis.chosen) {
+        (Some(asked), _) => asked,
+        (None, Some(chosen)) => &chosen.root,
+        (None, None) => ".",
+    };
+    if found != "."
+        && let Some(at) = hostrix_core::tree::inside(dir, found)?
+        && let Some(own) = Manifest::read(&at)?
+    {
+        if own.app.root.is_some() {
+            return Err(HostrixError::invalid(format!(
+                "app.root is said by the hostrix.toml of the root of the repository, not by {found}/hostrix.toml"
+            )));
+        }
+        manifest = Some(own);
+    }
+    if let (Some(manifest), Some(asked)) = (&mut manifest, asked) {
+        manifest.app.root = Some(asked.to_owned());
+    }
+
+    // The others, for who has several applications in one repository.
+    let whole = match asked {
+        Some(_) => hostrix_detector::analyze(dir, None).ok(),
+        None => None,
+    };
+    let whole = whole.as_ref().unwrap_or(&analysis);
+    let mut all = whole.folders();
+    if found != "." {
+        all.extend(hostrix_detector::analysis::folders(dir)?);
+    }
+    if folder.is_some() || all.len() > 1 {
+        let usual = (said.clone())
+            .or_else(|| Some(whole.chosen.as_ref()?.root.clone()))
+            .unwrap_or_else(|| ".".to_owned());
+        all.extend([usual.clone(), found.to_owned()]);
+        analysis.needs.folders = Some(Folders {
+            usual,
+            all: all.into_iter().collect(),
+            apart: apart(dir, found)?,
+        });
+    }
+
+    let mut plan = plan(manifest.as_ref(), &analysis)?;
+    if folder.is_some() {
+        plan.origins.insert("root".to_owned(), Origin::Accepted);
+    }
+    Ok((plan, analysis.needs))
 }
 
 /// Without it, the server of PHP answers one visitor at a time.

@@ -414,7 +414,8 @@ fn configuration(notes: &mut Notes, subject: &Subject<'_>, host: &dyn Host) {
             Verdict::Warning,
             "the dashboard has no public address".into(),
             "set [api] public_url to a name that points to this server (https://hostrix.example.com): \
-             HOSTRIX publishes its dashboard there, for a phone and for the webhooks of GitHub",
+             HOSTRIX publishes its dashboard there, for a phone and for the webhooks of GitHub; without \
+             a name, to its address (https://203.0.113.5), with [proxy] acme_email",
         );
     } else if let Some(host) = config.home() {
         notes.say(
@@ -433,20 +434,23 @@ fn configuration(notes: &mut Notes, subject: &Subject<'_>, host: &dyn Host) {
              [api] trust_proxy = true when another proxy publishes it",
         );
     }
-    if config.alerts.channels.is_empty() {
+    let added = hostrix_config::AddedChannel::read_all(&config.paths.data_dir);
+    let channels = config.alerts.channels.len() + added.map_or(0, |all| all.len());
+    if channels == 0 {
         notes.advise(
             AREA,
             "alerts",
             Verdict::Warning,
             "no channel: nobody is told when something breaks".into(),
-            "add one under [[alerts.channels]] (e-mail, Slack, Discord, a webhook)",
+            "add one on the page Alerts of the dashboard, or under [[alerts.channels]] (e-mail, \
+             Slack, Discord, ntfy, Telegram, a webhook)",
         );
     } else {
         notes.say(
             AREA,
             "alerts",
             Verdict::Ok,
-            format!("{} channel(s)", config.alerts.channels.len()),
+            format!("{channels} channel(s)"),
         );
     }
 }
@@ -910,7 +914,8 @@ fn backups(notes: &mut Notes, config: &HostrixConfig, host: &dyn Host, now: Date
             "destination",
             Verdict::Warning,
             "none: the server is not backed up".into(),
-            "set [backups] dir (another disk), [backups.s3] (a bucket) or [[backups.destinations]]",
+            "choose a bucket on the page Backups of the dashboard, or set [backups] dir (another \
+             disk), [backups.s3] (a bucket) or [[backups.destinations]]",
         );
         return;
     }
