@@ -210,6 +210,10 @@ it publishes it as a GitHub release of this repository only when
   makes one now. `GET`, `PUT`, `DELETE`, `POST /v1/server/backups`. A backup is due from the last one
   kept, no longer from the last start: a server started again every day was never backed up; one
   that failed is tried again within the hour.
+- **Who is told, chosen from the phone**: the page Alerts adds a channel, tried before it is
+  kept, without a restart: Slack, Discord, e-mail, a webhook, and now ntfy and Telegram, which
+  the configuration knows too. `PUT`, `DELETE /v1/alerts/channels/:channel`. The alerts of the
+  budgets, and what is recommended, now reach the channels: they never did.
 - **Databases and buckets turned on from the phone**: their pages do it, with the memory and the
   disk databases have; HOSTRIX starts again by itself, and takes the choice back when it could not
   start with it. `GET`, `PUT /v1/server/services`. Without Docker, a server that had databases

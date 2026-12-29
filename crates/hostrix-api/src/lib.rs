@@ -703,6 +703,16 @@ pub const ROUTES: &[RouteSpec] = &[
         Access::Needs(Permission::ManageSettings),
     ),
     route(
+        "PUT",
+        "/v1/alerts/channels/:channel",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
+        "DELETE",
+        "/v1/alerts/channels/:channel",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
         "GET",
         "/v1/apps/:id/metrics",
         Access::Needs(Permission::ViewMetrics),
@@ -1784,6 +1794,8 @@ pub struct ApiState {
     pub copies: Option<hostrix_backup::Copies>,
     /// What prepares the updates of HOSTRIX itself.
     pub updates: Option<updates::Updates>,
+    /// What keeps the channels of the alerts added from the dashboard.
+    pub channels: Option<Arc<dyn alerts::Channels>>,
     /// What decides of the services of this server.
     pub services: Option<Arc<dyn services::Services>>,
     /// The external plugins, when the server holds some or may.
@@ -1878,6 +1890,7 @@ impl ApiState {
             buckets: None,
             copies: None,
             updates: None,
+            channels: None,
             services: None,
             plugins: None,
             logs: None,

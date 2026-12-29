@@ -14,6 +14,7 @@
 //! assert_eq!(config.proxy.https_port, 443);
 //! ```
 
+mod added;
 mod chosen;
 
 use std::collections::BTreeMap;
@@ -25,6 +26,7 @@ use hostrix_core::names::{is_dns_name, is_slug};
 use hostrix_core::secret::MIN_MASKED;
 use serde::{Deserialize, Serialize};
 
+pub use added::{ADDED_CHANNELS, AddedChannel};
 pub use chosen::{
     CHOSEN, CHOSEN_BACKUPS, Chosen, ChosenBackups, ChosenDatabases, ChosenObjects, fixed,
 };
@@ -479,7 +481,9 @@ fn starttls() -> String {
 
 /// The kinds a channel may be of: those built in, then `plugin`, an external
 /// program ([`PluginsSettings`]).
-pub const CHANNEL_KINDS: [&str; 5] = ["email", "webhook", "slack", "discord", "plugin"];
+pub const CHANNEL_KINDS: [&str; 7] = [
+    "email", "webhook", "slack", "discord", "ntfy", "telegram", "plugin",
+];
 
 /// A channel of notifications.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -489,13 +493,14 @@ pub struct ChannelSettings {
     pub name: String,
     /// One of [`CHANNEL_KINDS`].
     pub kind: String,
-    /// The addresses of an e-mail channel.
+    /// The addresses of an e-mail channel; the id of the chat, of Telegram.
     #[serde(default)]
     pub to: Vec<String>,
     /// The address of a webhook.
     #[serde(default)]
     pub url: Option<String>,
-    /// The secret signing the JSON of a webhook.
+    /// The secret signing the JSON of a webhook; the token of ntfy, if the
+    /// topic asks for one; that of the bot, of Telegram.
     #[serde(default)]
     pub secret: Option<Secret<String>>,
     /// The name of the plugin, of a channel of the kind `plugin`.
@@ -2084,7 +2089,17 @@ impl HostrixConfig {
                         out.push(format!("alerts channel {}: nobody in `to`", channel.name));
                     }
                 }
-                "webhook" | "slack" | "discord" => {
+                "telegram" => {
+                    let chat = channel.to.len() == 1 && !channel.to[0].trim().is_empty();
+                    if !chat || channel.secret.is_none() {
+                        out.push(format!(
+                            "alerts channel {}: `secret` must be the token of the bot, and `to` \
+                             the id of one chat",
+                            channel.name
+                        ));
+                    }
+                }
+                "webhook" | "slack" | "discord" | "ntfy" => {
                     if !channel
                         .url
                         .as_deref()

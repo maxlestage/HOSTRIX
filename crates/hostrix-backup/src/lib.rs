@@ -63,7 +63,7 @@ pub use audit::{AuditCopy, Copied, SetAside};
 pub use checks::{FreeSpace, Outcome};
 pub use copies::{Copies, CopiesOf, CopyAt, CopyPlan, Doing, Restore};
 pub use crypt::BackupKey;
-pub use keys::{KEY_FILES, KEYS_SUFFIX, WHERE_FILE, is_key_file};
+pub use keys::{KEY_FILES, KEYS_SUFFIX, is_key_file};
 pub use manifest::{MANIFEST, Manifest};
 pub use recovery::{Objectives, Recovery};
 pub use retention::Retention;

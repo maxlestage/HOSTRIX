@@ -193,7 +193,7 @@ Vea [Operaciones](operations.md#copias-de-seguridad).
 | `push` | `true` | Cada persona puede recibir avisos en sus propios dispositivos (*Mi cuenta → Notificaciones*); necesita `api.public_url` en `https://` |
 | `push_services` | ninguno | Servicios de notificación de navegadores además de los de Apple, Google, Mozilla y Microsoft (`push.example.com`, `*.example.com`) |
 | `smtp.host`, `smtp.port`, `smtp.security`, `smtp.username`, `smtp.password`, `smtp.from` | ninguno | El servidor de correo de los canales de e-mail (`starttls`, `tls` o `none`) |
-| `[[alerts.channels]]` | ninguno | `name`, `kind` (`email`, `slack`, `discord`, `webhook`, `plugin`), `to`, `url` o `plugin` (el nombre de un [plugin](#plugins) instalado), `secret` para los webhooks firmados |
+| `[[alerts.channels]]` | ninguno | `name`, `kind` (`email`, `slack`, `discord`, `ntfy`, `telegram`, `webhook`, `plugin`), `to` (las direcciones, o el identificador del chat de Telegram), `url` o `plugin` (el nombre de un [plugin](#plugins) instalado), `secret` para los webhooks firmados, el token de ntfy o el del bot de Telegram. Otros se añaden sin reiniciar desde la página [Alertas](operations.md#vigilancia-y-alertas) |
 | `[[alerts.rules]]` | ninguna | `min_severity` y `channels`; sin reglas, avisos y alertas críticas van a todos |
 | `[[alerts.thresholds]]` | ninguna | Sus propias alertas sobre una duración: `name`, `on` (`server` por defecto, `apps`, o el nombre de una aplicación), `metric`, `above`, `for_minutes` (1 a 1440), `severity` (`warning` por defecto, o `critical`); vea [Operaciones](operations.md) |
 

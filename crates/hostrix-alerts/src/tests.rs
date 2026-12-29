@@ -166,10 +166,22 @@ async fn the_same_is_not_told_twice_and_failures_are_tried_again() {
     assert!(deliveries[0].error.as_deref().unwrap().contains("down"));
     assert_eq!(alerter.history()[0].channel, "down");
 
+    // Added while it runs: told like the others, then no more.
+    let phone = recorder("phone");
+    alerter.add(vec![phone.clone()]);
+    assert_eq!(alerter.channels(), ["down", "phone"]);
+    alerter.try_on(phone.as_ref()).await.unwrap();
+    alerter
+        .notify(note(Severity::Critical, None, "again"))
+        .await;
+    assert_eq!(phone.got.lock().unwrap().len(), 2);
+    alerter.add(Vec::new());
+    let before = alerter.history().len();
+
     // A test goes everywhere, info or not.
     let tested = alerter.test().await;
     assert_eq!(tested.len(), 1);
-    assert_eq!(alerter.history().len(), 2);
+    assert_eq!(alerter.history().len(), before + 1);
 }
 
 #[tokio::test]
@@ -209,9 +221,17 @@ async fn events_become_notifications() {
             error: "the tests failed".into(),
         },
     ));
+    bus.publish(Event::new(
+        &clock,
+        None,
+        EventKind::BudgetAlert {
+            organization: hostrix_core::id::OrganizationId::new(),
+            message: "acme has spent 80 % of its budget".into(),
+        },
+    ));
     bus.publish(Event::new(&clock, None, EventKind::AppCreated));
     for _ in 0..100 {
-        if ops.got.lock().unwrap().len() >= 2 {
+        if ops.got.lock().unwrap().len() >= 3 {
             break;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
@@ -229,6 +249,7 @@ async fn events_become_notifications() {
         lines,
         [
             "[critical] backups: the last backup failed",
+            "[warning] acme has spent 80 % of its budget",
             "[warning] the deployment failed: the tests failed; the release before keeps running",
         ]
     );
@@ -252,10 +273,12 @@ async fn hook(status: u16) -> (SocketAddr, Arc<Mutex<Vec<(Option<String>, String
                         let got = Arc::clone(&got);
                         async move {
                             use http_body_util::BodyExt as _;
-                            let signature = request
-                                .headers()
-                                .get("x-hostrix-signature")
-                                .map(|v| v.to_str().unwrap().to_owned());
+                            let headers = request.headers();
+                            let of = |name: &str| headers.get(name)?.to_str().ok();
+                            let signature =
+                                of("x-hostrix-signature").map(str::to_owned).or_else(|| {
+                                    Some(format!("{} {}", of("priority")?, of("authorization")?))
+                                });
                             let body = request.into_body().collect().await.unwrap().to_bytes();
                             got.lock()
                                 .unwrap()
@@ -318,6 +341,26 @@ async fn webhooks_receive_signed_json_slack_and_discord() {
         serde_json::from_str::<serde_json::Value>(&got[2].1).unwrap()["content"],
         "[critical] shop: down (vps-1)"
     );
+
+    // A topic of ntfy: the text alone, loud, with its token; a chat.
+    let (addr, got) = hook(200).await;
+    let url = format!("http://{addr}/topic");
+    let secret = |text: &str| Some(Secret::new(text.to_owned()));
+    for (format, given) in [
+        (WebhookFormat::Ntfy, "tk_abc"),
+        (WebhookFormat::Telegram, "4242"),
+    ] {
+        let one = WebhookChannel::new("phone", &url, format, secret(given)).unwrap();
+        one.send(&n).await.unwrap();
+    }
+    let got = got.lock().unwrap().clone();
+    let text = "[critical] shop: down (vps-1)";
+    assert_eq!(
+        got[0],
+        (Some("5 Bearer tk_abc".to_owned()), text.to_owned())
+    );
+    let chat: serde_json::Value = serde_json::from_str(&got[1].1).unwrap();
+    assert_eq!(chat, serde_json::json!({ "chat_id": "4242", "text": text }));
 
     let (addr, _) = hook(500).await;
     let error = WebhookChannel::new(
@@ -485,6 +528,9 @@ async fn the_address_of_a_webhook_is_not_in_its_error() {
         .await
         .unwrap_err()
         .to_string();
-    assert!(error.contains("the webhook team"), "{error}");
+    assert!(
+        error.contains("the webhook team could not be reached: Connection refused"),
+        "{error}"
+    );
     assert!(!error.contains("S3CR3T"), "{error}");
 }

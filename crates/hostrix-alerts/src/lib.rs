@@ -21,7 +21,7 @@
 pub mod push;
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
@@ -38,6 +38,15 @@ use sha2::Sha256;
 
 /// How many deliveries the history keeps.
 pub const HISTORY: usize = 200;
+
+/// The kinds of event [`Notification::from_event`] has something to tell of.
+const TOLD: [&str; 5] = [
+    "alert",
+    "budget_alert",
+    "deployment_failed",
+    "deployment_succeeded",
+    "recommendation_changed",
+];
 
 /// Something to tell.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -137,6 +146,12 @@ pub enum WebhookFormat {
     Slack,
     /// A webhook of Discord (`{"content": …}`).
     Discord,
+    /// A topic of ntfy, read by its application on a phone: the text alone.
+    /// The secret of the webhook is its access token.
+    Ntfy,
+    /// A chat of Telegram: the address is that of `sendMessage`, with the
+    /// token of the bot in it, and the secret is the id of the chat.
+    Telegram,
 }
 
 /// A webhook.
@@ -173,6 +188,13 @@ pub fn signature(secret: &str, body: &[u8]) -> String {
 }
 
 impl WebhookChannel {
+    /// The same, through `client`: which addresses it may reach is its own.
+    #[must_use]
+    pub fn through(mut self, client: reqwest::Client) -> Self {
+        self.client = client;
+        self
+    }
+
     /// A webhook named `name` at `url`.
     pub fn new(
         name: &str,
@@ -211,20 +233,41 @@ impl Channel for WebhookChannel {
             WebhookFormat::Json => serde_json::to_vec(notification),
             WebhookFormat::Slack => serde_json::to_vec(&serde_json::json!({ "text": text })),
             WebhookFormat::Discord => serde_json::to_vec(&serde_json::json!({ "content": text })),
+            WebhookFormat::Ntfy => Ok(text.into_bytes()),
+            WebhookFormat::Telegram => serde_json::to_vec(&serde_json::json!({
+                "chat_id": self.secret.as_ref().map(Secret::expose),
+                "text": text,
+            })),
         }
         .map_err(|e| HostrixError::other(e.to_string()))?;
         let mut request = self
             .client
             .post(&self.url)
-            .header("content-type", "application/json")
             .header("user-agent", "hostrix-alerts");
-        if let Some(secret) = &self.secret {
-            request = request.header("x-hostrix-signature", signature(secret.expose(), &body));
+        if self.format == WebhookFormat::Ntfy {
+            let critical = notification.severity == Severity::Critical;
+            request = request
+                .header("title", "HOSTRIX")
+                // The loudest, or as usual.
+                .header("priority", if critical { "5" } else { "3" });
+        } else {
+            request = request.header("content-type", "application/json");
+        }
+        match (&self.secret, self.format) {
+            (Some(token), WebhookFormat::Ntfy) => request = request.bearer_auth(token.expose()),
+            (Some(secret), WebhookFormat::Json) => {
+                request = request.header("x-hostrix-signature", signature(secret.expose(), &body));
+            }
+            _ => {}
         }
         let response =
             // Without its address: whoever has it can write there.
             request.body(body).send().await.map_err(|e| {
-                HostrixError::Unavailable(format!("the webhook {}: {}", self.name, e.without_url()))
+                let why = root_cause(&e.without_url());
+                HostrixError::Unavailable(format!(
+                    "the webhook {} could not be reached: {why}",
+                    self.name
+                ))
             })?;
         if !response.status().is_success() {
             return Err(HostrixError::Unavailable(format!(
@@ -235,6 +278,16 @@ impl Channel for WebhookChannel {
         }
         Ok(())
     }
+}
+
+/// What made `error` happen in the end: a name nobody has, a certificate.
+/// What is above only says that sending failed.
+fn root_cause(error: &dyn std::error::Error) -> String {
+    let mut deepest = error;
+    while let Some(source) = deepest.source() {
+        deepest = source;
+    }
+    deepest.to_string()
 }
 
 /// How the SMTP server is reached.
@@ -400,6 +453,8 @@ pub struct Delivery {
 pub struct Alerter {
     server: String,
     channels: Vec<Arc<dyn Channel>>,
+    /// Those added from the dashboard, while it runs.
+    added: RwLock<Vec<Arc<dyn Channel>>>,
     rules: Vec<Rule>,
     cooldown: Duration,
     stores: Option<Stores>,
@@ -438,6 +493,7 @@ impl Alerter {
         Ok(Alerter {
             server: server.to_owned(),
             channels,
+            added: RwLock::default(),
             rules,
             cooldown,
             stores: None,
@@ -459,11 +515,28 @@ impl Alerter {
         self
     }
 
+    /// Every channel: those it was made with, then those added.
+    fn all(&self) -> Vec<Arc<dyn Channel>> {
+        let added = self.added.read().unwrap_or_else(PoisonError::into_inner);
+        self.channels.iter().chain(added.iter()).cloned().collect()
+    }
+
+    /// Tells through `channels` too, in place of those added before.
+    pub fn add(&self, channels: Vec<Arc<dyn Channel>>) {
+        *self.added.write().unwrap_or_else(PoisonError::into_inner) = channels;
+    }
+
+    /// Whether `channel` takes a test, before it is added. Once: a person
+    /// waits for the answer.
+    pub async fn try_on(&self, channel: &dyn Channel) -> HostrixResult<()> {
+        channel.send(&self.trial()).await
+    }
+
     /// The channels `notification` goes to, by the rules.
     fn channels_for(&self, n: &Notification) -> Vec<Arc<dyn Channel>> {
+        let all = self.all();
         let names: Option<Vec<&str>> = if self.rules.is_empty() {
-            (n.severity >= Severity::Warning)
-                .then(|| self.channels.iter().map(|c| c.name()).collect())
+            (n.severity >= Severity::Warning).then(|| all.iter().map(|c| c.name()).collect())
         } else {
             let matching: Vec<&Rule> = self.rules.iter().filter(|r| r.takes(n)).collect();
             (!matching.is_empty()).then(|| {
@@ -471,7 +544,7 @@ impl Alerter {
                     .iter()
                     .flat_map(|r| {
                         if r.channels.is_empty() {
-                            self.channels.iter().map(|c| c.name()).collect::<Vec<_>>()
+                            all.iter().map(|c| c.name()).collect::<Vec<_>>()
                         } else {
                             r.channels.iter().map(String::as_str).collect()
                         }
@@ -482,8 +555,7 @@ impl Alerter {
         let Some(names) = names else {
             return Vec::new();
         };
-        self.channels
-            .iter()
+        all.iter()
             .filter(|c| names.contains(&c.name()))
             .cloned()
             .collect()
@@ -547,9 +619,9 @@ impl Alerter {
         self.deliver_all(&channels, &notification).await
     }
 
-    /// Sends a test to every channel, rules and cooldown aside.
-    pub async fn test(&self) -> Vec<Delivery> {
-        let notification = Notification {
+    /// What a test says.
+    fn trial(&self) -> Notification {
+        Notification {
             at: Utc::now(),
             severity: Severity::Info,
             title: "Test".into(),
@@ -557,8 +629,12 @@ impl Alerter {
             app: None,
             app_name: None,
             server: self.server.clone(),
-        };
-        self.deliver_all(&self.channels, &notification).await
+        }
+    }
+
+    /// Sends a test to every channel, rules and cooldown aside.
+    pub async fn test(&self) -> Vec<Delivery> {
+        self.deliver_all(&self.all(), &self.trial()).await
     }
 
     /// Every channel at once, their answers in their order: one that does
@@ -589,7 +665,7 @@ impl Alerter {
 
     /// The channels.
     pub fn channels(&self) -> Vec<String> {
-        self.channels.iter().map(|c| c.name().to_owned()).collect()
+        self.all().iter().map(|c| c.name().to_owned()).collect()
     }
 
     /// Tells what `bus` carries until `stop` turns true.
@@ -598,12 +674,10 @@ impl Alerter {
         bus: &Arc<EventBus>,
         mut stop: tokio::sync::watch::Receiver<bool>,
     ) -> tokio::task::JoinHandle<()> {
-        let mut events = bus.every(
-            Filter::all()
-                .kind("alert")
-                .kind("deployment_failed")
-                .kind("deployment_succeeded"),
-        );
+        let told = TOLD
+            .iter()
+            .fold(Filter::all(), |filter, kind| filter.kind(kind));
+        let mut events = bus.every(told);
         tokio::spawn(async move {
             loop {
                 let event = tokio::select! {

@@ -35,6 +35,7 @@ mod plugins;
 mod quorum;
 mod repair;
 mod services;
+mod told;
 
 use clap::Parser;
 use hostrix_api::ApiState;
@@ -2183,11 +2184,7 @@ async fn take_keys(
         .collect();
     let mut missing = false;
     let mut others = false;
-    // Where the backups go is no key: it may have changed since.
-    let compared = keys
-        .iter()
-        .filter(|(file, _)| *file != hostrix_backup::WHERE_FILE);
-    for (file, content) in compared {
+    for (file, content) in &keys {
         match std::fs::read(secrets.join(file)) {
             Ok(kept) => others |= kept != **content,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => missing = true,
@@ -3367,11 +3364,13 @@ async fn run(
     let monitor = Arc::new(monitor);
     api_state.monitor = Some(Arc::clone(&monitor));
     // Who is told what happens.
-    if !config.alerts.channels.is_empty() {
-        let alerter = Arc::new(alerter(&config, Arc::clone(&plugins))?.with_stores(stores.clone()));
-        Arc::clone(&alerter).follow(&events, stopped.clone());
-        api_state.alerts = Some(alerter);
-    }
+    let alerter = Arc::new(alerter(&config, Arc::clone(&plugins))?.with_stores(stores.clone()));
+    api_state.channels = Some(Arc::new(told::Told::read(
+        config.clone(),
+        Arc::clone(&alerter),
+    )?));
+    Arc::clone(&alerter).follow(&events, stopped.clone());
+    api_state.alerts = Some(alerter);
     let certifier = certificates.clone().map(|certificates| certify::Certifier {
         certificates,
         stores: stores.clone(),

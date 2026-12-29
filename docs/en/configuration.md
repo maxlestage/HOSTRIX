@@ -189,7 +189,7 @@ See [Operations](operations.md#backups).
 | `push` | `true` | Each person may be told on their own devices (*My account → Notifications*); needs `api.public_url` in `https://` |
 | `push_services` | none | Push services of browsers beside those of Apple, Google, Mozilla and Microsoft (`push.example.com`, `*.example.com`) |
 | `smtp.host`, `smtp.port`, `smtp.security`, `smtp.username`, `smtp.password`, `smtp.from` | none | The mail server for e-mail channels (`starttls`, `tls` or `none`) |
-| `[[alerts.channels]]` | none | `name`, `kind` (`email`, `slack`, `discord`, `webhook`, `plugin`), `to`, `url` or `plugin` (the name of an installed [plugin](#plugins)), `secret` for signed webhooks |
+| `[[alerts.channels]]` | none | `name`, `kind` (`email`, `slack`, `discord`, `ntfy`, `telegram`, `webhook`, `plugin`), `to` (the addresses, or the id of the Telegram chat), `url` or `plugin` (the name of an installed [plugin](#plugins)), `secret` for signed webhooks, the token of ntfy or that of the Telegram bot. Others are added without a restart from the page [Alerts](operations.md#monitoring-and-alerts) |
 | `[[alerts.rules]]` | none | `min_severity` and `channels`; without rules, warnings and critical alerts go everywhere |
 | `[[alerts.thresholds]]` | none | Alerts of your own over a duration: `name`, `on` (`server` by default, `apps`, or the name of an application), `metric`, `above`, `for_minutes` (1 to 1440), `severity` (`warning` by default, or `critical`); see [Operations](operations.md) |
 

@@ -605,3 +605,4 @@ Objectif : prouver, puis publier.
 - [x] 48.46 Une version qui ouvre son port puis s'arrête n'est plus mise en ligne : la précédente continue
 - [x] 48.47 Les bases de données et les buckets du serveur se permettent depuis leur page, sans terminal : HOSTRIX redémarre de lui-même, et retire le choix s'il ne démarre pas avec
 - [x] 48.48 Les sauvegardes du serveur vont dans un bucket choisi depuis le téléphone : essayé avant d'être gardé, sa phrase secrète dite une fois, et ce qu'il contient affiché ; une sauvegarde est due depuis la dernière, plus depuis le démarrage
+- [x] 48.49 Qui est prévenu se choisit depuis la page Alertes, sans terminal ni redémarrage : Slack, Discord, ntfy, Telegram, e-mail ou webhook, essayé avant d'être gardé ; un budget dépassé arrive enfin aux canaux

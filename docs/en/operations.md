@@ -351,8 +351,15 @@ while the visitors ask:
 - `GET /v1/metrics`: the server, processor, memory, disk, network.
 - Alerts (a deployment failing, an application crashing in a loop, a
   certificate expiring, a backup late, a disk nearly full, a volume over 90 %
-  of its quota…) go to the channels of `[alerts]`: e-mail, Slack, Discord, a
-  signed webhook. `POST /v1/alerts/test` sends a test to each channel.
+  of its quota, a budget passed…) go to the channels of `[alerts]` and to those
+  added from the dashboard: e-mail, Slack, Discord, ntfy, Telegram, a signed
+  webhook. `POST /v1/alerts/test` sends a test to each channel.
+- **A channel without a terminal**: page *Alerts*, *Tell someone else*. A test
+  goes first: a channel it does not reach is not kept. Nothing restarts. The
+  address is in `https://` and leads to the Internet; a service at home is named
+  in `plugins.private_hosts`. E-mails always leave with TLS. These channels are
+  kept in `secrets/alerts.toml`, which HOSTRIX alone reads, and follow the
+  backups, encrypted. Those of the configuration are still changed there.
 - **On your phone**: in the dashboard, *My account → Notifications → Show them
   on this device*. On an iPhone or an iPad, first *Share → Add to Home Screen*,
   and open HOSTRIX from there; on Android and on a computer, the browser is

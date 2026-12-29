@@ -42,7 +42,7 @@ pub use broker::{Grants, HttpsWeb, Web, WebAnswer, WebRequest, public};
 pub use host::{MAX_WAITING, PackageView, PluginView, Plugins, PluginsView, Status};
 pub use registry::{
     Adapter, AdapterView, CERTIFICATES, CHANNELS, Context, DESTINATIONS, PluginChannel, Registry,
-    adapters,
+    adapters, channel_added,
 };
 pub use sandbox::{Bwrap, Ended, Launch, Pipes, Running, Sandbox};
 pub use state::Revocation;

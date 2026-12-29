@@ -43,6 +43,7 @@ pub const SAVED: &[&str] = &[
     "plugins/state.json",
     hostrix_config::CHOSEN,
     hostrix_config::CHOSEN_BACKUPS,
+    hostrix_config::ADDED_CHANNELS,
 ];
 
 /// The database backups kept, one folder for each time this server led.

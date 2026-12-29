@@ -1094,3 +1094,69 @@ fn the_backups_of_the_server_are_sent_to_a_bucket_from_their_page() {
     d.stop_backups();
     assert_eq!(sent(&fake, "DELETE", path), serde_json::Value::Null);
 }
+
+#[test]
+fn a_channel_of_the_alerts_is_added_from_their_page() {
+    let fake = server();
+    let (mut d, ctx) = with_apps(&fake);
+    let alerts = |names: &[&str]| {
+        let added: Vec<_> = names
+            .iter()
+            .map(|name| serde_json::json!({ "name": name, "kind": "ntfy", "to": "ntfy.sh" }))
+            .collect();
+        serde_json::json!({ "channels": names, "added": added, "deliveries": [] })
+    };
+    fake.ok("/v1/incidents?limit=50", serde_json::json!([]));
+    fake.ok("/v1/alerts", alerts(&[]));
+    d.open(Screen::Alerts);
+    // Every kind, on a phone.
+    for (kind, _) in crate::channels::KINDS {
+        d.channel.kind = kind.into();
+        narrow(&mut d, &ctx);
+        assert_eq!(d.channel.body(), None, "{kind}: nothing typed");
+    }
+
+    d.channel.kind = "email".into();
+    d.channel.to = "a@example.com, b@example.com".into();
+    d.channel.host = "smtp.example.com".into();
+    d.channel.account = "me@example.com".into();
+    d.channel.password = "pa55".into();
+    let body = d.channel.body().unwrap();
+    assert_eq!(body["to"][1], "b@example.com");
+    assert_eq!(
+        (&body["smtp"]["port"], &body["smtp"]["from"]),
+        (&587.into(), &"me@example.com".into())
+    );
+    d.channel.port = "mail".into();
+    assert_eq!(d.channel.body(), None);
+
+    d.channel = crate::channels::Form {
+        kind: "ntfy".into(),
+        url: " https://ntfy.sh/kj3h4 ".into(),
+        ..Default::default()
+    };
+    let path = "/v1/alerts/channels/ntfy";
+    let refused = Failure {
+        status: 400,
+        message: "the test did not reach it".into(),
+    };
+    fake.answer(path, Err(refused));
+    d.add_channel();
+    narrow(&mut d, &ctx);
+    assert!(matches!(d.said, Some((false, _))) && !d.channel.url.is_empty());
+    fake.ok(
+        path,
+        serde_json::json!({ "name": "ntfy", "kind": "ntfy", "to": "ntfy.sh" }),
+    );
+    fake.ok("/v1/alerts", alerts(&["ntfy"]));
+    d.add_channel();
+    let body = serde_json::json!({ "kind": "ntfy", "url": "https://ntfy.sh/kj3h4" });
+    assert_eq!(sent(&fake, "PUT", path), body);
+    for _ in 0..4 {
+        narrow(&mut d, &ctx);
+    }
+    assert!(matches!(d.said, Some((true, _))) && d.channel.url.is_empty());
+    assert!(matches!(&d.alerts, Load::Loaded(alerts) if alerts.channels == ["ntfy"]));
+    d.remove_channel("ntfy");
+    assert_eq!(count(&fake, "DELETE", path), 1);
+}

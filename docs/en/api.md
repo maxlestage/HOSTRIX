@@ -498,6 +498,8 @@ exists or not.
 | `POST /v1/recommendations/:id` | deploy, manage_apps or manage_settings, as what it is about |
 | `GET /v1/alerts` | manage_settings |
 | `POST /v1/alerts/test` | manage_settings |
+| `PUT /v1/alerts/channels/:channel` | manage_settings |
+| `DELETE /v1/alerts/channels/:channel` | manage_settings |
 | `POST /v1/events/ticket` | view_apps |
 | `GET /v1/events` | view_apps |
 | `POST /v1/webhooks/github` | public (signed by GitHub) |

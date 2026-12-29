@@ -110,8 +110,13 @@ def main():
 
         running = "systemctl list-units --no-legend --plain --state=running 'hostrix-ins_*'"
         pid = ("systemctl show -p MainPID --value $(" + running + " | cut -d ' ' -f 1)")
-        before = machine.sh(pid).split()
-        assert len(before) == 1, f"it runs more than once: {machine.sh(running)}"
+
+        def alone():
+            pids = machine.sh(pid).split()
+            return pids if len(pids) == 1 else None
+
+        # The release before finishes its requests, then stops.
+        before = eventually("one instance alone", machine.patience(60), alone)
         with Visitor(machine, ca) as visitor:
             for how in ("systemctl restart hostrixd", "kill -9 $(systemctl show -p MainPID --value hostrixd)"):
                 time.sleep(3)

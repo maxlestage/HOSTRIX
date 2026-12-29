@@ -255,6 +255,26 @@
         ],
         "type": "object"
       },
+      "AlertChannel": {
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "to": {
+            "description": "The host of its address, or the addresses of its e-mails: never a secret.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "kind",
+          "to"
+        ],
+        "type": "object"
+      },
       "Allocation": {
         "properties": {
           "cpu_millis": {
@@ -13409,7 +13429,7 @@
     },
     "/v1/alerts": {
       "get": {
-        "description": "The newest first (200 kept), each with why it failed if it did. Answers 503 when no channel is configured.",
+        "description": "The newest first (200 kept), each with why it failed if it did. `added`: the channels added from the dashboard.",
         "operationId": "listAlerts",
         "responses": {
           "200": {
@@ -13417,6 +13437,20 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "added": {
+                      "description": "`null` when none can be added from here.",
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "items": {
+                            "$ref": "#/components/schemas/AlertChannel"
+                          },
+                          "type": "array"
+                        }
+                      ]
+                    },
                     "channels": {
                       "items": {
                         "type": "string"
@@ -13432,6 +13466,7 @@
                   },
                   "required": [
                     "channels",
+                    "added",
                     "deliveries"
                   ],
                   "type": "object"
@@ -13495,6 +13530,293 @@
         "tags": [
           "system"
         ],
+        "x-hostrix-permission": "manage_settings",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "operator",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/alerts/channels/{channel}": {
+      "delete": {
+        "description": "Audited.",
+        "operationId": "removeAlertChannel",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "channel",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Removed"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No such channel added so"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "None is added from here"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Removes a channel added from the dashboard",
+        "tags": [
+          "system"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_settings",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "operator",
+          "admin",
+          "owner"
+        ]
+      },
+      "put": {
+        "description": "Once a test reached it. `slack`, `discord`, `ntfy` and `webhook` have a `url` in HTTPS that leads to the Internet; `ntfy` may have an access token and `webhook` a key signing its JSON, in `secret`; `telegram` has the token of the bot in `secret` and the id of the chat in `to`; `email` has its addresses in `to`, and `smtp` unless the configuration gives one. What is in the configuration is changed there: 409. Audited.",
+        "operationId": "addAlertChannel",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "channel",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "email",
+                      "slack",
+                      "discord",
+                      "ntfy",
+                      "telegram",
+                      "webhook"
+                    ],
+                    "type": "string"
+                  },
+                  "secret": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "smtp": {
+                    "oneOf": [
+                      {
+                        "type": "null"
+                      },
+                      {
+                        "properties": {
+                          "from": {
+                            "type": "string"
+                          },
+                          "host": {
+                            "type": "string"
+                          },
+                          "password": {
+                            "type": "string"
+                          },
+                          "port": {
+                            "description": "465: TLS from the start; else STARTTLS, always.",
+                            "enum": [
+                              465,
+                              587,
+                              2525,
+                              25
+                            ],
+                            "type": "integer"
+                          },
+                          "username": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "host",
+                          "port",
+                          "username",
+                          "password",
+                          "from"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "to": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "url": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlertChannel"
+                }
+              }
+            },
+            "description": "The channel"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "It is in the configuration, or there are too many"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "None is added from here"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Adds a channel to the alerts, or changes one added so",
+        "tags": [
+          "system"
+        ],
+        "x-hostrix-audit": "always",
         "x-hostrix-permission": "manage_settings",
         "x-hostrix-reach": "installation",
         "x-hostrix-roles": [

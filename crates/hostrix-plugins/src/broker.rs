@@ -542,6 +542,12 @@ impl Resolve for PublicOnly {
     }
 }
 
+/// What reaches the Internet over HTTPS and nothing else, following no
+/// redirection; the names of `private_hosts` may lead elsewhere.
+pub(crate) fn guarded(private_hosts: Vec<String>) -> HostrixResult<reqwest::Client> {
+    HttpsWeb::with(private_hosts, Duration::from_secs(10), Vec::new()).map(|web| web.client)
+}
+
 /// The requests of the plugins, over HTTPS and to public addresses only.
 #[derive(Debug, Clone)]
 pub struct HttpsWeb {

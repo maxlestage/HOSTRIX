@@ -252,7 +252,7 @@ push = true
 # to = ["ops@example.com"]
 # [[alerts.channels]]
 # name = "chat"
-# kind = "slack"             # or discord, or webhook (JSON signed with `secret`)
+# kind = "slack"             # or discord, ntfy, telegram, or webhook (JSON signed with `secret`)
 # url = "https://hooks.slack.com/services/…"
 # [[alerts.channels]]
 # name = "phone"

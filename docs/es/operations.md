@@ -353,9 +353,17 @@ región matados mientras los visitantes piden:
 - `GET /v1/metrics`: el servidor, procesador, memoria, disco, red.
 - Las alertas (un despliegue que falla, una aplicación que cae en bucle, un
   certificado que caduca, una copia con retraso, un disco casi lleno, un volumen
-  por encima del 90 % de su cuota…) van a los canales de `[alerts]`: e-mail,
-  Slack, Discord, un webhook firmado. `POST /v1/alerts/test` envía una prueba a
-  cada canal.
+  por encima del 90 % de su cuota, un presupuesto superado…) van a los canales
+  de `[alerts]` y a los añadidos desde el panel: e-mail, Slack, Discord, ntfy,
+  Telegram, un webhook firmado. `POST /v1/alerts/test` envía una prueba a cada
+  canal.
+- **Un canal sin terminal**: página *Alertas*, *Avisar también en otro lugar*.
+  Primero sale una prueba: un canal al que no llega no se guarda. No se reinicia
+  nada. La dirección empieza por `https://` y lleva a Internet; un servicio en
+  su casa se nombra en `plugins.private_hosts`. Los correos salen siempre con
+  TLS. Estos canales se guardan en `secrets/alerts.toml`, que solo lee HOSTRIX,
+  y siguen a las copias de seguridad, cifrados. Los de la configuración se
+  siguen cambiando allí.
 - **En su teléfono**: en el panel, *Mi cuenta → Notificaciones → Mostrarlas en
   este dispositivo*. En un iPhone o un iPad, primero *Compartir → Añadir a
   pantalla de inicio*, y abra HOSTRIX desde ahí; en Android y en un ordenador

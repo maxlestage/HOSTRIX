@@ -30,6 +30,7 @@ pub mod approvals;
 pub mod backups;
 pub mod bills;
 pub mod buckets;
+pub mod channels;
 pub mod cluster;
 pub mod connect;
 pub mod copies;
@@ -533,6 +534,9 @@ pub(crate) enum Key {
     AppDeleted,
     Alerts,
     AlertsTested,
+    /// A channel added, or removed.
+    ChannelAdded,
+    ChannelRemoved,
     Runtimes,
     Database,
     Github,
@@ -761,6 +765,8 @@ pub struct Dashboard {
     pub buckets: buckets::Buckets,
     /// What is copied elsewhere.
     pub copies: copies::Copies,
+    /// A channel of the alerts being typed.
+    pub channel: channels::Form,
     /// What the server gives beside the applications.
     pub supply: supply::Supply,
     /// The backups of the server.
@@ -836,10 +842,15 @@ fn parse<T: DeserializeOwned>(answer: &Answer) -> Load<T> {
 /// The message of a problem the API answered (`{"detail": …}`), or the
 /// failure as it is.
 pub fn problem(failure: &Failure) -> String {
-    serde_json::from_str::<serde_json::Value>(&failure.message)
+    let said = serde_json::from_str::<serde_json::Value>(&failure.message)
         .ok()
         .and_then(|v| v.get("detail").and_then(|d| d.as_str()).map(str::to_owned))
-        .unwrap_or_else(|| failure.message.clone())
+        .unwrap_or_else(|| failure.message.clone());
+    // For a person, what is wrong is enough: not the kind of the error.
+    match said.strip_prefix("invalid input: ") {
+        Some(why) => why.to_owned(),
+        None => said,
+    }
 }
 
 impl Dashboard {
@@ -870,6 +881,7 @@ impl Dashboard {
             advice: advice::Advice::default(),
             buckets: buckets::Buckets::default(),
             copies: copies::Copies::default(),
+            channel: channels::Form::default(),
             supply: supply::Supply::default(),
             destination: destination::Destination::default(),
             incidents: Load::NotAsked,
@@ -1193,6 +1205,7 @@ impl Dashboard {
         self.advice = advice::Advice::default();
         self.buckets = buckets::Buckets::default();
         self.copies = copies::Copies::default();
+        self.channel = channels::Form::default();
         self.supply = supply::Supply::default();
         self.destination = destination::Destination::default();
         self.incidents = Load::NotAsked;
@@ -1657,6 +1670,7 @@ impl Dashboard {
             || self.advice.waiting()
             || self.buckets.waiting()
             || self.copies.sending
+            || self.channel.sending
             || self.supply.sending
             || matches!(self.destination.seen, Load::Loading)
             || self.approvals.sending

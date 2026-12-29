@@ -433,20 +433,23 @@ fn configuration(notes: &mut Notes, subject: &Subject<'_>, host: &dyn Host) {
              [api] trust_proxy = true when another proxy publishes it",
         );
     }
-    if config.alerts.channels.is_empty() {
+    let added = hostrix_config::AddedChannel::read_all(&config.paths.data_dir);
+    let channels = config.alerts.channels.len() + added.map_or(0, |all| all.len());
+    if channels == 0 {
         notes.advise(
             AREA,
             "alerts",
             Verdict::Warning,
             "no channel: nobody is told when something breaks".into(),
-            "add one under [[alerts.channels]] (e-mail, Slack, Discord, a webhook)",
+            "add one on the page Alerts of the dashboard, or under [[alerts.channels]] (e-mail, \
+             Slack, Discord, ntfy, Telegram, a webhook)",
         );
     } else {
         notes.say(
             AREA,
             "alerts",
             Verdict::Ok,
-            format!("{} channel(s)", config.alerts.channels.len()),
+            format!("{channels} channel(s)"),
         );
     }
 }

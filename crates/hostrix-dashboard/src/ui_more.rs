@@ -330,20 +330,34 @@ pub(crate) fn alerts(d: &mut Dashboard, ui: &mut egui::Ui) {
     if loading(ui, &d.alerts) {
         return;
     }
-    let Load::Loaded(alerts) = &d.alerts else {
+    let Load::Loaded(alerts) = d.alerts.clone() else {
         return;
     };
-    if alerts.channels.is_empty() {
-        ui.label(
-            RichText::new(t(
-                "No channel to show: none is configured ([alerts] in the configuration), or this account may not see them.",
-            ))
-            .color(muted()),
-        );
-        return;
+    match &alerts.added {
+        None if alerts.channels.is_empty() => {
+            ui.label(
+                RichText::new(t(
+                    "No channel to show: none is configured ([alerts] in the configuration), or this account may not see them.",
+                ))
+                .color(muted()),
+            );
+            return;
+        }
+        _ if alerts.channels.is_empty() => {
+            let text = t("Nobody is told when something breaks.");
+            ui.label(RichText::new(text).color(amber()));
+        }
+        _ => {
+            ui.label(fill(t("Sent to: {}"), &[&alerts.channels.join(", ")]));
+            if ui.button(t("Send a test")).clicked() {
+                d.test_alerts();
+            }
+        }
     }
-    ui.label(fill(t("Sent to: {}"), &[&alerts.channels.join(", ")]));
-    let test = ui.button(t("Send a test")).clicked();
+    if let Some(added) = &alerts.added {
+        crate::channels::part(d, ui, added);
+    }
+    ui.add_space(8.0);
     for delivery in alerts.deliveries.iter().take(20) {
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(day_time(&delivery.at)).small().color(muted()));
@@ -353,9 +367,6 @@ pub(crate) fn alerts(d: &mut Dashboard, ui: &mut egui::Ui) {
                 None => ui.label(RichText::new(t("sent")).color(accent())),
             };
         });
-    }
-    if test {
-        d.test_alerts();
     }
 }
 

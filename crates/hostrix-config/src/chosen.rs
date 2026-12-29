@@ -89,7 +89,6 @@ impl ChosenBackups {
     }
 
     fn keep(&self, data: &Path) -> HostrixResult<()> {
-        use std::io::Write as _;
         let written = WrittenBackups {
             endpoint: self.s3.endpoint.clone(),
             bucket: self.s3.bucket.clone(),
@@ -101,19 +100,7 @@ impl ChosenBackups {
         };
         let text = toml::to_string(&written).map_err(|e| HostrixError::other(e.to_string()))?;
         let file = data.join(CHOSEN_BACKUPS);
-        let next = file.with_extension("toml.new");
-        forget(&next)?;
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        let mut open = options
-            .open(&next)
-            .with_context(|| format!("writing {}", next.display()))?;
-        open.write_all(text.as_bytes())?;
-        open.sync_all()?;
-        std::fs::rename(&next, &file)?;
-        Ok(())
+        keep_private(&file, &text)
     }
 }
 
@@ -141,6 +128,24 @@ pub struct ChosenObjects {
 pub fn fixed(vars: &BTreeMap<String, String>, section: &str) -> bool {
     let name = format!("HOSTRIX_{}__ENABLED", section.to_ascii_uppercase());
     vars.contains_key(&name)
+}
+
+/// Writes `text` in `file`, whole or not at all, for hostrixd alone.
+pub(crate) fn keep_private(file: &Path, text: &str) -> HostrixResult<()> {
+    use std::io::Write as _;
+    let next = file.with_extension("toml.new");
+    forget(&next)?;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut open = options
+        .open(&next)
+        .with_context(|| format!("writing {}", next.display()))?;
+    open.write_all(text.as_bytes())?;
+    open.sync_all()?;
+    std::fs::rename(&next, file)?;
+    Ok(())
 }
 
 /// Removes `file`, there or not.

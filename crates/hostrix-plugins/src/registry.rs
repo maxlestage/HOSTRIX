@@ -11,6 +11,7 @@ use hostrix_backup::{BackupTarget, DirectoryTarget, S3Target};
 use hostrix_config::{ChannelSettings, DestinationSettings, HostrixConfig, ProxySettings};
 use hostrix_contracts::events::Severity;
 use hostrix_core::prelude::{HostrixError, HostrixResult};
+use hostrix_core::secret::Secret;
 use hostrix_plugin_protocol::Told;
 use hostrix_ssl::{AcmeIssuer, Issuer, LETS_ENCRYPT, LocalIssuer};
 use serde::Serialize;
@@ -125,6 +126,16 @@ pub static CHANNELS: Registry<ChannelSettings, dyn Channel> = Registry {
             build: |channel, _| webhook(channel, WebhookFormat::Discord, |_| None),
         },
         Adapter {
+            name: "ntfy",
+            about: "Notifications on a phone, through a topic of ntfy",
+            build: |channel, _| webhook(channel, WebhookFormat::Ntfy, |c| c.secret.clone()),
+        },
+        Adapter {
+            name: "telegram",
+            about: "Messages in Telegram, by a bot",
+            build: |channel, _| telegram(channel).map(|one| Arc::new(one) as _),
+        },
+        Adapter {
             name: "plugin",
             about: "An external plugin: signed, approved, isolated",
             build: plugin,
@@ -153,7 +164,7 @@ fn email(channel: &ChannelSettings, context: &Context<'_>) -> HostrixResult<Arc<
     )?))
 }
 
-type SecretOf = fn(&ChannelSettings) -> Option<hostrix_core::secret::Secret<String>>;
+type SecretOf = fn(&ChannelSettings) -> Option<Secret<String>>;
 
 fn webhook(
     channel: &ChannelSettings,
@@ -167,6 +178,75 @@ fn webhook(
         format,
         secret(channel),
     )?))
+}
+
+fn telegram(channel: &ChannelSettings) -> HostrixResult<WebhookChannel> {
+    let token = channel.secret.as_ref().map(Secret::expose);
+    let token = token.map(|token| token.trim()).filter(|token| {
+        // It goes in the address.
+        token
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b':' | b'_' | b'-'))
+    });
+    let (Some(token), Some(chat)) = (token, channel.to.first()) else {
+        return Err(HostrixError::Config(format!(
+            "alerts channel {}: give the token of the bot and the id of the chat",
+            channel.name
+        )));
+    };
+    WebhookChannel::new(
+        &channel.name,
+        &format!("https://api.telegram.org/bot{token}/sendMessage"),
+        WebhookFormat::Telegram,
+        Some(Secret::new(chat.trim().to_owned())),
+    )
+}
+
+/// The channel `said`, added from the dashboard: its address leads to the
+/// Internet only, but for the names of `[plugins] private_hosts`.
+pub fn channel_added(
+    said: &ChannelSettings,
+    config: &HostrixConfig,
+) -> HostrixResult<Arc<dyn Channel>> {
+    let format = match said.kind.as_str() {
+        "email" => {
+            return email(
+                said,
+                &Context {
+                    config,
+                    plugins: None,
+                },
+            );
+        }
+        "webhook" => WebhookFormat::Json,
+        "slack" => WebhookFormat::Slack,
+        "discord" => WebhookFormat::Discord,
+        "ntfy" => WebhookFormat::Ntfy,
+        "telegram" => {
+            let client = crate::broker::guarded(config.plugins.private_hosts.clone())?;
+            return Ok(Arc::new(telegram(said)?.through(client)));
+        }
+        other => {
+            return Err(HostrixError::InvalidInput(format!(
+                "`{other}` is not a kind of channel added from the dashboard"
+            )));
+        }
+    };
+    let url = said.url.as_deref().unwrap_or_default().trim();
+    let host = reqwest::Url::parse(url)
+        .ok()
+        .filter(|url| url.scheme() == "https" && url.username().is_empty())
+        .and_then(|url| url.domain().map(str::to_owned));
+    if !host.is_some_and(|host| host.contains('.')) {
+        return Err(HostrixError::InvalidInput(
+            "the address must begin with https:// and name a host".into(),
+        ));
+    }
+    let secret = said.secret.clone();
+    let secret = secret.filter(|_| matches!(format, WebhookFormat::Json | WebhookFormat::Ntfy));
+    let one = WebhookChannel::new(&said.name, url, format, secret)?;
+    let client = crate::broker::guarded(config.plugins.private_hosts.clone())?;
+    Ok(Arc::new(one.through(client)))
 }
 
 fn plugin(channel: &ChannelSettings, context: &Context<'_>) -> HostrixResult<Arc<dyn Channel>> {

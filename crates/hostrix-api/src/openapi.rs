@@ -1888,6 +1888,17 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ),
     )
     .schema(
+        "AlertChannel",
+        object(
+            &["name", "kind", "to"],
+            json!({
+                "name": { "type": "string" },
+                "kind": { "type": "string" },
+                "to": { "type": "string", "description": "The host of its address, or the addresses of its e-mails: never a secret." }
+            }),
+        ),
+    )
+    .schema(
         "ServerBackups",
         object(
             &["why_not", "bucket", "places", "every_hours", "sealed", "running", "last_error"],
@@ -5426,15 +5437,16 @@ fn describe(method: &str, path: &str) -> Operation {
         ("GET", "/v1/alerts") => ok(
             op.summary("The channels of the alerts and the last deliveries")
                 .description(
-                    "The newest first (200 kept), each with why it failed if it did. Answers 503 \
-                     when no channel is configured.",
+                    "The newest first (200 kept), each with why it failed if it did. `added`: the \
+                     channels added from the dashboard.",
                 )
                 .tag("system")
                 .operation_id("listAlerts")
                 .response_json(503, "No alert channel is configured", schema("Problem")),
             "The channels and the deliveries",
-            object(&["channels", "deliveries"], json!({
+            object(&["channels", "added", "deliveries"], json!({
                 "channels": { "type": "array", "items": { "type": "string" } },
+                "added": { "oneOf": [{ "type": "null" }, list_of("AlertChannel")], "description": "`null` when none can be added from here." },
                 "deliveries": list_of("Delivery")
             })),
         ),
@@ -5447,6 +5459,47 @@ fn describe(method: &str, path: &str) -> Operation {
             "One delivery per channel",
             list_of("Delivery"),
         ),
+        ("PUT", "/v1/alerts/channels/:channel") => invalid(ok(
+            op.summary("Adds a channel to the alerts, or changes one added so")
+                .description(
+                    "Once a test reached it. `slack`, `discord`, `ntfy` and `webhook` have a \
+                     `url` in HTTPS that leads to the Internet; `ntfy` may have an access token \
+                     and `webhook` a key signing its JSON, in `secret`; `telegram` has the token \
+                     of the bot in `secret` and the id of the chat in `to`; `email` has its \
+                     addresses in `to`, and `smtp` unless the configuration gives one. What is in \
+                     the configuration is changed there: 409. Audited.",
+                )
+                .tag("system")
+                .operation_id("addAlertChannel")
+                .body(body(&["kind"], json!({
+                    "kind": { "type": "string", "enum": ["email", "slack", "discord", "ntfy", "telegram", "webhook"] },
+                    "url": { "type": ["string", "null"] },
+                    "secret": { "type": ["string", "null"] },
+                    "to": { "type": "array", "items": { "type": "string" } },
+                    "smtp": { "oneOf": [{ "type": "null" }, object(
+                        &["host", "port", "username", "password", "from"],
+                        json!({
+                            "host": { "type": "string" },
+                            "port": { "type": "integer", "enum": [465, 587, 2525, 25], "description": "465: TLS from the start; else STARTTLS, always." },
+                            "username": { "type": "string" },
+                            "password": { "type": "string" },
+                            "from": { "type": "string" }
+                        }),
+                    )] }
+                })))
+                .response_json(409, "It is in the configuration, or there are too many", schema("Problem"))
+                .response_json(503, "None is added from here", schema("Problem")),
+            "The channel",
+            schema("AlertChannel"),
+        )),
+        ("DELETE", "/v1/alerts/channels/:channel") => op
+            .summary("Removes a channel added from the dashboard")
+            .description("Audited.")
+            .tag("system")
+            .operation_id("removeAlertChannel")
+            .response(204, "Removed")
+            .response_json(404, "No such channel added so", schema("Problem"))
+            .response_json(503, "None is added from here", schema("Problem")),
         ("GET", "/v1/status") => ok(
             op.summary("The state of the whole server")
                 .description(

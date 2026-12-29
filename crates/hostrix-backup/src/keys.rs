@@ -31,17 +31,11 @@ pub const KEY_FILES: [&str; 4] = [
     "master.key",
 ];
 
-/// Where the backups go, when it was chosen from the dashboard: kept with the
-/// keys, for a new server to go on.
-pub const WHERE_FILE: &str = "backups.toml";
-
 /// Whether `name` is a file of `secrets/` a new server needs: one of
-/// [`KEY_FILES`], a master key replaced (`retired-<id>.key`), or
-/// [`WHERE_FILE`].
+/// [`KEY_FILES`], or a master key replaced (`retired-<id>.key`).
 pub fn is_key_file(name: &str) -> bool {
     let retired = || name.strip_prefix("retired-")?.strip_suffix(".key");
-    name == WHERE_FILE
-        || KEY_FILES.contains(&name)
+    KEY_FILES.contains(&name)
         || retired().is_some_and(|id| {
             (1..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_hexdigit())
         })

@@ -10866,6 +10866,69 @@ mod machines {
         }
     }
 
+    /// Keeps the names of the channels added.
+    #[derive(Default)]
+    struct Keeping(std::sync::Mutex<Vec<crate::alerts::Added>>);
+
+    #[async_trait::async_trait]
+    impl crate::alerts::Channels for Keeping {
+        fn added(&self) -> Vec<crate::alerts::Added> {
+            self.0.lock().unwrap().clone()
+        }
+
+        async fn add(
+            &self,
+            name: &str,
+            new: crate::alerts::NewChannel,
+        ) -> HostrixResult<crate::alerts::Added> {
+            let one = crate::alerts::Added {
+                name: name.to_owned(),
+                kind: new.kind,
+                to: "ntfy.sh".into(),
+            };
+            self.0.lock().unwrap().push(one.clone());
+            Ok(one)
+        }
+
+        async fn remove(&self, name: &str) -> HostrixResult<bool> {
+            let mut all = self.0.lock().unwrap();
+            let before = all.len();
+            all.retain(|one| one.name != name);
+            Ok(all.len() < before)
+        }
+    }
+
+    #[tokio::test]
+    async fn a_channel_of_the_alerts_is_added_by_who_manages_the_server() {
+        use serde_json::json;
+        let w = world_with(|state, _| {
+            state.channels = Some(Arc::new(Keeping::default()));
+            let none = std::time::Duration::ZERO;
+            let alerter = hostrix_alerts::Alerter::new("vps-1", vec![], vec![], none);
+            state.alerts = Some(Arc::new(alerter.unwrap()));
+        })
+        .await;
+        let doc: Value = w.client.get(openapi::PATH).await.json();
+        let (admin, developer) = (w.of(Role::Admin), w.of(Role::Developer));
+        let (route, path) = ("/v1/alerts/channels/:channel", "/v1/alerts/channels/phone");
+        let new = json!({ "kind": "ntfy", "url": "https://ntfy.sh/t0p1c", "secret": "tk_s3cr3t" });
+        assert_eq!(w.status("PUT", path, developer, new.clone()).await, 403);
+        let (status, added) = w.call("PUT", path, admin, new).await;
+        assert_eq!(status, 200, "{added}");
+        documented::conforms(&doc, "PUT", route, 200, &added);
+        let (_, seen) = w.get("/v1/alerts", admin).await;
+        documented::conforms(&doc, "GET", "/v1/alerts", 200, &seen);
+        assert_eq!(seen["added"][0]["name"], "phone");
+        assert_eq!(w.status("DELETE", path, developer, Value::Null).await, 403);
+        assert_eq!(w.status("DELETE", path, admin, Value::Null).await, 204);
+        assert_eq!(w.status("DELETE", path, admin, Value::Null).await, 404);
+        let entries = w.get("/v1/audit?limit=100", admin).await.1.to_string();
+        assert!(
+            entries.contains("alerts.channel_add") && entries.contains("alerts.channel_remove")
+        );
+        assert!(!entries.contains("t0p1c") && !entries.contains("tk_s3cr3t"));
+    }
+
     #[tokio::test]
     async fn only_an_owner_says_where_the_backups_of_the_server_go() {
         use serde_json::json;

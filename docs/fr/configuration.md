@@ -191,7 +191,7 @@ Voir [Exploitation](operations.md#sauvegardes).
 | `push` | `true` | Chacun peut être prévenu sur ses propres appareils (*Mon compte → Notifications*) ; demande `api.public_url` en `https://` |
 | `push_services` | aucun | Services de notification de navigateurs en plus de ceux d'Apple, Google, Mozilla et Microsoft (`push.example.com`, `*.example.com`) |
 | `smtp.host`, `smtp.port`, `smtp.security`, `smtp.username`, `smtp.password`, `smtp.from` | aucune | Le serveur de courrier des canaux e-mail (`starttls`, `tls` ou `none`) |
-| `[[alerts.channels]]` | aucun | `name`, `kind` (`email`, `slack`, `discord`, `webhook`, `plugin`), `to`, `url` ou `plugin` (le nom d'un [plugin](#plugins) installé), `secret` pour les webhooks signés |
+| `[[alerts.channels]]` | aucun | `name`, `kind` (`email`, `slack`, `discord`, `ntfy`, `telegram`, `webhook`, `plugin`), `to` (les adresses, ou l'identifiant du chat Telegram), `url` ou `plugin` (le nom d'un [plugin](#plugins) installé), `secret` pour les webhooks signés, le jeton de ntfy ou celui du robot Telegram. D'autres s'ajoutent sans redémarrer depuis la page [Alertes](operations.md#surveillance-et-alertes) |
 | `[[alerts.rules]]` | aucune | `min_severity` et `channels` ; sans règle, avertissements et alertes critiques vont partout |
 | `[[alerts.thresholds]]` | aucune | Vos propres alertes sur une durée : `name`, `on` (`server` par défaut, `apps`, ou le nom d'une application), `metric`, `above`, `for_minutes` (1 à 1440), `severity` (`warning` par défaut, ou `critical`) ; voir [Exploitation](operations.md) |
 
