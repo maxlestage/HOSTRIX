@@ -314,6 +314,49 @@ impl ArtifactStore {
         }
     }
 
+    /// Removes all that is kept of `app`, deleted.
+    pub async fn forget(&self, app: AppId) -> HostrixResult<()> {
+        match tokio::fs::remove_dir_all(self.root.join(app.to_string())).await {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+            _ => Ok(()),
+        }
+    }
+
+    /// Says that `app` is still served from here: [`forget_idle`] leaves it
+    /// alone for a while.
+    ///
+    /// [`forget_idle`]: ArtifactStore::forget_idle
+    pub fn touch(&self, app: AppId) -> HostrixResult<()> {
+        let dir = std::fs::File::open(self.root.join(app.to_string()))?;
+        Ok(dir.set_modified(std::time::SystemTime::now())?)
+    }
+
+    /// Removes all that is kept of the applications that are not in
+    /// `in_use`, when nothing came for them for `idle`; how many.
+    pub async fn forget_idle(
+        &self,
+        in_use: &BTreeSet<AppId>,
+        idle: std::time::Duration,
+    ) -> HostrixResult<usize> {
+        let mut forgotten = 0;
+        let mut apps = match tokio::fs::read_dir(&self.root).await {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+            found => found?,
+        };
+        while let Some(entry) = apps.next_entry().await? {
+            let name = entry.file_name();
+            let Some(app) = name.to_str().and_then(|name| name.parse().ok()) else {
+                continue;
+            };
+            let since = entry.metadata().await?.modified()?.elapsed();
+            if !in_use.contains(&app) && since.is_ok_and(|since| since >= idle) {
+                self.forget(app).await?;
+                forgotten += 1;
+            }
+        }
+        Ok(forgotten)
+    }
+
     /// The artifact of `build`.
     pub async fn get(&self, app: AppId, build: BuildId) -> HostrixResult<StoredArtifact> {
         let dir = self.dir(app, build);

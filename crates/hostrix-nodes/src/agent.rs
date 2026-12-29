@@ -607,7 +607,7 @@ impl NodeAgent {
                     .journal
                     .kept()
                     .iter()
-                    .map(|k| k.spec.artifact.build)
+                    .map(|k| (k.spec.app, k.spec.artifact.build))
                     .collect();
                 outpost
                     .fetch(record, ticket.as_deref(), &in_use)

@@ -30,7 +30,7 @@ use hostrix_contracts::edge::EdgeConfig;
 use hostrix_contracts::model::InstanceSpec;
 use hostrix_contracts::node::HealthWatch;
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
-use hostrix_core::id::{BuildId, InstanceId};
+use hostrix_core::id::{AppId, BuildId, InstanceId};
 use hostrix_dependency::{InstallRequest, Runtime, RuntimeProvider, RuntimeRequest};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpStream;
@@ -92,6 +92,9 @@ impl Dialer {
     }
 }
 
+/// How long a node keeps what it ran of an application that runs there no
+/// more: deleted, or gone to other nodes. Needed again, it is sent again.
+const IDLE_KEPT: Duration = Duration::from_secs(7 * 24 * 3600);
 /// The most the file of an instance holds on its node, once read.
 const LOGS_LARGEST: u64 = 32 * 1024 * 1024;
 
@@ -219,12 +222,13 @@ impl Outpost {
 
     /// Makes the artifact of `record` ready: see
     /// [`hostrix_agent_protocol::Command::Fetch`]. The artifacts of its
-    /// application no longer needed go, but those of the builds `in_use`.
+    /// application no longer needed go, but those of the builds `in_use`;
+    /// all those of the applications that left this node long ago, too.
     pub async fn fetch(
         &self,
         record: serde_json::Value,
         ticket: Option<&str>,
-        in_use: &[BuildId],
+        in_use: &[(AppId, BuildId)],
     ) -> HostrixResult<()> {
         let expected: StoredArtifact = serde_json::from_value(record)
             .map_err(|e| HostrixError::invalid(format!("the record does not read: {e}")))?;
@@ -232,6 +236,7 @@ impl Outpost {
             && have.sha256 == expected.sha256
             && self.artifacts.verify(&have).await.is_ok()
         {
+            self.artifacts.touch(expected.app)?;
             return Ok(());
         }
         let Some(ticket) = ticket else {
@@ -251,9 +256,17 @@ impl Outpost {
         .await;
         let _ = tokio::fs::remove_file(&file).await;
         received?;
-        let keep: Vec<BuildId> = in_use.iter().copied().chain([expected.build]).collect();
+        let keep = in_use.iter().map(|(_, build)| *build);
+        let keep: Vec<BuildId> = keep.chain([expected.build]).collect();
         if let Err(error) = self.artifacts.clean(expected.app, &keep).await {
             tracing::warn!(app = %expected.app, %error, "old artifacts not removed");
+        }
+        let apps = in_use.iter().map(|(app, _)| *app);
+        let apps = apps.chain([expected.app]).collect();
+        match self.artifacts.forget_idle(&apps, IDLE_KEPT).await {
+            Ok(0) => {}
+            Ok(apps) => tracing::info!(apps, "what applications left here removed"),
+            Err(error) => tracing::warn!(%error, "what applications left here stays"),
         }
         Ok(())
     }

@@ -821,6 +821,10 @@ What an application in a container declares in `[run] volumes` is kept across it
 them; `DELETE /v1/apps/:id/volumes/:name` removes one (and what it holds), and
 is kept to the roles allowed to delete applications.
 
+Deleting an application removes what was built of it and its images, never its
+volumes: they stay in `data_dir/volumes/<id of the application>`, to be deleted
+by hand once nobody needs them.
+
 A container with a volume runs as the user the volume is of, not root: that of
 hostrixd, which can then measure it, back it up and remove it. An image that
 needs a user of its own to exist cannot keep data here.

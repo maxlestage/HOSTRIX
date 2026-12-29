@@ -166,6 +166,37 @@ async fn the_cleanup_keeps_the_newest_and_those_in_use() {
     );
 }
 
+#[tokio::test]
+async fn what_an_application_left_goes_after_a_while() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (store, _) = store(tmp.path());
+    let apps = [AppId::new(), AppId::new(), AppId::new()];
+    let hour = Duration::from_secs(3600);
+    for app in apps {
+        let made = packaged(tmp.path(), "made", &[("bin/api", "v1")]);
+        store
+            .adopt(app, BuildId::new(), &made, ExecutionMode::Native, None)
+            .await
+            .unwrap();
+        let folder = std::fs::File::open(store.root().join(app.to_string())).unwrap();
+        let long_ago = std::time::SystemTime::now() - 2 * hour;
+        folder.set_modified(long_ago).unwrap();
+    }
+    std::fs::create_dir(store.root().join(".incoming")).unwrap();
+    // One runs, one was just asked for again, one left.
+    let [runs, asked, left] = apps;
+    store.touch(asked).unwrap();
+    let in_use = BTreeSet::from([runs]);
+    assert_eq!(store.forget_idle(&in_use, hour).await.unwrap(), 1);
+    assert!(store.list(left).await.unwrap().is_empty());
+    assert_eq!(store.every().await.unwrap().len(), 2);
+    assert!(store.root().join(".incoming").exists());
+
+    store.forget(runs).await.unwrap();
+    store.forget(runs).await.unwrap();
+    assert_eq!(store.every().await.unwrap().len(), 1);
+}
+
 #[test]
 fn the_digest_follows_every_path_and_byte() {
     let tmp = tempfile::tempdir().unwrap();

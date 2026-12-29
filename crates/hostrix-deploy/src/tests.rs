@@ -1950,6 +1950,15 @@ async fn applications_reach_each_other_on_their_service_port() {
     }
     assert_eq!(network.port(world.app), None);
     assert!(world.instances.of_app(world.app).is_empty());
+    // What was built of it goes too.
+    let built = world.deployer.artifacts.root().join(world.app.to_string());
+    for _ in 0..200 {
+        if !built.exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(!built.exists());
     let left = world.deployer.proxy.as_ref().map(|proxy| proxy.routes());
     if let Some(left) = left {
         assert!(left.await.unwrap().iter().all(|r| r.app != world.app));
@@ -4146,6 +4155,11 @@ async fn a_cleanup_keeps_what_runs_everywhere_and_the_way_back() {
         .stop_app(world.app, Duration::from_secs(5))
         .await
         .unwrap();
+    // Deleted, and nobody heard it: what was built of it goes.
+    world.stores.apps().delete(world.app).await.unwrap();
+    let cleaned = deployer.clean_up().await.unwrap();
+    assert!(cleaned.artifacts >= 1 && cleaned.freed_bytes > 0);
+    assert!(deployer.artifacts.every().await.unwrap().is_empty());
 }
 
 #[tokio::test]
