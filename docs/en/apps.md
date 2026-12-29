@@ -90,6 +90,19 @@ last Node.js they run on, and says why in the log of the build. These versions
 that the project asks for wins (`.nvmrc`, `engines`). In the same way, pnpm is
 the one that reads the lock file of the project.
 
+The same goes for Python: a package written in C or in Rust (numpy, pandas,
+Pillow, psycopg2-binary…), pinned at an older version, has nothing ready for a
+newer Python. HOSTRIX reads the lock file, or `requirements.txt`, and takes the
+last Python that all of them go with, unless the project asks for one
+(`.python-version`, `runtime.txt`, `requires-python`). `pkg_resources`, that
+Gunicorn 20 and others of its time start with, is brought when it is asked for.
+
+And for the others, when the project asks for no exact version: Ruby is the last
+that the ready-made gems of `Gemfile.lock` accept (nokogiri, ffi, grpc…) and that
+Rails was made for; PHP, the last that every package of `composer.lock` accepts
+and that Laravel was made for; Rust, 1.79 with a `time` before 0.3.35; Java, the
+last long-term version that the Gradle of the project runs on.
+
 In a container, PHP 8.2 or later is served by [FrankenPHP](https://frankenphp.dev),
 several visitors at a time, and Laravel Octane uses it; errors go to the log,
 not to the visitors; hidden files (`.env`), `composer.json` and `hostrix.toml`

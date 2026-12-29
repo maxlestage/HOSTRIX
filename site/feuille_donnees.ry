@@ -504,6 +504,8 @@ versions = [
       ["48.24" true false "Dépôts Node.js à plusieurs paquets (npm, pnpm, Yarn, Bun, Turborepo) : construits depuis leur racine, avec ce que l'application utilise, et l'application distinguée des bibliothèques"]
       ["48.25" true false "Elixir et Phoenix (projets « umbrella » compris) : reconnus, construits et démarrés dans l'image officielle, avec leur domaine, leurs variables et leurs migrations ; images de Java, Deno et .NET qui n'existaient pas corrigées, trouvées par l'essai de nuit"]
       ["48.26" true false "Projets JavaScript d'il y a quelques années (webpack 4, node-sass, Next.js 9 à 12, pnpm 7 et 8, Phoenix 1.5) : construits avec le dernier Node.js sur lequel leurs outils marchent, d'après leur fichier de verrou"]
+      ["48.27" true false "Projets Python d'il y a quelques années : le dernier Python avec lequel marchent tous les paquets figés (table relevée sur PyPI par `tools/pins.py`), `pkg_resources` apporté à Gunicorn 20, Django sans `staticfiles`"]
+      ["48.28" true false "Projets Ruby, PHP, Rust et Java d'il y a quelques années : la dernière version qu'acceptent leurs paquets figés (Ruby 4.1 refusé par les gems d'avant sa sortie, Laravel 6 à 8 et leur `^7.3|^8.0`, `time` avant 0.3.35, ancien Gradle)"]
     ]]
   ]]
 ]

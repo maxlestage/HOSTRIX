@@ -386,7 +386,8 @@ impl FromStr for Requirement {
             requirement.channel = Some(trimmed.to_owned());
             return Ok(requirement);
         }
-        for alternative in trimmed.split("||") {
+        // Composer reads one bar as two: `^7.3|^8.0`.
+        for alternative in trimmed.split('|').filter(|part| !part.trim().is_empty()) {
             let mut all = Vec::new();
             // `>= 3.11, < 3.14`, `>=20 <23`, `1.2.3 - 2.3.4` (npm ranges).
             if let Some((low, high)) = alternative.split_once(" - ") {
@@ -411,6 +412,9 @@ impl FromStr for Requirement {
                 }
             }
             requirement.alternatives.push(all);
+        }
+        if requirement.alternatives.is_empty() {
+            return Err(HostrixError::invalid(format!("{text:?} is not a version")));
         }
         Ok(requirement)
     }

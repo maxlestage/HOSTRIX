@@ -747,7 +747,7 @@ mod python {
             &[
                 (
                     "requirements.txt",
-                    "# web\nDjango>=5.2\ngunicorn==23.0.0\n-e ./local\npsycopg[binary]\n",
+                    "# web\nDjango>=5.2\ngunicorn>=23\n-e ./local\npsycopg[binary]\n",
                 ),
                 ("manage.py", MANAGE),
                 ("runtime.txt", "python-3.13.1\n"),
@@ -827,7 +827,10 @@ mod python {
                 "python3 -m venv .hostrix-tools && .hostrix-tools/bin/pip install --quiet poetry \
                  poetry-plugin-export && .hostrix-tools/bin/poetry export --only main \
                  -o .hostrix-tools/requirements.txt && pip install --user \
-                 -r .hostrix-tools/requirements.txt && pip install --user gunicorn"
+                 -r .hostrix-tools/requirements.txt && pip install --user gunicorn && \
+                 { python3 -c 'import pkg_resources' 2>/dev/null || \
+                 ! grep -rqE --include='*.py' '^(import|from) pkg_resources' . || \
+                 pip install --user 'setuptools<81'; }"
             )
         );
         assert_eq!(
@@ -845,10 +848,30 @@ mod python {
     }
 
     #[test]
+    fn what_comes_with_an_older_project_is_brought() {
+        let settings = "INSTALLED_APPS = [\"rest_framework\"]\nSTATIC_ROOT = \"s\"\n";
+        for (list, brought) in [("django==3.2.16\n", true), ("django>=5,<6\n", false)] {
+            let (_tmp, dir) = project(
+                "site",
+                &[
+                    ("requirements.txt", list),
+                    ("manage.py", MANAGE),
+                    ("mysite/settings.py", settings),
+                    ("mysite/wsgi.py", ""),
+                ],
+            );
+            let build = python(&dir).hints.build.unwrap();
+            assert_eq!(build.contains("pkg_resources"), brought, "{build}");
+            // Not one of its applications.
+            assert!(!build.contains("collectstatic"), "{build}");
+        }
+    }
+
+    #[test]
     fn a_django_site_as_it_is_made() {
         let settings = "DEBUG = True\nALLOWED_HOSTS = []\nINSTALLED_APPS = []\n";
         let files = [
-            ("requirements.txt", "Django==6.0\n"),
+            ("requirements.txt", "Django>=6.0\n"),
             ("manage.py", MANAGE),
             ("mysite/settings.py", settings),
         ];
@@ -864,7 +887,8 @@ mod python {
         assert!(reasons.contains("ALLOWED_HOSTS is empty"), "{reasons}");
         assert!(reasons.contains("gunicorn is added"), "{reasons}");
 
-        let more = format!("{settings}STATIC_ROOT = 'static'\n").replace("[]", "['x']");
+        let more = format!("{settings}STATIC_ROOT = 'static'\n")
+            .replace("[]", "['django.contrib.staticfiles']");
         std::fs::write(dir.join("mysite/settings.py"), more).unwrap();
         let found = python(&dir);
         assert!(

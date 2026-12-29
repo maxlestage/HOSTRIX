@@ -93,8 +93,18 @@ class Cloud:
         for server in [self.above, *self.regions]:
             server.end()
 
-    def until(self, what, within, fine):
-        """How long until `fine` says so, in seconds, and the times of the API."""
+    def why(self, nth, region, known):
+        """What stopped the applications of a region that do not run its commit;
+        `known`: what the global Control Plane says of them."""
+        listed, _ = region.api.good("GET", "/v1/apps")
+        for app in listed:
+            if known.get(app["name"]) != region.commit:
+                did, _ = region.api.good("GET", f"/v1/apps/{app['id']}/deployments")
+                yield f"  r{nth} {app['name']}: known there at {known.get(app['name'])}, here {did[:1]}"
+
+    def until(self, what, within, fine, serving=False):
+        """How long until `fine` says so, in seconds, and the times of the API;
+        `serving`: every application is awaited at the commit of its region."""
         since, times = time.monotonic(), []
         while True:
             answers = [self.above.cluster(nth) for nth, _ in self.places]
@@ -103,7 +113,9 @@ class Cloud:
             if fine([said for said, _ in answers]):
                 return time.monotonic() - since, times
             if time.monotonic() - since > within:
-                raise SystemExit(f"{what}: not within {within} s")
+                said = [line for (nth, region), (one, _) in zip(self.places, answers) if serving
+                        for line in self.why(nth, region, {app["name"]: app["commit"] for app in one["apps"]})]
+                raise SystemExit("\n".join([f"{what}: not within {within} s", *said]))
             time.sleep(0.25)
 
     def asked(self, regions, work):
@@ -148,7 +160,7 @@ class Cloud:
             [(nth, n) for nth, _ in self.places for n in range(apps)], threads=32)
         _, times = self.until("every application deployed", 60 + total * 3, lambda answers: all(
             sum(app["commit"] == region.commit for app in one["apps"]) == apps
-            for one, (_, region) in zip(answers, self.places)))
+            for one, (_, region) in zip(answers, self.places)), serving=True)
         took = time.monotonic() - since
         yield "deploy", {"seconds": round(took, 1), "per_minute": round(total / took * 60),
                          "orders": summary(orders), "api": summary(times)}

@@ -94,6 +94,21 @@ correcciones: actualice el proyecto cuando pueda. Una versión que el proyecto p
 prevalece (`.nvmrc`, `engines`). Del mismo modo, pnpm es el que lee el archivo de
 bloqueo del proyecto.
 
+Lo mismo vale para Python: un paquete escrito en C o en Rust (numpy, pandas,
+Pillow, psycopg2-binary…), fijado en una versión más antigua, no tiene nada listo
+para un Python más reciente. HOSTRIX lee el archivo de bloqueo, o
+`requirements.txt`, y toma el último Python con el que funcionan todos, salvo si
+el proyecto pide uno (`.python-version`, `runtime.txt`, `requires-python`).
+`pkg_resources`, con el que arrancan Gunicorn 20 y otros de su época, se añade
+cuando se pide.
+
+Y para los demás, cuando el proyecto no pide una versión exacta: Ruby es el último
+que aceptan las gemas ya preparadas de `Gemfile.lock` (nokogiri, ffi, grpc…) y
+para el que se hizo Rails; PHP, el último que aceptan todos los paquetes de
+`composer.lock` y para el que se hizo Laravel; Rust, 1.79 con un `time` anterior a
+0.3.35; Java, la última versión de largo plazo con la que funciona el Gradle del
+proyecto.
+
 En un contenedor, PHP 8.2 o posterior lo sirve
 [FrankenPHP](https://frankenphp.dev), a varios visitantes a la vez, y Laravel
 Octane lo usa; los errores van al registro, no a los visitantes; los archivos
