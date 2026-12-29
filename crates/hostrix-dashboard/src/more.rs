@@ -400,6 +400,8 @@ impl Dashboard {
             | Key::SessionEnded
             | Key::FactorBegun
             | Key::FactorEnabled
+            | Key::FactorOff
+            | Key::CodesMade
             | Key::PasswordChanged
             | Key::Tokens) => self.me_data(&key, &answer),
             key @ (Key::PushDevices | Key::PushOn | Key::PushChanged | Key::PushTested) => {

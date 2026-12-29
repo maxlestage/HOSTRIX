@@ -37,6 +37,14 @@ it publishes it as a GitHub release of this repository only when
   other machine could have it.
 - **The vulnerabilities are looked up as soon as asked for** on the page of an application,
   without editing the configuration of the server.
+- **Another environment, another branch, another repository** are chosen in the settings of an
+  application, and a domain says which environment it is for. With a base domain, an environment has
+  its own address at once, `<environment>-<application>.<base>`: only the previews had one.
+- **A new phone**: the second factor is turned off, or its codes made again, from the page of one's
+  account.
+- **Who else works on an application, and which others it calls, are decided in its settings**, with
+  how many instances it may have. An account linked to the wrong person at the provider is unlinked
+  from the page Users. These asked for the API.
 - **What an action answers is seen wherever the page is**: at the bottom of the screen while its
   place, at the top of the page, is out of sight. A touch takes it away.
 - **What is typed goes on while the page changes**: a message that came or went above, a list

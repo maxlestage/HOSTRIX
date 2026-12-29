@@ -51,6 +51,12 @@ pub struct Token {
     pub last_used_at: Option<String>,
 }
 
+/// The codes for the day the phone is lost.
+#[derive(Deserialize)]
+struct Codes {
+    recovery_codes: Vec<String>,
+}
+
 /// What a token may be limited to.
 const TOKEN_ROLES: [&str; 4] = ["viewer", "developer", "operator", "admin"];
 
@@ -138,6 +144,25 @@ impl Dashboard {
         self.change_me(Key::FactorEnabled, "POST", path, Some(body.to_string()));
     }
 
+    /// The password typed, with a code of the second factor.
+    fn proved(&self) -> Option<String> {
+        let form = &self.mine.form;
+        let body = serde_json::json!({ "password": form.password, "code": form.code.trim() });
+        Some(body.to_string())
+    }
+
+    /// Turns the second factor off: another phone takes its place.
+    pub fn disable_factor(&mut self) {
+        let proof = self.proved();
+        self.change_me(Key::FactorOff, "POST", "/v1/me/totp/disable", proof);
+    }
+
+    /// New codes for the day the phone is lost, instead of the others.
+    pub fn renew_codes(&mut self) {
+        let proof = self.proved();
+        self.change_me(Key::CodesMade, "POST", "/v1/me/recovery-codes", proof);
+    }
+
     /// Changes the password; the other sessions end.
     pub fn change_password(&mut self) {
         let form = &self.mine.form;
@@ -185,10 +210,6 @@ impl Dashboard {
                 }
             }
             Key::FactorEnabled => {
-                #[derive(Deserialize)]
-                struct Codes {
-                    recovery_codes: Vec<String>,
-                }
                 if let Load::Loaded(codes) = parse::<Codes>(answer) {
                     self.mine.codes = codes.recovery_codes;
                 }
@@ -198,6 +219,20 @@ impl Dashboard {
                     me.two_factor = true;
                 }
                 self.ask_sessions();
+            }
+            Key::CodesMade => {
+                self.mine.form = MeForm::default();
+                if let Load::Loaded(codes) = parse::<Codes>(answer) {
+                    self.mine.codes = codes.recovery_codes;
+                }
+            }
+            Key::FactorOff => {
+                self.mine.form = MeForm::default();
+                self.mine.codes.clear();
+                if let Load::Loaded(me) = &mut self.me {
+                    me.two_factor = false;
+                }
+                self.said = Some((true, t("The second factor is off").to_owned()));
             }
             Key::PasswordChanged => {
                 self.mine.form = MeForm::default();
@@ -225,6 +260,7 @@ pub(crate) fn page(d: &mut Dashboard, ui: &mut egui::Ui) {
     ui.label(RichText::new(t("Second factor")).strong());
     if me.two_factor {
         ui.label(RichText::new(t("On: a code is asked at each sign-in")).color(accent()));
+        another_phone(d, ui);
     } else {
         factor(d, ui);
     }
@@ -325,11 +361,11 @@ fn codes(d: &mut Dashboard, ui: &mut egui::Ui) {
     ui.add_space(8.0);
 }
 
-fn typed(ui: &mut egui::Ui, label: &str, text: &mut String, hidden: bool) {
+fn typed(ui: &mut egui::Ui, form: &str, label: &str, text: &mut String, hidden: bool) {
     ui.label(label);
     let width = ui.available_width().min(320.0);
     let edit = crate::ui::field(text)
-        .id_salt(("me", label))
+        .id_salt(("me", form, label))
         .password(hidden);
     ui.add(edit.desired_width(width));
 }
@@ -359,8 +395,8 @@ fn factor(d: &mut Dashboard, ui: &mut egui::Ui) {
         }
     });
     ui.label(t("2. Type the code it shows, and your password:"));
-    typed(ui, t("Code"), &mut d.mine.form.code, false);
-    typed(ui, t("Password"), &mut d.mine.form.password, true);
+    typed(ui, "factor", t("Code"), &mut d.mine.form.code, false);
+    typed(ui, "factor", t("Password"), &mut d.mine.form.password, true);
     let form = &d.mine.form;
     let ready = !d.mine.sending && form.code.trim().len() >= 6 && !form.password.is_empty();
     ui.horizontal_wrapped(|ui| {
@@ -377,18 +413,61 @@ fn factor(d: &mut Dashboard, ui: &mut egui::Ui) {
     });
 }
 
+/// Another phone, or no code left.
+fn another_phone(d: &mut Dashboard, ui: &mut egui::Ui) {
+    ui.collapsing(t("New phone or new codes"), |ui| {
+        let text = t(
+            "Turn it off, then on again with the new phone. The code may be one of those kept for the day the phone is lost.",
+        );
+        ui.label(RichText::new(text).small().color(muted()));
+        typed(ui, "phone", t("Password"), &mut d.mine.form.password, true);
+        typed(ui, "phone", t("Code"), &mut d.mine.form.code, false);
+        let form = &d.mine.form;
+        let ready =
+            !d.mine.sending && !form.password.is_empty() && form.code.trim().len() >= 6;
+        ui.horizontal_wrapped(|ui| {
+            let renew = egui::Button::new(t("Make new codes"));
+            if ui.add_enabled(ready, renew).clicked() {
+                d.renew_codes();
+            }
+            let off = egui::Button::new(t("Turn the second factor off"));
+            if ui.add_enabled(ready, off).clicked() {
+                d.disable_factor();
+            }
+        });
+    });
+}
+
 fn password(d: &mut Dashboard, ui: &mut egui::Ui, two_factor: bool) {
     // One form at a time: the password typed is that of the one shown.
     if d.mine.factor.is_some() {
         return;
     }
     ui.collapsing(t("Change my password"), |ui| {
-        typed(ui, t("Password"), &mut d.mine.form.password, true);
+        typed(
+            ui,
+            "password",
+            t("Password"),
+            &mut d.mine.form.password,
+            true,
+        );
         if two_factor {
-            typed(ui, t("Code"), &mut d.mine.form.code, false);
+            typed(ui, "password", t("Code"), &mut d.mine.form.code, false);
         }
-        typed(ui, t("New password"), &mut d.mine.form.new, true);
-        typed(ui, t("The password again"), &mut d.mine.form.again, true);
+        typed(
+            ui,
+            "password",
+            t("New password"),
+            &mut d.mine.form.new,
+            true,
+        );
+        typed(
+            ui,
+            "password",
+            t("The password again"),
+            &mut d.mine.form.again,
+            true,
+        );
         let form = &d.mine.form;
         let long = form.new.chars().count() >= 12;
         if !long {

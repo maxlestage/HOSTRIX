@@ -200,6 +200,27 @@ fn ones_own_account_is_kept_safe_from_the_phone() {
     assert!(d.mine.form.password.is_empty() && d.mine.factor.is_none());
     assert!(matches!(&d.me, Load::Loaded(me) if me.two_factor));
     narrow(&mut d, &ctx);
+    // Another phone: new codes, or off, with the password and a code.
+    d.mine.form.password = "correct horse".into();
+    d.mine.form.code = " aaaa-bbbb ".into();
+    fake.ok(
+        "/v1/me/recovery-codes",
+        serde_json::json!({ "recovery_codes": ["eeee-ffff"] }),
+    );
+    d.renew_codes();
+    let proof = serde_json::json!({ "password": "correct horse", "code": "aaaa-bbbb" });
+    assert_eq!(sent(&fake, "POST", "/v1/me/recovery-codes"), proof);
+    frame(&ctx, &mut d);
+    assert_eq!(d.mine.codes, ["eeee-ffff"]);
+    assert!(d.mine.form.password.is_empty());
+    d.mine.form.password = "correct horse".into();
+    d.mine.form.code = "eeee-ffff".into();
+    fake.answer("/v1/me/totp/disable", Ok(String::new()));
+    d.disable_factor();
+    frame(&ctx, &mut d);
+    assert!(matches!(&d.me, Load::Loaded(me) if !me.two_factor));
+    assert!(d.mine.codes.is_empty(), "they open nothing any more");
+    narrow(&mut d, &ctx);
     // Signed out elsewhere, once.
     fake.answer("/v1/me/sessions/ses_2", Ok(String::new()));
     d.end_session(Some("ses_2"));
@@ -651,6 +672,27 @@ fn an_application_is_set_and_deleted_once_its_name_is_typed() {
     let on_nodes = "/v1/apps/shop/nodes";
     let there = |chosen: serde_json::Value| serde_json::json!({ "override": chosen, "running": false, "mode": "native", "online": 2 });
     fake.ok(on_nodes, there(serde_json::Value::Null));
+    fake.ok(
+        "/v1/apps/shop/environments",
+        serde_json::json!([
+            { "id": "env_1", "name": "production", "current_release": "rel_1", "settings": {} },
+            { "id": "env_2", "name": "staging", "current_release": null, "settings": {
+                "branch": "a-branch-with-a-long-name", "auto_deploy": false, "memory_mib": 256,
+                "env": { "LOG_LEVEL": "debug" } } }]),
+    );
+    fake.ok(
+        "/v1/apps/shop/access",
+        serde_json::json!([{ "user": "usr_2", "email": "a-very-long-name@example.com",
+            "name": "Someone with a long name", "role": "developer", "environment": "staging",
+            "given_at": "2026-12-26T10:00:00Z", "given_by": null }]),
+    );
+    let link = |name: &str| serde_json::json!({ "app": "app_2", "name": name, "since": "2026-12-26T10:00:00Z" });
+    fake.ok(
+        "/v1/apps/shop/network",
+        serde_json::json!({ "app": "app_1", "between_apps": "restricted", "enforced": true,
+            "service_port": 24600, "variable": "HOSTRIX_SERVICE_SHOP", "pending": null,
+            "reaches": [link("the-long-name-of-an-api")], "reached_by": [link("blog")] }),
+    );
     let how = serde_json::json!({ "override": null, "current": { "release": "rel_1",
         "version": 8, "mode": "native", "decided_by": "hostrix",
         "reasons": ["the stack node runs natively, without any container of its own"] } });
@@ -665,6 +707,7 @@ fn an_application_is_set_and_deleted_once_its_name_is_typed() {
     let Load::Loaded(now) = d.settings.autoscale.clone() else {
         panic!("{:?}", d.settings.autoscale);
     };
+    let scaled = now.clone();
     d.settings.changed = Some(crate::settings::Autoscale {
         cpu_high_percent: 60,
         ..now
@@ -681,6 +724,98 @@ fn an_application_is_set_and_deleted_once_its_name_is_typed() {
     assert_eq!(titles[4], "At fixed hours (UTC): clean");
     assert_eq!(titles[5], "Folder of the application in its repository");
     assert_eq!(needs.items[5].choices.len(), 3);
+    let Load::Loaded(all) = d.settings.places.all.clone() else {
+        panic!("{:?}", d.settings.places.all);
+    };
+    let staging = all[1].clone();
+    // Someone else works on it, on one environment; another gets a role.
+    let (access, network) = ("/v1/apps/shop/access", "/v1/apps/shop/network");
+    assert!(matches!(&d.settings.access, Load::Loaded(all) if all.len() == 1));
+    let Load::Loaded(all) = d.settings.access.clone() else {
+        panic!("{:?}", d.settings.access);
+    };
+    d.take_access("shop", &all[0]);
+    let one = format!("{access}/usr_2?environment=staging");
+    assert_eq!(count(&fake, "DELETE", &one), 1);
+    frame(&ctx, &mut d);
+    d.settings.person.email = " ana@example.com ".into();
+    narrow(&mut d, &ctx);
+    d.give_access("shop");
+    assert_eq!(
+        sent(&fake, "PUT", &format!("{access}/ana%40example.com")),
+        serde_json::json!({ "role": "developer" })
+    );
+    frame(&ctx, &mut d);
+    assert!(d.settings.person.email.is_empty());
+    d.link_apps("shop", "api", true);
+    assert_eq!(count(&fake, "PUT", &format!("{network}/reaches/api")), 1);
+    frame(&ctx, &mut d);
+    // How many there may be, alone, then with when they come and go.
+    let now = scaled;
+    let mut next = now.clone();
+    next.bounds.max_instances = 2;
+    let bounds = "/v1/apps/shop/environments/production/bounds";
+    d.keep_autoscale("shop", &now, &next);
+    assert_eq!(
+        sent(&fake, "PUT", bounds),
+        serde_json::json!({ "min_instances": 1, "max_instances": 2 })
+    );
+    frame(&ctx, &mut d);
+    assert_eq!(count(&fake, "PUT", "/v1/apps/shop/autoscaling"), 0);
+    next.cpu_high_percent = 60;
+    d.keep_autoscale("shop", &now, &next);
+    let kept = sent(&fake, "PUT", "/v1/apps/shop/autoscaling");
+    assert_eq!(
+        (&kept["cpu_high_percent"], kept.get("bounds")),
+        (&60.into(), None)
+    );
+    assert_eq!(count(&fake, "PUT", bounds), 2);
+    frame(&ctx, &mut d);
+    // Another branch, another repository.
+    let Load::Loaded(detail) = d.app.clone() else {
+        panic!("{:?}", d.app);
+    };
+    let typed = |what: &str, branch: &str, auto: bool| crate::places::Typed {
+        what: what.into(),
+        branch: branch.into(),
+        auto,
+    };
+    let app = "/v1/apps/shop";
+    let had = detail.app.repository.clone().unwrap_or_default();
+    d.settings.places.source = Some(typed(&had, "next", true));
+    narrow(&mut d, &ctx);
+    d.follow_source("shop");
+    assert_eq!(
+        sent(&fake, "PATCH", app),
+        serde_json::json!({ "auto_deploy": true, "branch": "next" })
+    );
+    frame(&ctx, &mut d);
+    d.settings.places.source = Some(typed(" max/other ", &detail.app.branch, false));
+    d.follow_source("shop");
+    assert_eq!(
+        sent(&fake, "PUT", &format!("{app}/repository")),
+        serde_json::json!({ "repository": "max/other" }),
+        "its own branch"
+    );
+    frame(&ctx, &mut d);
+    // Its other environments: what is not shown is kept.
+    let places = format!("{app}/environments");
+    d.settings.places.new = typed(" qa ", "", true);
+    d.add_place("shop");
+    assert_eq!(
+        sent(&fake, "POST", &places),
+        serde_json::json!({ "name": "qa", "auto_deploy": true })
+    );
+    frame(&ctx, &mut d);
+    d.settings.places.changed = Some(typed("staging", "develop", true));
+    narrow(&mut d, &ctx);
+    d.change_place("shop", &staging);
+    assert_eq!(
+        sent(&fake, "PUT", &format!("{places}/staging")),
+        serde_json::json!({ "branch": "develop", "auto_deploy": true,
+            "memory_mib": 256, "env": { "LOG_LEVEL": "debug" } })
+    );
+    frame(&ctx, &mut d);
     // In a container: confirmed first. Little by little, at the next version.
     let (mode, strategy) = ("/v1/apps/shop/mode", "/v1/apps/shop/strategy");
     d.settings.mode_wanted = Some(Some("container".into()));

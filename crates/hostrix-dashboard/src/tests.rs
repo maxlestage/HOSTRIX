@@ -1243,6 +1243,14 @@ fn domains_are_added_with_what_to_do() {
         last_call(&fake, "/v1/apps/shop/domains/shop.com").method,
         "DELETE"
     );
+    // For another environment, once it is chosen.
+    d.domain_env = "staging".into();
+    d.new_domain = "next.shop.com".into();
+    d.add_domain();
+    let body = serde_json::json!({ "hostname": "next.shop.com", "environment": "staging" });
+    assert!(fake.asked.lock().unwrap().iter().any(|c| {
+        c.body.as_deref().and_then(|b| serde_json::from_str(b).ok()) == Some(body.clone())
+    }));
 }
 
 #[test]
@@ -1589,6 +1597,8 @@ fn every_text_has_its_french_and_its_spanish() {
         include_str!("destination.rs"),
         include_str!("supply.rs"),
         include_str!("joining.rs"),
+        include_str!("people.rs"),
+        include_str!("places.rs"),
         include_str!("provider.rs"),
         include_str!("advice.rs"),
         include_str!("bills.rs"),

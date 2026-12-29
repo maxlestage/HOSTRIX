@@ -253,6 +253,20 @@ fn app_resources(d: &Dashboard, ui: &mut egui::Ui) {
 }
 
 pub(crate) fn domains(d: &mut Dashboard, ui: &mut egui::Ui) {
+    let places = match &d.app {
+        Load::Loaded(app) => app.environments.clone(),
+        _ => Vec::new(),
+    };
+    if places.len() > 1 {
+        ui.horizontal_wrapped(|ui| {
+            for place in &places {
+                let here = d.domain_env == place.name;
+                if ui.selectable_label(here, &place.name).clicked() {
+                    d.domain_env.clone_from(&place.name);
+                }
+            }
+        });
+    }
     ui.horizontal_wrapped(|ui| {
         let typed = ui.add(
             crate::ui::field(&mut d.new_domain)
@@ -280,6 +294,10 @@ pub(crate) fn domains(d: &mut Dashboard, ui: &mut egui::Ui) {
             ui.set_width(ui.available_width());
             ui.label(RichText::new(&domain.hostname).strong());
             ui.horizontal_wrapped(|ui| {
+                let place = places.iter().find(|place| place.id == domain.environment);
+                if let Some(place) = place.filter(|place| place.name != "production") {
+                    ui.label(&place.name);
+                }
                 let (dns, color) = if domain.verified {
                     (t("points here"), accent())
                 } else {
@@ -491,6 +509,13 @@ fn one_user(d: &mut Dashboard, ui: &mut egui::Ui, user: &crate::model::User) {
             let text = t("Take the second factor off");
             if crate::manage::sure(ui, &mut d.managing, &id, text) {
                 d.manage("POST", format!("{path}/totp/reset"), None);
+            }
+        }
+        let linked = matches!(&d.info, Load::Loaded(info) if info.sign_in_with.is_some());
+        if linked {
+            let id = format!("identity {}", user.id);
+            if crate::manage::sure(ui, &mut d.managing, &id, t("Unlink from the provider")) {
+                d.manage("DELETE", format!("{path}/identity"), None);
             }
         }
         let close = ui.button(t("Close")).clicked();

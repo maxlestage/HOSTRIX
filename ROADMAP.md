@@ -616,3 +616,6 @@ Objectif : prouver, puis publier.
 - [x] 48.57 Ce qu'une action répond se voit où que soit la page : en bas de l'écran quand sa place, en haut, n'est pas visible
 - [x] 48.58 Comment tourne une application (programme ou conteneur) et comment une nouvelle version prend la place de l'ancienne se choisissent dans ses réglages
 - [x] 48.59 Ce qu'on tape continue pendant que la page change au-dessus : un champ perdait son curseur dès qu'un message ou une liste bougeait
+- [x] 48.60 Qui d'autre travaille sur une application, lesquelles elle appelle et combien d'instances elle peut avoir se décident dans ses réglages ; un compte se délie du fournisseur dans la page Utilisateurs
+- [x] 48.61 Changer de téléphone : le second facteur s'enlève et ses codes se refont depuis la page du compte
+- [x] 48.62 Un autre environnement, une autre branche, un autre dépôt se choisissent dans les réglages d'une application ; un environnement a son adresse sous le domaine de base dès sa création

@@ -6596,7 +6596,8 @@ fn describe(method: &str, path: &str) -> Operation {
                         "Its own releases, instances, domains (`environment` when adding one), \
                          secrets (`NAME@environment`, over `NAME`) and volumes. Its settings replace \
                          those of `hostrix.toml` for its deployments; with `auto_deploy`, a push to \
-                         `branch` deploys it. 409 when it exists. Audited.",
+                         `branch` deploys it. With a base domain, it answers at \
+                         `<environment>-<application>.<base>`. 409 when it exists. Audited.",
                     )
                     .tag("apps")
                     .operation_id("createEnvironment")

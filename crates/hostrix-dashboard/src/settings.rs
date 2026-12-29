@@ -26,6 +26,18 @@ pub struct Autoscale {
     pub in_after_secs: u32,
     /// Nothing for how long after a change.
     pub cooldown_secs: u32,
+    /// How many there may be: changed apart.
+    #[serde(skip_serializing)]
+    pub bounds: Bounds,
+}
+
+/// The fewest and the most instances.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, serde::Serialize)]
+pub struct Bounds {
+    /// The fewest.
+    pub min_instances: u32,
+    /// The most.
+    pub max_instances: u32,
 }
 
 /// A release that takes a part of the traffic.
@@ -255,6 +267,14 @@ pub struct Settings {
     pub asked_at: f64,
     /// Whether it goes on the nodes.
     pub on_nodes: Load<OnNodes>,
+    /// Where its code comes from, and its environments.
+    pub places: crate::places::Places,
+    /// Who has a role on it.
+    pub access: Load<Vec<crate::people::Access>>,
+    /// Who is about to have one.
+    pub person: crate::people::Typed,
+    /// The others it calls.
+    pub network: Load<crate::people::Network>,
     /// How it runs.
     pub mode: Load<Mode>,
     /// The mode touched, before it is confirmed.
@@ -272,11 +292,16 @@ pub struct Settings {
 /// What is asked for this tab.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Part {
+    Access,
+    App,
     Autoscale,
+    Before,
     Canary,
     Mode,
+    Network,
     Needs,
     OnNodes,
+    Places,
     Previews,
     Strategy,
     Volumes,
@@ -287,7 +312,14 @@ impl Dashboard {
     pub(crate) fn ask_settings(&mut self, app: &str) {
         self.settings.changed = None;
         self.settings.mode_wanted = None;
+        self.settings.places.source = None;
+        if !matches!(self.apps, Load::Loaded(_)) {
+            self.send("GET", "/v1/apps".into(), None, crate::Message::Apps);
+        }
         for (part, path) in [
+            (Part::Places, "environments"),
+            (Part::Access, "access"),
+            (Part::Network, "network"),
             (Part::Autoscale, "autoscaling"),
             (Part::Canary, "canary"),
             (Part::Mode, "mode"),
@@ -300,6 +332,12 @@ impl Dashboard {
             let path = format!("/v1/apps/{app}/{path}");
             self.ask(Key::Settings(app.to_owned(), part), "GET", path, None);
         }
+    }
+
+    /// Asks again for the application itself, that what was sent changed.
+    pub(crate) fn ask_app(&mut self, app: &str) {
+        let part = Key::Settings(app.to_owned(), Part::App);
+        self.ask(part, "GET", format!("/v1/apps/{app}"), None);
     }
 
     fn ask_needs(&mut self, app: &str) {
@@ -319,6 +357,20 @@ impl Dashboard {
         }
         let tab = &mut self.settings;
         match part {
+            Part::App => {
+                if let detail @ Load::Loaded(_) = crate::parse(answer) {
+                    self.app = detail;
+                }
+            }
+            Part::Places => renew(&mut tab.places.all, answer),
+            Part::Access => renew(&mut tab.access, answer),
+            Part::Network => renew(&mut tab.network, answer),
+            // Refused: said, in place of what comes after it.
+            Part::Before => {
+                if let Err(failure) = answer {
+                    self.said = Some((false, crate::problem(failure)));
+                }
+            }
             Part::Autoscale => renew(&mut tab.autoscale, answer),
             Part::Canary => {
                 tab.canary = match crate::parse::<CanaryState>(answer) {
@@ -366,6 +418,27 @@ impl Dashboard {
         self.manage("PUT", format!("/v1/apps/{app}/strategy"), Some(body));
     }
 
+    /// Keeps `next` instead of `now`: how many there may be, then when they
+    /// come and go.
+    pub(crate) fn keep_autoscale(&mut self, app: &str, now: &Autoscale, next: &Autoscale) {
+        let ways = Autoscale {
+            bounds: now.bounds,
+            ..next.clone()
+        };
+        if next.bounds != now.bounds {
+            let path = format!("/v1/apps/{app}/environments/production/bounds");
+            let body = serde_json::to_value(next.bounds).ok();
+            if ways == *now {
+                self.manage("PUT", path, body);
+                return;
+            }
+            let part = Key::Settings(app.to_owned(), Part::Before);
+            self.ask(part, "PUT", path, body.map(|body| body.to_string()));
+        }
+        let body = serde_json::to_value(next).ok();
+        self.manage("PUT", format!("/v1/apps/{app}/autoscaling"), body);
+    }
+
     /// Decides `decision` of what `app` asks for as `key`; `None` forgets what
     /// was decided.
     pub fn decide_need(&mut self, app: &str, key: &str, decision: Option<serde_json::Value>) {
@@ -407,10 +480,14 @@ pub(crate) fn page(d: &mut Dashboard, ui: &mut egui::Ui) {
     let Some(app) = d.shown_app() else { return };
     canary(d, ui, &app);
     needs(d, ui, &app);
+    crate::places::source(d, ui, &app);
+    crate::places::others(d, ui, &app);
     autoscale(d, ui, &app);
     how_it_runs(d, ui, &app);
     where_it_runs(d, ui, &app);
     how_it_is_replaced(d, ui, &app);
+    crate::people::links(d, ui, &app);
+    crate::people::who(d, ui, &app);
     previews(d, ui);
     volumes(d, ui);
     ui.add_space(16.0);
@@ -836,6 +913,14 @@ fn autoscale(d: &mut Dashboard, ui: &mut egui::Ui, app: &str) {
             );
         });
     }
+    ui.horizontal_wrapped(|ui| {
+        ui.label(t("Instances, from"));
+        let most = next.bounds.max_instances;
+        ui.add(egui::DragValue::new(&mut next.bounds.min_instances).range(1..=most));
+        ui.label(t("to"));
+        let least = next.bounds.min_instances;
+        ui.add(egui::DragValue::new(&mut next.bounds.max_instances).range(least..=64));
+    });
     let changed = next != now;
     if changed {
         ui.horizontal_wrapped(|ui| {
@@ -844,8 +929,7 @@ fn autoscale(d: &mut Dashboard, ui: &mut egui::Ui, app: &str) {
                 .add_enabled(ready, egui::Button::new(t("Save")))
                 .clicked()
             {
-                let body = serde_json::to_value(&next).ok();
-                d.manage("PUT", format!("/v1/apps/{app}/autoscaling"), body);
+                d.keep_autoscale(app, &now, &next);
             }
         });
     }

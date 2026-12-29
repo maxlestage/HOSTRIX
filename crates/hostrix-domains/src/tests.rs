@@ -153,6 +153,31 @@ async fn applications_get_their_sub_domain() {
     let (_, verification) = domains.verify(shop, "shop.apps.example.com").await.unwrap();
     assert!(verification.verified);
 
+    // Another environment has its own, checked as easily; not one too long.
+    let environments = domains.stores.environments();
+    environments.create(shop, "staging").await.unwrap();
+    let staging = domains.add_automatic_to(shop, "staging").await.unwrap();
+    let staging = staging.unwrap();
+    assert_eq!(staging.hostname, "staging-shop.apps.example.com");
+    assert!(staging.verified && staging.environment != domain.environment);
+    let (_, said) = domains.verify(shop, &staging.hostname).await.unwrap();
+    assert!(said.verified);
+    let mut long = domains.stores.apps().get(shop).await.unwrap();
+    long.name = "a".repeat(40);
+    domains.stores.apps().update(long).await.unwrap();
+    let name = "b".repeat(32);
+    environments.create(shop, &name).await.unwrap();
+    assert!(
+        domains
+            .add_automatic_to(shop, &name)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let mut back = domains.stores.apps().get(shop).await.unwrap();
+    back.name = "shop".into();
+    domains.stores.apps().update(back).await.unwrap();
+
     // The names under the base are the applications'.
     for taken in [
         "shop.apps.example.com",

@@ -58,6 +58,8 @@ pub mod notify;
 pub mod offline;
 pub mod organizations;
 mod pages;
+pub mod people;
+pub mod places;
 pub mod provider;
 pub mod regions;
 pub mod restore;
@@ -520,6 +522,8 @@ pub(crate) enum Key {
     SessionEnded,
     FactorBegun,
     FactorEnabled,
+    FactorOff,
+    CodesMade,
     PasswordChanged,
     Tokens,
     /// The devices that show notifications.
@@ -724,6 +728,8 @@ pub struct Dashboard {
     pub domains: Load<Vec<model::Domain>>,
     /// A domain being added.
     pub new_domain: String,
+    /// The environment it is for.
+    pub domain_env: String,
     /// A secret being set: its name, its value (gone once sent).
     pub secret_form: (String, String),
     /// Its variables, in the environment shown.
@@ -983,6 +989,7 @@ impl Dashboard {
             host_metrics: Load::NotAsked,
             domains: Load::NotAsked,
             new_domain: String::new(),
+            domain_env: "production".to_owned(),
             secret_form: (String::new(), String::new()),
             variables: Load::NotAsked,
             variables_env: "production".to_owned(),
@@ -1405,6 +1412,7 @@ impl Dashboard {
             Screen::App(name) => {
                 self.app_tab = AppTab::Overview;
                 "production".clone_into(&mut self.variables_env);
+                "production".clone_into(&mut self.domain_env);
                 self.variable_form = variables::VariableForm::default();
                 self.following = false;
                 self.said = None;
