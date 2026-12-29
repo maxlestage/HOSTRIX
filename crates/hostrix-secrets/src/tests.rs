@@ -336,6 +336,30 @@ async fn what_is_written_while_the_master_key_turns_is_not_lost() {
     }
 }
 
+/// Read, then opened: the key it is wrapped with is not forgotten between.
+#[tokio::test]
+async fn what_is_read_waits_for_the_master_key_to_turn() {
+    let (dir, stores, api, _) = world().await;
+    let vault = Vault::new(stores, Keyring::open(&dir.path().join("secrets")).unwrap());
+    vault.set(api, "A", &secret("one"), None).await.unwrap();
+    vault.set(api, "A", &secret("two"), None).await.unwrap();
+    vault.data_key("bucket").await.unwrap();
+    let turning = vault.turning.write().await;
+    let short = std::time::Duration::from_millis(50);
+    let wait = |what: &'static str, done: bool| assert!(!done, "{what} does not wait");
+    let read = tokio::time::timeout(short, vault.get(api, "A")).await;
+    wait("get", read.is_ok());
+    let read = tokio::time::timeout(short, vault.give(api, "production", Stage::Run)).await;
+    wait("give", read.is_ok());
+    let read = tokio::time::timeout(short, vault.data_key("bucket")).await;
+    wait("data_key", read.is_ok());
+    let read = tokio::time::timeout(short, vault.restore(api, "A", 1, None)).await;
+    wait("restore", read.is_ok());
+    drop(turning);
+    vault.restore(api, "A", 1, None).await.unwrap();
+    assert_eq!(vault.get(api, "A").await.unwrap().expose(), "one");
+}
+
 #[test]
 fn a_master_key_never_shows() {
     let key = MasterKey::from_bytes([7; 32]);

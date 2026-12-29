@@ -605,12 +605,12 @@ impl Vault {
                 .clone()
         };
         loop {
+            let _reading = self.turning.read().await;
             if let Some(key) = self.stores.objects().data_key(name).await? {
                 return keyring()
                     .data_key(&key.key_id, &key.wrapped_key)
                     .map(Secret::new);
             }
-            let _writing = self.turning.read().await;
             let (key_id, wrapped_key) = keyring().wrap(&random()?)?;
             let key = hostrix_database::models::DataKey {
                 name: name.to_owned(),
@@ -772,6 +772,8 @@ impl Vault {
 
     /// The value of `name` of `app` (its newest version).
     pub async fn get(&self, app: AppId, name: &str) -> HostrixResult<Secret<String>> {
+        // The key it is wrapped with is not forgotten before it is opened.
+        let _reading = self.turning.read().await;
         let record = self
             .stores
             .secrets()
@@ -891,6 +893,7 @@ impl Vault {
         version: i64,
         by: Option<UserId>,
     ) -> HostrixResult<i64> {
+        let reading = self.turning.read().await;
         let versions = self.stores.secrets().versions(app, name).await?;
         if versions.is_empty() {
             return Err(HostrixError::not_found("secret", name));
@@ -920,6 +923,7 @@ impl Vault {
         let value = self
             .keyring()
             .open_secret(app, name, version, &sealed(record))?;
+        drop(reading);
         let restored = self.seal_next(app, name, value.expose(), by).await?;
         self.stores
             .secrets()
@@ -1050,6 +1054,7 @@ impl Vault {
     /// The secrets of `app` given at `stage` in `environment`, decrypted:
     /// ask for them only when they are about to be used.
     pub async fn give(&self, app: AppId, environment: &str, stage: Stage) -> HostrixResult<Given> {
+        let _reading = self.turning.read().await;
         let (records, revoked) = self.resolve(app, environment, stage).await?;
         let keyring = self.keyring().clone();
         let mut given = Given {
