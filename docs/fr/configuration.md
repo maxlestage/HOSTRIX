@@ -83,7 +83,7 @@ défaut : un fichier vide fonctionne. L'exemple commenté est
 
 | Clé | Par défaut | Sens |
 | --- | --- | --- |
-| `install` | `true` | HOSTRIX installe les versions d'environnement d'exécution qui manquent au serveur (Node.js, Python, Go, Java, Bun, Rythme, Facile), sommes de contrôle vérifiées, dans `data_dir/runtimes` ; `false` : seulement celles du serveur |
+| `install` | `true` | HOSTRIX installe les versions d'environnement d'exécution qui manquent au serveur (Node.js, Python, Go, Rust, Java, .NET, Bun, Rythme, Facile), sommes de contrôle vérifiées, dans `data_dir/runtimes` ; `false` : seulement celles du serveur |
 | `rythme_facile_url` | `https://pub-557c67d3ac8344c8a14acaf22f106562.r2.dev` | Où Rythme et Facile sont publiés (`https://`) |
 
 ## `[domains]`

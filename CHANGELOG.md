@@ -123,6 +123,12 @@ it publishes it as a GitHub release of this repository only when
   is seen at once by those who had come already, and films can be read from the middle. **A folder
   is no longer listed, nor `.env` and `hostrix.toml` shown.** Update the nodes before you deploy a
   site on them; sites already online change at their next deployment.
+- **Rust and .NET are installed by HOSTRIX**, as Node.js, Python, Go and Java are, each archive
+  checked: their projects, and the functions in Rust, need no container engine any more (Rust
+  needs the C compiler of the server: `apt install gcc libc6-dev`). What one user of the server
+  installed for themself alone (rustup, nvm) is no longer taken for a runtime of the server.
+- **A program compiled from Rust or Go runs without its compiler**: a node no longer downloads
+  it to start one.
 - A secret read at the very moment the master key is replaced no longer fails.
 - **A `.dockerignore` that lists the `Dockerfile`**, as many do, no longer breaks the build; and
   `[builds] network = "none"` holds for images too.

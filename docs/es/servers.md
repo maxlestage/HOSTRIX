@@ -227,8 +227,8 @@ volúmenes), cuya imagen solo está ahí.
 **Con lo que una aplicación no debe contar**, en un nodo: `localhost`. Una base de
 datos u otra aplicación del servidor no está ahí; las direcciones internas de las
 aplicaciones (`HOSTRIX_SERVICE_…`) son las del servidor. Dele una dirección que el nodo
-alcance. HOSTRIX instala solo Node.js, Python, Go, Java, Bun, Rythme y Facile en
-un nodo; Ruby, PHP y .NET deben instalarse ahí, como en el servidor. Sus instancias
+alcance. HOSTRIX instala solo Node.js, Python, Go, Rust, Java, .NET, Bun, Rythme y
+Facile en un nodo; Ruby y PHP deben instalarse ahí, como en el servidor. Sus instancias
 funcionan con el usuario del nodo, sin un servicio systemd para cada una.
 
 ## El Control Plane en varios servidores

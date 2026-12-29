@@ -122,8 +122,9 @@ PROJECTS = {
                               '    let port = std::env::var("PORT").unwrap();\n'
                               '    let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{port}")).await.unwrap();\n'
                               "    axum::serve(listener, app).await.unwrap();\n}\n"},
-        says="Hello Axum", modes=("container",)),
-    "dotnet": Project(make="dotnet new web --name app --output .", says="Hello World!", modes=("container",)),
+        says="Hello Axum"),
+    "rust-function": Project(make=f"cp -r {load.ROOT}/templates/rust-function/. .", says="", modes=("native",)),
+    "dotnet": Project(make="dotnet new web --name app --output .", says="Hello World!"),
     "spring": Project(
         make="curl -fsS 'https://start.spring.io/starter.tgz?dependencies=web&type=maven-project' | tar xz && "
              "dir=$(dirname $(find src/main/java -name '*Application.java')) && "

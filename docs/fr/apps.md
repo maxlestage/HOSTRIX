@@ -73,18 +73,25 @@ mode revient si quoi que ce soit échoue.
 Une application native tourne avec les versions d'environnement qu'elle
 demande (`.nvmrc`, `.python-version`, `go.mod`, `.facile-version`,
 `.rythme-version`…). Celles du serveur servent quand elles conviennent ;
-sinon HOSTRIX installe lui-même Node.js, Python, Go, Java (Amazon Corretto),
-Bun, Rythme et Facile, depuis là où ils sont publiés, la somme de contrôle
+sinon HOSTRIX installe lui-même Node.js, Python, Go, Rust, Java (Amazon
+Corretto), .NET, Bun, Rythme et Facile, depuis là où ils sont publiés, la somme de contrôle
 vérifiée avant toute extraction (et, pour Node.js, sa liste de sommes signée par
 l'un de ses publieurs, dont HOSTRIX porte les clés), dans `data_dir/runtimes`,
 puis les réutilise. Une version les garde en tête de son `PATH` ; restaurée sur
 un serveur neuf, elle est reconstruite. Un autre environnement manque (PHP,
-Ruby, .NET) : un conteneur ([`[runtimes]`](configuration.md#runtimes)), depuis
+Ruby) : un conteneur ([`[runtimes]`](configuration.md#runtimes)), depuis
 l'image officielle du langage. Celle de PHP reçoit de quoi joindre MySQL et,
 avec un `composer.json`, PostgreSQL, `bcmath`, `intl`, `pcntl` et `zip` ; pour
 une autre extension, apportez un `Dockerfile`.
 
-Sans version demandée, Node.js et Java sont leur dernière version à long terme,
+Rust lie ses programmes avec le compilateur C du serveur : sans lui, un projet
+Rust va dans un conteneur, et sans moteur de conteneurs non plus, HOSTRIX dit
+quoi installer (`apt install gcc libc6-dev` sur Debian et Ubuntu, `dnf install
+gcc` sur Red Hat et Fedora). De même pour celui qui demande une version nightly.
+.NET écrit les dates et les nombres comme chaque langue le fait grâce à la
+bibliothèque ICU, et tous d'une seule façon sur un serveur qui ne l'a pas.
+
+Sans version demandée, Node.js, Java et .NET sont leur dernière version à long terme,
 et Python la dernière déjà corrigée plusieurs fois. Node.js a besoin de la
 bibliothèque `libatomic` à partir de sa version 25 : l'installateur l'ajoute, et
 un serveur sans elle reçoit la version d'avant.

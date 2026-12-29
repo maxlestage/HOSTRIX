@@ -753,6 +753,8 @@ mod install {
             sha256: Some(sha256(&archive("node", &[("bin/node", "x")], &[]))),
             checksums_url: None,
             signature_url: None,
+            layout: Layout::Folder,
+            parts: Vec::new(),
         };
         let net = Arc::new(FakeNet::default());
         for major in [24, 26] {
@@ -888,9 +890,174 @@ mod install {
         assert!(error.is_err());
     }
 
+    /// Rust is in several archives, each with a folder for its component.
+    #[tokio::test]
+    async fn rust_is_put_together_from_its_archives() {
+        let net = Arc::new(FakeNet::default());
+        let dist = "https://static.rust-lang.org/dist";
+        net.serve(
+            "https://static.rust-lang.org/manifests.txt",
+            "static.rust-lang.org/dist/2026-10-15/channel-rust-1.99.1.toml\n\
+             static.rust-lang.org/dist/2026-10-15/channel-rust-1.99.toml\n\
+             static.rust-lang.org/dist/2026-10-15/channel-rust-stable.toml\n\
+             static.rust-lang.org/dist/2024-02-08/channel-rust-1.76.0.toml\n\
+             static.rust-lang.org/dist/2026-11-01/channel-rust-1.100.0-beta.2.toml\n"
+                .to_owned(),
+        );
+        let host = "x86_64-unknown-linux-gnu";
+        for (name, target, file) in [
+            ("rustc", host, "rustc/bin/rustc"),
+            ("cargo", host, "cargo/bin/cargo"),
+            (
+                "rust-std",
+                host,
+                "rust-std-host/lib/rustlib/host/libstd.rlib",
+            ),
+            (
+                "rust-std",
+                "wasm32-wasip2",
+                "rust-std-w/lib/rustlib/w/libstd.rlib",
+            ),
+        ] {
+            let made = archive("top", &[("install.sh", "#"), (file, name)], &[]);
+            let file = format!("{name}-1.99.1-{target}.tar.gz");
+            net.serve(
+                &format!("{dist}/{file}.sha256"),
+                format!("{}  {file}\n", sha256(&made)),
+            );
+            net.serve(&format!("{dist}/{file}"), made);
+        }
+        let (dir, system) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let installer = Installer::new(dir.path(), net.clone())
+            .for_platform(Platform::LINUX_X64)
+            .on_system(system.path())
+            .with_source(Runtime::Rust, Arc::new(sources::RustReleases::default()));
+        let got = installer.install(&request(Runtime::Rust, ">=1.85")).await;
+        let got = got.unwrap();
+        assert_eq!(got.version, Version::new(1, 99, 1));
+        for file in ["bin/rustc", "bin/cargo", "lib/rustlib/host/libstd.rlib"] {
+            assert!(got.home.join(file).is_file(), "{file}");
+        }
+        assert!(got.home.join("lib/rustlib/w/libstd.rlib").is_file());
+        assert!(!got.home.join("install.sh").exists());
+
+        // One of them is not the one published: nothing is left of it.
+        net.serve(
+            &format!("{dist}/cargo-1.99.1-{host}.tar.gz.sha256"),
+            format!("{}  cargo-1.99.1-{host}.tar.gz\n", "0".repeat(64)),
+        );
+        let other = installer.rooted_at(dir.path().join("other"));
+        let error = other.install(&request(Runtime::Rust, "1.99")).await;
+        let error = error.unwrap_err().to_string();
+        assert!(error.contains("checksum"), "{error}");
+        let left = std::fs::read_dir(dir.path().join("other/rust")).unwrap();
+        assert_eq!(left.count(), 0);
+
+        // Its programs are linked by the compiler of the server.
+        use crate::provider::RuntimeProvider as _;
+        let stable = request(Runtime::Rust, "stable");
+        let why = installer.can_install(&stable).unwrap_err().unwrap();
+        assert!(why.contains("apt install gcc"), "{why}");
+        std::fs::create_dir_all(system.path().join("usr/bin")).unwrap();
+        std::fs::write(system.path().join("usr/bin/cc"), "").unwrap();
+        assert_eq!(installer.can_install(&stable), Ok(()));
+        let nightly = request(Runtime::Rust, "nightly-2026-11-01");
+        let why = installer.can_install(&nightly).unwrap_err().unwrap();
+        assert!(why.contains("not nightly"), "{why}");
+        assert_eq!(
+            installer.can_install(&request(Runtime::Ruby, "3")),
+            Err(None)
+        );
+    }
+
+    /// .NET has no folder of its own in its archive, where a file can be the
+    /// same as another.
+    #[tokio::test]
+    async fn dotnet_is_installed_from_the_list_of_its_version() {
+        let mut tar = tar::Builder::new(flate2::write::GzEncoder::new(
+            Vec::new(),
+            flate2::Compression::fast(),
+        ));
+        for (name, first) in [("./dotnet", None), ("./sdk/same.dll", Some("./dotnet"))] {
+            let mut header = tar::Header::new_gnu();
+            header.set_mode(0o755);
+            header.set_size(0);
+            match first {
+                Some(first) => {
+                    header.set_entry_type(tar::EntryType::Link);
+                    tar.append_link(&mut header, name, first).unwrap();
+                }
+                None => {
+                    header.set_size(4);
+                    tar.append_data(&mut header, name, &b"main"[..]).unwrap();
+                }
+            }
+        }
+        let made = tar.into_inner().unwrap().finish().unwrap();
+        let hash: String = (sha2::Sha512::digest(&made).iter())
+            .map(|b| format!("{b:02X}"))
+            .collect();
+        let net = Arc::new(FakeNet::default());
+        let base = "https://builds.dotnet.microsoft.com/dotnet";
+        // The list of the version 11 is not asked for: it is not there.
+        net.serve(
+            &format!("{base}/release-metadata/releases-index.json"),
+            r#"{"releases-index":[
+                 {"channel-version":"11.0","latest-sdk":"11.0.101","releases.json":"https://no/11"},
+                 {"channel-version":"10.0","latest-sdk":"10.0.405","releases.json":"https://ms/10"},
+                 {"channel-version":"8.0","latest-sdk":"8.0.420","releases.json":"https://no/8"}]}"#
+                .to_owned(),
+        );
+        let sdk = |version: &str| {
+            format!(
+                r#"{{"version":"{version}","files":[
+                     {{"name":"dotnet-sdk-linux-x64.tar.gz","url":"https://ms/sdk","hash":"{hash}"}}]}}"#
+            )
+        };
+        net.serve(
+            "https://ms/10",
+            format!(
+                r#"{{"releases":[{{"sdk":{0},"sdks":[{0},{1}]}},{{"sdk":{2},"sdks":null}}]}}"#,
+                sdk("10.0.405"),
+                sdk("10.0.116"),
+                sdk("10.0.100-rc.2.1")
+            ),
+        );
+        net.serve("https://ms/sdk", made);
+        let (dir, system) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let installer = Installer::new(dir.path(), net)
+            .for_platform(Platform::LINUX_X64)
+            .on_system(system.path())
+            .with_source(
+                Runtime::Dotnet,
+                Arc::new(sources::DotnetReleases::default()),
+            );
+        for (asked, version) in [("lts", (10, 0, 405)), ("10.0.116", (10, 0, 116))] {
+            let got = installer.install(&request(Runtime::Dotnet, asked)).await;
+            let got = got.unwrap();
+            assert_eq!(got.version, Version::new(version.0, version.1, version.2));
+            let program = got.bin.join("dotnet");
+            assert_eq!(std::fs::read(&program).unwrap(), b"main");
+            assert!(program.canonicalize().unwrap().ends_with("dotnet"));
+            assert!(got.home.join("sdk/same.dll").is_file());
+        }
+        let missing = installer
+            .install(&request(Runtime::Dotnet, "10.0.999"))
+            .await;
+        assert!(missing.is_err());
+
+        // It starts without the library that knows every language.
+        let without = "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT";
+        assert!(installer.environment(Runtime::Dotnet).contains_key(without));
+        let folder = system.path().join("usr/lib/x86_64-linux-gnu");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("libicuuc.so.76"), "").unwrap();
+        assert!(installer.environment(Runtime::Dotnet).is_empty());
+    }
+
     /// Asks them: `cargo test -p hostrix-dependency -- --ignored`.
     #[tokio::test]
-    #[ignore = "downloads some 300 MB from their publishers"]
+    #[ignore = "downloads some 900 MB from their publishers"]
     async fn the_published_runtimes_start() {
         let dir = tempfile::tempdir().unwrap();
         let installer = Installer::published(dir.path(), RYTHME_FACILE_BUCKET).unwrap();
@@ -900,6 +1067,10 @@ mod install {
             (Runtime::Bun, "stable", "bun", "--version"),
             (Runtime::Java, "lts", "java", "-version"),
             (Runtime::Java, "17", "javac", "-version"),
+            (Runtime::Rust, "stable", "cargo", "--version"),
+            (Runtime::Rust, "1.85", "rustc", "--version"),
+            (Runtime::Dotnet, "lts", "dotnet", "--version"),
+            (Runtime::Dotnet, "8.0", "dotnet", "--version"),
         ] {
             let got = installer.install(&request(runtime, asked)).await.unwrap();
             let run = std::process::Command::new(got.bin.join(program))
@@ -1456,6 +1627,8 @@ mod install {
                 sha256: None,
                 checksums_url: None,
                 signature_url: None,
+                layout: Layout::Folder,
+                parts: Vec::new(),
             }])),
         );
         let error = unchecked
@@ -1580,6 +1753,22 @@ mod install {
             archive("top", &[], &[("bin/evil", "/etc/passwd")]),
         );
         assert!(extract(&absolute, &dir.path().join("b")).is_err());
+        // Nor as the same file as one outside.
+        std::fs::write(dir.path().join("secret"), "s").unwrap();
+        for first in ["../../secret", "top/../../secret", "/etc/passwd", "top"] {
+            let mut tar = tar::Builder::new(flate2::write::GzEncoder::new(
+                Vec::new(),
+                flate2::Compression::fast(),
+            ));
+            let mut header = tar::Header::new_gnu();
+            header.set_entry_type(tar::EntryType::Link);
+            header.set_size(0);
+            tar.append_link(&mut header, "top/evil", first).unwrap();
+            let made = tar.into_inner().unwrap().finish().unwrap();
+            let same = write("same.tar.gz", made);
+            assert!(extract(&same, &dir.path().join("d")).is_err(), "{first}");
+            assert!(!dir.path().join("d/evil").exists(), "{first}");
+        }
         let fine = write(
             "ok.tar.gz",
             archive("top", &[("lib/x", "1")], &[("bin/x", "../lib/x")]),
@@ -1599,6 +1788,8 @@ mod install {
             sha256: Some(sha256(&tarball).to_uppercase()),
             checksums_url: None,
             signature_url: None,
+            layout: Layout::Folder,
+            parts: Vec::new(),
         }]);
         let dir = tempfile::tempdir().unwrap();
         let installer =
@@ -1942,7 +2133,10 @@ mod choice {
             true,
             &[(Runtime::Node, "22.12.0"), (Runtime::Python, "3.11.2")],
         );
-        let decision = choose(&requests, &caps, None, false, |r| r == Runtime::Python).unwrap();
+        let decision = choose(&requests, &caps, None, false, |r| {
+            (r.runtime == Runtime::Python).then_some(()).ok_or(None)
+        })
+        .unwrap();
         assert_eq!(decision.mode, ExecutionMode::Native);
         assert_eq!(
             decision.to_install.len(),
@@ -1961,7 +2155,7 @@ mod choice {
     #[test]
     fn a_container_when_native_cannot_be() {
         let requests = [request(Runtime::Ruby, "3.4.1")];
-        let decision = choose(&requests, &server(true, &[]), None, false, |_| false).unwrap();
+        let decision = choose(&requests, &server(true, &[]), None, false, |_| Err(None)).unwrap();
         assert_eq!(decision.mode, ExecutionMode::Container);
         assert_eq!(
             decision.image.as_deref(),
@@ -1975,16 +2169,16 @@ mod choice {
                 .contains("cannot install ruby 3.4.1")
         );
 
-        let error = choose(&requests, &server(false, &[]), None, false, |_| false).unwrap_err();
+        let error = choose(&requests, &server(false, &[]), None, false, |_| Err(None)).unwrap_err();
         assert!(error.to_string().contains("no container engine"), "{error}");
     }
 
     #[test]
     fn a_dockerfile_needs_an_engine() {
-        let decision = choose(&[], &server(true, &[]), None, true, |_| true).unwrap();
+        let decision = choose(&[], &server(true, &[]), None, true, |_| Ok(())).unwrap();
         assert_eq!(decision.mode, ExecutionMode::Container);
         assert_eq!(decision.image, None, "its own image");
-        assert!(choose(&[], &server(false, &[]), None, true, |_| true).is_err());
+        assert!(choose(&[], &server(false, &[]), None, true, |_| Ok(())).is_err());
     }
 
     #[test]
@@ -1995,7 +2189,7 @@ mod choice {
             &server(true, &[]),
             Some(ExecutionMode::Container),
             false,
-            |_| true,
+            |_| Ok(()),
         )
         .unwrap();
         assert_eq!(decision.mode, ExecutionMode::Container);
@@ -2009,7 +2203,7 @@ mod choice {
             &server(true, &[]),
             Some(ExecutionMode::Native),
             false,
-            |_| false,
+            |_| Err(None),
         )
         .unwrap_err();
         assert!(
@@ -2021,7 +2215,7 @@ mod choice {
             &server(false, &[]),
             Some(ExecutionMode::Native),
             false,
-            |_| true,
+            |_| Ok(()),
         )
         .unwrap();
         assert_eq!(decision.mode, ExecutionMode::Native);
@@ -2036,7 +2230,7 @@ mod choice {
             &caps,
             None,
             false,
-            |_| false,
+            |_| Err(None),
         )
         .unwrap();
         assert!(decision.reasons.iter().any(|r| r.contains("cgroups v2")));

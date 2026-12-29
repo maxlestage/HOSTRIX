@@ -15,7 +15,7 @@
 
 use hostrix_contracts::model::{ExecutionMode, Stack};
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
-use hostrix_dependency::{Capabilities, RuntimeRequest, choose};
+use hostrix_dependency::{Capabilities, Runtime, RuntimeRequest, choose};
 use hostrix_manifest::{Origin, Plan};
 use serde::{Deserialize, Serialize};
 
@@ -48,6 +48,25 @@ pub struct Selection {
     pub reasons: Vec<String>,
 }
 
+/// Whether what `plan` starts needs `runtime` once it is built. A program
+/// compiled from Rust or Go does not: the other servers it runs on are spared
+/// hundreds of megabytes.
+pub(crate) fn runs_with(plan: &Plan, runtime: Runtime) -> bool {
+    let (made, tool) = match runtime {
+        Runtime::Rust => ("target/", "cargo"),
+        Runtime::Go => ("bin/", "go"),
+        _ => return true,
+    };
+    if plan.function.is_some() {
+        return false;
+    }
+    let words: Vec<&str> = plan.run.iter().flat_map(|r| r.split_whitespace()).collect();
+    words.contains(&tool)
+        || !words
+            .iter()
+            .any(|word| word.trim_start_matches("./").starts_with(made))
+}
+
 /// Chooses the mode of a deployment.
 pub fn select(
     dashboard: Option<ExecutionMode>,
@@ -55,7 +74,7 @@ pub fn select(
     dockerfile: bool,
     requests: &[RuntimeRequest],
     capabilities: &Capabilities,
-    installable: impl Fn(hostrix_dependency::Runtime) -> bool,
+    installable: impl Fn(&RuntimeRequest) -> Result<(), Option<String>>,
 ) -> HostrixResult<Selection> {
     if plan.function.is_some() {
         if dashboard == Some(ExecutionMode::Container) {
@@ -140,7 +159,7 @@ mod tests {
                 true,
                 requests,
                 &Capabilities::default(),
-                |_| false,
+                |_| Err(None),
             )
         };
         let chosen = select(None, &[]).unwrap();
@@ -152,5 +171,25 @@ mod tests {
         let rust = hostrix_dependency::requests(dir.path(), Stack::Rust).unwrap();
         let error = select(None, &rust).unwrap_err().to_string();
         assert!(error.contains("compiled on the server"), "{error}");
+        assert!(!runs_with(&plan, Runtime::Rust), "HOSTRIX runs it");
+    }
+
+    #[test]
+    fn a_compiled_program_needs_no_compiler_to_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let with = |command: &str| {
+            let text = format!("[app]\nstack = \"rust\"\n[run]\ncommand = \"{command}\"\n");
+            std::fs::write(dir.path().join("hostrix.toml"), text).unwrap();
+            hostrix_manifest::plan_for(dir.path()).unwrap()
+        };
+        let shop = with("./target/release/shop --port $PORT");
+        assert!(!runs_with(&shop, Runtime::Rust));
+        assert!(!runs_with(&with("./bin/shop"), Runtime::Go));
+        for command in ["cargo run --release", "./start.sh", "cargo x target/"] {
+            assert!(runs_with(&with(command), Runtime::Rust), "{command}");
+        }
+        assert!(runs_with(&with("go run ."), Runtime::Go));
+        // The others are read by their runtime.
+        assert!(runs_with(&with("bin/www"), Runtime::Node));
     }
 }
