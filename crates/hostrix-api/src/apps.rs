@@ -1005,6 +1005,8 @@ async fn rollback(req: Request) -> Result<Response, ApiError> {
 #[derive(Debug, Serialize)]
 struct DeploymentView {
     id: DeploymentId,
+    /// The name of its environment; none: it is no longer there.
+    environment: Option<String>,
     commit: String,
     trigger: hostrix_database::models::Trigger,
     status: hostrix_database::models::RunStatus,
@@ -1028,11 +1030,17 @@ async fn list_deployments(req: Request) -> Result<Json<Vec<DeploymentView>>, Api
         .deployments()
         .recent(app.id, limit)
         .await?;
+    let environments = state(&req).stores.environments().of_app(app.id).await?;
+    let name = |id| {
+        let one = environments.iter().find(|one| one.id == id);
+        one.map(|one| one.name.clone())
+    };
     Ok(Json(
         found
             .into_iter()
             .map(|d| DeploymentView {
                 id: d.id,
+                environment: name(d.environment),
                 commit: d.commit,
                 trigger: d.trigger,
                 status: d.status,

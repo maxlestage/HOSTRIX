@@ -2359,9 +2359,10 @@ fn schemas(spec: OpenApi) -> OpenApi {
     .schema(
         "Deployment",
         object(
-            &["id", "commit", "trigger", "status", "step", "release", "error", "created_at", "finished_at"],
+            &["id", "environment", "commit", "trigger", "status", "step", "release", "error", "created_at", "finished_at"],
             json!({
                 "id": { "type": "string" },
+                "environment": { "type": ["string", "null"], "description": "The name of its environment; null: it was deleted." },
                 "commit": { "type": "string" },
                 "trigger": { "type": "string", "enum": ["push", "manual", "rollback", "recovery"] },
                 "status": { "type": "string", "enum": ["queued", "running", "succeeded", "failed", "cancelled"] },

@@ -3817,6 +3817,13 @@
             "format": "date-time",
             "type": "string"
           },
+          "environment": {
+            "description": "The name of its environment; null: it was deleted.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "error": {
             "type": [
               "string",
@@ -3865,6 +3872,7 @@
         },
         "required": [
           "id",
+          "environment",
           "commit",
           "trigger",
           "status",

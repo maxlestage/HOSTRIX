@@ -621,3 +621,4 @@ Objectif : prouver, puis publier.
 - [x] 48.62 Un autre environnement, une autre branche, un autre dépôt se choisissent dans les réglages d'une application ; un environnement a son adresse sous le domaine de base dès sa création
 - [x] 48.63 Le domaine des applications se choisit depuis la page Serveur : chacune a aussitôt son adresse, celles qui étaient déjà là aussi
 - [x] 48.64 Les aperçus des demandes de fusion s'activent depuis la page GitHub
+- [x] 48.65 La page d'une application l'ouvre : ses adresses sont des liens, avec leur environnement ; sans adresse, elle dit comment en avoir une

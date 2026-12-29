@@ -145,6 +145,9 @@ pub struct Environment {
 pub struct Deployment {
     /// Its id.
     pub id: String,
+    /// The name of its environment.
+    #[serde(default)]
+    pub environment: Option<String>,
     /// The commit.
     pub commit: String,
     /// What started it.

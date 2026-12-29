@@ -487,14 +487,32 @@ fn running_for<'a>(d: &'a Dashboard, app_id: &str) -> impl Iterator<Item = &'a L
         .filter(move |l| l.app.as_deref() == Some(app_id) && l.done.is_none())
 }
 
-fn domains(ui: &mut egui::Ui, detail: &AppDetail) {
-    ui.label(RichText::new(t("Domains")).strong());
+/// Where it is opened; whether a domain is wanted for it.
+fn domains(ui: &mut egui::Ui, detail: &AppDetail) -> bool {
+    let mut wanted = false;
+    ui.label(RichText::new(t("Its addresses")).strong());
     if detail.domains.is_empty() {
-        ui.label(RichText::new(t("None yet.")).color(muted()));
+        let text = t(
+            "None yet. To open it from the Internet, add a domain, or give one to every application from the page Server.",
+        );
+        ui.label(RichText::new(text).color(muted()));
+        wanted = ui.button(t("Add a domain")).clicked();
     }
     for domain in &detail.domains {
         ui.horizontal_wrapped(|ui| {
-            ui.label(&domain.hostname);
+            if domain.verified {
+                let secure = domain.tls == "active";
+                let at = if secure { "https" } else { "http" };
+                let at = format!("{at}://{}", domain.hostname);
+                ui.hyperlink_to(RichText::new(&domain.hostname).color(accent()), at);
+            } else {
+                ui.label(&domain.hostname);
+            }
+            let places = &detail.environments;
+            let place = places.iter().find(|place| place.id == domain.environment);
+            if let Some(place) = place.filter(|place| place.name != "production") {
+                ui.label(&place.name);
+            }
             let (text, color) = if domain.verified {
                 (t("verified"), accent())
             } else {
@@ -506,6 +524,7 @@ fn domains(ui: &mut egui::Ui, detail: &AppDetail) {
             }
         });
     }
+    wanted
 }
 
 fn app(d: &mut Dashboard, ui: &mut egui::Ui, name: &str) {
@@ -558,7 +577,10 @@ fn app(d: &mut Dashboard, ui: &mut egui::Ui, name: &str) {
     crate::deploy::section(d, ui, &environments);
     ui.add_space(8.0);
     let Load::Loaded(detail) = &d.app else { return };
-    domains(ui, detail);
+    if domains(ui, detail) {
+        d.open_tab(AppTab::Domains);
+        return;
+    }
     ui.add_space(8.0);
 
     ui.label(RichText::new(t("Deployments")).strong());
@@ -583,7 +605,10 @@ fn app(d: &mut Dashboard, ui: &mut egui::Ui, name: &str) {
         Load::Loaded(list) if list.is_empty() => {
             // The first one is on its way: it is shown above.
             if none_runs {
-                ui.label(RichText::new(t("None yet: push to its branch.")).color(muted()));
+                ui.label(
+                    RichText::new(t("None yet: touch Deploy, or push to its branch."))
+                        .color(muted()),
+                );
             }
         }
         Load::Loaded(list) => {
@@ -596,6 +621,10 @@ fn app(d: &mut Dashboard, ui: &mut egui::Ui, name: &str) {
                                 .color(level_color(&deployment.status))
                                 .strong(),
                         );
+                        let place = deployment.environment.as_deref();
+                        if let Some(place) = place.filter(|place| *place != "production") {
+                            ui.label(place);
+                        }
                         ui.label(RichText::new(short(&deployment.commit)).monospace());
                         ui.label(RichText::new(tw(&deployment.trigger)).color(muted()));
                         ui.label(
