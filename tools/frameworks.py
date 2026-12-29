@@ -269,10 +269,11 @@ PROJECTS = {
                          'require("http").createServer((_, response) => {\n'
                          '  response.end(fs.existsSync(said) ? fs.readFileSync(said) : "nothing yet");\n'
                          "}).listen(process.env.PORT);\n",
-               "worker.js": "setInterval(() => {\n"
-                            '  require("fs").writeFileSync("/data/said", "Hello from the " + process.env.HOSTRIX_PROCESS);\n'
-                            "}, 200);\n"},
-        says="Hello from the worker", modes=("container",)),
+               # It ends well, and is started again: it writes more the second time.
+               "worker.js": 'const fs = require("fs");\n'
+                            'fs.appendFileSync("/data/said", "Hello from the " + process.env.HOSTRIX_PROCESS + ". ");\n'
+                            "setTimeout(() => {}, fs.statSync(\"/data/said\").size > 30 ? 1e8 : 1000);\n"},
+        says="Hello from the worker. Hello from the worker.", modes=("container",)),
     # Ruby.
     # Its gems come ready for the Ruby of their time only.
     "sinatra-pinned": Project(
@@ -280,7 +281,8 @@ PROJECTS = {
                           'gem "nokogiri", "1.18.3"\n',
                "config.ru": 'require "sinatra"\nrequire "nokogiri"\nget("/") { "Hello nokogiri #{Nokogiri::VERSION}" }\n'
                             "run Sinatra::Application\n"},
-        make="bundle lock --add-platform x86_64-linux", says="Hello nokogiri 1.18.3", modes=("container",)),
+        make="gem install --silent --no-document --install-dir ../gems bundler && "
+             "GEM_HOME=$PWD/../gems ../gems/bin/bundle lock --add-platform x86_64-linux", says="Hello nokogiri 1.18.3", modes=("container",)),
     "rails": Project(
         make="gem install --silent --no-document --install-dir ../gems rails && "
              "GEM_HOME=$PWD/../gems ../gems/bin/rails new . --name=app --minimal --skip-git --skip-bundle --skip-docker "

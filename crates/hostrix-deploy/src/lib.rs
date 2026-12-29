@@ -3143,7 +3143,13 @@ impl Deployer {
                             release.version
                         ))
                     })?;
-                self.artifacts.verify(&stored).await?;
+                let written = self.artifacts.verify_to_run(&stored).await?;
+                if let Some(first) = written.first() {
+                    tracing::info!(
+                        %app, files = written.len(), first = %first.display(),
+                        "it wrote in its own folder since it was built"
+                    );
+                }
             }
             ExecutionMode::Container => {
                 let engine = self.engine.as_ref().ok_or_else(|| {

@@ -198,6 +198,31 @@ async fn a_crashed_instance_starts_again_on_its_port() {
 }
 
 #[tokio::test]
+async fn an_instance_that_ends_well_starts_again_too() {
+    use hostrix_contracts::ports::Runtime as _;
+    let w = world();
+    let spec = spec(AppId::new(), 41512, "/a", "./server");
+    w.instances.start(&spec, &NullLogs).await.unwrap();
+    w.supervisor.watch(spec.clone());
+    // Without an error, and nobody asked for it.
+    w.runtime.stop(spec.instance, 1).await.unwrap();
+    until(&w.supervisor, || {
+        w.instances.get(spec.instance).unwrap().status.restarts == 1
+    })
+    .await;
+    assert_eq!(w.runtime.alive(), 1);
+
+    // Asked for, it stays so.
+    let grace = Duration::from_secs(1);
+    w.instances.stop(spec.instance, grace).await.unwrap();
+    for _ in 0..10 {
+        w.supervisor.check().await;
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert_eq!(w.runtime.alive(), 0);
+}
+
+#[tokio::test]
 async fn a_background_process_in_a_loop_is_said_once_and_tried_again() {
     let w = world();
     let app = AppId::new();

@@ -982,6 +982,11 @@ A container with a volume runs as the user the volume is of, not root: that of
 hostrixd, which can then measure it, back it up and remove it. An image that
 needs a user of its own to exist cannot keep data here.
 
+A native application has no volume. What it writes in its own folder (a cache, a log)
+stays when it starts again, and goes with the next deployment: keep what matters in a
+database, or run the application in a container. With `native_isolation = "systemd"`, that
+folder is read-only.
+
 ## HOSTRIX's own site
 
 HOSTRIX hosts its own site: the `hostrix.toml` at the root of its repository

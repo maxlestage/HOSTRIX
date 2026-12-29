@@ -1033,6 +1033,11 @@ Un conteneur avec un volume tourne sous l'utilisateur à qui est le volume, jama
 root : celui de hostrixd, qui peut alors le mesurer, le sauvegarder et le retirer.
 Une image à qui il faut un utilisateur précis ne peut pas garder de données ici.
 
+Une application native n'a pas de volume. Ce qu'elle écrit dans son propre dossier (un
+cache, un journal) reste quand elle redémarre, et disparaît au déploiement suivant :
+gardez ce qui compte dans une base de données, ou mettez l'application dans un
+conteneur. Avec `native_isolation = "systemd"`, ce dossier est en lecture seule.
+
 ## Le site de HOSTRIX
 
 HOSTRIX héberge son propre site : le `hostrix.toml` à la racine de son dépôt

@@ -4405,6 +4405,17 @@ async fn a_damaged_artifact_is_built_again() {
     let good = std::fs::read_to_string(&file).unwrap();
     std::fs::remove_file(&file).unwrap();
     std::fs::write(&file, "something else").unwrap();
+    // Written by the application itself, it is not damaged: it starts again.
+    assert!(
+        (deployer.rebuild_damaged(world.app).await.unwrap()).is_empty(),
+        "written"
+    );
+    deployer.restart(world.app).await.unwrap();
+    assert_eq!(artifact_of(&world, "production").await, damaged);
+    let long_ago = std::time::SystemTime::UNIX_EPOCH;
+    let written = std::fs::File::options().write(true).open(&file);
+    written.unwrap().set_modified(long_ago).unwrap();
+    assert!(deployer.restart(world.app).await.is_err(), "not as built");
     assert_eq!(
         deployer.rebuild_damaged(world.app).await.unwrap(),
         ["production"]

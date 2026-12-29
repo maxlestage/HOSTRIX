@@ -1144,7 +1144,9 @@ fn deployer(
     let paths = &config.paths;
     let logs = paths.logs().join("instances");
     let artifacts = hostrix_artifacts::ArtifactStore::new(paths.artifacts(), Arc::clone(&clock))
-        .with_retention(retention(&config.deployments));
+        .with_retention(retention(&config.deployments))
+        // A service sees its files read-only.
+        .sealed(config.deployments.native_isolation == "systemd");
     // Each application a service of its own, made by hostrix-agent.
     let mut native = (config.deployments.native_isolation == "systemd").then(|| {
         let agent = hostrix_native::broker::AgentUnits::new(hostrix_native::broker::SOCKET);

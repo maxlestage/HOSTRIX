@@ -149,6 +149,12 @@ it publishes it as a GitHub release of this repository only when
   alert and leaves the site up. The `Procfile` was read for its `web` process only.
 - **Scaling by itself** counts the web instances of an application alone. An instance of another
   environment that waits to start again is no longer forgotten by a deployment.
+- **A native application that writes in its own folder** (a cache, a log, a small database) could
+  not be started again, scaled or gone back to, and was reported as damaged: *the artifact changed
+  since it was built*. It starts again with what it wrote. Files that change by themselves, a disk
+  going bad, are still found, and built again.
+- **An instance that ends without an error**, or whose container is removed by hand, is started
+  again. It stayed shown as running, and nothing answered.
 - **Programs and libraries of the system**: FFmpeg, Chromium for Puppeteer and Playwright,
   Tesseract, ImageMagick, OpenSSL, the clients of MySQL and PostgreSQL… HOSTRIX knows which
   dependencies need them, or reads them in `app.packages`, an `Aptfile`, `nixpacks.toml` or

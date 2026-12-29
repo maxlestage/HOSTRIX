@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use hostrix_contracts::model::ExecutionMode;
-use hostrix_contracts::prelude::{HostrixError, HostrixResult};
+use hostrix_contracts::prelude::{ErrorKind, HostrixError, HostrixResult};
 use hostrix_core::clock::{Clock, Timestamp};
 use hostrix_core::id::{AppId, BuildId};
 use serde::{Deserialize, Serialize};
@@ -150,12 +150,38 @@ impl Default for Retention {
     }
 }
 
+/// Adds to `found` the files under `dir` written after `stored`, relative to
+/// `root`.
+fn written_since(
+    root: &Path,
+    dir: &Path,
+    stored: std::time::SystemTime,
+    found: &mut Vec<PathBuf>,
+) -> HostrixResult<()> {
+    let mut entries: Vec<_> = std::fs::read_dir(dir)?.filter_map(Result::ok).collect();
+    entries.sort_by_key(std::fs::DirEntry::file_name);
+    for entry in entries {
+        // Not followed: what a link leads to is not of the artifact.
+        let Ok(about) = entry.metadata() else {
+            continue;
+        };
+        let path = entry.path();
+        if about.is_dir() {
+            written_since(root, &path, stored, found)?;
+        } else if about.modified()? > stored {
+            found.push(path.strip_prefix(root).unwrap_or(&path).to_owned());
+        }
+    }
+    Ok(())
+}
+
 /// The artifacts, under one folder.
 #[derive(Debug, Clone)]
 pub struct ArtifactStore {
     root: PathBuf,
     clock: Arc<dyn Clock>,
     retention: Retention,
+    sealed: bool,
 }
 
 impl ArtifactStore {
@@ -166,7 +192,15 @@ impl ArtifactStore {
             root: root.into(),
             clock,
             retention: Retention::default(),
+            sealed: false,
         }
+    }
+
+    /// The same store; `sealed` when what runs from it cannot write there.
+    #[must_use]
+    pub fn sealed(mut self, sealed: bool) -> Self {
+        self.sealed = sealed;
+        self
     }
 
     /// The same store, keeping artifacts as `retention` says.
@@ -381,6 +415,35 @@ impl ArtifactStore {
                 "the artifact of {} changed since it was built (sha256 {actual}, expected {expected})",
                 artifact.build
             )))
+        }
+    }
+
+    /// Whether the artifact may run again: like [`ArtifactStore::verify`], but
+    /// an application that is not kept from its folder may have written there
+    /// (a cache, a log, a small database), and starts again all the same. The
+    /// files it wrote, none when nothing changed.
+    pub async fn verify_to_run(&self, artifact: &StoredArtifact) -> HostrixResult<Vec<PathBuf>> {
+        let Err(changed) = self.verify(artifact).await else {
+            return Ok(Vec::new());
+        };
+        if self.sealed || changed.kind() != ErrorKind::Conflict {
+            return Err(changed);
+        }
+        let files = self.files(artifact);
+        let record = self.dir(artifact.app, artifact.build).join(RECORD);
+        let written = tokio::task::spawn_blocking(move || {
+            // Written last: whatever changed by itself, a disk going bad, says
+            // an older date.
+            let stored = std::fs::metadata(record)?.modified()?;
+            let mut written = Vec::new();
+            written_since(&files, &files, stored, &mut written)?;
+            Ok::<_, HostrixError>(written)
+        })
+        .await
+        .map_err(|e| HostrixError::other(e.to_string()))??;
+        match written.is_empty() {
+            true => Err(changed),
+            false => Ok(written),
         }
     }
 
