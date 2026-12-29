@@ -6708,7 +6708,8 @@
               "memory",
               "cpu",
               "release",
-              "worker"
+              "worker",
+              "hour"
             ],
             "type": "string"
           },

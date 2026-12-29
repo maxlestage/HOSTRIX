@@ -642,6 +642,14 @@ une application, avec son dossier dans `app.root` ; mais ceux du même dossier q
 port et ont leur `command` sont proposés comme processus de fond (`workers.NOM`), et celui qui
 lance les migrations comme `deploy.command`.
 
+Un projet qui vient d'un autre hébergeur lui a déjà dit l'essentiel : `render.yaml`,
+`railway.toml` (ou `.json`), `fly.toml`, et l'`app.json` de Heroku et de Dokku sont lus. La
+commande de démarrage (Node.js, Python et Ruby, quand le `Procfile` ne dit rien) et le chemin de
+santé sont suivis ; la commande d'avant chaque version, les processus de fond, les tâches à heure
+fixe (`hours.NOM`, une ligne de `cron` en UTC), les variables, les disques et les bases sont
+proposés. Ce qui ne vaut que dans l'image de cet hébergeur (`/app/bin/…`) est laissé de côté. Le
+planificateur de Laravel est proposé de même, chaque minute, quand le projet y inscrit des tâches.
+
 Rien ne s'applique avant une décision : `GET /v1/apps/:id/needs` montre la
 proposition ; `PUT /v1/apps/:id/needs/:key` avec `{"choice": "accepted"}`,
 `{"choice": "modified", "value": "…"}` ou `{"choice": "refused"}` décide, dès

@@ -165,6 +165,9 @@ it publishes it as a GitHub release of this repository only when
 - **Commands at an hour**: a `[[triggers]]` of `hostrix.toml` runs a `command` in place of calling a
   `path`: `php artisan schedule:run`, `python manage.py clearsessions`… It runs in an instance of
   its own with what is in production, never twice at once.
+- **Projects made for another host** come with what they told it: `render.yaml`, `railway.toml`,
+  `fly.toml` and `app.json` say how they start, the path that tells they are well, and what is
+  proposed: migrations, background processes, tasks at an hour, variables, disks, databases.
 - **Scaling by itself** counts the web instances of an application alone. An instance of another
   environment that waits to start again is no longer forgotten by a deployment.
 - **A native application that writes in its own folder** (a cache, a log, a small database) could

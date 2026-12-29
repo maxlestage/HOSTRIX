@@ -343,3 +343,40 @@ fn what_nothing_runs_is_proposed_and_runs_once_accepted() {
     assert!(proposal.item("deploy.command").is_none());
     assert!(proposal.item("workers.jobs").is_none());
 }
+
+#[test]
+fn an_hour_is_a_line_of_cron() {
+    let dir = tempfile::tempdir().unwrap();
+    let render = "services:\n  - { type: web, startCommand: python app.py }\n  \
+                  - { type: cron, name: clean, schedule: '0  3 * * *', startCommand: python clean.py --all }\n  \
+                  - { type: cron, name: wrong, schedule: 'at noon', startCommand: python x.py }\n";
+    std::fs::write(dir.path().join("render.yaml"), render).unwrap();
+    std::fs::write(dir.path().join("requirements.txt"), "flask\n").unwrap();
+    let analysis = hostrix_detector::analyze(dir.path(), None).unwrap();
+    let mut plan = crate::plan::plan(None, &analysis).unwrap();
+    let proposal = propose(&plan, &analysis.needs);
+    let clean = proposal.item("hours.clean").unwrap();
+    assert_eq!(clean.value, "0  3 * * * python clean.py --all");
+    assert!(proposal.item("hours.wrong").is_none());
+    let line = |value: &str| {
+        let decision = Decision::Modified {
+            value: value.to_owned(),
+        };
+        proposal.check("hours.clean", &decision)
+    };
+    line("@hourly python clean.py").unwrap();
+    for wrong in [
+        "* * * *",
+        "0 3 * * *",
+        "0 99 * * * x",
+        "@hourly",
+        "every day x",
+    ] {
+        assert!(line(wrong).is_err(), "{wrong}");
+    }
+    let decisions = BTreeMap::from([("hours.clean".to_owned(), Decision::Accepted)]);
+    proposal.apply(&mut plan, &decisions).unwrap();
+    let trigger = &plan.triggers.triggers[0];
+    assert_eq!(trigger.schedule.as_deref(), Some("0  3 * * *"));
+    assert_eq!(trigger.command.as_deref(), Some("python clean.py --all"));
+}

@@ -304,6 +304,20 @@ PROJECTS = {
                             'fs.appendFileSync("/data/said", "Hello from the " + process.env.HOSTRIX_PROCESS + ". ");\n'
                             "setTimeout(() => {}, fs.statSync(\"/data/said\").size > 50 ? 1e8 : 1000);\n"},
         says="First, the release. Hello from the worker. Hello from the worker.", modes=("container",)),
+    # Made for another host: only its file says how it starts, and what is beside it.
+    "from-render": Project(
+        files={"package.json": '{"name": "app"}\n',
+               "hostrix.toml": '[run]\nvolumes = { data = "/data" }\n',
+               "render.yaml": "services:\n  - type: web\n    name: app\n    startCommand: node web.js Hello\n"
+                              "    preDeployCommand: echo first > /data/said\n    healthCheckPath: /up\n"
+                              "  - { type: worker, name: Jobs, startCommand: node jobs.js }\n",
+               "web.js": 'const fs = require("fs");\n'
+                         'const said = () => fs.existsSync("/data/said") ? fs.readFileSync("/data/said", "utf8") : "";\n'
+                         'require("http").createServer((request, response) => {\n'
+                         "  response.end(process.argv[2] + \" \" + said().split(\"\\n\").join(\" \"));\n"
+                         "}).listen(process.env.PORT);\n",
+               "jobs.js": 'require("fs").appendFileSync("/data/said", "then jobs\\n");\nsetTimeout(() => {}, 1e8);\n'},
+        says="Hello first then jobs", accepted=("deploy.command", "workers.jobs"), modes=("container",)),
     # What an hour runs writes what the page says.
     "every-minute": Project(
         files={"package.json": '{"name": "app"}\n', "Procfile": "web: node web.js\n",
@@ -532,7 +546,7 @@ class Frameworks(Load):
         # The trial has no certificate: what depends on HTTPS says `http` here.
         expected = project.says
         # What runs beside the site has only just started.
-        waits = 90 if "schedule" in project.files.get("hostrix.toml", "") else 20 if "Procfile" in project.files else 1
+        waits = 90 if "schedule" in project.files.get("hostrix.toml", "") else 20 if "Procfile" in project.files or project.accepted else 1
         for _ in range(waits):
             status, text = self.ask(app, project.path)
             if status == 200 and any(wanted in text for wanted in (expected, expected.replace("https", "http"))):

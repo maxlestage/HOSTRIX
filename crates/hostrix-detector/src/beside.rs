@@ -10,6 +10,7 @@ use hostrix_contracts::prelude::HostrixResult;
 use serde::{Deserialize, Serialize};
 
 use crate::compose::Compose;
+use crate::hosts::Elsewhere;
 use crate::needs::Needs;
 use crate::read_text;
 
@@ -80,6 +81,74 @@ pub(crate) fn add(needs: &mut Needs, around: &Compose) {
     if !workers.is_empty() {
         needs.workers = workers;
     }
+}
+
+/// What the project does beside its site, or before it, on another host.
+pub(crate) fn follow(needs: &mut Needs, said: &Elsewhere) {
+    let of = |name: &str, command: &str| {
+        let reason = match name.is_empty() {
+            true => format!("said in {}", said.file),
+            false => format!("{name} in {}", said.file),
+        };
+        Command::new(command, reason)
+    };
+    if let Some(command) = &said.before {
+        needs.migration = Some(of("", command));
+    }
+    let known = |name: &str| {
+        let name = usual_name(name);
+        let taken = ["web", BEFORE_RELEASE, TASK].contains(&name.as_str());
+        (is_process_name(&name) && !taken).then_some(name)
+    };
+    let workers: BTreeMap<_, _> = (said.workers.iter())
+        .filter_map(|(name, command)| Some((known(name)?, of(name, command))))
+        .collect();
+    if !workers.is_empty() {
+        needs.workers = workers;
+    }
+    for (name, schedule, command) in &said.hours {
+        if let Some(at) = known(name) {
+            let line = format!("{schedule} {command}");
+            needs.hours.insert(at, of(name, &line));
+        }
+    }
+}
+
+/// A name as those of processes are.
+fn usual_name(name: &str) -> String {
+    let same = |c: char| match c.is_ascii_alphanumeric() {
+        true => c.to_ascii_lowercase(),
+        false => '-',
+    };
+    let name: String = name.chars().map(same).take(32).collect();
+    name.trim_matches('-').to_owned()
+}
+
+/// What the project says it does at an hour, that nothing starts: the
+/// scheduler of Laravel.
+pub(crate) fn hours(dir: &Path) -> HostrixResult<BTreeMap<String, Command>> {
+    let mut found = BTreeMap::new();
+    if !dir.join("artisan").is_file() {
+        return Ok(found);
+    }
+    for (file, says) in [
+        ("routes/console.php", "Schedule::"),
+        ("bootstrap/app.php", "withSchedule"),
+        ("app/Console/Kernel.php", "$schedule->"),
+    ] {
+        let text = read_text(dir, file)?.unwrap_or_default();
+        let said = |line: &str| {
+            let line = line.trim_start();
+            line.contains(says) && !line.starts_with("//") && !line.starts_with("use ")
+        };
+        if text.lines().any(said) {
+            let reason = format!("the scheduler of Laravel, in {file}, that nothing starts");
+            let line = "* * * * * php artisan schedule:run";
+            found.insert("schedule".to_owned(), Command::new(line, reason));
+            break;
+        }
+    }
+    Ok(found)
 }
 
 /// What runs the migrations `files`, unless something does already.

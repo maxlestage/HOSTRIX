@@ -605,6 +605,14 @@ several services that are built, each is an application, with its folder in
 as background processes (`workers.NAME`), and the one that runs the migrations as
 `deploy.command`.
 
+A project that comes from another host has told it most of this: `render.yaml`, `railway.toml` (or
+`.json`), `fly.toml`, and the `app.json` of Heroku and of Dokku are read. The command that starts
+it (Node.js, Python and Ruby, when the `Procfile` says nothing) and the health path are followed;
+the command before each release, the background processes, the tasks at an hour (`hours.NAME`, a
+line of `cron` in UTC), the variables, the disks and the databases are proposed. What only stands
+in the image of that host (`/app/bin/…`) is left out. The scheduler of Laravel is proposed too,
+every minute, when the project gives it tasks.
+
 Nothing applies before a decision: `GET /v1/apps/:id/needs` shows the
 proposal; `PUT /v1/apps/:id/needs/:key` with `{"choice": "accepted"}`,
 `{"choice": "modified", "value": "…"}` or `{"choice": "refused"}` decides,

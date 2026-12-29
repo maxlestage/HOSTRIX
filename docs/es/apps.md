@@ -627,6 +627,14 @@ aplicación, con su carpeta en `app.root`; pero los de la misma carpeta que no a
 tienen su `command` se proponen como procesos de fondo (`workers.NOMBRE`), y el que lanza las
 migraciones como `deploy.command`.
 
+Un proyecto que viene de otro proveedor ya le dijo lo esencial: se leen `render.yaml`,
+`railway.toml` (o `.json`), `fly.toml` y el `app.json` de Heroku y de Dokku. La orden de arranque
+(Node.js, Python y Ruby, cuando el `Procfile` no dice nada) y la ruta de salud se siguen; la orden
+de antes de cada versión, los procesos de fondo, las tareas a una hora (`hours.NOMBRE`, una línea
+de `cron` en UTC), las variables, los discos y las bases se proponen. Lo que solo vale en la imagen
+de ese proveedor (`/app/bin/…`) se deja de lado. El planificador de Laravel también se propone, cada
+minuto, cuando el proyecto le da tareas.
+
 Nada se aplica antes de una decisión: `GET /v1/apps/:id/needs` muestra la
 propuesta; `PUT /v1/apps/:id/needs/:key` con `{"choice": "accepted"}`,
 `{"choice": "modified", "value": "…"}` o `{"choice": "refused"}` decide, desde

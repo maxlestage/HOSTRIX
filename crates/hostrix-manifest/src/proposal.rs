@@ -19,13 +19,16 @@
 //! - **release** (`deploy.command`): accepted, what runs its migrations runs
 //!   before each release (modified: another command);
 //! - **worker** (`workers.NAME`): accepted, what does its background work
-//!   runs beside the web instances (modified: another command).
+//!   runs beside the web instances (modified: another command);
+//! - **hour** (`hours.NAME`): accepted, the line of `cron` proposed runs its
+//!   command at its hours, in UTC (modified: another line).
 //!
 //! What `hostrix.toml` already says is not proposed: it was decided there.
 //! An item nobody decided yet does not apply, and the plan says so.
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use hostrix_contracts::execution::{Trigger, Triggers};
 use hostrix_contracts::model::{BEFORE_RELEASE, VolumeMount, Worker};
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_detector::beside::Command;
@@ -54,6 +57,8 @@ pub enum Area {
     Release,
     /// The command of a process that runs beside the web instances.
     Worker,
+    /// A command run at an hour: a line of `cron`, in UTC.
+    Hour,
 }
 
 /// One thing proposed.
@@ -239,6 +244,14 @@ pub fn propose(plan: &Plan, needs: &Needs) -> Proposal {
             command(format!("workers.{name}"), Area::Worker, found);
         }
     }
+    let mut triggers = plan.triggers.triggers.iter();
+    if !triggers.any(|trigger| trigger.schedule.is_some() && trigger.command.is_some()) {
+        for (name, found) in &needs.hours {
+            if hour(&found.command).is_some() {
+                command(format!("hours.{name}"), Area::Hour, found);
+            }
+        }
+    }
     Proposal { items }
 }
 
@@ -252,6 +265,33 @@ fn command_of(plan: &Plan, command: &str) -> Worker {
         instances: 1,
         limits: plan.run_limits,
     }
+}
+
+/// The hours and the command of a line of `cron`: five fields, or a word
+/// (`@hourly`), then the command.
+fn hour(line: &str) -> Option<Trigger> {
+    let line = line.trim();
+    let fields = if line.starts_with('@') { 1 } else { 5 };
+    let mut rest = line;
+    for _ in 0..fields {
+        rest = rest.split_once(char::is_whitespace)?.1.trim_start();
+    }
+    let schedule = line[..line.len() - rest.len()].trim_end();
+    hostrix_scheduler::Schedule::parse(schedule).ok()?;
+    let trigger = Trigger {
+        event: None,
+        schedule: Some(schedule.to_owned()),
+        path: String::new(),
+        command: Some(rest.to_owned()),
+        attempts: None,
+        timeout_secs: None,
+        backoff_secs: None,
+    };
+    let alone = Triggers {
+        triggers: vec![trigger.clone()],
+        ..Triggers::default()
+    };
+    alone.problems().is_empty().then_some(trigger)
 }
 
 impl Proposal {
@@ -291,6 +331,7 @@ impl Proposal {
                     && value.len() <= 4096
                     && !value.chars().any(char::is_control)
             }
+            Area::Hour => hour(value).is_some(),
             Area::Memory => value
                 .parse::<u32>()
                 .is_ok_and(|mib| (16..=1024 * 1024).contains(&mib)),
@@ -305,6 +346,7 @@ impl Proposal {
                 Area::Storage => "an absolute path inside the container",
                 Area::Service => "a variable name (letters, digits and _)",
                 Area::Release | Area::Worker => "a command, on one line",
+                Area::Hour => "a line of cron, in UTC (`0 3 * * * a command`)",
                 Area::Memory => "MiB, from 16 to 1048576",
                 _ => "thousandths of a CPU, from 10 to 1024000",
             };
@@ -362,6 +404,7 @@ impl Proposal {
                     let worker = command_of(plan, &value);
                     plan.workers.insert(name.to_owned(), worker);
                 }
+                Area::Hour => plan.triggers.triggers.extend(hour(&value)),
                 Area::Memory => {
                     plan.run_limits.memory_mib = value.parse().ok();
                     plan.origins.insert("memory".to_owned(), Origin::Accepted);

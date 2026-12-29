@@ -2109,7 +2109,7 @@ fn schemas(spec: OpenApi) -> OpenApi {
             &["key", "area", "value", "required", "reason", "decision"],
             json!({
                 "key": { "type": "string", "description": "`env.NAME`, `storage.NAME`, `service.NAME`, `resources.memory_mib` or `resources.cpu_millis`." },
-                "area": { "type": "string", "enum": ["env", "secret", "storage", "service", "memory", "cpu", "release", "worker"] },
+                "area": { "type": "string", "enum": ["env", "secret", "storage", "service", "memory", "cpu", "release", "worker", "hour"] },
                 "value": { "type": "string", "description": "What is proposed: an example value (empty when none), a path, a variable name, a number." },
                 "required": { "type": "boolean", "description": "Whether the application fails without it (variables)." },
                 "reason": { "type": "string" },
