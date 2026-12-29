@@ -33,7 +33,7 @@ use bollard::query_parameters::{
 };
 use futures_util::StreamExt as _;
 use hostrix_contracts::model::{
-    BEFORE_RELEASE, ExecutionMode, InstanceSpec, InstanceState, InstanceStatus,
+    ExecutionMode, InstanceSpec, InstanceState, InstanceStatus, runs_once,
 };
 use hostrix_contracts::ports::{CommandCheck, Left, LogSink, Runtime};
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
@@ -1744,7 +1744,7 @@ impl ContainerRuntime {
             ]),
             network: Some(self.network().to_owned()),
             // A migration half done is not done again by itself.
-            restart_on_failure: spec.process() != Some(BEFORE_RELEASE),
+            restart_on_failure: !runs_once(spec.process()),
             user: user.clone(),
             group: None,
             memory_mib: spec.limits.memory_mib,

@@ -697,6 +697,10 @@ path = "/stock"
 schedule = "0 3 * * *"     # en UTC
 path = "/clean"
 
+[[triggers]]
+schedule = "* * * * *"
+command = "php artisan schedule:run"   # una orden, en lugar de una ruta
+
 [[workflows.order.steps]]
 name = "pay"
 path = "/pay"
@@ -725,6 +729,12 @@ es un fallo inmediato. **Una llamada se hace al menos una vez**: cuando un
 servidor se detiene a la mitad, se repite, así que guarde el identificador de
 lo hecho. El cuerpo llega hasta 256 KiB.
 
+- **Órdenes**: en lugar de `path`, `command` se ejecuta a una hora o con un evento en una
+  instancia propia, con la versión, las variables y los volúmenes de producción, y
+  `HOSTRIX_PROCESS=task`. Tiene 15 minutos (`timeout_secs`, una hora como máximo) y se intenta una
+  sola vez, salvo que `attempts` diga más; un error da una alerta. No se lanza mientras la anterior
+  siga en marcha, y un despliegue la deja terminar. Su registro está en el de la aplicación, y sus
+  ejecuciones, con las demás.
 - **Eventos**: un nombre con un punto (`order.paid`) pertenece a las
   aplicaciones del proyecto, y se entrega a todas las que lo piden. Los de
   HOSTRIX: `deployment_succeeded`, `deployment_failed`, `release_published`,

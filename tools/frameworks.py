@@ -304,6 +304,16 @@ PROJECTS = {
                             'fs.appendFileSync("/data/said", "Hello from the " + process.env.HOSTRIX_PROCESS + ". ");\n'
                             "setTimeout(() => {}, fs.statSync(\"/data/said\").size > 50 ? 1e8 : 1000);\n"},
         says="First, the release. Hello from the worker. Hello from the worker.", modes=("container",)),
+    # What an hour runs writes what the page says.
+    "every-minute": Project(
+        files={"package.json": '{"name": "app"}\n', "Procfile": "web: node web.js\n",
+               "hostrix.toml": '[run]\nvolumes = { data = "/data" }\n\n[[triggers]]\nschedule = "* * * * *"\n'
+                               'command = "echo Hello from the $HOSTRIX_PROCESS > /data/said"\n',
+               "web.js": 'const fs = require("fs");\n'
+                         'require("http").createServer((_, response) => {\n'
+                         '  response.end(fs.existsSync("/data/said") ? fs.readFileSync("/data/said") : "Not yet");\n'
+                         "}).listen(process.env.PORT);\n"},
+        says="Hello from the task", modes=("container",)),
     # Nobody visits it: it runs, and goes on.
     "bot": Project(
         files={"package.json": '{"name": "app", "scripts": {"start": "node bot.js"}, "dependencies": {"discord.js": "^14"}}\n',
@@ -522,7 +532,8 @@ class Frameworks(Load):
         # The trial has no certificate: what depends on HTTPS says `http` here.
         expected = project.says
         # What runs beside the site has only just started.
-        for _ in range(20 if "Procfile" in project.files else 1):
+        waits = 90 if "schedule" in project.files.get("hostrix.toml", "") else 20 if "Procfile" in project.files else 1
+        for _ in range(waits):
             status, text = self.ask(app, project.path)
             if status == 200 and any(wanted in text for wanted in (expected, expected.replace("https", "http"))):
                 return None

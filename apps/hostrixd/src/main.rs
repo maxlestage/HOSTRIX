@@ -1032,6 +1032,65 @@ impl hostrix_executions::Places for CallPlaces {
     }
 }
 
+/// Calls the applications, and runs their commands.
+struct Calls {
+    http: hostrix_executions::Http<CallPlaces>,
+    deployer: hostrix_deploy::Deployer,
+    /// The commands that run.
+    running: std::sync::Mutex<std::collections::BTreeSet<(AppId, String)>>,
+}
+
+/// A command that runs, until it is dropped.
+struct Runs<'a>(&'a Calls, (AppId, String));
+
+impl Calls {
+    fn runs(&self, app: AppId, command: &str) -> Option<Runs<'_>> {
+        let one = (app, command.to_owned());
+        let mut running = self
+            .running
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        running.insert(one.clone()).then(|| Runs(self, one))
+    }
+}
+
+impl Drop for Runs<'_> {
+    fn drop(&mut self) {
+        let mut running = (self.0.running)
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        running.remove(&self.1);
+    }
+}
+
+#[async_trait::async_trait]
+impl hostrix_executions::Caller for Calls {
+    async fn call(
+        &self,
+        execution: &hostrix_database::models::Execution,
+    ) -> HostrixResult<hostrix_executions::Answer> {
+        let Some(command) = hostrix_contracts::execution::command_in(&execution.path) else {
+            return self.http.call(execution).await;
+        };
+        let _runs = self.runs(execution.app, command).ok_or_else(|| {
+            hostrix_core::error::HostrixError::Conflict(
+                "not run: the one before it still runs".into(),
+            )
+        })?;
+        let within = u64::try_from(execution.timeout_secs).unwrap_or(900);
+        let within = std::time::Duration::from_secs(within);
+        let done = self
+            .deployer
+            .run_command(execution.app, command, within)
+            .await?;
+        Ok(hostrix_executions::Answer {
+            status: 200,
+            body: done,
+            cut: false,
+        })
+    }
+}
+
 /// What the deployer shares with the rest of `hostrixd`.
 struct Parts {
     secrets: hostrix_secrets::Vault,
@@ -3151,10 +3210,14 @@ async fn run(
     let executions = hostrix_executions::Executions::new(
         stores.clone(),
         events.clone(),
-        Arc::new(hostrix_executions::Http::new(CallPlaces {
-            network: deployer.network.clone(),
-            vault: secrets.clone(),
-        })?),
+        Arc::new(Calls {
+            http: hostrix_executions::Http::new(CallPlaces {
+                network: deployer.network.clone(),
+                vault: secrets.clone(),
+            })?,
+            deployer: deployer.clone(),
+            running: std::sync::Mutex::default(),
+        }),
     );
     api_state.executions = Some(executions.clone());
     tokio::spawn(executions.run(Arc::clone(&events), stopped.clone()));

@@ -592,3 +592,4 @@ Objectif : prouver, puis publier.
 - [x] 48.33 Applications qui ne répondent à personne (robots Discord, Telegram, projets faits de processus de fond) : reconnues, ou `[health] running = true` ; il suffit qu'elles tournent, sans domaine ni mise en veille
 - [x] 48.34 Migrations et travail de fond que rien ne lance : repérés (Django, Rails, Laravel, Prisma, Alembic… ; Sidekiq, Celery, files de Laravel…) et proposés, à accepter depuis le tableau de bord
 - [x] 48.35 Les services d'un `compose.yaml` qui travaillent à côté du projet sont proposés comme processus de fond ; le service lu pour les variables et le port est celui qu'on atteint, quel que soit l'ordre des noms
+- [x] 48.36 Commandes à heure fixe ou à un événement : `[[triggers]]` avec `command`, dans une instance à elle avec la version en production ; jamais deux à la fois, un essai, une alerte si elle échoue

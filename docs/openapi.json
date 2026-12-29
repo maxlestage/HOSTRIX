@@ -10957,10 +10957,15 @@
                 "backoff_secs": {
                   "type": "integer"
                 },
+                "command": {
+                  "description": "The command run in an instance of its own, with what is in production.",
+                  "type": "string"
+                },
                 "event": {
                   "type": "string"
                 },
                 "path": {
+                  "description": "Empty when a command is run instead.",
                   "type": "string"
                 },
                 "schedule": {

@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use hostrix_contracts::model::{BEFORE_RELEASE, is_process_name};
+use hostrix_contracts::model::{BEFORE_RELEASE, TASK, is_process_name};
 use hostrix_contracts::prelude::HostrixResult;
 use serde::{Deserialize, Serialize};
 
@@ -72,7 +72,7 @@ pub(crate) fn add(needs: &mut Needs, around: &Compose) {
         needs.migration = Some(said(name, command));
     }
     let others = others.into_iter().filter(|(name, _)| {
-        is_process_name(name) && !["web", BEFORE_RELEASE].contains(&name.as_str())
+        is_process_name(name) && !["web", BEFORE_RELEASE, TASK].contains(&name.as_str())
     });
     let workers: BTreeMap<_, _> = others
         .map(|(name, command)| (name.clone(), said(name, command)))

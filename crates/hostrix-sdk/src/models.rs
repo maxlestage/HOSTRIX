@@ -2477,8 +2477,11 @@ pub struct Trigger {
     /// The hour, a cron expression in UTC.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub schedule: Option<String>,
-    /// What is called.
+    /// What is called; empty when a command is run instead.
     pub path: String,
+    /// The command run in its place.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
 }
 
 /// A step of a workflow.

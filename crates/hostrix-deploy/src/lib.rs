@@ -59,7 +59,7 @@ use hostrix_contracts::edge::{EdgePolicy, Purge};
 use hostrix_contracts::events::{Event, EventKind, EventSink, Severity, StepStatus};
 use hostrix_contracts::model::{
     Artifact, BEFORE_RELEASE, ExecutionMode, HealthCheck, InstanceSpec, KeptIn, Placement, Route,
-    RouteChange, Routing, Worker,
+    RouteChange, Routing, TASK, Worker,
 };
 use hostrix_contracts::node::{DataPlane, HealthWatch, NodeInstance};
 use hostrix_contracts::ports::{Left, LogSink, Proxy};
@@ -362,6 +362,9 @@ impl Making<'_> {
 
 /// How long a background process has to end what it is doing.
 const STOPS_WITHIN: Duration = Duration::from_secs(30);
+
+/// How many of the last commands an hour started are known, for their logs.
+const TASKS_KNOWN: usize = 3;
 
 /// What is put in service.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2121,6 +2124,63 @@ impl Deployer {
         Ok(format!("`{command}` ran first, in {took} s"))
     }
 
+    /// Runs `command` once with what runs in production: its files, its
+    /// variables, its limits. What ends with an error, or lasts more than
+    /// `within`, is an error.
+    pub async fn run_command(
+        &self,
+        app: AppId,
+        command: &str,
+        within: Duration,
+    ) -> HostrixResult<String> {
+        if let Some(quarantine) = self.stores.apps().quarantined(app).await? {
+            return Err(HostrixError::Conflict(format!(
+                "in quarantine: {}",
+                quarantine.reason
+            )));
+        }
+        let place = self.stores.environments().production(app).await?;
+        let current = place
+            .current_release
+            .ok_or_else(|| HostrixError::Conflict("nothing was deployed".into()))?;
+        let release = self.stores.releases().get(current).await?;
+        let frozen = ReleaseConfig::parse(&release.config)?;
+        let making = self.making(app, place.id, &release, &frozen).await?;
+        // The logs of the last ones are enough.
+        let mut ended: Vec<NodeInstance> = self
+            .node
+            .instances_of(app)
+            .into_iter()
+            .filter(|one| one.process.as_deref() == Some(TASK) && !is_alive(one.status.state))
+            .collect();
+        ended.sort_by_key(|one| std::cmp::Reverse(one.status.since));
+        for one in ended.iter().skip(TASKS_KNOWN - 1) {
+            self.node.forget(one.id);
+        }
+        let instance = InstanceId::new();
+        let port = self.node.reserve(app, instance)?;
+        let task = Worker {
+            command: command.to_owned(),
+            instances: 1,
+            limits: frozen.limits,
+        };
+        let started = Instant::now();
+        let ran = match making.spec(instance, port) {
+            Ok(web) => {
+                let spec = frozen.as_worker(web, TASK, &task);
+                self.node.run_to_end(&spec, within).await
+            }
+            Err(error) => Err(error),
+        };
+        self.node.retire(instance, STOPS_WITHIN).await;
+        ran?;
+        Ok(format!(
+            "v{}: done in {} s",
+            release.version,
+            started.elapsed().as_secs()
+        ))
+    }
+
     /// The background processes of the release that has just gone live in
     /// `environment`, in place of those of the one before: a scheduler does not
     /// run twice at once. One that does not start does not undo the
@@ -2192,7 +2252,9 @@ impl Deployer {
     /// Stops the background processes of `app` in `environment`, but `except`.
     async fn stop_workers(&self, app: AppId, environment: EnvironmentId, except: &[InstanceId]) {
         for one in self.node.instances_of(app) {
-            if one.process.is_none() || except.contains(&one.id) {
+            // A task ends what it does, with the release it started with.
+            let ends_alone = one.process.as_deref() == Some(TASK);
+            if one.process.is_none() || ends_alone || except.contains(&one.id) {
                 continue;
             }
             let release = self.stores.releases().get(one.release).await;

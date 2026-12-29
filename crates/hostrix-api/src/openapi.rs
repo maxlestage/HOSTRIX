@@ -1234,7 +1234,8 @@ fn schemas(spec: OpenApi) -> OpenApi {
                 "triggers": { "type": "array", "items": object(&["path"], json!({
                     "event": { "type": "string" },
                     "schedule": { "type": "string", "description": "A cron expression, in UTC." },
-                    "path": { "type": "string" },
+                    "path": { "type": "string", "description": "Empty when a command is run instead." },
+                    "command": { "type": "string", "description": "The command run in an instance of its own, with what is in production." },
                     "attempts": { "type": "integer" },
                     "timeout_secs": { "type": "integer" },
                     "backoff_secs": { "type": "integer" }

@@ -894,7 +894,7 @@ impl Plan {
                 text,
                 "On {}: {}.",
                 on.map_or("", String::as_str),
-                trigger.path
+                trigger.target()
             );
         }
         for (name, workflow) in &self.triggers.workflows {

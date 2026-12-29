@@ -25,7 +25,7 @@ use chrono::{DateTime, TimeDelta, Utc};
 use hostrix_contracts::events::{Event, EventKind, EventSink, Severity};
 use hostrix_contracts::execution::{
     Attempts, EVENTS, ExecutionState, MAX_BODY, MAX_DELAY_SECS, Source, Triggers, Workflow,
-    check_event, check_path,
+    check_event, check_path, command_in,
 };
 use hostrix_contracts::prelude::*;
 use hostrix_database::models::Execution;
@@ -295,9 +295,9 @@ impl Executions {
             // The same event may call two paths.
             asked.key = asked
                 .key
-                .map(|key| format!("{name}:{}:{key}", trigger.path));
+                .map(|key| format!("{name}:{}:{key}", trigger.target()));
             let tried = trigger.tried();
-            let new = self.new_one(app, Source::Event, name, &trigger.path, tried, asked)?;
+            let new = self.new_one(app, Source::Event, name, &trigger.target(), tried, asked)?;
             started.push(self.add(new).await?.0);
         }
         Ok(started)
@@ -512,6 +512,16 @@ impl Executions {
         for mut execution in self.stores().executions().under_way().await? {
             if execution.source == Source::Workflow {
                 self.advance(&execution).await?;
+                continue;
+            }
+            // Nobody knows what a command did: it is run again when it says that
+            // it may be.
+            if command_in(&execution.path).is_some() && execution.attempts >= execution.max_attempts
+            {
+                execution.state = ExecutionState::Failed;
+                execution.error = Some("HOSTRIX stopped while it ran".to_owned());
+                execution.finished_at = Some(self.stores().now());
+                self.became(&execution).await?;
                 continue;
             }
             execution.state = ExecutionState::Waiting;
@@ -830,7 +840,7 @@ impl Executions {
                 let hour = hour.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
                 let asked = Asked {
                     payload: json!({ "schedule": expression, "at": hour }).to_string(),
-                    key: Some(format!("{expression}:{}:{hour}", trigger.path)),
+                    key: Some(format!("{expression}:{}:{hour}", trigger.target())),
                     ..Asked::default()
                 };
                 let tried = trigger.tried();
@@ -838,7 +848,7 @@ impl Executions {
                     app.id,
                     Source::Schedule,
                     expression,
-                    &trigger.path,
+                    &trigger.target(),
                     tried,
                     asked,
                 )?;

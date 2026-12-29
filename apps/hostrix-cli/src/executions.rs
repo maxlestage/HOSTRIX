@@ -221,7 +221,7 @@ fn starts(app: &str, all: &Triggers) -> String {
         rows.push(vec![
             kind.into(),
             name.clone(),
-            trigger.path.clone(),
+            trigger.command.as_ref().unwrap_or(&trigger.path).clone(),
             "-".into(),
         ]);
     }

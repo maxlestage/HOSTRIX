@@ -674,6 +674,10 @@ path = "/stock"
 schedule = "0 3 * * *"     # in UTC
 path = "/clean"
 
+[[triggers]]
+schedule = "* * * * *"
+command = "php artisan schedule:run"   # a command, in place of a path
+
 [[workflows.order.steps]]
 name = "pay"
 path = "/pay"
@@ -701,6 +705,12 @@ later and later, as many times as `attempts` says; another answer is a failure
 at once. **A call is made at least once**: when a server stops in the middle,
 it is made again, so keep the id of what is done. The body goes up to 256 KiB.
 
+- **Commands**: in place of `path`, `command` runs at an hour or at an event in an instance of
+  its own, with the release, the variables and the volumes of production, and
+  `HOSTRIX_PROCESS=task`. It has 15 minutes (`timeout_secs`, one hour at most) and is tried once,
+  unless `attempts` says more; an error raises an alert. It is not started while the one before
+  still runs, and a deployment lets it end. Its log is in that of the application, and its
+  executions are with the others.
 - **Events**: a name with a dot (`order.paid`) belongs to the applications of
   the project, and is given to all those that ask for it. Those of HOSTRIX:
   `deployment_succeeded`, `deployment_failed`, `release_published`,
