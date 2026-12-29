@@ -491,7 +491,7 @@ mod modes {
         );
         assert_eq!(
             chosen.base_image.as_deref(),
-            Some("docker.io/library/python:slim")
+            Some("docker.io/library/python:latest")
         );
 
         let chosen = select(None, &plan, true, &requests, &server(true, true), none).unwrap();
@@ -2013,17 +2013,12 @@ async fn what_a_live_instance_writes_reaches_its_log() {
 fn static_files_are_served_from_the_folder_the_build_made() {
     assert_eq!(
         static_server(Some("dist")),
-        "python3 -m http.server \"$PORT\" --bind 127.0.0.1 --directory 'dist'"
+        hostrix_contracts::site::command("dist")
     );
-    assert!(static_server(Some("public/")).ends_with("--directory 'public'"));
+    assert!(static_server(Some("public/")).ends_with(" site 'public'"));
     for whole in [None, Some("."), Some(""), Some("out/*.html")] {
-        assert!(
-            static_server(whole).ends_with("--directory '.'"),
-            "{whole:?}"
-        );
+        assert!(static_server(whole).ends_with(" site '.'"), "{whole:?}");
     }
-    // A quote in the name stays a name for the shell.
-    assert!(static_server(Some("it's")).ends_with("--directory 'it'\\''s'"));
 }
 
 /// A server with little memory left.

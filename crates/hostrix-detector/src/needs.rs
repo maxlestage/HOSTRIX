@@ -285,6 +285,12 @@ pub fn detect(dir: &Path, detection: &Detection, hints: &Hints) -> HostrixResult
         services: services(&deps),
         resources: resources(detection, hints),
     };
+    if let Some(key) = rails_key(dir, detection)
+        && !needs.env.iter().any(|e| e.name == key.name && e.required)
+    {
+        needs.env.retain(|e| e.name != key.name);
+        needs.env.push(key);
+    }
     // A service's address is a variable the project needs, as a secret.
     for service in &needs.services {
         if let Some(env) = needs.env.iter_mut().find(|e| e.name == service.variable) {
@@ -294,6 +300,31 @@ pub fn detect(dir: &Path, detection: &Detection, hints: &Hints) -> HostrixResult
     }
     needs.env.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(needs)
+}
+
+/// What Rails does not start without in production: the key of its
+/// credentials, that `rails new` keeps out of the repository, else the one it
+/// signs the sessions with.
+fn rails_key(dir: &Path, detection: &Detection) -> Option<EnvNeed> {
+    if detection.framework.as_deref() != Some("rails") {
+        return None;
+    }
+    let (name, place) = [
+        "config/credentials/production.yml.enc",
+        "config/credentials.yml.enc",
+    ]
+    .into_iter()
+    .find(|file| dir.join(file).is_file())
+    .map_or(("SECRET_KEY_BASE", "Gemfile"), |file| {
+        ("RAILS_MASTER_KEY", file)
+    });
+    Some(EnvNeed {
+        name: name.to_owned(),
+        required: true,
+        secret: true,
+        example: None,
+        found_in: vec![place.to_owned()],
+    })
 }
 
 /// The files of the project worth reading, relative to `dir`, sorted.

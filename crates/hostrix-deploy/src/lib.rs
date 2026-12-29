@@ -131,9 +131,7 @@ fn static_server(output: Option<&str>) -> String {
         .map(|o| o.trim_end_matches('/'))
         .filter(|o| !o.is_empty() && *o != "." && !o.contains('*'))
         .unwrap_or(".");
-    // Quoted for the shell: the folder comes from the repository.
-    let quoted = format!("'{}'", folder.replace('\'', "'\\''"));
-    format!("python3 -m http.server \"$PORT\" --bind 127.0.0.1 --directory {quoted}")
+    hostrix_contracts::site::command(folder)
 }
 
 /// What stands before the instances of a release.
@@ -743,7 +741,8 @@ impl Deployer {
                 HostrixError::invalid(format!("app.root {:?} is not there", plan.root))
             })?
         };
-        let requests = hostrix_dependency::requests(&project, plan.stack)?;
+        let requests =
+            hostrix_dependency::requests_of(&project, plan.stack, plan.runtime_version.as_deref())?;
         // Read now: the build may write files, and moves the project.
         let migrations = self
             .migrations_of(&project, &plan, commit, place.current_release)
@@ -1102,9 +1101,9 @@ impl Deployer {
                 return Err(HostrixError::invalid(reason));
             }
             let start_command = if plan.serve_static {
-                // Plain files: served by a minimal server until the proxy does,
-                // from the folder the build produced (kept by that name in
-                // the artifact: `dist/`, `public/`…).
+                // Plain files: served by the program of HOSTRIX, from the
+                // folder the build produced (kept by that name in the
+                // artifact: `dist/`, `public/`…).
                 Some(static_server(plan.output.as_deref()))
             } else {
                 plan.run.clone()

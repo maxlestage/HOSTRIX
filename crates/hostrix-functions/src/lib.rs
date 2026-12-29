@@ -19,14 +19,19 @@
 //! The whole runs besides as every native instance does, as a user of its
 //! own, its files read-only, its CPU and memory counted.
 //!
+//! The same program serves the sites of plain files ([`Site`]), for no
+//! server of the machine to be needed.
+//!
 //! The component is compiled to machine code when the host starts, and kept
 //! so in its state folder: the next start takes a few milliseconds.
 
 mod command;
 mod guest;
 mod outbound;
+mod site;
 
 pub use command::{asked, run};
+pub use site::Site;
 
 use std::path::Path;
 use std::sync::Arc;

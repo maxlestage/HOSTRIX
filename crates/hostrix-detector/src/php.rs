@@ -23,6 +23,13 @@ const FRAMEWORKS: &[(&str, &str)] = &[
     ("codeigniter4/framework", "codeigniter"),
 ];
 
+/// Where [`GUARD`] is written.
+const GUARD_FILE: &str = ".hostrix-guard.php";
+
+/// Asked before each file when the whole project is served: `.env`,
+/// `hostrix.toml` and the like are not for the visitors.
+const GUARD: &str = r##"<?php $path = rawurldecode(strtok($_SERVER["REQUEST_URI"], "?")); if (!preg_match("#/(\.(?!well-known/)|(hostrix\.toml|composer\.(json|lock)|Dockerfile)(/|$))#", $path)) { return false; } http_response_code(404); echo "Not Found";"##;
+
 /// Looks at the project in `dir`.
 pub fn detect(dir: &Path) -> HostrixResult<Option<Finding>> {
     let composer = read_text(dir, "composer.json")?;
@@ -73,7 +80,6 @@ pub fn detect(dir: &Path) -> HostrixResult<Option<Finding>> {
         build.push(assets);
         reasons.push("package.json: the assets are built with it".to_owned());
     }
-    hints.build = (!build.is_empty()).then(|| build.join(" && "));
 
     let docroot = if dir.join("public").is_dir() {
         "public"
@@ -90,8 +96,15 @@ pub fn detect(dir: &Path) -> HostrixResult<Option<Finding>> {
         reasons.push(format!(
             "served from {docroot}/ by the PHP server (add laravel/octane or FrankenPHP for heavy traffic)"
         ));
-        format!("php -S 0.0.0.0:$PORT -t {docroot}")
+        if docroot == "." {
+            build.push(format!("printf '%s' '{GUARD}' > {GUARD_FILE}"));
+            format!("php -S 0.0.0.0:$PORT -t . {GUARD_FILE}")
+        } else {
+            format!("php -S 0.0.0.0:$PORT -t {docroot}")
+        }
     });
+
+    hints.build = (!build.is_empty()).then(|| build.join(" && "));
 
     let platform = json
         .get("config")

@@ -99,7 +99,7 @@ resources and the quotas of phase 34 are in `hostrix-contracts` (the rules),
 | `hostrix-events` | a typed event bus, subscriptions by filter, a bounded history | `contracts`, `core` | `alerts`, `api`, `deploy`, `executions`, `github`, `healing`, `hostrixd` |
 | `hostrix-executions` | queues, events, schedules and workflows, tried again until they succeed, their history kept | `contracts`, `core`, `database`, `events`, `release`, `scheduler` | `api`, `hostrixd` |
 | `hostrix-firewall` | nftables rules (SSH, 80, 443), SSH rate limits and bans, rules between applications, changes checked and rolled back | `contracts`, `core` | `agent` |
-| `hostrix-functions` | a WebAssembly component answering HTTP requests, each in an instance of its own, with its memory, its time and what it may reach counted | `contracts` | `node`, `hostrixd` |
+| `hostrix-functions` | a WebAssembly component answering HTTP requests, each in an instance of its own, with its memory, its time and what it may reach counted; and serves the sites of plain files | `contracts` | `node`, `hostrixd` |
 | `hostrix-fuzz` | what comes from outside (webhooks, manifests, API requests), given anything | `agent-protocol`, `api`, `auth`, `core`, `database`, `detector`, `manifest`, `plugin-protocol`, `update`, `webhooks` | — |
 | `hostrix-git` | fetch a branch or a commit (gix, pure Rust) and write its tree | `contracts`, `core` | `deploy`, `repository` |
 | `hostrix-github` | the GitHub App (JWT, installation tokens) and the API client | `contracts`, `core`, `events` | `api`, `repository`, `hostrixd` |

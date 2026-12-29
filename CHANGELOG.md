@@ -84,8 +84,25 @@ it publishes it as a GitHub release of this repository only when
     Uvicorn is added when it has no server for production;
   - Laravel, or Django with styles of its own, is no longer taken for a site made with Vite;
     SvelteKit is told to make a server for Node.js;
-  - a container has the version asked for (`^22` gave the newest), Composer, Maven or Gradle, and
-    Node.js for the assets.
+  - a container has the version asked for (`^22` gave the newest, and a .NET project always got
+    the newest too), Composer, Maven or Gradle, and Node.js for the assets;
+  - in a container, the libraries of Python, Ruby and Rust that must be compiled are (PostgreSQL,
+    MySQL, Puma…), and PHP reaches MySQL and PostgreSQL. These images are larger;
+  - **Node.js, Rails and Symfony are told they are in production** (`NODE_ENV`, `RAILS_ENV`,
+    `APP_ENV`): they took themselves to be on the machine of a developer, and could show their
+    errors to the visitors. A variable of yours wins. From the next deployment, Rails asks for
+    its key (`RAILS_MASTER_KEY` or `SECRET_KEY_BASE`): add it to the secrets before;
+  - **Angular, Docusaurus, VitePress, Eleventy, Hexo, Vue CLI**, and the exports of Next.js, Nuxt
+    and React Router are served as the plain files they are, from where their tool puts them. An
+    Express or Fastify server that also builds its pages with Vite is started, not left out;
+  - the server of PHP answers four visitors at once instead of one, and a PHP project without a
+    `public/` folder no longer shows its `.env` or its `hostrix.toml` to those who ask.
+- **Sites of plain files are served by HOSTRIX itself**, without Python on the server. The address
+  of a page inside a React, Vue or Svelte application no longer answers 404; `/about` finds
+  `about.html`; the `404.html` of the site is shown. A release, or the return to the one before,
+  is seen at once by those who had come already, and films can be read from the middle. **A folder
+  is no longer listed, nor `.env` and `hostrix.toml` shown.** Update the nodes before you deploy a
+  site on them; sites already online change at their next deployment.
 - A secret read at the very moment the master key is replaced no longer fails.
 - **A `.dockerignore` that lists the `Dockerfile`**, as many do, no longer breaks the build; and
   `[builds] network = "none"` holds for images too.

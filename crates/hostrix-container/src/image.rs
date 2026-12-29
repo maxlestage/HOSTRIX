@@ -184,12 +184,16 @@ fn beside(build: &str, requests: &[RuntimeRequest]) -> String {
             .split("&&")
             .any(|command| command.split_whitespace().next() == Some(tool))
     };
-    if first == Some(Runtime::Php) && calls("composer") {
-        text.push_str(
+    // The image of PHP reaches no database, and its frameworks ask for more.
+    if first == Some(Runtime::Php) {
+        text.push_str(if calls("composer") {
             "COPY --from=docker.io/library/composer:2 /usr/bin/composer /usr/local/bin/composer\n\
-             RUN apt-get update && apt-get install -y --no-install-recommends git unzip && \
-             rm -rf /var/lib/apt/lists/*\n",
-        );
+             RUN apt-get update && apt-get install -y --no-install-recommends \
+             git unzip libicu-dev libpq-dev libzip-dev && rm -rf /var/lib/apt/lists/* && \
+             docker-php-ext-install -j\"$(nproc)\" bcmath intl mysqli pcntl pdo_mysql pdo_pgsql zip\n"
+        } else {
+            "RUN docker-php-ext-install -j\"$(nproc)\" mysqli pdo_mysql\n"
+        });
     }
     if first == Some(Runtime::Java) {
         for (tool, image, home) in [
@@ -206,6 +210,16 @@ fn beside(build: &str, requests: &[RuntimeRequest]) -> String {
     }
     text
 }
+
+/// Of a site: without what the project keeps for itself, and with the page
+/// shown for what is not found: its `404.html`, else the only page of an
+/// application that reads the address itself. As the program of HOSTRIX
+/// does natively ([`hostrix_contracts::site`]), but for the status.
+const SITE: &str = "RUN find /www -mindepth 1 -name '.*' ! -name .well-known -prune \
+    -exec rm -rf {} + && rm -f /www/hostrix.toml && \
+    if [ -f /www/404.html ]; then echo E404:/www/404.html; \
+    elif [ \"$(find /www -name '*.html')\" = /www/index.html ]; then echo E404:/www/index.html; \
+    fi > /etc/httpd.conf\n";
 
 /// A Dockerfile for `plan`, with the runtimes of `requests`.
 pub fn generate(plan: &Plan, requests: &[RuntimeRequest]) -> HostrixResult<String> {
@@ -238,6 +252,7 @@ pub fn generate(plan: &Plan, requests: &[RuntimeRequest]) -> HostrixResult<Strin
                 );
             }
         }
+        text.push_str(SITE);
         let _ = writeln!(text, "ENV PORT={port}\nEXPOSE {port}");
         let _ = writeln!(
             text,
@@ -273,10 +288,24 @@ pub fn generate(plan: &Plan, requests: &[RuntimeRequest]) -> HostrixResult<Strin
         text,
         "ENV PATH=/app/{PYTHON}/bin:/app/node_modules/.bin:$PATH PYTHONUSERBASE=/app/{PYTHON}"
     );
+    let pairs = |env: &[(&str, &str)]| -> Vec<String> {
+        env.iter()
+            .map(|(name, value)| format!("{name}={value}"))
+            .collect()
+    };
+    let building = pairs(plan.production_build());
+    if !building.is_empty() {
+        let _ = writeln!(text, "ENV {}", building.join(" "));
+    }
     if let Some(build) = &plan.build {
         let _ = writeln!(text, "RUN {build}");
     }
     let mut env = vec![format!("PORT={port}"), "HOST=0.0.0.0".to_owned()];
+    env.extend(
+        pairs(plan.production())
+            .into_iter()
+            .filter(|pair| !building.contains(pair)),
+    );
     if plan.stack == Stack::Python {
         env.push("PYTHONUNBUFFERED=1".to_owned());
     }

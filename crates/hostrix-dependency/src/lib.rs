@@ -490,6 +490,25 @@ fn needed(dir: &Path, stack: Stack) -> HostrixResult<Vec<Runtime>> {
     })
 }
 
+/// As [`requests`], with the version `detected` in the build file of a .NET
+/// or Gradle project when no other file says one.
+pub fn requests_of(
+    dir: &Path,
+    stack: Stack,
+    detected: Option<&str>,
+) -> HostrixResult<Vec<RuntimeRequest>> {
+    let mut found = requests(dir, stack)?;
+    if let (Some(first), Some(version)) = (found.first_mut(), detected)
+        && matches!(first.runtime, Runtime::Dotnet | Runtime::Java)
+        && first.source == "default"
+        && let Ok(requirement) = clean(first.runtime, version).parse()
+    {
+        first.requirement = requirement;
+        first.source = "the build file".to_owned();
+    }
+    Ok(found)
+}
+
 /// The runtimes the project in `dir` (of `stack`) needs, with the versions
 /// it asks for.
 pub fn requests(dir: &Path, stack: Stack) -> HostrixResult<Vec<RuntimeRequest>> {

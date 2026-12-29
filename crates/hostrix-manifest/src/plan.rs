@@ -439,7 +439,44 @@ pub fn plan_for(dir: &Path) -> HostrixResult<Plan> {
     plan(manifest.as_ref(), &analysis)
 }
 
+/// Without it, the server of PHP answers one visitor at a time.
+const PHP_WORKERS: (&str, &str) = ("PHP_CLI_SERVER_WORKERS", "4");
+
+/// Rails before 7.1 writes no log and serves no asset without the last two.
+const RUBY: &[(&str, &str)] = &[
+    ("RAILS_ENV", "production"),
+    ("RACK_ENV", "production"),
+    ("RAILS_LOG_TO_STDOUT", "1"),
+    ("RAILS_SERVE_STATIC_FILES", "1"),
+];
+
 impl Plan {
+    /// What tells the frameworks of the project that they serve the public:
+    /// without it Rails, Symfony, Express… take themselves to be on the
+    /// machine of a developer, and show their errors to the visitors. What
+    /// the project sets itself wins.
+    pub fn production(&self) -> &'static [(&'static str, &'static str)] {
+        match self.stack {
+            // Not for its build, that needs its development packages.
+            Stack::Node => &[("NODE_ENV", "production")],
+            Stack::Ruby => RUBY,
+            Stack::Php if self.framework.as_deref() == Some("symfony") => {
+                &[("APP_ENV", "prod"), PHP_WORKERS]
+            }
+            Stack::Php => &[PHP_WORKERS],
+            _ => &[],
+        }
+    }
+
+    /// As [`Self::production`], for the build.
+    pub fn production_build(&self) -> &'static [(&'static str, &'static str)] {
+        match self.stack {
+            Stack::Ruby => RUBY,
+            Stack::Php if self.framework.as_deref() == Some("symfony") => &[("APP_ENV", "prod")],
+            _ => &[],
+        }
+    }
+
     fn origin(&self, field: &str) -> &'static str {
         self.origins.get(field).map_or("default", |o| o.label())
     }

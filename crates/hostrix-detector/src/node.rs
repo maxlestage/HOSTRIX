@@ -174,6 +174,30 @@ const FRAMEWORKS: &[Framework] = &[
         start: Start::Static,
     },
     Framework {
+        name: "docusaurus",
+        package: "@docusaurus/core",
+        output: Some("build"),
+        start: Start::Static,
+    },
+    Framework {
+        name: "vitepress",
+        package: "vitepress",
+        output: Some(".vitepress/dist"),
+        start: Start::Static,
+    },
+    Framework {
+        name: "eleventy",
+        package: "@11ty/eleventy",
+        output: Some("_site"),
+        start: Start::Static,
+    },
+    Framework {
+        name: "hexo",
+        package: "hexo",
+        output: Some("public"),
+        start: Start::Static,
+    },
+    Framework {
         name: "angular",
         package: "@angular/core",
         output: Some("dist"),
@@ -183,6 +207,12 @@ const FRAMEWORKS: &[Framework] = &[
         name: "create-react-app",
         package: "react-scripts",
         output: Some("build"),
+        start: Start::Static,
+    },
+    Framework {
+        name: "vue-cli",
+        package: "@vue/cli-service",
+        output: Some("dist"),
         start: Start::Static,
     },
     Framework {
@@ -222,6 +252,113 @@ const FRAMEWORKS: &[Framework] = &[
         start: Start::Script,
     },
 ];
+
+/// What makes a page, or serves it to the developer alone: a `start` script
+/// that calls one of them starts no server for the public.
+const FOR_DEVELOPERS: &[&str] = &[
+    "vite",
+    "ng serve",
+    "react-scripts start",
+    "vue-cli-service serve",
+    "astro dev",
+    "webpack serve",
+    "parcel",
+];
+
+/// The server of a project that also builds its pages with Vite, Angular…:
+/// it is what starts, and it gives the pages itself.
+fn server_beside(package: &Value) -> Option<&'static Framework> {
+    let start = script(package, "start")?;
+    if FOR_DEVELOPERS.iter().any(|tool| start.contains(tool)) {
+        return None;
+    }
+    FRAMEWORKS.iter().find(|f| {
+        f.output.is_none()
+            && package
+                .get("dependencies")
+                .and_then(|dependencies| dependencies.get(f.package))
+                .is_some()
+    })
+}
+
+/// The folder of plain files Next.js makes when its configuration asks for
+/// an export: it has no server then.
+fn next_export(dir: &Path) -> HostrixResult<bool> {
+    for file in ["next.config.ts", "next.config.mjs", "next.config.js"] {
+        if let Some(text) = read_text(dir, file)? {
+            return Ok(set_to(&text, "output", &["\"export\"", "'export'"]));
+        }
+    }
+    Ok(false)
+}
+
+/// Whether a line of `text`, a configuration in JavaScript, sets `name` to
+/// one of `values`.
+fn set_to(text: &str, name: &str, values: &[&str]) -> bool {
+    text.lines()
+        .map(str::trim_start)
+        .filter(|line| !line.starts_with("//") && !line.starts_with('*'))
+        .flat_map(|line| line.split([',', '{']))
+        .filter_map(|part| part.trim().split_once(':'))
+        .any(|(key, value)| {
+            let value = value.trim().trim_end_matches([';', '}', ' ']);
+            key.trim() == name && values.contains(&value)
+        })
+}
+
+/// Where Angular puts the site, and its server when it has one, as
+/// `angular.json` says.
+fn angular(dir: &Path) -> HostrixResult<Option<(String, Option<String>)>> {
+    let Some(config) =
+        read_text(dir, "angular.json")?.and_then(|text| serde_json::from_str::<Value>(&text).ok())
+    else {
+        return Ok(None);
+    };
+    let build = |project: &Value| {
+        ["architect", "targets"]
+            .iter()
+            .find_map(|key| project.get(key)?.get("build").cloned())
+    };
+    let Some((name, build)) = config
+        .get("projects")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter(|(_, project)| {
+            project.get("projectType").and_then(Value::as_str) != Some("library")
+        })
+        .find_map(|(name, project)| Some((name, build(project)?)))
+    else {
+        return Ok(None);
+    };
+    let path = build.pointer("/options/outputPath");
+    let base = path
+        .and_then(|path| path.as_str().or_else(|| path.get("base")?.as_str()))
+        .map_or_else(
+            || format!("dist/{name}"),
+            |base| base.trim_end_matches('/').to_owned(),
+        );
+    // The older builders put the site there, the newer beside its server.
+    let newer = build
+        .get("builder")
+        .and_then(Value::as_str)
+        .is_some_and(|builder| builder.ends_with(":application"));
+    if !newer {
+        return Ok(Some((base, None)));
+    }
+    let browser = path
+        .and_then(|path| path.get("browser")?.as_str())
+        .unwrap_or("browser");
+    let site = format!("{base}/{browser}").trim_end_matches('/').to_owned();
+    let server = build
+        .pointer("/options/ssr")
+        .is_some_and(|ssr| !matches!(ssr, Value::Bool(false) | Value::Null))
+        && build.pointer("/options/outputMode").and_then(Value::as_str) != Some("static");
+    Ok(Some((
+        site,
+        server.then(|| format!("node {base}/server/server.mjs")),
+    )))
+}
 
 /// Usual entry files of a plain Node.js server.
 const ENTRIES: &[&str] = &[
@@ -357,13 +494,22 @@ pub fn detect(dir: &Path) -> HostrixResult<Option<Finding>> {
         reasons.push("a workspace of several packages".to_owned());
     }
 
-    let framework = FRAMEWORKS
+    let mut framework = FRAMEWORKS
         .iter()
         .find(|f| has_dependency(&package, f.package));
+    if framework.is_some_and(|f| matches!(f.start, Start::Static))
+        && let Some(server) = server_beside(&package)
+    {
+        framework = Some(server);
+    }
     let mut start = framework.map(|f| f.start);
+    let mut output = framework.and_then(|f| f.output).map(str::to_owned);
+    // What builds a site whose tool is not called by a `build` script.
+    let mut builds = None;
     // What SvelteKit, as it is made, reads to know where it goes: of the
     // places it knows, the one that starts its server with Node.js.
     let mut chosen = "";
+    let mut started = None;
     if let Some(f) = framework {
         reasons.push(format!("depends on {}", f.package));
         // A server adapter turns a static framework into a server.
@@ -384,6 +530,51 @@ pub fn detect(dir: &Path) -> HostrixResult<Option<Finding>> {
                 start = Some(Start::Script);
             }
         }
+        match f.name {
+            "next" if next_export(dir)? => {
+                start = Some(Start::Static);
+                output = Some("out".to_owned());
+            }
+            // Not only made at once, but asked for as files.
+            "nuxt" if script(&package, "build").is_some_and(|s| s.contains(" generate")) => {
+                start = Some(Start::Static);
+                output = Some(".output/public".to_owned());
+            }
+            "react-router" => {
+                for file in ["react-router.config.ts", "react-router.config.js"] {
+                    if read_text(dir, file)?.is_some_and(|text| set_to(&text, "ssr", &["false"])) {
+                        start = Some(Start::Static);
+                        output = Some("build/client".to_owned());
+                    }
+                }
+            }
+            "angular" => {
+                if let Some((site, server)) = angular(dir)? {
+                    output = Some(site);
+                    started = server;
+                }
+            }
+            "vitepress" => {
+                let folder = ["docs/", "doc/", "src/", ""]
+                    .into_iter()
+                    .find(|folder| dir.join(folder).join(".vitepress").is_dir())
+                    // Not configured yet: where its page is.
+                    .or_else(|| {
+                        ["docs/", ""]
+                            .into_iter()
+                            .find(|folder| dir.join(folder).join("index.md").is_file())
+                    })
+                    .unwrap_or_default();
+                output = Some(format!("{folder}.vitepress/dist"));
+                builds = Some(match folder {
+                    "" => "npx vitepress build".to_owned(),
+                    folder => format!("npx vitepress build {}", folder.trim_end_matches('/')),
+                });
+            }
+            "eleventy" => builds = Some("npx @11ty/eleventy".to_owned()),
+            "hexo" => builds = Some("npx hexo generate".to_owned()),
+            _ => {}
+        }
     }
 
     let mut hints = Hints::default();
@@ -394,9 +585,12 @@ pub fn detect(dir: &Path) -> HostrixResult<Option<Finding>> {
             reasons.push("a build script".to_owned());
             format!("{install} && {chosen}{called} run build")
         }
-        None => install,
+        None => match builds {
+            Some(command) => format!("{install} && {command}"),
+            None => install,
+        },
     });
-    hints.output = framework.and_then(|f| f.output).map(str::to_owned);
+    hints.output = output;
     let start_script = script(&package, "start").is_some();
     let main = package
         .get("main")
@@ -404,6 +598,10 @@ pub fn detect(dir: &Path) -> HostrixResult<Option<Finding>> {
         .filter(|m| dir.join(m).is_file());
     let entry = ENTRIES.iter().find(|e| dir.join(e).is_file());
     hints.run = match start {
+        _ if started.is_some() => {
+            reasons.push("rendered by its server".to_owned());
+            started
+        }
         Some(Start::Static) => {
             reasons.push("built to plain files: nothing to start".to_owned());
             None
