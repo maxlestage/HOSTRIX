@@ -55,7 +55,7 @@ pub(crate) fn title(ui: &mut egui::Ui, text: &str) -> bool {
 pub(crate) fn logs(d: &mut Dashboard, ui: &mut egui::Ui) {
     ui.horizontal_wrapped(|ui| {
         let search = ui.add(
-            egui::TextEdit::singleline(&mut d.log_query)
+            crate::ui::field(&mut d.log_query)
                 .hint_text(t("Search the logs"))
                 .desired_width(180.0),
         );
@@ -253,9 +253,23 @@ fn app_resources(d: &Dashboard, ui: &mut egui::Ui) {
 }
 
 pub(crate) fn domains(d: &mut Dashboard, ui: &mut egui::Ui) {
+    let places = match &d.app {
+        Load::Loaded(app) => app.environments.clone(),
+        _ => Vec::new(),
+    };
+    if places.len() > 1 {
+        ui.horizontal_wrapped(|ui| {
+            for place in &places {
+                let here = d.domain_env == place.name;
+                if ui.selectable_label(here, &place.name).clicked() {
+                    d.domain_env.clone_from(&place.name);
+                }
+            }
+        });
+    }
     ui.horizontal_wrapped(|ui| {
         let typed = ui.add(
-            egui::TextEdit::singleline(&mut d.new_domain)
+            crate::ui::field(&mut d.new_domain)
                 .hint_text("shop.com")
                 .desired_width(180.0),
         );
@@ -280,6 +294,10 @@ pub(crate) fn domains(d: &mut Dashboard, ui: &mut egui::Ui) {
             ui.set_width(ui.available_width());
             ui.label(RichText::new(&domain.hostname).strong());
             ui.horizontal_wrapped(|ui| {
+                let place = places.iter().find(|place| place.id == domain.environment);
+                if let Some(place) = place.filter(|place| place.name != "production") {
+                    ui.label(&place.name);
+                }
                 let (dns, color) = if domain.verified {
                     (t("points here"), accent())
                 } else {
@@ -331,12 +349,12 @@ pub(crate) fn secrets(d: &mut Dashboard, ui: &mut egui::Ui) {
     );
     let width = ui.available_width();
     ui.add(
-        egui::TextEdit::singleline(&mut d.secret_form.0)
+        crate::ui::field(&mut d.secret_form.0)
             .hint_text(t("NAME (like API_TOKEN)"))
             .desired_width(width),
     );
     ui.add(
-        egui::TextEdit::singleline(&mut d.secret_form.1)
+        crate::ui::field(&mut d.secret_form.1)
             .password(true)
             .hint_text(t("value"))
             .desired_width(width),
@@ -493,6 +511,13 @@ fn one_user(d: &mut Dashboard, ui: &mut egui::Ui, user: &crate::model::User) {
                 d.manage("POST", format!("{path}/totp/reset"), None);
             }
         }
+        let linked = matches!(&d.info, Load::Loaded(info) if info.sign_in_with.is_some());
+        if linked {
+            let id = format!("identity {}", user.id);
+            if crate::manage::sure(ui, &mut d.managing, &id, t("Unlink from the provider")) {
+                d.manage("DELETE", format!("{path}/identity"), None);
+            }
+        }
         let close = ui.button(t("Close")).clicked();
         // Sent: the list comes back as it is now.
         d.user_changed = if close || (d.managing.sending && !before) {
@@ -522,17 +547,17 @@ pub(crate) fn users(d: &mut Dashboard, ui: &mut egui::Ui) {
     let width = ui.available_width();
     let form = &mut d.user_form;
     ui.add(
-        egui::TextEdit::singleline(&mut form.email)
+        crate::ui::field(&mut form.email)
             .hint_text(t("e-mail"))
             .desired_width(width),
     );
     ui.add(
-        egui::TextEdit::singleline(&mut form.name)
+        crate::ui::field(&mut form.name)
             .hint_text(t("name"))
             .desired_width(width),
     );
     ui.add(
-        egui::TextEdit::singleline(&mut form.password)
+        crate::ui::field(&mut form.password)
             .password(true)
             .hint_text(t("first password (12 characters or more)"))
             .desired_width(width),
@@ -559,4 +584,5 @@ pub(crate) fn users(d: &mut Dashboard, ui: &mut egui::Ui) {
         d.create_user();
     }
     crate::identities::section(d, ui);
+    crate::provider::part(d, ui);
 }

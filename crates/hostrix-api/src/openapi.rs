@@ -1901,12 +1901,14 @@ fn schemas(spec: OpenApi) -> OpenApi {
     .schema(
         "ServerAddress",
         object(
-            &["at", "also", "ip", "why_not"],
+            &["at", "also", "ip", "why_not", "applications", "applications_why_not"],
             json!({
                 "at": { "type": ["string", "null"], "description": "Where its dashboard, its API and its webhooks are." },
                 "also": { "type": ["string", "null"], "description": "The address of its configuration, where it is too when `at` was chosen from the dashboard." },
                 "ip": { "type": ["string", "null"], "description": "The address of the server on the Internet, for the DNS of a name." },
-                "why_not": { "type": ["string", "null"], "description": "Why it is not decided here." }
+                "why_not": { "type": ["string", "null"], "description": "Why it is not decided here." },
+                "applications": { "type": ["string", "null"], "description": "The domain the applications have a name under: `<application>.<domain>`." },
+                "applications_why_not": { "type": ["string", "null"], "description": "Why that one is not decided here." }
             }),
         ),
     )
@@ -2357,9 +2359,10 @@ fn schemas(spec: OpenApi) -> OpenApi {
     .schema(
         "Deployment",
         object(
-            &["id", "commit", "trigger", "status", "step", "release", "error", "created_at", "finished_at"],
+            &["id", "environment", "commit", "trigger", "status", "step", "release", "error", "created_at", "finished_at"],
             json!({
                 "id": { "type": "string" },
+                "environment": { "type": ["string", "null"], "description": "The name of its environment; null: it was deleted." },
                 "commit": { "type": "string" },
                 "trigger": { "type": "string", "enum": ["push", "manual", "rollback", "recovery"] },
                 "status": { "type": "string", "enum": ["queued", "running", "succeeded", "failed", "cancelled"] },
@@ -6596,7 +6599,8 @@ fn describe(method: &str, path: &str) -> Operation {
                         "Its own releases, instances, domains (`environment` when adding one), \
                          secrets (`NAME@environment`, over `NAME`) and volumes. Its settings replace \
                          those of `hostrix.toml` for its deployments; with `auto_deploy`, a push to \
-                         `branch` deploys it. 409 when it exists. Audited.",
+                         `branch` deploys it. With a base domain, it answers at \
+                         `<environment>-<application>.<base>`. 409 when it exists. Audited.",
                     )
                     .tag("apps")
                     .operation_id("createEnvironment")
@@ -6859,6 +6863,62 @@ fn describe(method: &str, path: &str) -> Operation {
                     .response_json(200, "Chosen", schema("DeployStrategy")),
             ),
         )),
+        ("GET", "/v1/server/sign-in") => op
+            .summary("The provider people sign in with")
+            .description("For the owners: beside the passwords, OpenID Connect.")
+            .tag("nodes")
+            .operation_id("getSignInProvider")
+            .response_json(200, "The one there is", object(&["provider", "callback", "why_not"], json!({
+                    "provider": { "type": ["object", "null"], "required": ["name", "issuer", "client_id", "secret", "trust_unverified_email"], "properties": {
+                        "name": { "type": "string" },
+                        "issuer": { "type": "string" },
+                        "client_id": { "type": "string" },
+                        "secret": { "type": "boolean", "description": "Whether HOSTRIX has a secret there: never what it is." },
+                        "trust_unverified_email": { "type": "boolean" }
+                    } },
+                    "callback": { "type": ["string", "null"], "description": "Where it sends people back: to be declared there." },
+                    "why_not": { "type": ["string", "null"], "description": "Why it is not decided here." }
+                })))
+            .response_json(503, "This server does not decide of it", schema("Problem")),
+        ("PUT", "/v1/server/sign-in") => invalid(
+            op.summary("Signs people in with a provider")
+                .description(
+                    "It is asked who it is first, then counts at once, instead of the one before. \
+                     The accounts have to exist, at the same address. 409 when the configuration \
+                     decides of it, or when HOSTRIX has no https:// address. Audited, without its \
+                     secret.",
+                )
+                .tag("nodes")
+                .operation_id("chooseSignInProvider")
+                .body(body(&["issuer", "name", "client_id"], json!({
+                    "issuer": { "type": "string", "description": "Like `https://accounts.google.com`." },
+                    "name": { "type": "string", "description": "What the button says." },
+                    "client_id": { "type": "string" },
+                    "client_secret": { "type": ["string", "null"], "description": "Without it, the one kept for this issuer and this identifier." },
+                    "trust_unverified_email": { "type": "boolean", "description": "Whether an address counts when it does not say it verified it: only for one that knows nobody but your people." }
+                })))
+                .response_json(200, "Kept", object(&["provider", "callback", "why_not"], json!({
+                    "provider": { "type": ["object", "null"], "required": ["name", "issuer", "client_id", "secret", "trust_unverified_email"], "properties": {
+                        "name": { "type": "string" },
+                        "issuer": { "type": "string" },
+                        "client_id": { "type": "string" },
+                        "secret": { "type": "boolean", "description": "Whether HOSTRIX has a secret there: never what it is." },
+                        "trust_unverified_email": { "type": "boolean" }
+                    } },
+                    "callback": { "type": ["string", "null"], "description": "Where it sends people back: to be declared there." },
+                    "why_not": { "type": ["string", "null"], "description": "Why it is not decided here." }
+                })))
+                .response_json(409, "Not on this server", schema("Problem"))
+                .response_json(503, "This server does not decide of it", schema("Problem")),
+        ),
+        ("DELETE", "/v1/server/sign-in") => op
+            .summary("Signs nobody in with a provider any more")
+            .description("The passwords go on working. Audited.")
+            .tag("nodes")
+            .operation_id("forgetSignInProvider")
+            .response(204, "None now")
+            .response_json(409, "The configuration decides of it", schema("Problem"))
+            .response_json(503, "This server does not decide of it", schema("Problem")),
         ("GET", "/v1/server/backups") => ok(
             op.summary("The backups of the whole server")
                 .description(
@@ -6904,6 +6964,35 @@ fn describe(method: &str, path: &str) -> Operation {
             .description("hostrixd starts again. Audited.")
             .tag("nodes")
             .operation_id("removeServerAddress")
+            .response_json(202, "Kept", object(&["restarts"], json!({
+                "restarts": { "type": "boolean" }
+            })))
+            .response_json(409, "Not now, or not here", schema("Problem"))
+            .response_json(503, "This server does not decide of it", schema("Problem")),
+        ("PUT", "/v1/server/domain") => invalid(
+            op.summary("Gives the applications names under a domain")
+                .description(
+                    "Each has `<application>.<domain>`, those that are there too, and its other \
+                     environments `<environment>-<application>.<domain>`. Every name under the \
+                     domain must lead to this server (a record `*`). hostrixd starts again with \
+                     it: 409 while something is deployed, or when it is not decided here. Audited.",
+                )
+                .tag("nodes")
+                .operation_id("setApplicationsDomain")
+                .body(body(&["name"], json!({
+                    "name": { "type": "string", "description": "`example.com`, or `apps.example.com`." }
+                })))
+                .response_json(202, "Kept", object(&["restarts"], json!({
+                    "restarts": { "type": "boolean", "description": "Whether hostrixd starts again with it now; else at its next start." }
+                })))
+                .response_json(409, "Not now, or not here", schema("Problem"))
+                .response_json(503, "This server does not decide of it", schema("Problem")),
+        ),
+        ("DELETE", "/v1/server/domain") => op
+            .summary("Gives the applications no more names")
+            .description("Back to the domain of the configuration, if it has one. The names given stay, until they are removed. hostrixd starts again. Audited.")
+            .tag("nodes")
+            .operation_id("removeApplicationsDomain")
             .response_json(202, "Kept", object(&["restarts"], json!({
                 "restarts": { "type": "boolean" }
             })))

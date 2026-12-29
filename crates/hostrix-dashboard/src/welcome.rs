@@ -273,7 +273,9 @@ fn form(ui: &mut egui::Ui, width: f32, first: bool, welcome: &mut Welcome) -> bo
     ui.add_space(6.0);
     let line = |ui: &mut egui::Ui, label: &str, text: &mut String, hidden: bool| {
         ui.label(label);
-        let edit = egui::TextEdit::singleline(text).password(hidden);
+        let edit = crate::ui::field(text)
+            .id_salt(("welcome", label))
+            .password(hidden);
         ui.add(edit.desired_width(width));
     };
     if first {

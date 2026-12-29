@@ -271,7 +271,7 @@ fn form(d: &mut Dashboard, ui: &mut egui::Ui) {
     ui.checkbox(&mut form.pasting, t("Paste a whole .env"));
     if form.pasting {
         ui.add(
-            egui::TextEdit::multiline(&mut form.dotenv)
+            crate::ui::text(&mut form.dotenv)
                 .code_editor()
                 .hint_text("LOG_LEVEL=info\nAPI_TOKEN=…")
                 .desired_rows(6)
@@ -279,12 +279,12 @@ fn form(d: &mut Dashboard, ui: &mut egui::Ui) {
         );
     } else {
         ui.add(
-            egui::TextEdit::singleline(&mut form.name)
+            crate::ui::field(&mut form.name)
                 .hint_text(t("NAME (like LOG_LEVEL)"))
                 .desired_width(width),
         );
         let value = ui.add(
-            egui::TextEdit::singleline(&mut form.value)
+            crate::ui::field(&mut form.value)
                 .password(form.secret)
                 .hint_text(t("value"))
                 .desired_width(width),

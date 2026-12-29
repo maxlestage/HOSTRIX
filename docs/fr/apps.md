@@ -600,7 +600,10 @@ y remplace `API_KEY`), ses volumes (hors production, `staging_data` pour
 dessus ceux de `hostrix.toml`. Un push sur sa branche le déploie quand
 `auto_deploy` le dit ; `POST /v1/apps/:id/environments/:env/deploy` déploie un
 commit, ou le dernier de sa branche. `DELETE` en supprime un, sauf production :
-ses instances s'arrêtent, ses domaines et réglages partent.
+ses instances s'arrêtent, ses domaines et réglages partent. Avec un domaine de
+base, il répond à `<environnement>-<application>.<base>` sans rien ajouter. Tout
+cela se fait aussi depuis le tableau de bord : l'onglet « Réglages » de
+l'application.
 
 `POST /v1/apps/:id/environments/:env/scale` dimensionne un environnement à la
 main : `instances` (horizontal), `memory_mib` et `cpu_millis` de chacune

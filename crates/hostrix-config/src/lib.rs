@@ -16,6 +16,7 @@
 
 mod added;
 mod chosen;
+mod provider;
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
@@ -30,6 +31,7 @@ pub use added::{ADDED_CHANNELS, AddedChannel};
 pub use chosen::{
     CHOSEN, CHOSEN_BACKUPS, Chosen, ChosenBackups, ChosenDatabases, ChosenService, fixed, variable,
 };
+pub use provider::CHOSEN_PROVIDER;
 
 /// The prefix of the environment variables read.
 pub const ENV_PREFIX: &str = "HOSTRIX_";

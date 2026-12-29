@@ -522,7 +522,11 @@ pub(crate) fn page(d: &mut Dashboard, ui: &mut egui::Ui) {
             for [name, what, value] in &mut d.services.told.clone() {
                 ui.label(format!("{name}: {what}"));
                 // Selected and copied, not changed.
-                ui.add(egui::TextEdit::singleline(value).desired_width(ui.available_width()));
+                ui.add(
+                    crate::ui::field(value)
+                        .id_salt(("told", name.as_str()))
+                        .desired_width(ui.available_width()),
+                );
             }
             let once = t("Write it down: it is never shown again.");
             ui.label(RichText::new(once).color(amber()));
@@ -788,7 +792,7 @@ fn reading(d: &mut Dashboard, ui: &mut egui::Ui) {
     if install {
         ui.label(t("Name, in lowercase letters"));
         let width = ui.available_width();
-        ui.add(egui::TextEdit::singleline(&mut form.name).desired_width(width));
+        ui.add(crate::ui::field(&mut form.name).desired_width(width));
         if d.services.projects.is_empty() {
             let none = t("This organisation has no project yet: make one first.");
             ui.label(RichText::new(none).color(amber()));
@@ -829,7 +833,8 @@ fn settings(d: &mut Dashboard, ui: &mut egui::Ui, all: &[Setting]) {
         let typed = d.services.form.settings.entry(setting.name.clone());
         let hidden = setting.secret || setting.generate.is_some();
         ui.add(
-            egui::TextEdit::singleline(typed.or_default())
+            crate::ui::field(typed.or_default())
+                .id_salt(("setting", &setting.name))
                 .password(hidden)
                 .hint_text(own)
                 .desired_width(ui.available_width()),

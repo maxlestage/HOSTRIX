@@ -200,6 +200,27 @@ fn ones_own_account_is_kept_safe_from_the_phone() {
     assert!(d.mine.form.password.is_empty() && d.mine.factor.is_none());
     assert!(matches!(&d.me, Load::Loaded(me) if me.two_factor));
     narrow(&mut d, &ctx);
+    // Another phone: new codes, or off, with the password and a code.
+    d.mine.form.password = "correct horse".into();
+    d.mine.form.code = " aaaa-bbbb ".into();
+    fake.ok(
+        "/v1/me/recovery-codes",
+        serde_json::json!({ "recovery_codes": ["eeee-ffff"] }),
+    );
+    d.renew_codes();
+    let proof = serde_json::json!({ "password": "correct horse", "code": "aaaa-bbbb" });
+    assert_eq!(sent(&fake, "POST", "/v1/me/recovery-codes"), proof);
+    frame(&ctx, &mut d);
+    assert_eq!(d.mine.codes, ["eeee-ffff"]);
+    assert!(d.mine.form.password.is_empty());
+    d.mine.form.password = "correct horse".into();
+    d.mine.form.code = "eeee-ffff".into();
+    fake.answer("/v1/me/totp/disable", Ok(String::new()));
+    d.disable_factor();
+    frame(&ctx, &mut d);
+    assert!(matches!(&d.me, Load::Loaded(me) if !me.two_factor));
+    assert!(d.mine.codes.is_empty(), "they open nothing any more");
+    narrow(&mut d, &ctx);
     // Signed out elsewhere, once.
     fake.answer("/v1/me/sessions/ses_2", Ok(String::new()));
     d.end_session(Some("ses_2"));
@@ -651,6 +672,33 @@ fn an_application_is_set_and_deleted_once_its_name_is_typed() {
     let on_nodes = "/v1/apps/shop/nodes";
     let there = |chosen: serde_json::Value| serde_json::json!({ "override": chosen, "running": false, "mode": "native", "online": 2 });
     fake.ok(on_nodes, there(serde_json::Value::Null));
+    fake.ok(
+        "/v1/apps/shop/environments",
+        serde_json::json!([
+            { "id": "env_1", "name": "production", "current_release": "rel_1", "settings": {} },
+            { "id": "env_2", "name": "staging", "current_release": null, "settings": {
+                "branch": "a-branch-with-a-long-name", "auto_deploy": false, "memory_mib": 256,
+                "env": { "LOG_LEVEL": "debug" } } }]),
+    );
+    fake.ok(
+        "/v1/apps/shop/access",
+        serde_json::json!([{ "user": "usr_2", "email": "a-very-long-name@example.com",
+            "name": "Someone with a long name", "role": "developer", "environment": "staging",
+            "given_at": "2026-12-26T10:00:00Z", "given_by": null }]),
+    );
+    let link = |name: &str| serde_json::json!({ "app": "app_2", "name": name, "since": "2026-12-26T10:00:00Z" });
+    fake.ok(
+        "/v1/apps/shop/network",
+        serde_json::json!({ "app": "app_1", "between_apps": "restricted", "enforced": true,
+            "service_port": 24600, "variable": "HOSTRIX_SERVICE_SHOP", "pending": null,
+            "reaches": [link("the-long-name-of-an-api")], "reached_by": [link("blog")] }),
+    );
+    let how = serde_json::json!({ "override": null, "current": { "release": "rel_1",
+        "version": 8, "mode": "native", "decided_by": "hostrix",
+        "reasons": ["the stack node runs natively, without any container of its own"] } });
+    fake.ok("/v1/apps/shop/mode", how.clone());
+    let replaced = |chosen: serde_json::Value| serde_json::json!({ "override": chosen, "running": "zero_downtime" });
+    fake.ok("/v1/apps/shop/strategy", replaced(serde_json::Value::Null));
     d.open_tab(AppTab::Settings);
     frame(&ctx, &mut d);
     assert!(matches!(&d.settings.on_nodes, Load::Loaded(at) if at.online == 2));
@@ -659,6 +707,7 @@ fn an_application_is_set_and_deleted_once_its_name_is_typed() {
     let Load::Loaded(now) = d.settings.autoscale.clone() else {
         panic!("{:?}", d.settings.autoscale);
     };
+    let scaled = now.clone();
     d.settings.changed = Some(crate::settings::Autoscale {
         cpu_high_percent: 60,
         ..now
@@ -675,6 +724,123 @@ fn an_application_is_set_and_deleted_once_its_name_is_typed() {
     assert_eq!(titles[4], "At fixed hours (UTC): clean");
     assert_eq!(titles[5], "Folder of the application in its repository");
     assert_eq!(needs.items[5].choices.len(), 3);
+    let Load::Loaded(all) = d.settings.places.all.clone() else {
+        panic!("{:?}", d.settings.places.all);
+    };
+    let staging = all[1].clone();
+    // Someone else works on it, on one environment; another gets a role.
+    let (access, network) = ("/v1/apps/shop/access", "/v1/apps/shop/network");
+    assert!(matches!(&d.settings.access, Load::Loaded(all) if all.len() == 1));
+    let Load::Loaded(all) = d.settings.access.clone() else {
+        panic!("{:?}", d.settings.access);
+    };
+    d.take_access("shop", &all[0]);
+    let one = format!("{access}/usr_2?environment=staging");
+    assert_eq!(count(&fake, "DELETE", &one), 1);
+    frame(&ctx, &mut d);
+    d.settings.person.email = " ana@example.com ".into();
+    narrow(&mut d, &ctx);
+    d.give_access("shop");
+    assert_eq!(
+        sent(&fake, "PUT", &format!("{access}/ana%40example.com")),
+        serde_json::json!({ "role": "developer" })
+    );
+    frame(&ctx, &mut d);
+    assert!(d.settings.person.email.is_empty());
+    d.link_apps("shop", "api", true);
+    assert_eq!(count(&fake, "PUT", &format!("{network}/reaches/api")), 1);
+    frame(&ctx, &mut d);
+    // How many there may be, alone, then with when they come and go.
+    let now = scaled;
+    let mut next = now.clone();
+    next.bounds.max_instances = 2;
+    let bounds = "/v1/apps/shop/environments/production/bounds";
+    d.keep_autoscale("shop", &now, &next);
+    assert_eq!(
+        sent(&fake, "PUT", bounds),
+        serde_json::json!({ "min_instances": 1, "max_instances": 2 })
+    );
+    frame(&ctx, &mut d);
+    assert_eq!(count(&fake, "PUT", "/v1/apps/shop/autoscaling"), 0);
+    next.cpu_high_percent = 60;
+    d.keep_autoscale("shop", &now, &next);
+    let kept = sent(&fake, "PUT", "/v1/apps/shop/autoscaling");
+    assert_eq!(
+        (&kept["cpu_high_percent"], kept.get("bounds")),
+        (&60.into(), None)
+    );
+    assert_eq!(count(&fake, "PUT", bounds), 2);
+    frame(&ctx, &mut d);
+    // Another branch, another repository.
+    let Load::Loaded(detail) = d.app.clone() else {
+        panic!("{:?}", d.app);
+    };
+    let typed = |what: &str, branch: &str, auto: bool| crate::places::Typed {
+        what: what.into(),
+        branch: branch.into(),
+        auto,
+    };
+    let app = "/v1/apps/shop";
+    let had = detail.app.repository.clone().unwrap_or_default();
+    d.settings.places.source = Some(typed(&had, "next", true));
+    narrow(&mut d, &ctx);
+    d.follow_source("shop");
+    assert_eq!(
+        sent(&fake, "PATCH", app),
+        serde_json::json!({ "auto_deploy": true, "branch": "next" })
+    );
+    frame(&ctx, &mut d);
+    d.settings.places.source = Some(typed(" max/other ", &detail.app.branch, false));
+    d.follow_source("shop");
+    assert_eq!(
+        sent(&fake, "PUT", &format!("{app}/repository")),
+        serde_json::json!({ "repository": "max/other" }),
+        "its own branch"
+    );
+    frame(&ctx, &mut d);
+    // Its other environments: what is not shown is kept.
+    let places = format!("{app}/environments");
+    d.settings.places.new = typed(" qa ", "", true);
+    d.add_place("shop");
+    assert_eq!(
+        sent(&fake, "POST", &places),
+        serde_json::json!({ "name": "qa", "auto_deploy": true })
+    );
+    frame(&ctx, &mut d);
+    d.settings.places.changed = Some(typed("staging", "develop", true));
+    narrow(&mut d, &ctx);
+    d.change_place("shop", &staging);
+    assert_eq!(
+        sent(&fake, "PUT", &format!("{places}/staging")),
+        serde_json::json!({ "branch": "develop", "auto_deploy": true,
+            "memory_mib": 256, "env": { "LOG_LEVEL": "debug" } })
+    );
+    frame(&ctx, &mut d);
+    // In a container: confirmed first. Little by little, at the next version.
+    let (mode, strategy) = ("/v1/apps/shop/mode", "/v1/apps/shop/strategy");
+    d.settings.mode_wanted = Some(Some("container".into()));
+    narrow(&mut d, &ctx);
+    assert_eq!(count(&fake, "POST", mode), 0);
+    fake.ok(mode, how.clone());
+    d.choose_mode("shop", Some("container"));
+    assert_eq!(
+        sent(&fake, "POST", mode),
+        serde_json::json!({ "mode": "container" })
+    );
+    fake.ok(mode, how);
+    frame(&ctx, &mut d);
+    assert_eq!(d.settings.mode_wanted, None);
+    fake.ok(strategy, replaced("canary".into()));
+    d.choose_strategy("shop", Some("canary"));
+    assert_eq!(
+        sent(&fake, "PUT", strategy),
+        serde_json::json!({ "strategy": "canary" })
+    );
+    fake.ok(strategy, replaced("canary".into()));
+    narrow(&mut d, &ctx);
+    assert!(
+        matches!(&d.settings.strategy, Load::Loaded(s) if s.chosen.as_deref() == Some("canary"))
+    );
     // On the nodes too, whatever its repository says.
     fake.ok(on_nodes, there(true.into()));
     d.choose_nodes("shop", Some(true));
@@ -1033,6 +1199,141 @@ fn the_databases_of_a_server_are_turned_on_from_its_page() {
 }
 
 #[test]
+fn what_is_typed_goes_on_while_the_page_changes_above() {
+    let fake = server();
+    let (mut d, ctx) = with_apps(&fake);
+    d.open(Screen::Users);
+    narrow(&mut d, &ctx);
+    let typing = |d: &mut Dashboard, text: &str, at: Option<egui::Pos2>| {
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at.unwrap_or_default(),
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let mut events = vec![egui::Event::Text(text.into())];
+        if let Some(at) = at {
+            events = vec![egui::Event::PointerMoved(at), button(true), button(false)];
+        }
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(320.0, 2000.0),
+            )),
+            events,
+            ..egui::RawInput::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| d.show(ui));
+        output.textures_delta.clear();
+        output.shapes
+    };
+    let shapes = typing(&mut d, "", None);
+    let field = shapes.iter().find_map(|one| match &one.shape {
+        egui::Shape::Text(text) if text.galley.text() == "e-mail" => Some(text.pos),
+        _ => None,
+    });
+    let field = field.unwrap() + egui::vec2(20.0, 8.0);
+    typing(&mut d, "", Some(field));
+    typing(&mut d, "a", None);
+    // A message, then none; a list that is there, then asked again.
+    d.said = Some((false, "no".into()));
+    typing(&mut d, "b", None);
+    d.said = None;
+    typing(&mut d, "c", None);
+    d.users = Load::Loading;
+    typing(&mut d, "d", None);
+    typing(&mut d, "e", None);
+    assert_eq!(d.user_form.email, "abcde");
+}
+
+#[test]
+fn what_an_action_said_is_seen_wherever_the_page_is() {
+    let fake = server();
+    let (mut d, ctx) = with_apps(&fake);
+    let below = egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("said-below"));
+    let shown = |ctx: &egui::Context| ctx.memory(|m| m.areas().visible_last_frame(&below));
+    // Its place is at the top of this page, on the screen.
+    d.open(Screen::Users);
+    d.said = Some((false, "it does not answer".into()));
+    narrow(&mut d, &ctx);
+    assert!(!shown(&ctx));
+    // Out of sight there.
+    d.open(Screen::Overview);
+    d.said = Some((
+        false,
+        "it does not answer, and says so with many words".into(),
+    ));
+    narrow(&mut d, &ctx);
+    assert!(shown(&ctx));
+    d.said = None;
+    narrow(&mut d, &ctx);
+    assert!(!shown(&ctx));
+}
+
+#[test]
+fn the_owner_chooses_who_people_sign_in_with() {
+    let fake = server();
+    let (mut d, ctx) = with_apps(&fake);
+    let path = "/v1/server/sign-in";
+    let provided = |one: serde_json::Value| {
+        serde_json::json!({ "provider": one, "why_not": null,
+            "callback": "https://hostrix.example.com/" })
+    };
+    let refused = Failure {
+        status: 403,
+        message: "for the owners".into(),
+    };
+    fake.answer(path, Err(refused));
+    d.open(Screen::Users);
+    narrow(&mut d, &ctx);
+    assert_eq!(d.provider.seen, Load::NotAsked, "nothing for the others");
+
+    fake.ok(path, provided(serde_json::Value::Null));
+    d.open(Screen::Users);
+    for kind in ["", "Google", "GitLab", "Microsoft", "Another one"] {
+        d.provider.kind = kind.into();
+        narrow(&mut d, &ctx);
+        assert_eq!(d.provider.body(), None, "{kind}: not enough");
+    }
+    d.provider.client_id = " hostrix ".into();
+    d.provider.trust = true;
+    d.provider.kind = "Google".into();
+    let google = d.provider.body().unwrap();
+    assert_eq!(google["issuer"], "https://accounts.google.com");
+    assert_eq!(google["trust_unverified_email"], false, "it says it");
+    d.provider.kind = "Microsoft".into();
+    assert_eq!(d.provider.body(), None, "its tenant");
+    d.provider.place = "0f1e".into();
+    d.provider.secret = "s3cr3t".into();
+    let body = serde_json::json!({ "name": "Microsoft", "client_id": "hostrix",
+        "issuer": "https://login.microsoftonline.com/0f1e/v2.0",
+        "client_secret": "s3cr3t", "trust_unverified_email": true });
+
+    // Refused: what is typed stays.
+    let silent = Failure {
+        status: 400,
+        message: "it does not answer".into(),
+    };
+    fake.answer(path, Err(silent));
+    d.choose_provider();
+    assert_eq!(sent(&fake, "PUT", path), body);
+    narrow(&mut d, &ctx);
+    assert!(matches!(d.said, Some((false, _))) && !d.provider.secret.is_empty());
+    let one = serde_json::json!({ "name": "Microsoft", "client_id": "hostrix", "secret": true,
+        "issuer": "https://login.microsoftonline.com/0f1e/v2.0", "trust_unverified_email": true });
+    fake.ok(path, provided(one.clone()));
+    d.choose_provider();
+    fake.ok(path, provided(one));
+    narrow(&mut d, &ctx);
+    narrow(&mut d, &ctx);
+    assert!(d.provider.secret.is_empty(), "no longer here");
+    assert!(matches!(&d.provider.seen, Load::Loaded(now) if now.provider.is_some()));
+    fake.answer(path, Ok(String::new()));
+    d.forget_provider();
+    assert_eq!(count(&fake, "DELETE", path), 1);
+}
+
+#[test]
 fn a_machine_is_added_to_the_nodes_with_one_line() {
     let fake = server();
     let (mut d, ctx) = with_apps(&fake);
@@ -1309,6 +1610,28 @@ fn hostrix_goes_to_a_name_from_the_page_of_the_server() {
     d.leave_name();
     narrow(&mut d, &ctx);
     assert_eq!(count(&fake, "DELETE", path), 1);
+
+    // The domain of the applications, typed as its record is.
+    let domain = "/v1/server/domain";
+    d.address.domain = " *.Example.com ".into();
+    fake.ok(domain, serde_json::json!({ "restarts": true }));
+    d.take_domain();
+    let body = serde_json::json!({ "name": "example.com" });
+    assert_eq!(sent(&fake, "PUT", domain), body);
+    narrow(&mut d, &ctx);
+    narrow(&mut d, &ctx);
+    d.supply_data(&Key::Supply, &Ok(at(ip, None).to_string()));
+    assert!(d.supply.coming.is_some(), "the one before still answers");
+    let mut there = at(ip, None);
+    there["applications"] = "example.com".into();
+    fake.ok(path, there.clone());
+    d.supply_data(&Key::Supply, &Ok(there.to_string()));
+    assert!(d.supply.coming.is_none());
+    narrow(&mut d, &ctx);
+    narrow(&mut d, &ctx);
+    assert!(
+        matches!(&d.address.seen, Load::Loaded(seen) if seen.applications.as_deref() == Some("example.com"))
+    );
 }
 
 #[test]

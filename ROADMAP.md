@@ -612,3 +612,13 @@ Objectif : prouver, puis publier.
 - [x] 48.53 Un deuxième serveur rejoint le premier avec une seule ligne, donnée par la page Nœuds : à usage unique, valable une heure ; les nœuds passent par le port 443, rien à ouvrir
 - [x] 48.54 Les nœuds et la recherche des vulnérabilités s'activent depuis leurs pages ; un nœud se retire depuis la sienne et son nom peut resservir
 - [x] 48.55 Une application va sur les nœuds depuis ses réglages, sans changer son dépôt
+- [x] 48.56 La connexion avec Google, GitLab, Microsoft ou son propre fournisseur se choisit depuis la page Utilisateurs, par le propriétaire : essayée, puis utilisée aussitôt
+- [x] 48.57 Ce qu'une action répond se voit où que soit la page : en bas de l'écran quand sa place, en haut, n'est pas visible
+- [x] 48.58 Comment tourne une application (programme ou conteneur) et comment une nouvelle version prend la place de l'ancienne se choisissent dans ses réglages
+- [x] 48.59 Ce qu'on tape continue pendant que la page change au-dessus : un champ perdait son curseur dès qu'un message ou une liste bougeait
+- [x] 48.60 Qui d'autre travaille sur une application, lesquelles elle appelle et combien d'instances elle peut avoir se décident dans ses réglages ; un compte se délie du fournisseur dans la page Utilisateurs
+- [x] 48.61 Changer de téléphone : le second facteur s'enlève et ses codes se refont depuis la page du compte
+- [x] 48.62 Un autre environnement, une autre branche, un autre dépôt se choisissent dans les réglages d'une application ; un environnement a son adresse sous le domaine de base dès sa création
+- [x] 48.63 Le domaine des applications se choisit depuis la page Serveur : chacune a aussitôt son adresse, celles qui étaient déjà là aussi
+- [x] 48.64 Les aperçus des demandes de fusion s'activent depuis la page GitHub
+- [x] 48.65 La page d'une application l'ouvre : ses adresses sont des liens, avec leur environnement ; sans adresse, elle dit comment en avoir une

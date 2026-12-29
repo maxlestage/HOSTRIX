@@ -185,6 +185,12 @@ async fn create_environment(req: Request) -> Result<Response, ApiError> {
         let _ = stores.environments().delete(environment.id).await;
         return Err(error.into());
     }
+    // Its sub-domain under the base domain, routed from its first release.
+    if let Some(domains) = &state(&req).domains
+        && let Err(error) = domains.add_automatic_to(app.id, &environment.name).await
+    {
+        tracing::warn!(app = %app.name, environment = %environment.name, %error, "no automatic sub-domain");
+    }
     audit(
         &req,
         who.user.id,

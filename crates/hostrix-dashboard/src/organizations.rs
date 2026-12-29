@@ -239,7 +239,7 @@ pub(crate) fn page(d: &mut Dashboard, ui: &mut egui::Ui) {
     ui.add_space(8.0);
     ui.label(RichText::new(t("A new organisation")).strong());
     ui.horizontal_wrapped(|ui| {
-        let name = egui::TextEdit::singleline(&mut d.organizations.name);
+        let name = crate::ui::field(&mut d.organizations.name);
         ui.add(name.hint_text(t("name")).desired_width(180.0));
         let name = d.organizations.name.trim().to_owned();
         let ready = !name.is_empty() && !d.managing.sending;
@@ -311,7 +311,11 @@ fn limits(d: &mut Dashboard, ui: &mut egui::Ui, now: &Quotas) {
     ];
     for (name, typed) in names.into_iter().zip(typed.iter_mut()) {
         ui.horizontal_wrapped(|ui| {
-            ui.add(egui::TextEdit::singleline(typed).desired_width(60.0));
+            ui.add(
+                crate::ui::field(typed)
+                    .id_salt(("limit", name))
+                    .desired_width(60.0),
+            );
             ui.label(t(name));
         });
     }
@@ -358,7 +362,7 @@ fn projects(d: &mut Dashboard, ui: &mut egui::Ui, whole: &Whole) {
         });
     }
     ui.horizontal_wrapped(|ui| {
-        let name = egui::TextEdit::singleline(&mut d.organizations.project);
+        let name = crate::ui::field(&mut d.organizations.project);
         ui.add(name.hint_text(t("A new project")).desired_width(180.0));
         let name = d.organizations.project.trim().to_owned();
         let ready = !name.is_empty() && !d.managing.sending;
@@ -455,7 +459,7 @@ fn invited(d: &mut Dashboard, ui: &mut egui::Ui) {
         _ => {}
     }
     let width = ui.available_width().min(320.0);
-    let email = egui::TextEdit::singleline(&mut d.organizations.invite.0);
+    let email = crate::ui::field(&mut d.organizations.invite.0);
     ui.add(email.hint_text(t("e-mail")).desired_width(width));
     roles(ui, &ROLES, &mut d.organizations.invite.1);
     let ready = d.organizations.invite.0.contains('@') && !d.managing.sending;

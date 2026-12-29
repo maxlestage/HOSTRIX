@@ -37,6 +37,31 @@ it publishes it as a GitHub release of this repository only when
   other machine could have it.
 - **The vulnerabilities are looked up as soon as asked for** on the page of an application,
   without editing the configuration of the server.
+- **The domain of the applications** is chosen from the page Server: with a record `*` that leads to
+  the server, each application has `<application>.example.com` at once, those that were there too.
+  It took the configuration file, and an application made before it got nothing. `PUT` and
+  `DELETE /v1/server/domain`.
+- **The page of an application opens it**: its addresses are links, each with its environment, as the
+  deployments are; one without any says how to have one.
+- **The previews of the pull requests** are turned on from the page GitHub.
+- **Another environment, another branch, another repository** are chosen in the settings of an
+  application, and a domain says which environment it is for. With a base domain, an environment has
+  its own address at once, `<environment>-<application>.<base>`: only the previews had one.
+- **A new phone**: the second factor is turned off, or its codes made again, from the page of one's
+  account.
+- **Who else works on an application, and which others it calls, are decided in its settings**, with
+  how many instances it may have. An account linked to the wrong person at the provider is unlinked
+  from the page Users. These asked for the API.
+- **What an action answers is seen wherever the page is**: at the bottom of the screen while its
+  place, at the top of the page, is out of sight. A touch takes it away.
+- **What is typed goes on while the page changes**: a message that came or went above, a list
+  that grew, and the field being typed in lost its cursor after a letter.
+- **How an application runs, and how a new version takes the place of the one before, are chosen
+  from its settings** (a program of the server or a container; without interruption, one after the
+  other, at once, or little by little): no file to change, no terminal.
+- **Signing in with Google, GitLab, Microsoft or one's own provider is chosen from the
+  dashboard** (*Users → Signing in without a password*), by an owner: tried first, then used at
+  once. `GET`, `PUT` and `DELETE /v1/server/sign-in`.
 - **A node that stops answering no longer keeps the visitors waiting**: after five seconds, they
   go to the other instances, long before the node is said lost. A request that only reads
   (`GET`, `HEAD`, `OPTIONS`) goes once to another instance when the first one ends without a word.

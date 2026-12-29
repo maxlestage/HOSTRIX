@@ -35,7 +35,7 @@ pub(crate) fn preferences(d: &mut Dashboard, ui: &mut egui::Ui) {
 pub(crate) fn search(d: &mut Dashboard, ui: &mut egui::Ui) -> bool {
     let width = ui.available_width().min(320.0);
     let typed = ui.add(
-        egui::TextEdit::singleline(&mut d.search)
+        crate::ui::field(&mut d.search)
             .hint_text(t("Search: applications, nodes, pages"))
             .desired_width(width),
     );

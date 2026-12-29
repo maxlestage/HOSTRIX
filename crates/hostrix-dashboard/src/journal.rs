@@ -114,7 +114,7 @@ pub(crate) fn page(d: &mut Dashboard, ui: &mut egui::Ui) {
         return;
     }
     ui.horizontal_wrapped(|ui| {
-        let search = egui::TextEdit::singleline(&mut d.journal.action);
+        let search = crate::ui::field(&mut d.journal.action);
         let search = ui.add(search.hint_text("app.deploy").desired_width(180.0));
         let enter = search.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         if ui.button(t("Search")).clicked() || enter {

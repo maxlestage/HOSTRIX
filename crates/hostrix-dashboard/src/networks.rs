@@ -434,7 +434,7 @@ fn rules(d: &mut Dashboard, ui: &mut egui::Ui, network: &Network, group: &Group)
     let text = t("What, then with whom: tcp:443, udp:53 group:web, icmp 10.0.1.0/24");
     ui.label(RichText::new(text).color(muted()).size(12.0));
     let width = ui.available_width();
-    ui.add(egui::TextEdit::singleline(&mut form.rule).desired_width(width));
+    ui.add(crate::ui::field(&mut form.rule).desired_width(width));
     let typed = Rule::typed(&form.rule);
     ui.horizontal_wrapped(|ui| {
         let save = egui::Button::new(t("Save"));
@@ -496,14 +496,14 @@ fn entrances(d: &mut Dashboard, ui: &mut egui::Ui, network: &Network) {
     };
     let width = ui.available_width();
     ui.label(t("Name, in lowercase letters"));
-    ui.add(egui::TextEdit::singleline(&mut typed.name).desired_width(width));
+    ui.add(crate::ui::field(&mut typed.name).desired_width(width));
     ui.label(t("Address of the server, and port"));
-    ui.add(egui::TextEdit::singleline(&mut typed.listen).desired_width(width));
+    ui.add(crate::ui::field(&mut typed.listen).desired_width(width));
     ui.label(t("Who answers: a machine, or a group (group:web)"));
-    ui.add(egui::TextEdit::singleline(&mut typed.to).desired_width(width));
+    ui.add(crate::ui::field(&mut typed.to).desired_width(width));
     ui.horizontal_wrapped(|ui| {
         ui.label(t("On port"));
-        ui.add(egui::TextEdit::singleline(&mut form.port).desired_width(64.0));
+        ui.add(crate::ui::field(&mut form.port).desired_width(64.0));
         for protocol in ["tcp", "udp"] {
             ui.selectable_value(&mut typed.protocol, protocol.to_owned(), protocol);
         }
@@ -619,10 +619,10 @@ fn peers(d: &mut Dashboard, ui: &mut egui::Ui, network: &Network) {
     };
     let width = ui.available_width();
     ui.label(t("Name, in lowercase letters"));
-    ui.add(egui::TextEdit::singleline(&mut form.peer).desired_width(width));
+    ui.add(crate::ui::field(&mut form.peer).desired_width(width));
     if other {
         ui.label(t("What the other network says of itself"));
-        ui.add(egui::TextEdit::singleline(&mut form.link).desired_width(width));
+        ui.add(crate::ui::field(&mut form.link).desired_width(width));
         ui.label(t("What this one says of itself, to be given over there:"));
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(&vpn.link).monospace());
@@ -650,9 +650,9 @@ fn new_network(d: &mut Dashboard, ui: &mut egui::Ui) {
     let sending = d.machines.form.sending;
     let form = &mut d.machines.network;
     ui.label(t("Name, in lowercase letters"));
-    ui.add(egui::TextEdit::singleline(&mut form.name).desired_width(width));
+    ui.add(crate::ui::field(&mut form.name).desired_width(width));
     ui.label(t("Its addresses"));
-    ui.add(egui::TextEdit::singleline(&mut form.range).desired_width(width));
+    ui.add(crate::ui::field(&mut form.range).desired_width(width));
     ui.add_space(6.0);
     let ready = !sending && !form.name.trim().is_empty() && form.range.contains('/');
     let button = egui::Button::new(t("Create the network")).min_size(egui::vec2(width, 40.0));

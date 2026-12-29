@@ -96,7 +96,7 @@ défaut : un fichier vide fonctionne. L'exemple commenté est
 
 | Clé | Par défaut | Sens |
 | --- | --- | --- |
-| `base` | aucune | Chaque application reçoit `<nom>.<base>` ; le joker `*.<base>` doit pointer vers le serveur |
+| `base` | aucune | Chaque application reçoit `<nom>.<base>` ; le joker `*.<base>` doit pointer vers le serveur. Se choisit aussi depuis la page « Serveur » du tableau de bord, quand le fichier n'en dit rien |
 | `server_addresses` | trouvées seules | Les adresses publiques du serveur, à dire quand il est derrière un routeur qui les traduit : un domaine personnalisé est vérifié s'il ne résout que vers elles |
 
 ## `[network]`

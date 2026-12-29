@@ -9471,7 +9471,7 @@ mod oidc {
     use super::*;
 
     async fn setup() -> (tempfile::TempDir, Provider, Stores, TestClient, String) {
-        let (dir, mut state, roles) = state_with_every_role().await;
+        let (dir, state, roles) = state_with_every_role().await;
         let provider = Provider::start().await;
         let settings = Settings {
             issuer: provider.issuer.clone(),
@@ -9481,9 +9481,8 @@ mod oidc {
             redirect_uri: "https://hostrix.example.com/".into(),
             trust_email: false,
         };
-        state.sign_on = Some(Arc::new(
-            SignOn::new(settings, Arc::new(SystemClock)).unwrap(),
-        ));
+        let sign_on = SignOn::new(settings, Arc::new(SystemClock)).unwrap();
+        state.sign_on.set(Some(sign_on));
         let owner = roles.iter().find(|(r, _)| *r == Role::Owner).unwrap();
         let (stores, auth) = (state.stores.clone(), owner.1.clone());
         (dir, provider, stores, TestClient::new(app(state)), auth)
@@ -9618,8 +9617,75 @@ mod oidc {
         for path in ["/v1/auth/oidc/start", "/v1/auth/oidc/finish"] {
             let (status, said) = post(&client, path, json!({})).await;
             assert_eq!(status, 503);
-            assert!(said["detail"].as_str().unwrap().contains("[oidc]"));
+            assert!(said["detail"].as_str().unwrap().contains("page Users"));
         }
+    }
+
+    /// Keeps what it is given, once asked.
+    #[derive(Default)]
+    struct Keeper(std::sync::Mutex<Option<crate::provider::NewProvider>>);
+
+    #[async_trait::async_trait]
+    impl crate::provider::Providers for Keeper {
+        fn provided(&self) -> crate::provider::Provided {
+            let new = self.0.lock().unwrap().clone();
+            crate::provider::Provided {
+                provider: new.map(|new| crate::provider::Provider {
+                    name: new.name,
+                    issuer: new.issuer,
+                    client_id: new.client_id,
+                    secret: new.client_secret.is_some(),
+                    trust_unverified_email: new.trust_unverified_email,
+                }),
+                ..Default::default()
+            }
+        }
+        async fn choose(
+            &self,
+            new: crate::provider::NewProvider,
+        ) -> HostrixResult<crate::provider::Provided> {
+            *self.0.lock().unwrap() = Some(new);
+            Ok(self.provided())
+        }
+        fn forget(&self) -> HostrixResult<crate::provider::Provided> {
+            *self.0.lock().unwrap() = None;
+            Ok(self.provided())
+        }
+    }
+
+    #[tokio::test]
+    async fn an_owner_chooses_the_provider_and_its_secret_is_never_said_again() {
+        const PATH: &str = "/v1/server/sign-in";
+        let (_dir, mut state, roles) = state_with_every_role().await;
+        let keeper = Arc::new(Keeper::default());
+        state.providers = Some(Arc::clone(&keeper) as Arc<dyn crate::provider::Providers>);
+        let stores = state.stores.clone();
+        let client = TestClient::new(app(state));
+        let as_role = |role: Role| roles.iter().find(|(r, _)| *r == role).unwrap().1.clone();
+        let (owner, admin) = (as_role(Role::Owner), as_role(Role::Admin));
+
+        // It says who is an owner: nobody else decides of it.
+        let new = json!({ "issuer": "https://accounts.google.com", "name": "Google",
+            "client_id": "hostrix", "client_secret": "s3cr3t-value" });
+        let asked = client.put(PATH).header("authorization", &admin).json(&new);
+        assert_eq!(asked.await.status(), 403);
+        let chosen = client.put(PATH).header("authorization", &owner).json(&new);
+        let chosen = chosen.await;
+        assert_eq!(chosen.status(), 200);
+        assert_eq!(chosen.json::<Value>()["provider"]["secret"], true);
+        let kept = keeper.0.lock().unwrap().clone().unwrap();
+        assert_eq!(kept.client_secret.unwrap().expose(), "s3cr3t-value");
+
+        let shown = client.get(PATH).header("authorization", &owner).await;
+        let written = stores.audit().list(&AuditQuery::default()).await.unwrap();
+        let written = serde_json::to_string(&written).unwrap();
+        assert!(written.contains("server.sign_in") && written.contains("accounts.google.com"));
+        for text in [shown.json::<Value>().to_string(), written] {
+            assert!(!text.contains("s3cr3t"), "{text}");
+        }
+        let gone = client.delete(PATH).header("authorization", &owner).await;
+        assert_eq!(gone.status(), 204);
+        assert!(keeper.0.lock().unwrap().is_none());
     }
 }
 
@@ -10945,6 +11011,10 @@ mod machines {
         async fn move_to(&self, _name: Option<String>) -> HostrixResult<bool> {
             Ok(true)
         }
+
+        async fn name_applications(&self, _domain: Option<String>) -> HostrixResult<bool> {
+            Ok(true)
+        }
     }
 
     #[tokio::test]
@@ -10978,6 +11048,26 @@ mod machines {
         assert!(
             entries.contains("server.address_removed")
                 && entries.contains("\"hostrix.example.com\"")
+        );
+
+        // The domain of the applications, typed as its record is.
+        let domain = "/v1/server/domain";
+        let new = named("*.Apps.example.com");
+        assert_eq!(w.status("PUT", domain, developer, new.clone()).await, 403);
+        assert_eq!(w.status("PUT", domain, admin, named("nodot")).await, 400);
+        let (status, kept) = w.call("PUT", domain, admin, new).await;
+        assert_eq!(status, 202, "{kept}");
+        documented::conforms(&doc, "PUT", domain, 202, &kept);
+        assert_eq!(
+            w.status("DELETE", domain, developer, Value::Null).await,
+            403
+        );
+        let (status, kept) = w.call("DELETE", domain, admin, Value::Null).await;
+        assert_eq!(status, 202, "{kept}");
+        documented::conforms(&doc, "DELETE", domain, 202, &kept);
+        let entries = w.get("/v1/audit?limit=100", admin).await.1.to_string();
+        assert!(
+            entries.contains("server.domain_removed") && entries.contains("\"apps.example.com\"")
         );
 
         // An application is there.

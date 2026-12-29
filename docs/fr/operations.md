@@ -858,6 +858,13 @@ on en ouvre un à la main aussi : `hostrix security-incidents open "un portable 
 On peut se connecter avec le compte qu'on a ailleurs (Google, GitLab, Keycloak,
 Microsoft Entra… : tout fournisseur OpenID Connect ; GitHub n'en est pas un).
 
+Depuis le tableau de bord, par qui est propriétaire : page **Utilisateurs** → *Se
+connecter sans mot de passe*. Choisissez le fournisseur, donnez-lui l'adresse de retour
+affichée, puis entrez ici l'identifiant et le secret qu'il donne. HOSTRIX l'essaie avant
+de le garder ; il compte aussitôt, sans redémarrer.
+
+Ou dans la configuration, qui passe avant :
+
 1. Chez le fournisseur, déclarez une application web dont l'adresse de redirection
    est `api.public_url` suivie de `/` : `https://hostrix.example.com/`.
 2. Dans `hostrix.toml` :

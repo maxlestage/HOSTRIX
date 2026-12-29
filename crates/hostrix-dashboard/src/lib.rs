@@ -58,6 +58,9 @@ pub mod notify;
 pub mod offline;
 pub mod organizations;
 mod pages;
+pub mod people;
+pub mod places;
+pub mod provider;
 pub mod regions;
 pub mod restore;
 pub mod security;
@@ -455,6 +458,10 @@ pub(crate) enum Key {
     SupplyChosen,
     /// The line that makes a machine a node.
     Invited,
+    /// The provider people sign in with.
+    Provider,
+    /// Whether another one was taken.
+    ProviderChosen,
     /// The backups of the server, and one asked now.
     Destination,
     DestinationAsked,
@@ -515,6 +522,8 @@ pub(crate) enum Key {
     SessionEnded,
     FactorBegun,
     FactorEnabled,
+    FactorOff,
+    CodesMade,
     PasswordChanged,
     Tokens,
     /// The devices that show notifications.
@@ -719,6 +728,8 @@ pub struct Dashboard {
     pub domains: Load<Vec<model::Domain>>,
     /// A domain being added.
     pub new_domain: String,
+    /// The environment it is for.
+    pub domain_env: String,
     /// A secret being set: its name, its value (gone once sent).
     pub secret_form: (String, String),
     /// Its variables, in the environment shown.
@@ -786,6 +797,11 @@ pub struct Dashboard {
     pub channel: channels::Form,
     /// What the server gives beside the applications.
     pub supply: supply::Supply,
+    /// What the last action said that was drawn last, and since when, by the
+    /// clock of the page.
+    said_since: Option<(String, f64)>,
+    /// The provider people sign in with.
+    pub provider: provider::SignIn,
     /// The machine being added to the nodes.
     pub joining: joining::Form,
     /// The backups of the server.
@@ -863,7 +879,10 @@ fn parse<T: DeserializeOwned>(answer: &Answer) -> Load<T> {
 pub fn problem(failure: &Failure) -> String {
     let said = serde_json::from_str::<serde_json::Value>(&failure.message)
         .ok()
-        .and_then(|v| v.get("detail").and_then(|d| d.as_str()).map(str::to_owned))
+        .and_then(|v| {
+            let said = v.get("detail").or_else(|| v.get("title"))?;
+            said.as_str().map(str::to_owned)
+        })
         .unwrap_or_else(|| failure.message.clone());
     // For a person, what is wrong is enough: not the kind of the error.
     match said.strip_prefix("invalid input: ") {
@@ -905,6 +924,8 @@ impl Dashboard {
             channel: channels::Form::default(),
             supply: supply::Supply::default(),
             joining: joining::Form::default(),
+            said_since: None,
+            provider: provider::SignIn::default(),
             destination: destination::Destination::default(),
             incidents: Load::NotAsked,
             incident: incident::Shown::default(),
@@ -968,6 +989,7 @@ impl Dashboard {
             host_metrics: Load::NotAsked,
             domains: Load::NotAsked,
             new_domain: String::new(),
+            domain_env: "production".to_owned(),
             secret_form: (String::new(), String::new()),
             variables: Load::NotAsked,
             variables_env: "production".to_owned(),
@@ -1231,6 +1253,7 @@ impl Dashboard {
         self.channel = channels::Form::default();
         self.supply = supply::Supply::default();
         self.joining = joining::Form::default();
+        self.provider = provider::SignIn::default();
         self.destination = destination::Destination::default();
         self.incidents = Load::NotAsked;
         self.incident = incident::Shown::default();
@@ -1286,6 +1309,7 @@ impl Dashboard {
                 self.said = None;
                 self.ask(Key::Users, "GET", "/v1/users".into(), None);
                 self.ask_identities();
+                self.ask_provider();
             }
             Screen::Nodes => {
                 self.said = None;
@@ -1388,6 +1412,7 @@ impl Dashboard {
             Screen::App(name) => {
                 self.app_tab = AppTab::Overview;
                 "production".clone_into(&mut self.variables_env);
+                "production".clone_into(&mut self.domain_env);
                 self.variable_form = variables::VariableForm::default();
                 self.following = false;
                 self.said = None;

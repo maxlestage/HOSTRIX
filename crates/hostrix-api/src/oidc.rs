@@ -12,6 +12,8 @@
 //! The ticket keeps an answer to the browser that asked for it: an address
 //! sent by someone else signs nobody in.
 
+use std::sync::Arc;
+
 use hostrix_auth::SignIn;
 use hostrix_auth::identities::ProvenIdentity;
 use hostrix_contracts::prelude::*;
@@ -22,10 +24,10 @@ use serde::{Deserialize, Serialize};
 use crate::auth::{answer, body};
 use crate::{ApiError, state};
 
-fn sign_on(req: &Request) -> Result<&'static SignOn, ApiError> {
-    state(req).sign_on.as_deref().ok_or_else(|| {
+fn sign_on(req: &Request) -> Result<Arc<SignOn>, ApiError> {
+    state(req).sign_on.get().ok_or_else(|| {
         ApiError(HostrixError::Unavailable(
-            "no provider to sign in with: set [oidc] in hostrix.toml".to_owned(),
+            "no provider to sign in with: an owner chooses one in the page Users".to_owned(),
         ))
     })
 }

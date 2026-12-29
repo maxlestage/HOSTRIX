@@ -93,6 +93,9 @@ pub struct App {
     pub repository: Option<String>,
     /// Its branch.
     pub branch: String,
+    /// Whether each push there puts it online.
+    #[serde(default)]
+    pub auto_deploy: bool,
     /// `native` or `container`, when chosen.
     pub mode: Option<String>,
 }
@@ -102,6 +105,9 @@ pub struct App {
 pub struct Domain {
     /// The name.
     pub hostname: String,
+    /// The environment it leads to.
+    #[serde(default)]
+    pub environment: String,
     /// Whether it points here.
     pub verified: bool,
     /// The state of its certificate (`none`, `pending`, `active`, `failed`).
@@ -127,6 +133,9 @@ pub struct AppDetail {
 /// An environment of an application.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Environment {
+    /// Its id.
+    #[serde(default)]
+    pub id: String,
     /// Its name.
     pub name: String,
 }
@@ -136,6 +145,9 @@ pub struct Environment {
 pub struct Deployment {
     /// Its id.
     pub id: String,
+    /// The name of its environment.
+    #[serde(default)]
+    pub environment: Option<String>,
     /// The commit.
     pub commit: String,
     /// What started it.

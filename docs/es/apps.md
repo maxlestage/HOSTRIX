@@ -587,7 +587,9 @@ producción, `staging_data` para `data`) y sus ajustes: `instances`,
 push a su rama lo despliega cuando `auto_deploy` lo indica; `POST
 /v1/apps/:id/environments/:env/deploy` despliega un commit, o la punta de su
 rama. `DELETE` elimina uno, salvo producción: sus instancias se detienen, sus
-dominios y ajustes se van.
+dominios y ajustes se van. Con un dominio base, responde en
+`<entorno>-<aplicación>.<base>` sin añadir nada. Todo esto se hace también desde
+el panel: la pestaña «Ajustes» de la aplicación.
 
 `POST /v1/apps/:id/environments/:env/scale` escala un entorno a mano:
 `instances` (horizontal), `memory_mib` y `cpu_millis` de cada una (vertical);

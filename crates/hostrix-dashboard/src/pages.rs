@@ -127,7 +127,11 @@ impl Dashboard {
         if hostname.is_empty() {
             return;
         }
-        let body = serde_json::json!({ "hostname": hostname }).to_string();
+        let mut body = serde_json::json!({ "hostname": hostname });
+        if self.domain_env != "production" {
+            body["environment"] = self.domain_env.as_str().into();
+        }
+        let body = body.to_string();
         self.ask(
             Key::DomainChanged(name.clone()),
             "POST",

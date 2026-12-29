@@ -568,7 +568,9 @@ domains (`"environment": "staging"` when adding one), its secrets
 deploys it when `auto_deploy` says so; `POST
 /v1/apps/:id/environments/:env/deploy` deploys a commit, or the tip of its
 branch. `DELETE` removes one but production: its instances stop, its domains
-and settings go.
+and settings go. With a base domain, it answers at
+`<environment>-<application>.<base>` without adding anything. All of this is
+done from the dashboard too: the “Settings” tab of the application.
 
 `POST /v1/apps/:id/environments/:env/scale` scales an environment by hand:
 `instances` (horizontal), `memory_mib` and `cpu_millis` each (vertical); what

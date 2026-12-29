@@ -23,7 +23,7 @@
 //! [`workload`].
 
 use std::collections::HashMap;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
@@ -201,6 +201,26 @@ fn encoded(value: &str) -> HostrixResult<String> {
     Ok(form(&[("", value)])?.trim_start_matches('=').to_owned())
 }
 
+/// The provider people sign in with now, if there is one: it may change
+/// while HOSTRIX runs.
+#[derive(Debug, Clone, Default)]
+pub struct Current(Arc<RwLock<Option<Arc<SignOn>>>>);
+
+impl Current {
+    /// It.
+    pub fn get(&self) -> Option<Arc<SignOn>> {
+        let now = self.0.read().unwrap_or_else(PoisonError::into_inner);
+        now.clone()
+    }
+
+    /// Another one, or none; the sign-ins under way with the one before begin
+    /// again.
+    pub fn set(&self, sign_on: Option<SignOn>) {
+        let mut now = self.0.write().unwrap_or_else(PoisonError::into_inner);
+        *now = sign_on.map(Arc::new);
+    }
+}
+
 impl SignOn {
     /// With the provider of `settings`. Nothing is asked of it yet: HOSTRIX
     /// starts without it.
@@ -227,6 +247,11 @@ impl SignOn {
     /// What people call the provider.
     pub fn name(&self) -> &str {
         &self.settings.name
+    }
+
+    /// Whether it answers, and says of itself what is expected.
+    pub async fn reach(&self) -> HostrixResult<()> {
+        self.discovery().await.map(drop)
     }
 
     fn attempts(&self) -> std::sync::MutexGuard<'_, HashMap<String, Attempt>> {
@@ -268,7 +293,7 @@ impl SignOn {
         let found: Discovery = self.read(&url, "its discovery document").await?;
         if found.issuer != *issuer {
             return Err(HostrixError::Config(format!(
-                "{}: its issuer is `{}`, not `{issuer}`: write it so in oidc.issuer",
+                "{}: its issuer is `{}`, not `{issuer}`: write it so",
                 self.settings.name, found.issuer
             )));
         }

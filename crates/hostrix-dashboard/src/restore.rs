@@ -266,7 +266,7 @@ fn confirm(d: &mut Dashboard, ui: &mut egui::Ui, chosen: &Restorable) {
         &[&day_time(&chosen.taken_at)],
     );
     ui.label(RichText::new(text).color(amber()));
-    let typed = egui::TextEdit::singleline(&mut d.restoring.name);
+    let typed = crate::ui::field(&mut d.restoring.name);
     ui.add(typed.hint_text(&name).desired_width(200.0));
     ui.horizontal_wrapped(|ui| {
         let ready = d.restoring.name.trim() == name && !d.restoring.sending;
@@ -317,7 +317,11 @@ pub(crate) fn policy(d: &mut Dashboard, ui: &mut egui::Ui, known: &Backups) {
                 for (what, kept) in what.into_iter().zip(&mut typed.keep) {
                     ui.vertical(|ui| {
                         ui.label(RichText::new(what).small().color(muted()));
-                        ui.add(egui::TextEdit::singleline(kept).desired_width(48.0));
+                        ui.add(
+                            crate::ui::field(kept)
+                                .id_salt(("kept", what))
+                                .desired_width(48.0),
+                        );
                     });
                 }
             });

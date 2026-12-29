@@ -49,6 +49,7 @@ const FILES: &[(&str, &str)] = &[
     ("runtimes", "fetched again"),
     ("run", "of the running server"),
     ("agent.token", "of the running server"),
+    ("applications.domain", "written at the next start"),
     ("logs", "not kept"),
     ("installations", "not kept: what undoes the last update"),
     ("snapshots", "copies of this server"),
@@ -156,6 +157,11 @@ fn settle(value: &mut Value) {
     match value {
         Value::Object(fields) => {
             fields.retain(|name, _| !MOVING.contains(&name.as_str()));
+            // The hours looked at, up to this one: it may change in between.
+            if fields.contains_key("since") && fields.contains_key("until") {
+                fields.remove("since");
+                fields.remove("until");
+            }
             fields.values_mut().for_each(settle);
         }
         Value::Array(all) => all.iter_mut().for_each(settle),

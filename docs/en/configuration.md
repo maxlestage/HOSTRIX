@@ -95,7 +95,7 @@ file works. The commented example is
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `base` | none | Each application gets `<name>.<base>`; the wildcard `*.<base>` must point to the server |
+| `base` | none | Each application gets `<name>.<base>`; the wildcard `*.<base>` must point to the server. Chosen from the page “Server” of the dashboard too, when the file says nothing of it |
 | `server_addresses` | found by itself | The public addresses of the server, to say when it is behind a router that translates them: a custom domain is verified when it resolves only to them |
 
 ## `[network]`

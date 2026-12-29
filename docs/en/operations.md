@@ -814,6 +814,13 @@ someone opens one by hand too: `hostrix security-incidents open "a laptop was lo
 People can sign in with the account they have elsewhere (Google, GitLab,
 Keycloak, Microsoft Entra…: any OpenID Connect provider; GitHub is not one).
 
+From the dashboard, by an owner: page **Users** → *Signing in without a password*. Choose
+the provider, give it the address to come back to that is shown, then type here the
+identifier and the secret it gives. HOSTRIX tries it before it keeps it; it counts at once,
+without starting again.
+
+Or in the configuration, that goes before:
+
 1. At the provider, declare a web application whose redirect address is
    `api.public_url` followed by `/`: `https://hostrix.example.com/`.
 2. In `hostrix.toml`:

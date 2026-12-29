@@ -123,8 +123,32 @@ impl Fake {
     }
 }
 
+/// Whether the API answers `call`, by its document: the server of these tests
+/// answers anything it was told to.
+fn answered(call: &Call) -> bool {
+    static KNOWN: std::sync::OnceLock<serde_json::Value> = std::sync::OnceLock::new();
+    let known = KNOWN
+        .get_or_init(|| serde_json::from_str(include_str!("../../../docs/openapi.json")).unwrap());
+    let path = call.path.split('?').next().unwrap();
+    let parts: Vec<&str> = path.split('/').collect();
+    let is = |template: &str| {
+        let template: Vec<&str> = template.split('/').collect();
+        template.len() == parts.len()
+            && template
+                .iter()
+                .zip(&parts)
+                .all(|(one, part)| one.starts_with('{') || one == part)
+    };
+    known["paths"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .any(|(template, does)| is(template) && does.get(call.method.to_lowercase()).is_some())
+}
+
 impl Platform for Fake {
     fn call(&self, call: Call, done: Done) {
+        assert!(answered(&call), "no route: {} {}", call.method, call.path);
         let answer = {
             let mut answers = self.answers.lock().unwrap();
             match answers.get_mut(&call.path) {
@@ -1219,6 +1243,14 @@ fn domains_are_added_with_what_to_do() {
         last_call(&fake, "/v1/apps/shop/domains/shop.com").method,
         "DELETE"
     );
+    // For another environment, once it is chosen.
+    d.domain_env = "staging".into();
+    d.new_domain = "next.shop.com".into();
+    d.add_domain();
+    let body = serde_json::json!({ "hostname": "next.shop.com", "environment": "staging" });
+    assert!(fake.asked.lock().unwrap().iter().any(|c| {
+        c.body.as_deref().and_then(|b| serde_json::from_str(b).ok()) == Some(body.clone())
+    }));
 }
 
 #[test]
@@ -1466,6 +1498,15 @@ fn frame_at(ctx: &egui::Context, dashboard: &mut Dashboard, width: f32) -> egui:
     };
     let mut output = ctx.run_ui(input, |ui| dashboard.show(ui));
     output.textures_delta.clear();
+    // Two fields that are one for it: what is typed goes to either.
+    let twice = output.shapes.iter().find_map(|one| match &one.shape {
+        egui::Shape::Text(text) => {
+            let text = text.galley.text();
+            (text.contains("use of ") && text.contains(" ID ")).then(|| text.to_owned())
+        }
+        _ => None,
+    });
+    assert_eq!(twice, None, "{:?}", dashboard.screen);
     ctx.globally_used_rect()
 }
 
@@ -1556,6 +1597,9 @@ fn every_text_has_its_french_and_its_spanish() {
         include_str!("destination.rs"),
         include_str!("supply.rs"),
         include_str!("joining.rs"),
+        include_str!("people.rs"),
+        include_str!("places.rs"),
+        include_str!("provider.rs"),
         include_str!("advice.rs"),
         include_str!("bills.rs"),
         include_str!("disks.rs"),

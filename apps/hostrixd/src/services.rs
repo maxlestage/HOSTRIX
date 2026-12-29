@@ -110,6 +110,7 @@ impl Decided {
             match name {
                 "cluster" => chosen.cluster = one,
                 "vulnerabilities" => chosen.vulnerabilities = one,
+                "previews" => chosen.previews = one,
                 _ => chosen.objects = one,
             }
         }
@@ -217,6 +218,12 @@ impl Services for Decided {
                 why_not: self.why_not("vulnerabilities").await,
                 room: None,
             },
+            Service {
+                name: "previews",
+                enabled: self.config.deployments.previews,
+                why_not: self.why_not("previews").await,
+                room: None,
+            },
         ]
     }
 
@@ -274,6 +281,10 @@ impl Services for Decided {
 
     async fn move_to(&self, name: Option<String>) -> HostrixResult<bool> {
         self.put_at(name).await
+    }
+
+    async fn name_applications(&self, domain: Option<String>) -> HostrixResult<bool> {
+        self.name_under(domain).await
     }
 
     async fn back_up(&self) -> HostrixResult<()> {

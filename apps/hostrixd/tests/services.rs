@@ -227,6 +227,59 @@ fn the_backups_go_to_a_bucket_chosen_from_the_dashboard_and_come_back() {
 }
 
 #[test]
+fn the_applications_that_are_there_get_a_name_under_the_domain_chosen() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = server(dir.path(), "data", 24_390, "");
+    let text = std::fs::read_to_string(&config).unwrap();
+    let https = "https_port = 24391\ncertificates = \"local\"\n[log]\n";
+    std::fs::write(&config, text.replace("[log]\n", https)).unwrap();
+    let config = owned(config);
+    let null = Value::Null;
+    let start = || {
+        let mut command = hostrixd(&config);
+        command.env("INVOCATION_ID", "0123456789abcdef");
+        start_command(command)
+    };
+    let (mut guard, address) = start();
+    for name in ["shop", "blog"] {
+        let (status, said) = ask(&address, "POST", "/v1/apps", &json!({ "name": name }));
+        assert_eq!(status, 201, "{said}");
+    }
+    let staging = json!({ "name": "staging" });
+    let (status, said) = ask(&address, "POST", "/v1/apps/shop/environments", &staging);
+    assert_eq!(status, 201, "{said}");
+    let names = |address: &str| -> Vec<String> {
+        let (_, all) = ask(address, "GET", "/v1/apps/shop/domains", &null);
+        let all = all.as_array().unwrap().iter();
+        let mut all: Vec<String> = all
+            .map(|one| one["hostname"].as_str().unwrap().to_owned())
+            .collect();
+        all.sort();
+        all
+    };
+    assert!(names(&address).is_empty());
+    let named = json!({ "name": "example.test" });
+    let (status, said) = ask(&address, "PUT", "/v1/server/domain", &named);
+    assert_eq!((status, said), (202, json!({ "restarts": true })));
+    assert!(!guard.0.wait().unwrap().success(), "Restart=on-failure");
+    drop(guard);
+
+    let (guard, address) = start();
+    let (_, seen) = ask(&address, "GET", "/v1/server/address", &null);
+    assert_eq!(seen["applications"], "example.test", "{seen}");
+    assert_eq!(
+        names(&address),
+        ["shop.example.test", "staging-shop.example.test"]
+    );
+    // One that is removed does not come back at the next start.
+    let one = "/v1/apps/shop/domains/staging-shop.example.test";
+    assert_eq!(ask(&address, "DELETE", one, &null).0, 204);
+    stop(guard);
+    let (_guard, address) = start();
+    assert_eq!(names(&address), ["shop.example.test"]);
+}
+
+#[test]
 fn hostrix_is_at_a_name_chosen_from_the_dashboard_and_stays_where_it_was() {
     let dir = tempfile::tempdir().unwrap();
     let config = server(dir.path(), "data", 24_380, "");

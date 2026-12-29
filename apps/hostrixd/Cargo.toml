@@ -84,6 +84,7 @@ tracing-subscriber = { workspace = true }
 hostrix-plugin-protocol = { workspace = true }
 hostrix-plugins = { workspace = true, features = ["testing"] }
 hostrix-git = { workspace = true, features = ["testing"] }
+hostrix-oidc = { workspace = true, features = ["testing"] }
 toml = { workspace = true }
 hostrix-webhooks = { workspace = true }
 command-fds = { workspace = true }

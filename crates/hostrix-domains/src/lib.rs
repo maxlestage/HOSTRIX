@@ -27,7 +27,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
-use hostrix_core::id::{AppId, OrganizationId};
+use hostrix_core::id::{AppId, EnvironmentId, OrganizationId};
 use hostrix_database::models::{Domain, TlsStatus};
 use hostrix_database::stores::{Stores, normalize_hostname};
 use serde::{Deserialize, Serialize};
@@ -409,21 +409,71 @@ impl Domains {
             return Ok(None);
         };
         let environment = self.stores.environments().production(app).await?;
-        let domain = match self.stores.domains().by_hostname(&hostname).await {
+        self.under_base(app, environment.id, &hostname)
+            .await
+            .map(Some)
+    }
+
+    /// The automatic sub-domain of the environment `name` of `app`,
+    /// `<name>-<app>.<base>`, as [`Domains::add_automatic`] does for its
+    /// production; `None` without a base domain, or when it makes too long a
+    /// name.
+    pub async fn add_automatic_to(&self, app: AppId, name: &str) -> HostrixResult<Option<Domain>> {
+        let record = self.stores.apps().get(app).await?;
+        let environment = self.stores.environments().named(app, name).await?;
+        if environment.name == "production" {
+            return self.add_automatic(app).await;
+        }
+        let label = format!("{name}-{}", record.name);
+        // The most one label of a name may have.
+        let Some(hostname) = self.subdomain(&label).filter(|_| label.len() <= 63) else {
+            return Ok(None);
+        };
+        self.under_base(app, environment.id, &hostname)
+            .await
+            .map(Some)
+    }
+
+    /// Gives each application, and each of its environments, its automatic
+    /// sub-domain, when it has none; how many have one. The previews get
+    /// theirs with their next push.
+    pub async fn name_all(&self) -> HostrixResult<usize> {
+        let mut named = 0;
+        for app in self.stores.apps().list().await? {
+            for environment in self.stores.environments().of_app(app.id).await? {
+                if environment.name.starts_with("preview-") {
+                    continue;
+                }
+                match self.add_automatic_to(app.id, &environment.name).await {
+                    Ok(given) => named += usize::from(given.is_some()),
+                    Err(error) => {
+                        tracing::warn!(app = %app.name, environment = %environment.name, %error, "no automatic sub-domain");
+                    }
+                }
+            }
+        }
+        Ok(named)
+    }
+
+    async fn under_base(
+        &self,
+        app: AppId,
+        environment: EnvironmentId,
+        hostname: &str,
+    ) -> HostrixResult<Domain> {
+        let domain = match self.stores.domains().by_hostname(hostname).await {
             Ok(existing) if existing.app == app => existing,
             Ok(_) => {
                 return Err(HostrixError::Conflict(format!(
                     "{hostname} is already used by another application"
                 )));
             }
-            Err(_) => self.stores.domains().add(environment.id, &hostname).await?,
+            Err(_) => self.stores.domains().add(environment, hostname).await?,
         };
-        let domain = self
-            .stores
+        self.stores
             .domains()
             .set_status(domain.id, true, domain.tls, domain.tls_expires_at)
-            .await?;
-        Ok(Some(domain))
+            .await
     }
 
     /// Checks the DNS of `hostname` of `app` again and records the result;
@@ -477,9 +527,15 @@ impl Domains {
         Ok((domain, verification))
     }
 
+    /// Whether `hostname`, of `app`, is one HOSTRIX gave it under the base
+    /// domain: that of its production, or `<environment>-<app>`.
     async fn subdomain_of(&self, app: AppId, hostname: &str) -> HostrixResult<bool> {
         let name = self.stores.apps().get(app).await?.name;
-        Ok(self.subdomain(&name).as_deref() == Some(hostname))
+        let Some(production) = self.subdomain(&name) else {
+            return Ok(false);
+        };
+        let other = hostname.strip_suffix(&format!("-{production}"));
+        Ok(hostname == production || other.is_some_and(|label| !label.contains('.')))
     }
 
     /// The domain `hostname` of `app`.

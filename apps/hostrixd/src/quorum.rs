@@ -44,6 +44,7 @@ pub const SAVED: &[&str] = &[
     hostrix_config::CHOSEN,
     hostrix_config::CHOSEN_BACKUPS,
     hostrix_config::ADDED_CHANNELS,
+    hostrix_config::CHOSEN_PROVIDER,
 ];
 
 /// The database backups kept, one folder for each time this server led.
