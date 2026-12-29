@@ -577,3 +577,4 @@ Objectif : prouver, puis publier.
 - [x] 48.18 PHP servi par FrankenPHP dans ses conteneurs, avec les extensions que demandent le projet et ses paquets
 - [x] 48.19 Un Dockerfile n'importe où dans le projet, à l'étape voulue (`build.dockerfile`, `build.target`, ou `compose.yaml`)
 - [x] 48.20 Un site en conteneur répond comme en natif (Caddy) : trouvé par l'essai de nuit des frameworks sur GitHub
+- [x] 48.21 Lecture de 38 projets publics écrits par d'autres : VuePress, webpack, Middleman, nanoc, Pelican, Sphinx et les espaces de travail Rust à outils reconnus, un serveur de développement n'est plus mis en ligne

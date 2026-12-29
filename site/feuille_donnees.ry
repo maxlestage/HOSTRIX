@@ -498,6 +498,7 @@ versions = [
       ["48.18" true false "PHP servi par FrankenPHP dans ses conteneurs, avec les extensions que demandent le projet et ses paquets"]
       ["48.19" true false "Un Dockerfile n'importe où dans le projet, à l'étape voulue (`build.dockerfile`, `build.target`, ou `compose.yaml`)"]
       ["48.20" true false "Un site en conteneur répond comme en natif (Caddy) : trouvé par l'essai de nuit des frameworks sur GitHub"]
+      ["48.21" true false "Lecture de 38 projets publics écrits par d'autres : VuePress, webpack, Middleman, nanoc, Pelican, Sphinx et les espaces de travail Rust à outils reconnus, un serveur de développement n'est plus mis en ligne"]
     ]]
   ]]
 ]

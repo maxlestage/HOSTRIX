@@ -497,12 +497,25 @@ fn needed(dir: &Path, stack: Stack) -> HostrixResult<Vec<Runtime>> {
         Stack::Dotnet => vec![Runtime::Dotnet],
         Stack::Rythme if has("app.ry") => vec![Runtime::Rythme, Runtime::Facile],
         Stack::Rythme => vec![Runtime::Rythme],
-        // MkDocs is made with Python.
-        Stack::Static if has("mkdocs.yml") || has("mkdocs.yaml") => vec![Runtime::Python],
+        // MkDocs, Pelican and Sphinx are made with Python.
+        Stack::Static
+            if ["mkdocs.yml", "mkdocs.yaml", "pelicanconf.py", "conf.py"]
+                .into_iter()
+                .any(has) =>
+        {
+            vec![Runtime::Python]
+        }
         // Hugo comes with it where the server has none.
         Stack::Static if hugo => vec![Runtime::Python],
-        // Jekyll.
-        Stack::Static if has("_config.yml") && has("Gemfile") => vec![Runtime::Ruby],
+        // Jekyll, Middleman, nanoc.
+        Stack::Static
+            if has("Gemfile")
+                && ["_config.yml", "config.rb", "nanoc.yaml", "nanoc.yml"]
+                    .into_iter()
+                    .any(has) =>
+        {
+            vec![Runtime::Ruby]
+        }
         Stack::Static | Stack::Docker | Stack::Wasm => Vec::new(),
     })
 }

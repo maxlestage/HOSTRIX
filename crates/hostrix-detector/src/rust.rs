@@ -186,8 +186,9 @@ fn package(project: &Path, dir: &str, manifest: &toml::Value) -> HostrixResult<O
     }))
 }
 
-/// The member directories of a workspace, `dir/*` patterns expanded.
-fn members(project: &Path, workspace: &toml::Value) -> Vec<String> {
+/// The directories that `key` of a workspace names (`members`), `dir/*`
+/// patterns expanded.
+fn members(project: &Path, workspace: &toml::Value, key: &str) -> Vec<String> {
     let list = |key: &str| -> Vec<String> {
         workspace
             .get(key)
@@ -200,7 +201,7 @@ fn members(project: &Path, workspace: &toml::Value) -> Vec<String> {
     };
     let excluded = list("exclude");
     let mut found = Vec::new();
-    for member in list("members") {
+    for member in list(key) {
         if member.contains("..") || member.starts_with('/') {
             continue;
         }
@@ -272,8 +273,10 @@ pub fn detect(dir: &Path) -> HostrixResult<Option<Finding>> {
     if let Some(root) = package(dir, ".", &manifest)? {
         packages.push(root);
     }
+    let mut defaults = Vec::new();
     if let Some(workspace) = manifest.get("workspace") {
-        let members = members(dir, workspace);
+        defaults = members(dir, workspace, "default-members");
+        let members = members(dir, workspace, "members");
         reasons.push(format!("a workspace of {} members", members.len()));
         for member in members {
             if member == "." {
@@ -305,6 +308,16 @@ pub fn detect(dir: &Path) -> HostrixResult<Option<Finding>> {
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
 
+    // The program among tools: of the members Cargo builds by default, or all
+    // but the `xtask` that builds the others.
+    let dir_of = |b: &Binary| packages.iter().find(|p| p.name == b.package);
+    let only = |of: &dyn Fn(&Binary) -> bool| {
+        let mut left = binaries.iter().filter(|b| of(b));
+        left.next().filter(|_| left.next().is_none()).cloned()
+    };
+    let by_default = only(&|b| dir_of(b).is_some_and(|p| defaults.contains(&p.dir)));
+    let but_xtask = only(&|b| b.name != "xtask");
+
     let named = |name: &str| binaries.iter().find(|b| b.name == name).cloned();
     let workspace_bin = manifest
         .get("workspace")
@@ -335,6 +348,14 @@ pub fn detect(dir: &Path) -> HostrixResult<Option<Finding>> {
         (Some(bin), "named like the package".to_owned(), 75)
     } else if let Some(bin) = named(&dir_name) {
         (Some(bin), "named like the directory".to_owned(), 70)
+    } else if let Some(bin) = by_default {
+        (
+            Some(bin),
+            "the only one of the default members".to_owned(),
+            90,
+        )
+    } else if let Some(bin) = but_xtask {
+        (Some(bin), "the only binary but xtask".to_owned(), 85)
     } else if let Some(library) = function_library(&packages) {
         (Some(library), "the only function".to_owned(), 95)
     } else if binaries.is_empty() {

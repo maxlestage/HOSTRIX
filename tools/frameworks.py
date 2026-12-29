@@ -85,6 +85,29 @@ PROJECTS = {
                           'app.get("/", (c) => c.text("Hello Deno"));\nDeno.serve(app.fetch);\n'},
         says="Hello Deno"),
     "fresh": Project(make=f"{NPX} deno run -Ar jsr:@fresh/init --force .", says="<html"),
+    # Sites made from other files.
+    "webpack": Project(
+        files={"package.json": '{"scripts":{"start":"webpack-dev-server","build":"webpack --mode production"},'
+                               '"devDependencies":{"webpack":"*","webpack-cli":"*","html-webpack-plugin":"*"}}',
+               "webpack.config.js": 'const Page = require("html-webpack-plugin");\nmodule.exports = {\n'
+                                    '  output: {\n    path: require("path").resolve(__dirname, "./site"),\n  },\n'
+                                    '  plugins: [new Page({ title: "Hello webpack" })],\n};\n',
+               "src/index.js": "console.log(1);\n"},
+        says="Hello webpack"),
+    "sphinx": Project(
+        files={"conf.py": 'project = "app"\n', "index.rst": "Hello Sphinx\n============\n\nWords.\n"}, says="Hello Sphinx"),
+    "pelican": Project(
+        files={"pelicanconf.py": 'SITENAME = "Hello Pelican"\nTIMEZONE = "UTC"\n',
+               "content/first.md": "Title: First\nDate: 2026-01-01\n\nWords.\n"},
+        says="Hello Pelican"),
+    "middleman": Project(
+        files={"Gemfile": 'source "https://rubygems.org"\ngem "middleman"\n',
+               "config.rb": 'set :build_dir, "public"\n', "source/index.html.erb": "Hello <%= :Middleman %>\n"},
+        says="Hello Middleman", modes=("container",)),
+    "nanoc": Project(
+        files={"Gemfile": 'source "https://rubygems.org"\ngem "nanoc"\n', "nanoc.yaml": "output_dir: public\n",
+               "Rules": 'compile "/**/*" do\n  write item.identifier.to_s\nend\n', "content/index.html": "Hello nanoc\n"},
+        says="Hello nanoc", modes=("container",)),
     # Python.
     "flask": Project(
         files={"requirements.txt": "flask\n",
@@ -106,6 +129,10 @@ PROJECTS = {
         says="<html",
         env={"APP_KEY": "base64:a2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2s=",
              "SESSION_DRIVER": "file", "CACHE_STORE": "file"}),
+    "php-extensions": Project(
+        files={"composer.json": '{"require": {"ext-redis": "*", "ext-gd": "*"}}',
+               "public/index.php": '<?php echo "Hello ", class_exists("Redis"), function_exists("gd_info");\n'},
+        says="Hello 11", modes=("container",)),
     "php": Project(files={"index.php": '<?php echo "Hello PHP";\n'}, says="Hello PHP"),
     # Ruby.
     "rails": Project(
@@ -148,6 +175,12 @@ PROJECTS = {
         says="Hello nginx", modes=("container",)),
     "image-of-root": Project(
         files={"Dockerfile": DOCKERFILE_NODE.format(user=""), "server.js": WRITES}, says="user 10001", modes=("container",)),
+    "image-elsewhere": Project(
+        files={"docker/Dockerfile": DOCKERFILE_NODE.format(user="").replace("slim", "slim AS web", 1)
+                                    + 'FROM web AS dev\nCMD ["false"]\n',
+               "compose.yaml": "services:\n  web:\n    build: { context: ., dockerfile: docker/Dockerfile, target: web }\n",
+               ".dockerignore": "docker\n", "server.js": WRITES},
+        says="user 10001", modes=("container",)),
     "image-with-user": Project(
         files={"Dockerfile": DOCKERFILE_NODE.format(user="RUN chown node .\nUSER node\n"), "server.js": WRITES},
         says="user 1000", modes=("container",)),

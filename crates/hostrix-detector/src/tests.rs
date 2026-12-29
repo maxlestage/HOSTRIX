@@ -1848,3 +1848,88 @@ fn the_port_of_an_image_is_that_of_the_web() {
     assert_eq!(port("FROM a\nENV PORT 7000\n"), Some(7000));
     assert_eq!(port("FROM a\nENV PORT=7000\nFROM b\n"), None);
 }
+
+/// Found in projects written by others.
+#[test]
+fn what_a_site_is_made_with_is_known() {
+    let made = |files: &[(&str, &str)]| {
+        let (_tmp, dir) = project("site", files);
+        let found = analyze(&dir, None).unwrap().chosen.unwrap().finding;
+        let hints = found.hints;
+        assert_eq!(hints.run, None, "{files:?}");
+        (hints.build.unwrap(), hints.output.unwrap())
+    };
+    let ruby = "bundle config set --local path vendor/bundle && bundle install && bundle exec ";
+    let gems = |name: &str| format!("source 'https://rubygems.org'\ngem '{name}'\n");
+    let middleman = gems("middleman");
+    assert_eq!(
+        made(&[
+            ("Gemfile", middleman.as_str()),
+            (
+                "config.rb",
+                "# set :build_dir, 'x'\nset :build_dir, 'public'\n"
+            ),
+        ]),
+        (format!("{ruby}middleman build"), "public".to_owned())
+    );
+    let nanoc = gems("nanoc");
+    let configured = [
+        ("Gemfile", nanoc.as_str()),
+        ("nanoc.yaml", "output_dir: public\n"),
+    ];
+    assert_eq!(
+        made(&configured),
+        (format!("{ruby}nanoc compile"), "public".to_owned())
+    );
+    let (build, output) = made(&[
+        ("pelicanconf.py", ""),
+        ("publishconf.py", ""),
+        ("requirements.txt", "pelican ~= 4.7\n"),
+    ]);
+    assert!(build.starts_with("pip install --user 'pelican[markdown]' -r requirements.txt && "));
+    assert!(build.ends_with(" -s publishconf.py -o output"), "{build}");
+    assert_eq!(output, "output");
+    let (build, output) = made(&[("conf.py", "project = 'x'\n"), ("index.rst", "x\n")]);
+    assert!(
+        build.starts_with("pip install --user sphinx && "),
+        "{build}"
+    );
+    assert_eq!(output, "_build/html");
+
+    // Their `start` serves the developer alone.
+    let vuepress = r#"{"scripts":{"start":"vuepress dev docs","build":"vuepress build docs"},"devDependencies":{"vuepress":"1"}}"#;
+    assert_eq!(made(&[("package.json", vuepress)]).1, "docs/.vuepress/dist");
+    let webpack = r#"{"scripts":{"start":"webpack-dev-server","build":"webpack"},"devDependencies":{"webpack":"5"}}"#;
+    assert_eq!(made(&[("package.json", webpack)]).1, "dist");
+    let config =
+        "export default {\n  output: {\n    path: path.resolve(__dirname, './build'),\n  },\n};\n";
+    let configured = [("package.json", webpack), ("webpack.config.js", config)];
+    assert_eq!(made(&configured).1, "build");
+}
+
+#[test]
+fn the_program_of_a_rust_workspace_is_told_from_its_tools() {
+    let run = |workspace: &str| {
+        let toml = format!("[workspace]\nmembers = [\"*\", \"server\", \"xtask\"]\n{workspace}");
+        let (_tmp, dir) = project(
+            "platform",
+            &[
+                ("Cargo.toml", toml.as_str()),
+                ("server/Cargo.toml", "[package]\nname = \"server\"\n"),
+                ("server/src/main.rs", MAIN),
+                ("xtask/Cargo.toml", "[package]\nname = \"xtask\"\n"),
+                ("xtask/src/main.rs", MAIN),
+            ],
+        );
+        analyze(&dir, None)
+            .unwrap()
+            .chosen
+            .unwrap()
+            .finding
+            .hints
+            .run
+    };
+    assert_eq!(run("").as_deref(), Some("./target/release/server"));
+    let named = run("default-members = [\"xtask\"]\n");
+    assert_eq!(named.as_deref(), Some("./target/release/xtask"));
+}

@@ -186,6 +186,12 @@ const FRAMEWORKS: &[Framework] = &[
         start: Start::Static,
     },
     Framework {
+        name: "vuepress",
+        package: "vuepress",
+        output: Some(".vuepress/dist"),
+        start: Start::Static,
+    },
+    Framework {
         name: "eleventy",
         package: "@11ty/eleventy",
         output: Some("_site"),
@@ -262,14 +268,50 @@ const FOR_DEVELOPERS: &[&str] = &[
     "vue-cli-service serve",
     "astro dev",
     "webpack serve",
+    "webpack-dev-server",
+    "vuepress dev",
+    "vuepress serve",
     "parcel",
 ];
+
+/// Whether `start` runs for the developer alone.
+fn for_developers(start: &str) -> bool {
+    FOR_DEVELOPERS.iter().any(|tool| start.contains(tool))
+}
+
+/// Where webpack puts what it makes, in the project in `dir`: the folder its
+/// configuration says plainly, else `dist`.
+fn webpack_output(dir: &Path) -> HostrixResult<String> {
+    for kind in ["js", "cjs", "mjs", "ts"] {
+        let Some(text) = read_text(dir, &format!("webpack.config.{kind}"))? else {
+            continue;
+        };
+        // `path: path.resolve(__dirname, './build'),`
+        let said = text
+            .split_once("output:")
+            .and_then(|(_, after)| after.split_once("path:"))
+            .and_then(|(_, after)| after.lines().next())
+            .and_then(|line| line.rsplit(['\'', '"']).nth(1))
+            .map(|folder| folder.trim_start_matches("./").trim_matches('/'))
+            .filter(|folder| {
+                !folder.is_empty()
+                    && !folder.contains("..")
+                    && folder
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || "-_./".contains(c))
+            });
+        if let Some(folder) = said {
+            return Ok(folder.to_owned());
+        }
+    }
+    Ok("dist".to_owned())
+}
 
 /// The server of a project that also builds its pages with Vite, Angular…:
 /// it is what starts, and it gives the pages itself.
 fn server_beside(package: &Value) -> Option<&'static Framework> {
     let start = script(package, "start")?;
-    if FOR_DEVELOPERS.iter().any(|tool| start.contains(tool)) {
+    if for_developers(start) {
         return None;
     }
     FRAMEWORKS.iter().find(|f| {
@@ -571,10 +613,30 @@ pub fn detect(dir: &Path) -> HostrixResult<Option<Finding>> {
                     folder => format!("npx vitepress build {}", folder.trim_end_matches('/')),
                 });
             }
+            "vuepress" => {
+                // `vuepress build docs`: beside its pages.
+                let folder = script(&package, "build")
+                    .and_then(|build| build.split_once("vuepress build "))
+                    .and_then(|(_, after)| after.split_whitespace().next())
+                    .filter(|folder| !folder.starts_with('-') && !folder.contains(".."))
+                    .map(|folder| folder.trim_start_matches("./").trim_matches('/'));
+                output = Some(match folder {
+                    None | Some("" | ".") => ".vuepress/dist".to_owned(),
+                    Some(folder) => format!("{folder}/.vuepress/dist"),
+                });
+            }
             "eleventy" => builds = Some("npx @11ty/eleventy".to_owned()),
             "hexo" => builds = Some("npx hexo generate".to_owned()),
             _ => {}
         }
+    }
+
+    if framework.is_none()
+        && script(&package, "start").is_some_and(for_developers)
+        && script(&package, "build").is_some()
+    {
+        start = Some(Start::Static);
+        output = Some(webpack_output(dir)?);
     }
 
     let mut hints = Hints::default();

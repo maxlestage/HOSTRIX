@@ -129,6 +129,10 @@ it publishes it as a GitHub release of this repository only when
   installed for themself alone (rustup, nvm) is no longer taken for a runtime of the server.
 - **A `compose.yaml` is read**: the variables, the volumes and the port of the project, and the
   databases beside it, are proposed as what it needs. It is not run itself.
+- **More projects are understood as they are**: sites made with VuePress, webpack, Middleman,
+  nanoc, Pelican and Sphinx; a Rust workspace whose other programs are tools (`xtask`, or
+  `default-members`). A `start` script that serves the developer alone (`webpack-dev-server`) is
+  no longer what the public gets: the files it builds are served.
 - **A site in a container** answers as it does natively: an application of one page no longer
   says `404` for its own addresses, `/about` finds `about.html`, and files named after their
   content are kept by browsers. Caddy serves it.
