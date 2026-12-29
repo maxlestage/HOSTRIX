@@ -220,7 +220,7 @@ impl Runtime for NativeRuntime {
                 let mut table = processes.lock().unwrap_or_else(PoisonError::into_inner);
                 if let Some(process) = table.get_mut(&instance) {
                     process.exit_code = code;
-                    process.status.state = if process.stopping {
+                    process.status.state = if process.stopping || code == Some(0) {
                         InstanceState::Stopped
                     } else {
                         InstanceState::Crashed

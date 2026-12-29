@@ -433,7 +433,7 @@ fn health_can_be_a_command_or_a_port_with_thresholds() {
 
     let text = problems_of("[health]\npath = \"/up\"\ntcp = true\nunhealthy_threshold = 0\n");
     assert!(
-        text.contains("choose one of path, command and tcp"),
+        text.contains("choose one of path, command, tcp and running"),
         "{text}"
     );
     assert!(text.contains("health.unhealthy_threshold (0)"), "{text}");
@@ -669,6 +669,87 @@ mod workers {
         assert_eq!(worker.command, "celery worker -c 2");
         assert_eq!((worker.instances, worker.limits.memory_mib), (3, Some(128)));
         assert_eq!(plan.workers["console"].limits.memory_mib, Some(512));
+    }
+
+    /// What answers nobody: a bot, or a project of background processes alone.
+    #[test]
+    fn a_bot_only_has_to_run() {
+        use hostrix_contracts::model::{HealthCheck, Strategy};
+        let check = |files: &[(&str, &[u8])]| {
+            let plan = planned(files).unwrap();
+            let check = plan.health.map(|health| health.check).unwrap();
+            (check, plan.strategy, plan.run.unwrap_or_default())
+        };
+        const BOT: (&str, &[u8]) = (
+            "package.json",
+            br#"{"scripts":{"start":"node bot.js"},"dependencies":{"discord.js":"^14"}}"#,
+        );
+        let (health, strategy, run) = check(&[BOT]);
+        assert_eq!(
+            (health, strategy),
+            (HealthCheck::Running, Strategy::Standard)
+        );
+        assert!(run.contains("start") || run.contains("bot.js"), "{run}");
+        // It serves pages too.
+        let both = br#"{"scripts":{"start":"node bot.js"},
+            "dependencies":{"discord.js":"^14","express":"^5"}}"#;
+        assert_eq!(check(&[("package.json", both)]).0, HealthCheck::Tcp);
+        let web: (&str, &[u8]) = ("Procfile", b"web: node bot.js\n");
+        assert_eq!(check(&[BOT, web]).0, HealthCheck::Tcp);
+        let said: (&str, &[u8]) = ("hostrix.toml", b"[health]\nrunning = false\n");
+        assert_eq!(check(&[BOT, said]).0, HealthCheck::Tcp);
+
+        // Nothing but a process: it is the application, once.
+        let alone: (&str, &[u8]) = ("Procfile", b"worker: python bot.py\n");
+        let files: &[(&str, &[u8])] = &[("requirements.txt", b"aiogram\n"), alone];
+        let (health, strategy, run) = check(files);
+        assert_eq!(
+            (health, strategy),
+            (HealthCheck::Running, Strategy::Standard)
+        );
+        assert_eq!(run, "python bot.py");
+        assert!(planned(files).unwrap().workers.is_empty());
+        let manifest: (&str, &[u8]) = (
+            "hostrix.toml",
+            b"[workers.jobs]\ncommand = \"python jobs.py\"\ninstances = 2\nmemory_mib = 99\n",
+        );
+        let plan = planned(&[("requirements.txt", b"celery\n"), manifest]).unwrap();
+        assert_eq!(plan.run.as_deref(), Some("python jobs.py"));
+        assert_eq!((plan.instances, plan.run_limits.memory_mib), (2, Some(99)));
+
+        let settled =
+            b"[app]\nstack = \"python\"\n[run]\ncommand = \"./x\"\n[health]\nrunning = true\n";
+        assert_eq!(check(&[("hostrix.toml", settled)]).0, HealthCheck::Running);
+        // Nothing would wake it up.
+        let sleepy: (&str, &[u8]) = ("hostrix.toml", b"[run]\nsleep_after_secs = 600\n");
+        let plan = planned(&[BOT, sleepy]).unwrap();
+        assert_eq!(plan.sleep_after_secs, None);
+        let said = plan.warnings.join("\n");
+        assert!(
+            said.contains("discord.js") && said.contains("wake it up"),
+            "{said}"
+        );
+        let twice = problems_of("[health]\nrunning = true\npath = \"/\"\n");
+        assert!(twice.contains("choose one"), "{twice}");
+    }
+
+    #[test]
+    fn one_command_runs_before_a_release() {
+        let command = |manifest: &'static [u8]| {
+            let plan = planned(&[PROJECT, PROCFILE, ("hostrix.toml", manifest)]).unwrap();
+            let before = plan.before.as_ref();
+            before.map(|before| (before.command.clone(), before.limits.timeout_secs))
+        };
+        assert_eq!(command(b""), Some(("./migrate".into(), Some(900))));
+        assert_eq!(command(b"[deploy]\ncommand = \"\"\n"), None);
+        assert_eq!(
+            command(b"[deploy]\ncommand = \"flask db upgrade\"\ncommand_timeout_secs = 60\n"),
+            Some(("flask db upgrade".into(), Some(60)))
+        );
+        let plan = planned(&[PROJECT, PROCFILE]).unwrap();
+        assert!(!plan.in_previews);
+        assert!(plan.explain().contains("Before each release: ./migrate"));
+        assert!(!plan.warnings.join(" ").contains("release"));
     }
 
     #[test]

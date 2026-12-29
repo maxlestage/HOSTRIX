@@ -283,6 +283,8 @@ pub struct HealthSection {
     pub command: Option<String>,
     /// Whether an open port is enough.
     pub tcp: Option<bool>,
+    /// Whether it is enough that it runs: it answers nobody, as a bot.
+    pub running: Option<bool>,
     /// Consecutive successes before an instance counts as healthy.
     pub healthy_threshold: Option<u32>,
     /// Consecutive failures before an instance counts as unhealthy.
@@ -306,6 +308,15 @@ pub struct DeploySection {
     /// How a release replaces the one before: `standard`, `zero_downtime`
     /// (the default), `blue_green`, `canary`.
     pub strategy: Option<hostrix_contracts::model::Strategy>,
+    /// The command run once with each new release, before its instances start:
+    /// a migration. Its failure stops the deployment. That of the `Procfile`
+    /// (`release`) when it is not said; empty, none.
+    pub command: Option<String>,
+    /// How long it may take.
+    pub command_timeout_secs: Option<u32>,
+    /// Whether the previews of the pull requests run it, and the background
+    /// processes: they often have the variables of production.
+    pub in_previews: bool,
 }
 
 impl Manifest {
@@ -419,11 +430,12 @@ impl Manifest {
             ("build.command", &self.build.command),
             ("build.test", &self.build.test),
             ("run.command", &self.run.command),
+            ("deploy.command", &self.deploy.command),
         ];
         let commands = commands.map(|(name, command)| (name.to_owned(), command));
         for (name, command) in commands.into_iter().chain(workers) {
             if let Some(command) = command {
-                if command.trim().is_empty() {
+                if command.trim().is_empty() && name != "deploy.command" {
                     out.push(format!("{name} is empty"));
                 } else if command.len() > MAX_COMMAND {
                     out.push(format!("{name} is longer than {MAX_COMMAND} characters"));
@@ -492,6 +504,11 @@ impl Manifest {
             ("run.memory_mib", self.run.memory_mib, 16),
             ("run.cpu_millis", self.run.cpu_millis, 10),
             ("build.timeout_secs", self.build.timeout_secs, 10),
+            (
+                "deploy.command_timeout_secs",
+                self.deploy.command_timeout_secs,
+                1,
+            ),
             ("health.interval_secs", self.health.interval_secs, 1),
             ("health.timeout_secs", self.health.timeout_secs, 1),
         ] {
@@ -513,9 +530,10 @@ impl Manifest {
             self.health.path.is_some(),
             self.health.command.is_some(),
             self.health.tcp == Some(true),
+            self.health.running == Some(true),
         ];
         if kinds.iter().filter(|k| **k).count() > 1 {
-            out.push("health: choose one of path, command and tcp".to_owned());
+            out.push("health: choose one of path, command, tcp and running".to_owned());
         }
         if let Some(command) = &self.health.command
             && (command.trim().is_empty() || command.len() > MAX_COMMAND)

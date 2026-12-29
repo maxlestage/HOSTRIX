@@ -126,6 +126,16 @@ twice at once, and each has 30 seconds to end its task. One that stops is starte
 again; one that keeps stopping raises an alert, and the site stays up. They always run
 on the server of `hostrixd`, even in a cluster, and go on while the application sleeps.
 
+A command may run once with each new release, before its instances start and while those
+of the release before serve: a migration. It is the `release` process of the
+`Procfile`, or `command` of `[deploy]`. When it fails, or takes more than
+`command_timeout_secs`, the deployment stops there and nothing changes for the
+visitors. It does not run when a release is started again, scaled or gone back to.
+
+The preview of a pull request runs neither this command nor the background processes,
+since it often has the database and the queues of production: once it has its own
+(`DATABASE_URL@preview-42`), `[deploy] in_previews = true` runs them.
+
 In a container, PHP 8.2 or later is served by [FrankenPHP](https://frankenphp.dev),
 several visitors at a time, and Laravel Octane uses it; errors go to the log,
 not to the visitors; hidden files (`.env`), `composer.json` and `hostrix.toml`
@@ -189,8 +199,8 @@ Rails does not start without its key: put `RAILS_MASTER_KEY` (the content of
 with a database, for `DATABASE_URL`. It is given its domain in `PHX_HOST`,
 without which it sends its visitors to `example.com`: the one that has a
 certificate, else the oldest; a `PHX_HOST` of yours wins. Deploy again after
-changing the domain. HOSTRIX does not run its migrations: say it in
-`run.command`, `mix ecto.migrate && mix phx.server`. An umbrella is built and
+changing the domain. Its migrations run when you ask for
+them: `[deploy] command = "mix ecto.migrate"`. An umbrella is built and
 started from its root. The version of Elixir comes from `.tool-versions`,
 `mise.toml` or `elixir_buildpack.config`, else the newest that `mix.exs` accepts.
 
@@ -199,6 +209,16 @@ name and whether over HTTPS, and removes what a visitor claims of it: Angular,
 Auth.js, Spring Boot, .NET, and in a container Uvicorn and Gunicorn, then write
 the right addresses. Laravel, Django and Express are told in their own code
 (`trustProxies`, `SECURE_PROXY_SSL_HEADER`, `trust proxy`).
+
+### An application that answers nobody
+
+A bot (Discord, Telegram…) opens no port: it only has to run, and go on. HOSTRIX recognizes it by
+its library when nothing says that the project serves pages too, or when the project names
+background processes only; otherwise say so: `[health] running = true`. No domain leads to it, it
+never sleeps, and the old version stops before the new one starts (`strategy = "standard"`), so
+that nothing is answered twice. It is started again when it stops. The preview of a pull
+request is built and not started, unless `[deploy] in_previews = true`. If it serves pages too,
+give it `health.path`, or `health.tcp = true`.
 
 ## `hostrix.toml` of a repository
 
@@ -239,6 +259,7 @@ cpu_millis = 500
 [health]
 path = "/health"          # or tcp = true, or command = "./healthcheck", run where the
                           # application runs (not with native_isolation = "systemd")
+                          # running = true: it answers nobody, it only has to run
 interval_secs = 10
 timeout_secs = 3
 grace_secs = 30
@@ -249,6 +270,9 @@ unhealthy_threshold = 3
 branch = "main"
 auto = true
 strategy = "zero_downtime" # standard, zero_downtime (default)
+command = "npx prisma migrate deploy"   # once, before the instances of a new release
+command_timeout_secs = 900
+in_previews = false        # true: the previews run it, and [workers]
 
 [routing]
 balance = "round_robin"     # or "least_connections", "latency"
@@ -358,8 +382,8 @@ in the journal.
 
 ## Database migrations and going back
 
-HOSTRIX does not run the migrations of an application, it reads them: at each
-deployment, those that are new since the release running. One that drops or
+HOSTRIX runs the migrations of an application only when told how (`[deploy]
+command`, or `release` in a `Procfile`), and always reads them: at each deployment, those that are new since the release running. One that drops or
 renames a table or a column, changes the type of a column, or deletes rows is
 **destructive**: the release before could not live with it. The release that
 makes it is marked `"reversible": false`, an alert says so, and:
@@ -563,6 +587,13 @@ without a fallback, a secret when the name says so), the data it keeps
 (PostgreSQL, MySQL, Redis, MongoDB, RabbitMQ, SMTP) and the memory and CPU an
 instance usually takes. What `hostrix.toml` already says is not proposed.
 
+It also proposes what nothing starts yet: the command of the migrations found in the project
+(Django, Rails, Laravel, Doctrine, Prisma, Alembic, Flask-Migrate, Drizzle, Knex, Sequelize), as
+`deploy.command`, and the background process of its libraries (Sidekiq, GoodJob, Solid Queue,
+Delayed Job, Resque, Celery, the queues of Laravel, Horizon), as `workers.jobs`. A migration that
+a script of the start or of the build runs already is not proposed; `[deploy] command = ""` and
+`instances = 0` say no in the repository.
+
 A `compose.yaml` (or `docker-compose.yml`) is read for this: the variables, the
 named volumes and the port of the service that is built from the project, and
 the databases beside it. It is not run: the application goes as any other, and
@@ -570,7 +601,9 @@ its database is one HOSTRIX keeps and backs up ([databases](storage.md#databases
 points to another service of the file (`postgres://…@db/…`) is asked again,
 without that value; a folder of the machine (`./src:/app`) is left out. Of
 several services that are built, each is an application, with its folder in
-`app.root`.
+`app.root`; but those of the same folder that open no port and have their `command` are proposed
+as background processes (`workers.NAME`), and the one that runs the migrations as
+`deploy.command`.
 
 Nothing applies before a decision: `GET /v1/apps/:id/needs` shows the
 proposal; `PUT /v1/apps/:id/needs/:key` with `{"choice": "accepted"}`,

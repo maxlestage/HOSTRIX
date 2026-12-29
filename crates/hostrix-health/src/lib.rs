@@ -93,6 +93,9 @@ fn millis(since: Instant) -> u64 {
     u64::try_from(since.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 
+/// How long an instance that answers nobody runs before it counts as healthy.
+const RUNNING_FOR: Duration = Duration::from_secs(10);
+
 /// The most read of the answer to a check, after its status.
 const REST: u64 = 1024 * 1024;
 /// How long it may take.
@@ -170,6 +173,18 @@ enum Why {
 impl From<String> for Why {
     fn from(why: String) -> Self {
         Why::Now(why)
+    }
+}
+
+/// Whether the instance runs still.
+async fn running(context: &CommandContext) -> Result<(), Why> {
+    let Some((instances, instance)) = &context.instance else {
+        return Err(Why::Never("only an instance is known to run".into()));
+    };
+    match instances.refresh(*instance).await {
+        Ok(seen) if seen.status.state.is_alive() => Ok(()),
+        Ok(_) => Err(Why::Now("it does not run any more".into())),
+        Err(error) => Err(Why::Now(error.to_string())),
     }
 }
 
@@ -254,6 +269,7 @@ async fn tried(
                 tcp(port, container).await.map_err(Why::Now)
             }
             HealthCheck::Command { command: text } => command(text, port, context).await,
+            HealthCheck::Running => running(context).await,
         }
     };
     let result = tokio::time::timeout(timeout, attempt)
@@ -283,6 +299,11 @@ pub async fn wait_until_healthy(
     context: &CommandContext,
 ) -> HostrixResult<Duration> {
     let started = Instant::now();
+    // Whatever starts runs for a moment.
+    let steady = match policy.check {
+        HealthCheck::Running => RUNNING_FOR.min(policy.grace / 2),
+        _ => Duration::ZERO,
+    };
     let mut in_a_row = 0;
     let mut last = None;
     loop {
@@ -294,7 +315,7 @@ pub async fn wait_until_healthy(
         }
         if report.healthy {
             in_a_row += 1;
-            if in_a_row >= policy.healthy_threshold {
+            if in_a_row >= policy.healthy_threshold && started.elapsed() >= steady {
                 return Ok(started.elapsed());
             }
         } else {

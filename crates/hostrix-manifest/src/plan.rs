@@ -19,7 +19,9 @@ use std::path::Path;
 
 use hostrix_contracts::execution::Triggers;
 use hostrix_contracts::function::FunctionSpec;
-use hostrix_contracts::model::{ExecutionMode, HealthCheck, ResourceLimits, Stack, Worker};
+use hostrix_contracts::model::{
+    BEFORE_RELEASE, ExecutionMode, HealthCheck, ResourceLimits, Stack, Strategy, Worker,
+};
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_detector::packages::{BROWSERS, PackageNeed};
 use hostrix_detector::{Analysis, Candidate, Hints};
@@ -142,6 +144,13 @@ pub struct Plan {
     pub volumes: Vec<hostrix_contracts::model::VolumeMount>,
     /// The version of the runtime the project asks for.
     pub runtime_version: Option<String>,
+    /// The command run once before the instances of a new release start.
+    #[serde(default)]
+    pub before: Option<Worker>,
+    /// Whether the previews of its pull requests run it, and the processes
+    /// beside the web instances.
+    #[serde(default)]
+    pub in_previews: bool,
     /// The processes that run beside its web instances.
     #[serde(default)]
     pub workers: BTreeMap<String, Worker>,
@@ -312,6 +321,26 @@ pub fn plan(manifest: Option<&Manifest>, analysis: &Analysis) -> HostrixResult<P
         ),
         None => (output, run, run_origin),
     };
+    // What runs beside it. Nothing for pages: the first of them is the application.
+    let named = &analysis.needs.processes;
+    let mut workers = match &function {
+        Some(_) => BTreeMap::new(),
+        None => workers(m, named, member.as_deref(), &mut warnings)?,
+    };
+    let bot = analysis.needs.bot.as_ref();
+    let made_by_us = stack != Stack::Docker && m.build.dockerfile.is_none();
+    let no_pages = stack != Stack::Static && output.is_none() && run.is_none() || bot.is_some();
+    let alone = match m.run.command.is_none() && made_by_us && no_pages {
+        true => workers.pop_first(),
+        false => None,
+    };
+    // Whether nobody is answered.
+    let quiet = alone.is_some() || bot.is_some();
+    let (run, run_origin) = match &alone {
+        Some((_, worker)) => (Some(worker.command.clone()), Origin::Detected),
+        None => (run, run_origin),
+    };
+    let alone = alone.map(|(_, worker)| worker);
     origins.insert("run".to_owned(), run_origin);
 
     let serve_static = run.is_none()
@@ -327,6 +356,8 @@ pub fn plan(manifest: Option<&Manifest>, analysis: &Analysis) -> HostrixResult<P
     }
 
     for (field, set) in [
+        ("deploy.command", m.deploy.command.is_some()),
+        ("workers", !m.workers.is_empty()),
         ("memory", m.run.memory_mib.is_some()),
         ("cpu", m.run.cpu_millis.is_some()),
     ] {
@@ -348,6 +379,12 @@ pub fn plan(manifest: Option<&Manifest>, analysis: &Analysis) -> HostrixResult<P
                 Origin::Manifest,
             ),
             (None, Some(true), _) => (HealthCheck::Tcp, Origin::Manifest),
+            (None, _, None) if m.health.running == Some(true) => {
+                (HealthCheck::Running, Origin::Manifest)
+            }
+            (None, None, None) if quiet && m.health.running.is_none() => {
+                (HealthCheck::Running, Origin::Detected)
+            }
             _ => {
                 let (path, origin) = pick(m.health.path.clone(), hints.health.clone());
                 match path {
@@ -386,6 +423,25 @@ pub fn plan(manifest: Option<&Manifest>, analysis: &Analysis) -> HostrixResult<P
         })
     };
 
+    let answers_nobody = health
+        .as_ref()
+        .is_some_and(|health| health.check == HealthCheck::Running);
+    if answers_nobody && m.run.sleep_after_secs.is_some() {
+        warnings.push(
+            "run.sleep_after_secs is ignored: it answers nobody, no visitor would wake it up"
+                .to_owned(),
+        );
+    }
+    if answers_nobody && origins.get("health") == Some(&Origin::Detected) {
+        warnings.push(format!(
+            "{}: it answers nobody, so it only has to go on running, and no domain leads to it. \
+             If it serves pages, set health.path (or health.tcp = true)",
+            bot.map_or("only background processes are named".to_owned(), |bot| {
+                format!("made with {bot}, a bot")
+            })
+        ));
+    }
+
     let settled = m.app.stack.is_some() && m.build.command.is_some() && m.run.command.is_some();
     let confidence = if settled { 100 } else { analysis.confidence };
     if analysis.ambiguous && m.app.root.is_none() {
@@ -406,15 +462,13 @@ pub fn plan(manifest: Option<&Manifest>, analysis: &Analysis) -> HostrixResult<P
 
     let packages = packages(m, candidate, analysis);
     // Nothing of the project runs, or HOSTRIX runs it itself.
-    let workers = match serve_static || function.is_some() {
-        true => BTreeMap::new(),
-        false => workers(
-            m,
-            &analysis.needs.processes,
-            member.as_deref(),
-            &mut warnings,
-        )?,
+    let before = match serve_static || function.is_some() {
+        true => None,
+        false => before(m, named, member.as_deref()),
     };
+    if serve_static {
+        workers.clear();
+    }
 
     if m.placement.nodes && mode == ExecutionMode::Container {
         warnings.push(
@@ -445,18 +499,23 @@ pub fn plan(manifest: Option<&Manifest>, analysis: &Analysis) -> HostrixResult<P
         function,
         serve_static,
         port,
-        instances: m.run.instances.unwrap_or(1),
+        instances: (m.run.instances)
+            .or(alone.as_ref().map(|alone| alone.instances))
+            .unwrap_or(1),
         health,
         build_limits: ResourceLimits {
             cpu_millis: None,
             memory_mib: m.build.memory_mib,
             timeout_secs: m.build.timeout_secs,
         },
-        run_limits: ResourceLimits {
-            cpu_millis: m.run.cpu_millis,
-            memory_mib: m.run.memory_mib,
-            timeout_secs: None,
-        },
+        run_limits: alone.map_or(
+            ResourceLimits {
+                cpu_millis: m.run.cpu_millis,
+                memory_mib: m.run.memory_mib,
+                timeout_secs: None,
+            },
+            |alone| alone.limits,
+        ),
         volumes: m
             .run
             .volumes
@@ -467,6 +526,8 @@ pub fn plan(manifest: Option<&Manifest>, analysis: &Analysis) -> HostrixResult<P
             })
             .collect(),
         runtime_version: hints.runtime_version.clone(),
+        before,
+        in_previews: m.deploy.in_previews,
         workers,
         packages,
         env: m.env.clone(),
@@ -474,13 +535,17 @@ pub fn plan(manifest: Option<&Manifest>, analysis: &Analysis) -> HostrixResult<P
         expected_env: std::collections::BTreeSet::new(),
         deploy_branch: m.deploy.branch.clone(),
         auto_deploy: m.deploy.auto,
-        strategy: m.deploy.strategy.unwrap_or_default(),
+        strategy: m.deploy.strategy.unwrap_or(match answers_nobody {
+            // Two at once would answer twice, or be refused.
+            true => Strategy::Standard,
+            false => Strategy::default(),
+        }),
         routing: m.routing,
         edge: edge_of(m),
         access: m.access.clone(),
         placement: m.placement.clone(),
         triggers: m.triggers(),
-        sleep_after_secs: m.run.sleep_after_secs,
+        sleep_after_secs: m.run.sleep_after_secs.filter(|_| !answers_nobody),
         canary: m.canary.clone(),
         migrations: m.migrations.clone(),
         origins,
@@ -495,6 +560,30 @@ const USUAL: &[&str] = &[
     "worker", "job", "queue", "sched", "clock", "cron", "beat", "sidekiq", "celery", "resque",
     "horizon", "consumer",
 ];
+
+/// How long the command run before a release may take, when nothing says so.
+pub(crate) const BEFORE_WITHIN: u32 = 900;
+
+/// The command run once before the instances of a release start: that of `m`,
+/// or of the `Procfile` (`named`).
+fn before(m: &Manifest, named: &BTreeMap<String, String>, member: Option<&str>) -> Option<Worker> {
+    let command = (m.deploy.command.as_ref()).or_else(|| named.get(BEFORE_RELEASE))?;
+    if command.trim().is_empty() {
+        return None;
+    }
+    Some(Worker {
+        command: match member {
+            Some(member) => hostrix_detector::workspace::start_in(member, command),
+            None => command.clone(),
+        },
+        instances: 1,
+        limits: ResourceLimits {
+            cpu_millis: m.run.cpu_millis,
+            memory_mib: m.run.memory_mib,
+            timeout_secs: Some(m.deploy.command_timeout_secs.unwrap_or(BEFORE_WITHIN)),
+        },
+    })
+}
 
 /// The processes that run beside the web instances: those `m` names, and
 /// those of the `Procfile` (`named`).
@@ -536,12 +625,8 @@ fn workers(
         };
         workers.insert((*name).clone(), worker);
     }
-    for name in named.keys().filter(|name| !all.contains(name)) {
-        // Run once at each release, elsewhere: it is no process.
-        if name == "release" {
-            warnings.push("the `release` command of the Procfile is not run".to_owned());
-            continue;
-        }
+    let others = named.keys().filter(|name| *name != BEFORE_RELEASE);
+    for name in others.filter(|name| !all.contains(name)) {
         warnings.push(format!(
             "the Procfile names {name} too: [workers.{name}] in hostrix.toml starts it"
         ));
@@ -774,6 +859,7 @@ impl Plan {
             let check = match &health.check {
                 HealthCheck::Http { path } => format!("GET {path}"),
                 HealthCheck::Tcp => "the port opens".to_owned(),
+                HealthCheck::Running => "it goes on running (it answers nobody)".to_owned(),
                 HealthCheck::Command { command } => command.clone(),
             };
             let _ = writeln!(
@@ -782,6 +868,9 @@ impl Plan {
                 health.interval_secs,
                 self.origin("health")
             );
+        }
+        if let Some(before) = &self.before {
+            let _ = writeln!(text, "Before each release: {}.", before.command);
         }
         for (name, worker) in &self.workers {
             let _ = writeln!(

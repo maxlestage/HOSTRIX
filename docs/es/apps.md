@@ -133,6 +133,16 @@ terminar su tarea. El que se detiene se vuelve a arrancar; el que se detiene sin
 lanza una alerta, y el sitio sigue en línea. Siempre se ejecutan en el servidor de
 `hostrixd`, incluso en un clúster, y continúan mientras la aplicación duerme.
 
+Una orden puede ejecutarse una vez con cada nueva versión, antes de que arranquen sus
+instancias y mientras responden las de la versión anterior: una migración. Es el proceso
+`release` del `Procfile`, o `command` de `[deploy]`. Si falla, o dura más de
+`command_timeout_secs`, el despliegue se detiene ahí y nada cambia para los visitantes.
+No se ejecuta cuando una versión se vuelve a arrancar, se escala o se recupera.
+
+La vista previa de una pull request no ejecuta ni esa orden ni los procesos de fondo,
+porque a menudo tiene la base y las colas de producción: cuando tenga las suyas
+(`DATABASE_URL@preview-42`), `[deploy] in_previews = true` los ejecuta.
+
 En un contenedor, PHP 8.2 o posterior lo sirve
 [FrankenPHP](https://frankenphp.dev), a varios visitantes a la vez, y Laravel
 Octane lo usa; los errores van al registro, no a los visitantes; los archivos
@@ -200,8 +210,8 @@ arranca sin su clave: ponga `RAILS_MASTER_KEY` (el contenido de
 una base de datos, `DATABASE_URL`. Recibe su dominio en `PHX_HOST`, sin el cual
 envía a sus visitantes a `example.com`: el que tiene un certificado o, si no, el
 más antiguo; un `PHX_HOST` suyo prevalece. Despliegue de nuevo después de cambiar
-de dominio. HOSTRIX no ejecuta sus migraciones: dígalo en `run.command`,
-`mix ecto.migrate && mix phx.server`. Un proyecto «umbrella» se construye y se
+de dominio. Sus migraciones se ejecutan cuando usted lo pide:
+`[deploy] command = "mix ecto.migrate"`. Un proyecto «umbrella» se construye y se
 arranca desde su raíz. La versión de Elixir viene de `.tool-versions`,
 `mise.toml` o `elixir_buildpack.config`; si no, es la más reciente que acepta
 `mix.exs`.
@@ -211,6 +221,16 @@ nombre y si es por HTTPS, y retira lo que un visitante pretenda de ello:
 Angular, Auth.js, Spring Boot, .NET, y en un contenedor Uvicorn y Gunicorn,
 escriben entonces las direcciones correctas. Laravel, Django y Express se
 ajustan en su código (`trustProxies`, `SECURE_PROXY_SSL_HEADER`, `trust proxy`).
+
+### Una aplicación que no responde a nadie
+
+Un bot (Discord, Telegram…) no abre ningún puerto: basta con que funcione, y siga. HOSTRIX lo
+reconoce por su biblioteca cuando nada indica que el proyecto sirve también páginas, o cuando el
+proyecto solo nombra procesos de fondo; si no, dígalo: `[health] running = true`. Ningún dominio
+lleva a él, nunca se duerme, y la versión anterior se detiene antes de que arranque la nueva
+(`strategy = "standard"`), para no responder dos veces. Se relanza si se detiene. La vista previa de
+una pull request se construye sin arrancarla, salvo con `[deploy] in_previews = true`. Si también
+sirve páginas, dele `health.path`, o `health.tcp = true`.
 
 ## El `hostrix.toml` de un repositorio
 
@@ -252,6 +272,7 @@ cpu_millis = 500
 [health]
 path = "/health"          # o tcp = true, o command = "./healthcheck", lanzada donde corre
                           # la aplicación (no con native_isolation = "systemd")
+                          # running = true: no responde a nadie, basta con que funcione
 interval_secs = 10
 timeout_secs = 3
 grace_secs = 30
@@ -262,6 +283,9 @@ unhealthy_threshold = 3
 branch = "main"
 auto = true
 strategy = "zero_downtime" # standard, zero_downtime (por defecto)
+command = "npx prisma migrate deploy"   # una vez, antes de las instancias de una nueva versión
+command_timeout_secs = 900
+in_previews = false        # true: las vistas previas la ejecutan, y [workers]
 
 [routing]
 balance = "round_robin"     # o "least_connections", "latency"
@@ -373,8 +397,8 @@ registro.
 
 ## Migraciones de base de datos y vuelta atrás
 
-HOSTRIX no ejecuta las migraciones de una aplicación, las lee: en cada
-despliegue, las que son nuevas desde la versión en servicio. Una que elimina o
+HOSTRIX solo ejecuta las migraciones de una aplicación si se le dice cómo (`[deploy]
+command`, o `release` en un `Procfile`), y siempre las lee: en cada despliegue, las que son nuevas desde la versión en servicio. Una que elimina o
 renombra una tabla o una columna, cambia el tipo de una columna o borra filas es
 **destructiva**: la versión anterior no podría vivir con ella. La versión que la
 hace queda marcada `"reversible": false`, una alerta lo dice, y:
@@ -585,6 +609,13 @@ Dockerfile), los servicios que usa (PostgreSQL, MySQL, Redis, MongoDB,
 RabbitMQ, SMTP) y la memoria y la CPU que suele tomar una instancia. Lo que ya
 dice `hostrix.toml` no se propone.
 
+También propone lo que nada lanza todavía: la orden de las migraciones encontradas en el proyecto
+(Django, Rails, Laravel, Doctrine, Prisma, Alembic, Flask-Migrate, Drizzle, Knex, Sequelize), como
+`deploy.command`, y el proceso de fondo de sus bibliotecas (Sidekiq, GoodJob, Solid Queue, Delayed
+Job, Resque, Celery, las colas de Laravel, Horizon), como `workers.jobs`. Una migración que un
+script de arranque o de compilación ya lanza no se propone; `[deploy] command = ""` e
+`instances = 0` dicen que no en el repositorio.
+
 Un `compose.yaml` (o `docker-compose.yml`) se lee para ello: las variables, los
 volúmenes con nombre y el puerto del servicio construido desde el proyecto, y las
 bases que tiene al lado. No se ejecuta: la aplicación se trata como cualquier
@@ -592,7 +623,9 @@ otra, y su base es de las que HOSTRIX guarda y copia
 ([bases de datos](storage.md#bases-de-datos)). Lo que señala a otro servicio del archivo
 (`postgres://…@db/…`) se vuelve a pedir, sin ese valor; una carpeta de la máquina
 (`./src:/app`) se deja de lado. De varios servicios construidos, cada uno es una
-aplicación, con su carpeta en `app.root`.
+aplicación, con su carpeta en `app.root`; pero los de la misma carpeta que no abren ningún puerto y
+tienen su `command` se proponen como procesos de fondo (`workers.NOMBRE`), y el que lanza las
+migraciones como `deploy.command`.
 
 Nada se aplica antes de una decisión: `GET /v1/apps/:id/needs` muestra la
 propuesta; `PUT /v1/apps/:id/needs/:key` con `{"choice": "accepted"}`,

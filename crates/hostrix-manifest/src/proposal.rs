@@ -15,15 +15,20 @@
 //! - **service** (`service.postgresql`): accepted, the variable of its
 //!   address is expected (modified: another variable);
 //! - **resources** (`resources.memory_mib`, `resources.cpu_millis`):
-//!   accepted, the limits of an instance (modified: other limits).
+//!   accepted, the limits of an instance (modified: other limits);
+//! - **release** (`deploy.command`): accepted, what runs its migrations runs
+//!   before each release (modified: another command);
+//! - **worker** (`workers.NAME`): accepted, what does its background work
+//!   runs beside the web instances (modified: another command).
 //!
 //! What `hostrix.toml` already says is not proposed: it was decided there.
 //! An item nobody decided yet does not apply, and the plan says so.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use hostrix_contracts::model::VolumeMount;
+use hostrix_contracts::model::{BEFORE_RELEASE, VolumeMount, Worker};
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
+use hostrix_detector::beside::Command;
 use hostrix_detector::needs::Needs;
 use serde::{Deserialize, Serialize};
 
@@ -45,6 +50,10 @@ pub enum Area {
     Memory,
     /// The CPU of an instance, in thousandths.
     Cpu,
+    /// The command run once before each release.
+    Release,
+    /// The command of a process that runs beside the web instances.
+    Worker,
 }
 
 /// One thing proposed.
@@ -204,7 +213,45 @@ pub fn propose(plan: &Plan, needs: &Needs) -> Proposal {
             });
         }
     }
+    let said = |field: &str| plan.origins.get(field) == Some(&Origin::Manifest);
+    let mut command = |key: String, area: Area, found: &Command| {
+        items.push(Proposed {
+            key,
+            area,
+            value: found.command.clone(),
+            required: false,
+            reason: found.reason.clone(),
+        });
+    };
+    // Files alone run nothing.
+    if plan.run.is_none() {
+        return Proposal { items };
+    }
+    if let Some(found) = &needs.migration
+        && plan.before.is_none()
+        && !said("deploy.command")
+    {
+        command("deploy.command".to_owned(), Area::Release, found);
+    }
+    let named = needs.processes.keys().any(|name| name != BEFORE_RELEASE);
+    if plan.workers.is_empty() && !named && !said("workers") {
+        for (name, found) in &needs.workers {
+            command(format!("workers.{name}"), Area::Worker, found);
+        }
+    }
     Proposal { items }
+}
+
+/// `command`, run where the project of `plan` is, with its limits.
+fn command_of(plan: &Plan, command: &str) -> Worker {
+    Worker {
+        command: match &plan.member {
+            Some(member) => hostrix_detector::workspace::start_in(member, command),
+            None => command.to_owned(),
+        },
+        instances: 1,
+        limits: plan.run_limits,
+    }
 }
 
 impl Proposal {
@@ -239,6 +286,11 @@ impl Proposal {
             }
             Area::Storage => crate::volume_path(value),
             Area::Service => variable_name(value),
+            Area::Release | Area::Worker => {
+                !value.trim().is_empty()
+                    && value.len() <= 4096
+                    && !value.chars().any(char::is_control)
+            }
             Area::Memory => value
                 .parse::<u32>()
                 .is_ok_and(|mib| (16..=1024 * 1024).contains(&mib)),
@@ -252,6 +304,7 @@ impl Proposal {
             let expected = match item.area {
                 Area::Storage => "an absolute path inside the container",
                 Area::Service => "a variable name (letters, digits and _)",
+                Area::Release | Area::Worker => "a command, on one line",
                 Area::Memory => "MiB, from 16 to 1048576",
                 _ => "thousandths of a CPU, from 10 to 1024000",
             };
@@ -299,6 +352,15 @@ impl Proposal {
                 }),
                 Area::Service => {
                     plan.expected_env.insert(value);
+                }
+                Area::Release => {
+                    let mut before = command_of(plan, &value);
+                    before.limits.timeout_secs = Some(crate::plan::BEFORE_WITHIN);
+                    plan.before = Some(before);
+                }
+                Area::Worker => {
+                    let worker = command_of(plan, &value);
+                    plan.workers.insert(name.to_owned(), worker);
                 }
                 Area::Memory => {
                     plan.run_limits.memory_mib = value.parse().ok();

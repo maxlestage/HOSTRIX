@@ -58,8 +58,8 @@ use hostrix_contracts::cloud::{
 use hostrix_contracts::edge::{EdgePolicy, Purge};
 use hostrix_contracts::events::{Event, EventKind, EventSink, Severity, StepStatus};
 use hostrix_contracts::model::{
-    Artifact, ExecutionMode, HealthCheck, InstanceSpec, KeptIn, Placement, Route, RouteChange,
-    Routing, Worker,
+    Artifact, BEFORE_RELEASE, ExecutionMode, HealthCheck, InstanceSpec, KeptIn, Placement, Route,
+    RouteChange, Routing, Worker,
 };
 use hostrix_contracts::node::{DataPlane, HealthWatch, NodeInstance};
 use hostrix_contracts::ports::{Left, LogSink, Proxy};
@@ -140,6 +140,8 @@ struct Front {
     routing: Routing,
     edge: EdgePolicy,
     access: AccessPolicy,
+    /// Whether nothing answers there: a bot.
+    quiet: bool,
 }
 
 impl Front {
@@ -148,6 +150,10 @@ impl Front {
             routing: release.routing,
             edge: release.edge.clone(),
             access: release.access.clone(),
+            quiet: release
+                .health
+                .as_ref()
+                .is_some_and(|health| health.check == HealthCheck::Running),
         }
     }
 }
@@ -1807,8 +1813,29 @@ impl Deployer {
             }
         };
 
-        // 13. Start the instances.
+        // 13. Start the instances, after the command of a new release.
         t.begin().await?;
+        let mut note = None;
+        if Front::of(frozen).quiet && self.web_only(environment, frozen).await.unwrap_or(true) {
+            abandon(started).await;
+            return Err(HostrixError::Conflict(
+                "it is built, and not started: it answers nobody, and its preview, that may have \
+                 the variables of production, would work in its place. `[deploy] in_previews = \
+                 true` starts it"
+                    .into(),
+            ));
+        }
+        if let Some(before) = &frozen.before
+            && kind == Placed::New
+        {
+            match self.run_before(&making, environment, before).await {
+                Ok(said) => note = Some(said),
+                Err(error) => {
+                    abandon(started).await;
+                    return Err(error);
+                }
+            }
+        }
         let mut specs = Vec::with_capacity(started.len());
         for (instance, port) in &started {
             let begun = match spec_of(*instance, *port) {
@@ -1827,7 +1854,7 @@ impl Deployer {
         if never_stopped {
             t.skip("they never stopped: taken back as they run");
         } else {
-            t.done();
+            t.end(StepStatus::Succeeded, note);
         }
 
         // 14. Check the health of every new instance.
@@ -1865,7 +1892,17 @@ impl Deployer {
                 continue;
             }
             abandon(started).await;
-            return Err(error);
+            return Err(match error {
+                HostrixError::Timeout(why)
+                    if watch.check == hostrix_contracts::model::HealthCheck::Tcp =>
+                {
+                    HostrixError::Timeout(format!(
+                        "{why}. It has to listen on `$PORT`; what answers nobody, a bot, says so \
+                         in hostrix.toml: `[health] running = true`"
+                    ))
+                }
+                error => error,
+            });
         }
         // Blue-green: all of them checked once more, together, right before
         // the switch (the first may have been healthy long before the last).
@@ -1911,14 +1948,20 @@ impl Deployer {
             }
         };
         let mut undo = None;
-        match (&self.proxy, switch.routes.is_empty()) {
+        let quiet = Front::of(frozen).quiet;
+        let gone = match quiet {
+            true => self.routed_in(app, environment).await?,
+            false => Vec::new(),
+        };
+        match (&self.proxy, switch.routes.is_empty() && gone.is_empty()) {
+            (_, true) if quiet => t.skip("it answers nobody: no domain leads to it"),
             (None, _) => t.skip("no proxy yet: the instances answer on their local ports"),
             (Some(_), true) => t.skip("no domain for this environment"),
             (Some(proxy), false) => {
                 // Every domain in one change.
                 let change = RouteChange {
                     set: switch.routes,
-                    remove: Vec::new(),
+                    remove: gone,
                 };
                 match proxy.apply(change).await {
                     Ok(before) => undo = Some(before),
@@ -2032,6 +2075,52 @@ impl Deployer {
         Ok(started)
     }
 
+    /// Whether what runs beside the web instances of `environment` is left out:
+    /// in the preview of a pull request, that often has the variables of
+    /// production.
+    async fn web_only(
+        &self,
+        environment: EnvironmentId,
+        frozen: &ReleaseConfig,
+    ) -> HostrixResult<bool> {
+        let preview = self.stores.previews().of_environment(environment).await?;
+        Ok(preview.is_some() && !frozen.in_previews)
+    }
+
+    /// Runs the command of a new release, before its instances start and while
+    /// those of the release before serve; what is said of it.
+    async fn run_before(
+        &self,
+        making: &Making<'_>,
+        environment: EnvironmentId,
+        before: &Worker,
+    ) -> HostrixResult<String> {
+        let command = &before.command;
+        if self.web_only(environment, making.frozen).await? {
+            return Ok(format!(
+                "`{command}` is not run in a preview, that may have the database of production: \
+                 `[deploy] in_previews = true` runs it"
+            ));
+        }
+        let instance = InstanceId::new();
+        let port = self.node.reserve(making.app, instance)?;
+        let web = making.spec(instance, port)?;
+        let spec = making.frozen.as_worker(web, BEFORE_RELEASE, before);
+        let within = Duration::from_secs(before.limits.timeout_secs.unwrap_or(900).into());
+        let started = Instant::now();
+        let ended = self.node.run_to_end(&spec, within).await;
+        // Known until the next release, for its logs; its port is free.
+        self.node.retire(instance, STOPS_WITHIN).await;
+        ended.map_err(|error| {
+            HostrixError::Conflict(format!(
+                "`{command}`, that runs before the release, did not go well: {error}. What ran \
+                 still runs"
+            ))
+        })?;
+        let took = started.elapsed().as_secs();
+        Ok(format!("`{command}` ran first, in {took} s"))
+    }
+
     /// The background processes of the release that has just gone live in
     /// `environment`, in place of those of the one before: a scheduler does not
     /// run twice at once. One that does not start does not undo the
@@ -2039,7 +2128,10 @@ impl Deployer {
     async fn run_workers(&self, making: &Making<'_>, environment: EnvironmentId, kind: Placed) {
         let (app, frozen) = (making.app, making.frozen);
         let mut wanted: Vec<(&String, &Worker)> = Vec::new();
-        for (name, worker) in &frozen.workers {
+        // Not known, it is left out: a preview is not to do the work of
+        // production.
+        let left_out = self.web_only(environment, frozen).await.unwrap_or(true);
+        for (name, worker) in frozen.workers.iter().filter(|_| !left_out) {
             wanted.extend((0..worker.instances).map(|_| (name, worker)));
         }
         let spec_of = |name: &str, worker: &Worker, instance: InstanceId, port: u16| {
@@ -2069,6 +2161,10 @@ impl Deployer {
             }
             self.stop_left_of(app, of_release).await;
         }
+        let before = self.node.instances_of(app).into_iter().find(|one| {
+            one.release == making.release.id && one.process.as_deref() == Some(BEFORE_RELEASE)
+        });
+        kept.extend(before.map(|one| one.id));
         self.stop_workers(app, environment, &kept).await;
         for (name, worker) in wanted {
             let instance = InstanceId::new();
@@ -2232,6 +2328,9 @@ impl Deployer {
         front: &Front,
     ) -> HostrixResult<Vec<Route>> {
         let mut routes = Vec::new();
+        if front.quiet {
+            return Ok(routes);
+        }
         // Those it may serve: a domain is not taken by asking for it.
         for domain in self.stores.domains().served(app).await? {
             if domain.environment != environment {
@@ -2263,6 +2362,24 @@ impl Deployer {
             });
         }
         Ok(routes)
+    }
+
+    /// The domains of `environment` that lead somewhere now.
+    async fn routed_in(
+        &self,
+        app: AppId,
+        environment: EnvironmentId,
+    ) -> HostrixResult<Vec<String>> {
+        let Some(proxy) = &self.proxy else {
+            return Ok(Vec::new());
+        };
+        let mut domains = self.stores.domains().served(app).await?;
+        domains.retain(|domain| domain.environment == environment);
+        let routes = proxy.routes().await?.into_iter();
+        Ok(routes
+            .filter(|route| domains.iter().any(|d| d.hostname == route.domain))
+            .map(|route| route.domain)
+            .collect())
     }
 
     /// The migrations of the project at `project`, those new since the

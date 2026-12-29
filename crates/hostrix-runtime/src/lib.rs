@@ -321,6 +321,38 @@ impl Instances {
         }
     }
 
+    /// Starts the command of `spec` and waits for its end; whether it ended
+    /// without an error, `None` when it still ran after `within`. It is known,
+    /// ended, until it is forgotten: its logs are read meanwhile.
+    pub async fn run_to_end(
+        &self,
+        spec: &InstanceSpec,
+        logs: &dyn LogSink,
+        within: Duration,
+    ) -> HostrixResult<Option<bool>> {
+        let runtime = Arc::clone(self.runtime(spec.artifact.mode)?);
+        let id = spec.instance;
+        let ended = async {
+            self.start(spec, logs).await?;
+            loop {
+                match runtime.status(id).await?.state {
+                    InstanceState::Stopped => return Ok(true),
+                    InstanceState::Crashed => return Ok(false),
+                    _ => tokio::time::sleep(Duration::from_millis(200)).await,
+                }
+            }
+        };
+        let ended = tokio::time::timeout(within, ended).await;
+        // Its container is there until it is stopped, even at its end: what it
+        // said last is read first.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let stopped = self.stop(id, Duration::from_secs(10)).await;
+        match ended {
+            Ok(ended) => ended.map(Some),
+            Err(_) => stopped.map(|_| None),
+        }
+    }
+
     /// Stops an instance, gracefully, then by force after `grace`.
     pub async fn stop(&self, id: InstanceId, grace: Duration) -> HostrixResult<Instance> {
         let (mode, state) = {
@@ -357,8 +389,7 @@ impl Instances {
         let mut status = runtime.status(id).await?;
         let before = current.status.state;
         if status.state == InstanceState::Stopped
-            && is_alive(before)
-            && before != InstanceState::Stopping
+            && !matches!(before, InstanceState::Stopping | InstanceState::Stopped)
         {
             status.state = InstanceState::Crashed;
         }

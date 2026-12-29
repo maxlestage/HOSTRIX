@@ -101,10 +101,20 @@ pub struct Needs {
     /// The programs and libraries of the system it calls.
     #[serde(default)]
     pub packages: Vec<PackageNeed>,
+    /// The library that says it answers nobody, a bot, when nothing says that
+    /// it serves pages too.
+    #[serde(default)]
+    pub bot: Option<String>,
     /// The processes it names beside its web one (`Procfile`), and their
     /// commands.
     #[serde(default)]
     pub processes: BTreeMap<String, String>,
+    /// What runs its migrations, when nothing does.
+    #[serde(default)]
+    pub migration: Option<crate::beside::Command>,
+    /// What does the background work of its libraries, when nothing does.
+    #[serde(default)]
+    pub workers: BTreeMap<String, crate::beside::Command>,
     /// What an instance usually takes; `None` when nothing runs (static
     /// files).
     pub resources: Option<ResourceNeed>,
@@ -118,6 +128,9 @@ impl Needs {
             && self.services.is_empty()
             && self.packages.is_empty()
             && self.processes.is_empty()
+            && self.bot.is_none()
+            && self.migration.is_none()
+            && self.workers.is_empty()
             && self.resources.is_none()
     }
 }
@@ -327,9 +340,19 @@ pub fn detect(
         services: services(&deps),
         packages: crate::packages::read(dir)?,
         processes: processes(dir)?,
+        migration: crate::beside::migration(dir, &deps, &crate::migrations::files(dir, &[]))?,
+        workers: crate::beside::worker(dir, &deps)?
+            .map(|worker| ("jobs".to_owned(), worker))
+            .into_iter()
+            .collect(),
+        bot: match crate::procfile_web(dir)? {
+            Some(_) => None,
+            None => bot(&deps, hints),
+        },
         resources: resources(detection, hints),
     };
     if let Some(around) = around {
+        crate::beside::add(&mut needs, around);
         add(&mut needs, around);
     }
     if let Some(key) = rails_key(dir, detection)
@@ -739,7 +762,7 @@ fn variables(dir: &Path, files: &[String]) -> HostrixResult<Vec<EnvNeed>> {
 }
 
 /// The packages the project depends on, lower case, and the file of each.
-fn dependencies(dir: &Path) -> HostrixResult<BTreeMap<String, String>> {
+pub(crate) fn dependencies(dir: &Path) -> HostrixResult<BTreeMap<String, String>> {
     let mut found = BTreeMap::new();
     let mut files: Vec<String> = DEPENDENCY_FILES.iter().map(|f| (*f).to_owned()).collect();
     files.extend(crate::files_ending(dir, ".csproj"));
@@ -762,6 +785,109 @@ fn dependencies(dir: &Path) -> HostrixResult<BTreeMap<String, String>> {
         }
     }
     Ok(found)
+}
+
+/// What a bot is made with, and what is made to answer visitors.
+const BOTS: &[&str] = &[
+    // JavaScript.
+    "discord.js",
+    "eris",
+    "oceanic.js",
+    "@sapphire/framework",
+    "telegraf",
+    "grammy",
+    "node-telegram-bot-api",
+    "whatsapp-web.js",
+    "tmi.js",
+    "mineflayer",
+    // Python.
+    "discord.py",
+    "discord",
+    "py-cord",
+    "nextcord",
+    "disnake",
+    "hikari",
+    "aiogram",
+    "python-telegram-bot",
+    "pytelegrambotapi",
+    "telethon",
+    "pyrogram",
+    "twitchio",
+    // Ruby, PHP, Rust, Go, Java, .NET, Elixir.
+    "discordrb",
+    "telegram-bot-ruby",
+    "team-reflex/discord-php",
+    "serenity",
+    "poise",
+    "teloxide",
+    "twilight-gateway",
+    "github.com/bwmarrin/discordgo",
+    "github.com/go-telegram-bot-api/telegram-bot-api/v5",
+    "gopkg.in/telebot.v3",
+    "discord.net",
+    "dsharpplus",
+    "telegram.bot",
+    "nostrum",
+];
+const PAGES: &[&str] = &[
+    "express",
+    "fastify",
+    "koa",
+    "hono",
+    "@hapi/hapi",
+    "@nestjs/core",
+    "next",
+    "nuxt",
+    "astro",
+    "vite",
+    "@sveltejs/kit",
+    "@remix-run/node",
+    "react-router",
+    "polka",
+    "restify",
+    "h3",
+    "flask",
+    "fastapi",
+    "django",
+    "starlette",
+    "quart",
+    "sanic",
+    "tornado",
+    "bottle",
+    "falcon",
+    "streamlit",
+    "gradio",
+    "uvicorn",
+    "gunicorn",
+    "sinatra",
+    "rails",
+    "hanami",
+    "roda",
+    "puma",
+    "laravel/framework",
+    "symfony/framework-bundle",
+    "slim/slim",
+    "axum",
+    "actix-web",
+    "rocket",
+    "warp",
+    "hyper",
+    "github.com/gin-gonic/gin",
+    "github.com/labstack/echo/v4",
+    "github.com/gofiber/fiber/v2",
+    "github.com/go-chi/chi/v5",
+    "phoenix",
+    "bandit",
+    "plug_cowboy",
+];
+
+/// The library that says that the project is a bot, and nothing else.
+fn bot(deps: &BTreeMap<String, String>, hints: &Hints) -> Option<String> {
+    let has = |all: &[&'static str]| all.iter().find(|name| deps.contains_key(**name)).copied();
+    if hints.port.is_some() || hints.health.is_some() || has(PAGES).is_some() {
+        return None;
+    }
+    has(BOTS).map(str::to_owned)
 }
 
 /// The processes of the project beside its web one.

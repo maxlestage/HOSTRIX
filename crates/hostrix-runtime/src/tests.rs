@@ -231,6 +231,19 @@ async fn an_application_is_stopped_whole_and_states_can_be_awaited() {
 }
 
 #[tokio::test]
+async fn an_end_nobody_asked_for_is_a_crash() {
+    let (instances, runtime, _) = world();
+    let spec = spec(AppId::new(), 41021, ExecutionMode::Native);
+    instances.start(&spec, &NullLogs).await.unwrap();
+    runtime.stop(spec.instance, 1).await.unwrap();
+    // However many times it is looked at.
+    for _ in 0..2 {
+        let seen = instances.refresh(spec.instance).await.unwrap();
+        assert_eq!(seen.status.state, InstanceState::Crashed);
+    }
+}
+
+#[tokio::test]
 async fn a_refresh_keeps_the_verdict_of_the_health_checks() {
     let (instances, runtime, _) = world();
     let spec = spec(AppId::new(), 41030, ExecutionMode::Native);

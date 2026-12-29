@@ -267,6 +267,10 @@ pub struct ResourceLimits {
 /// instances do not have it.
 pub const PROCESS_VARIABLE: &str = "HOSTRIX_PROCESS";
 
+/// What [`PROCESS_VARIABLE`] says in the command run once before a release goes
+/// in service.
+pub const BEFORE_RELEASE: &str = "release";
+
 /// A process of an application that runs beside its web instances and that
 /// nobody visits: a queue of tasks, a scheduler.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -805,6 +809,8 @@ pub enum HealthCheck {
     },
     /// A TCP connection that opens.
     Tcp,
+    /// It runs, and goes on: for what answers nobody, a bot.
+    Running,
     /// A command that exits with 0.
     Command {
         /// The command.

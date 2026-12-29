@@ -103,6 +103,14 @@ async fn the_command_runs_with_its_variables_in_the_artifact() {
 }
 
 #[tokio::test]
+async fn an_end_without_an_error_is_no_crash() {
+    let world = world();
+    let spec = spec(&world, "exit 0", 41016);
+    world.runtime.start(&spec, &NullLogs).await.unwrap();
+    state_becomes(&world.runtime, spec.instance, InstanceState::Stopped).await;
+}
+
+#[tokio::test]
 async fn an_unexpected_exit_is_a_crash_with_its_code() {
     let world = world();
     let spec = spec(&world, "echo starting; exit 3", 41006);
@@ -259,6 +267,17 @@ mod systemd {
         spec.env
             .insert("QUOTED".into(), "say \"hi\" $HOME\nnext".into());
         spec
+    }
+
+    #[test]
+    fn a_command_run_once_is_not_run_again() {
+        let world = world();
+        let mut spec = limited(&world, "./migrate");
+        let process = hostrix_contracts::model::PROCESS_VARIABLE.to_owned();
+        let once = hostrix_contracts::model::BEFORE_RELEASE.to_owned();
+        spec.env.insert(process, once);
+        let unit = unit(&spec, &settings(Path::new("/var/lib/hostrix"))).unwrap();
+        assert!(unit.contains("Restart=no\n"), "{unit}");
     }
 
     #[test]

@@ -147,6 +147,21 @@ it publishes it as a GitHub release of this repository only when
   release that serves. They are replaced after the switch, never twice at once, started again
   when they stop, and found again by a `hostrixd` that restarts. One that keeps stopping raises an
   alert and leaves the site up. The `Procfile` was read for its `web` process only.
+- **A command before each release**, a migration for instance: `[deploy] command`, or `release` in
+  the `Procfile`, that was not read before. It runs once, before the new instances start; when it
+  fails, what runs goes on. The previews of pull requests run neither it nor the background
+  processes, unless `[deploy] in_previews = true`.
+- **An application that answers nobody**, a Discord or Telegram bot, a project made of background
+  processes only: it was refused for not opening its port. It is recognized by its library, or
+  with `[health] running = true`: it only has to go on running, no domain leads to it, and two
+  versions of it never run at once. An application that opens no port is told so.
+- **Migrations and background work that nothing runs are proposed**: with migrations of Django,
+  Rails, Laravel, Doctrine, Prisma, Alembic, Drizzle, Knex or Sequelize, or with Sidekiq, Celery,
+  the queues of Laravel…, the needs of the application show the command; accepted, it runs from
+  the next deployment. Nothing said so before: the pages failed for a table that did not exist,
+  or the work waited for ever. The services of a `compose.yaml` that work beside the project are
+  proposed too, and the one that is reached is the one read for its variables and its port,
+  whatever the order of their names.
 - **Scaling by itself** counts the web instances of an application alone. An instance of another
   environment that waits to start again is no longer forgotten by a deployment.
 - **A native application that writes in its own folder** (a cache, a log, a small database) could

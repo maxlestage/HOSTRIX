@@ -49,6 +49,8 @@ class Project:
     env: dict = dataclasses.field(default_factory=dict)
     # Sends every visitor to its address over HTTPS, that it has to know.
     to_https: bool = False
+    # What HOSTRIX proposes, that is accepted once deployed, before it is again.
+    accepted: tuple = ()
 
 
 DOCKERFILE_NODE = """FROM node:lts-slim
@@ -202,6 +204,33 @@ PROJECTS = {
                                'os.environ.setdefault("DJANGO_SETTINGS_MODULE", "shop.settings")\n'
                                "application = get_wsgi_application()\n"},
         says="Hello Django 3"),
+    # Its table, and the row it shows, are made by its migration alone.
+    "django-migrated": Project(
+        files={"requirements.txt": "Django\ngunicorn\n",
+               "hostrix.toml": '[run]\nvolumes = { data = "/data" }\n',
+               "manage.py": "import os\nimport sys\n\nfrom django.core.management import execute_from_command_line\n\n"
+                            'os.environ.setdefault("DJANGO_SETTINGS_MODULE", "shop.settings")\n'
+                            "execute_from_command_line(sys.argv)\n",
+               "shop/__init__.py": "", "shop/migrations/__init__.py": "",
+               "shop/settings.py": 'SECRET_KEY = "for a trial"\nALLOWED_HOSTS = ["*"]\nINSTALLED_APPS = ["shop"]\n'
+                                   'ROOT_URLCONF = "shop.urls"\nWSGI_APPLICATION = "shop.wsgi.application"\n'
+                                   'DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"\n'
+                                   'DATABASES = {"default": {"ENGINE": "django.db.backends.sqlite3", "NAME": "/data/shop.db"}}\n',
+               "shop/models.py": "from django.db import models\n\n\nclass Word(models.Model):\n"
+                                 "    said = models.CharField(max_length=40)\n",
+               "shop/migrations/0001_initial.py":
+                   "from django.db import migrations, models\n\n\ndef first(apps, _):\n"
+                   '    apps.get_model("shop", "Word").objects.create(said="Hello migrated")\n\n\n'
+                   "class Migration(migrations.Migration):\n    initial = True\n    operations = [\n"
+                   '        migrations.CreateModel("Word", [("id", models.BigAutoField(primary_key=True)),'
+                   ' ("said", models.CharField(max_length=40))]),\n        migrations.RunPython(first),\n    ]\n',
+               "shop/urls.py": "from django.http import HttpResponse\nfrom django.urls import path\n\n"
+                               "from shop.models import Word\n\n"
+                               'urlpatterns = [path("", lambda _: HttpResponse(Word.objects.get().said))]\n',
+               "shop/wsgi.py": "import os\n\nfrom django.core.wsgi import get_wsgi_application\n\n"
+                               'os.environ.setdefault("DJANGO_SETTINGS_MODULE", "shop.settings")\n'
+                               "application = get_wsgi_application()\n"},
+        says="Hello migrated", accepted=("deploy.command",), modes=("container",)),
     "flask": Project(
         files={"requirements.txt": "flask\n",
                "app.py": "from flask import Flask\n\napp = Flask(__name__)\n\n\n"
@@ -262,18 +291,31 @@ PROJECTS = {
     # A process beside the site, that writes what the site shows.
     "workers": Project(
         files={"package.json": '{"name": "app"}\n',
-               "Procfile": "web: node web.js\nworker: node worker.js\n",
+               "Procfile": "release: echo \"First, the $HOSTRIX_PROCESS. \" > /data/said\n"
+                           "web: node web.js\nworker: node worker.js\n",
                "hostrix.toml": '[run]\nvolumes = { data = "/data" }\n',
                "web.js": 'const fs = require("fs");\n'
                          'const said = "/data/said";\n'
                          'require("http").createServer((_, response) => {\n'
-                         '  response.end(fs.existsSync(said) ? fs.readFileSync(said) : "nothing yet");\n'
+                         '  response.end(fs.readFileSync(said, "utf8").replace("\\n", ""));\n'
                          "}).listen(process.env.PORT);\n",
                # It ends well, and is started again: it writes more the second time.
                "worker.js": 'const fs = require("fs");\n'
                             'fs.appendFileSync("/data/said", "Hello from the " + process.env.HOSTRIX_PROCESS + ". ");\n'
-                            "setTimeout(() => {}, fs.statSync(\"/data/said\").size > 30 ? 1e8 : 1000);\n"},
-        says="Hello from the worker. Hello from the worker.", modes=("container",)),
+                            "setTimeout(() => {}, fs.statSync(\"/data/said\").size > 50 ? 1e8 : 1000);\n"},
+        says="First, the release. Hello from the worker. Hello from the worker.", modes=("container",)),
+    # Nobody visits it: it runs, and goes on.
+    "bot": Project(
+        files={"package.json": '{"name": "app", "scripts": {"start": "node bot.js"}, "dependencies": {"discord.js": "^14"}}\n',
+               "bot.js": 'const { Client } = require("discord.js");\n'
+                         "const client = new Client({ intents: [] });\n"
+                         'console.log("no token here", typeof client.login);\n'
+                         "setInterval(() => {}, 1000);\n"},
+        path=None),
+    "worker-alone": Project(
+        files={"package.json": '{"name": "app"}\n', "Procfile": "worker: node jobs.js\n",
+               "jobs.js": "setInterval(() => {}, 1000);\n"},
+        path=None),
     # Ruby.
     # Its gems come ready for the Ruby of their time only.
     "sinatra-pinned": Project(
@@ -467,16 +509,16 @@ class Frameworks(Load):
         at = f"/v1/apps/{made['id']}"
         self.api.good("POST", f"{at}/mode", {"mode": mode})
         self.pushed(f"acme/{app}", self.commits[name])
-        until = time.monotonic() + within
-        while True:
-            time.sleep(2)
-            said, _ = self.api.good("GET", f"{at}/deployments")
-            if said and said[0]["status"] in ("succeeded", "failed", "cancelled"):
-                break
-            if time.monotonic() > until:
-                return f"not deployed in {within} s"
-        if said[0]["status"] != "succeeded":
-            return self.with_logs(at, f"{said[0]['status']}: {said[0].get('error')}")
+        wrong = self.deployed(at, 1, within)
+        if project.accepted and not wrong:
+            for key in project.accepted:
+                self.api.good("PUT", f"{at}/needs/{key}", {"choice": "accepted"})
+            self.api.good("POST", f"{at}/environments/production/deploy", {})
+            wrong = self.deployed(at, 2, within)
+        if wrong:
+            return wrong
+        if project.path is None:
+            return None
         # The trial has no certificate: what depends on HTTPS says `http` here.
         expected = project.says
         # What runs beside the site has only just started.
@@ -486,6 +528,20 @@ class Frameworks(Load):
                 return None
             time.sleep(1)
         return self.with_logs(at, f"{project.path} answers {status}: {text[:300]}")
+
+    def deployed(self, at, count, within):
+        """Waits for the end of the deployment number `count`: `None`, or what is wrong."""
+        until = time.monotonic() + within
+        while True:
+            time.sleep(2)
+            said, _ = self.api.good("GET", f"{at}/deployments")
+            if len(said) >= count and said[0]["status"] in ("succeeded", "failed", "cancelled"):
+                break
+            if time.monotonic() > until:
+                return f"not deployed in {within} s"
+        if said[0]["status"] != "succeeded":
+            return self.with_logs(at, f"{said[0]['status']}: {said[0].get('error')}")
+        return None
 
     def with_logs(self, at, why):
         status, lines, _ = self.api.call("GET", f"{at}/logs?limit=30")
