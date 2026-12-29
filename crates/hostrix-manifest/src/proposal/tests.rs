@@ -262,6 +262,7 @@ fn decisions_read_and_written() {
             value: String::new(),
             required: true,
             reason: "read in a.js".into(),
+            own: false,
             choices: Vec::new(),
         }],
     };

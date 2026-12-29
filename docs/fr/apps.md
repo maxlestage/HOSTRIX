@@ -675,6 +675,14 @@ vérifiée : le déploiement s'arrête avant la compilation, en nommant ce qui
 manque, tant qu'elle n'est pas dans les secrets ou dans `[env]`. Un secret ne
 reçoit jamais de valeur ici.
 
+Les clés que seule l'application utilise (`APP_KEYS`, `JWT_SECRET`, `SECRET_KEY_BASE`…, qui
+signent ses sessions ou chiffrent ses données) ne viennent de personne : *Fabriquer ses clés*,
+dans ses réglages, ou `POST /v1/apps/:id/needs/keys`, les tire au hasard, les range dans les
+secrets et les accepte. Une valeur d'exemple qui ne fait que tenir la place (`tobemodified`,
+`changeme`) est demandée. Une application qui s'arrête à son démarrage dit, dans l'erreur du
+déploiement, ce qu'elle attend encore. **Strapi** garde ses fichiers dans `public/uploads` et sa
+base SQLite dans `.tmp` : les deux volumes sont proposés.
+
 Le tableau de bord montre tout cela dans les réglages de l'application : accepter, modifier,
 refuser ou revenir dessus, puis déployer.
 

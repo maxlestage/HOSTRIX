@@ -624,7 +624,7 @@ fn an_application_is_set_and_deleted_once_its_name_is_typed() {
             need("env.LOG_LEVEL", "info", false, serde_json::Value::Null),
             need("env.PORT", "8080", true, decided),
             { "key": "secret.API_KEY", "area": "secret", "reason": "read by src/pay.rs",
-              "value": "", "required": true, "decision": null },
+              "value": "", "required": true, "decision": null, "own": true },
             { "key": "hours.clean", "area": "hour", "reason": "clean in render.yaml",
               "value": "0 3 * * * python manage.py clean --everything --of-the-last-month",
               "required": false, "decision": { "choice": "modified",
@@ -679,6 +679,12 @@ fn an_application_is_set_and_deleted_once_its_name_is_typed() {
     assert_eq!(sent(&fake, "PUT", path), debug);
     frame(&ctx, &mut d);
     assert!(d.settings.decided && d.settings.typed.is_none());
+    let keys = "/v1/apps/shop/needs/keys";
+    fake.ok(keys, serde_json::json!({ "made": ["API_KEY"] }));
+    d.make_keys("shop");
+    assert_eq!(count(&fake, "POST", keys), 1);
+    frame(&ctx, &mut d);
+    assert!(d.settings.decided);
     d.decide_need("shop", "env.LOG_LEVEL", None);
     assert_eq!(count(&fake, "DELETE", path), 1);
     frame(&ctx, &mut d);

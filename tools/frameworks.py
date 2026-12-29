@@ -54,6 +54,8 @@ class Project:
     to_https: bool = False
     # What HOSTRIX proposes, that is accepted once deployed, before it is again.
     accepted: tuple = ()
+    # It does not start without its keys, that HOSTRIX says, then makes.
+    keys: bool = False
 
 
 DOCKERFILE_NODE = """FROM node:lts-slim
@@ -112,6 +114,12 @@ PROJECTS = {
         make=f"{NPX} @angular/cli@latest new app --directory . --defaults --skip-git --skip-install --ssr",
         says="ng-version"),
     "nest": Project(make=f"{NPX} @nestjs/cli@latest new . --skip-git --skip-install --package-manager npm", says="Hello World!"),
+    # A CMS, whose keys and data are given to it.
+    "strapi": Project(
+        make=f"{NPX} create-strapi-app@latest made --quickstart --no-run --skip-cloud --no-install --no-git-init "
+             "--no-example --typescript --use-npm < /dev/null > /dev/null && rm -rf made/node_modules made/.env && "
+             "mv made/* made/.[a-z]* . && rmdir made",
+        path="/admin", says="strapi", keys=True),
     # Deno.
     "deno": Project(
         files={"deno.json": '{"imports": {"hono": "npm:hono@4"}}',
@@ -549,6 +557,12 @@ class Frameworks(Load):
         self.api.good("POST", f"{at}/mode", {"mode": mode})
         self.pushed(f"acme/{app}", self.commits[name])
         wrong = self.deployed(at, 1, within)
+        if project.keys:
+            if "it asks for" not in (wrong or ""):
+                return f"its keys are not asked for: {wrong}"
+            self.api.good("POST", f"{at}/needs/keys", {})
+            self.api.good("POST", f"{at}/environments/production/deploy", {})
+            wrong = self.deployed(at, 2, within)
         if project.accepted and not wrong:
             for key in project.accepted:
                 self.api.good("PUT", f"{at}/needs/{key}", {"choice": "accepted"})

@@ -659,6 +659,14 @@ con un valor se define; una obligatoria, o un secreto, aceptada se comprueba:
 el despliegue se detiene antes de compilar, nombrando lo que falta, hasta que
 esté en los secretos o en `[env]`. Un secreto nunca recibe un valor aquí.
 
+Las claves que solo utiliza la aplicación (`APP_KEYS`, `JWT_SECRET`, `SECRET_KEY_BASE`…, que
+firman sus sesiones o cifran sus datos) no vienen de nadie: *Crear sus claves*, en sus ajustes,
+o `POST /v1/apps/:id/needs/keys`, las saca al azar, las guarda en los secretos y las acepta. Un
+valor de ejemplo que solo ocupa el lugar (`tobemodified`, `changeme`) se pide. Una aplicación
+que se detiene al arrancar dice, en el error del despliegue, lo que todavía espera. **Strapi**
+guarda sus archivos en `public/uploads` y su base SQLite en `.tmp`: se proponen los dos
+volúmenes.
+
 El panel muestra todo esto en los ajustes de la aplicación: aceptar, cambiar, rechazar o decidir
 de nuevo, y luego desplegar.
 

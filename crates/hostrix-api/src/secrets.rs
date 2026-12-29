@@ -28,7 +28,7 @@ use crate::apps::{audit, on_app};
 use crate::auth::body;
 use crate::{ApiError, state};
 
-fn vault(req: &Request) -> Result<Vault, ApiError> {
+pub(crate) fn vault(req: &Request) -> Result<Vault, ApiError> {
     state(req).secrets.clone().ok_or_else(|| {
         HostrixError::Unavailable("this server keeps no secrets (no keyring)".into()).into()
     })

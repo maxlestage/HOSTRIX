@@ -1533,6 +1533,11 @@ pub const ROUTES: &[RouteSpec] = &[
         Access::Needs(Permission::ViewApps),
     ),
     route(
+        "POST",
+        "/v1/apps/:id/needs/keys",
+        Access::Needs(Permission::ManageSecrets),
+    ),
+    route(
         "PUT",
         "/v1/apps/:id/needs/:key",
         Access::Needs(Permission::ManageApps),

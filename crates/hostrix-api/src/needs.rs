@@ -10,6 +10,10 @@
 //! - `DELETE /v1/apps/:id/needs/:key`: forgets the decision: the item is
 //!   proposed again.
 //!
+//! - `POST /v1/apps/:id/needs/keys`: makes the secrets that only the
+//!   application uses (those that sign its sessions…), and accepts them
+//!   (developers and above). They are never answered.
+//!
 //! The folder of the application in its repository (`app.root`) is decided the
 //! same way, before the first deployment too.
 //!
@@ -158,6 +162,51 @@ async fn decide(req: Request) -> Result<Json<NeedView>, ApiError> {
     }))
 }
 
+#[derive(Serialize)]
+struct Made {
+    /// The names of the secrets made.
+    made: Vec<String>,
+}
+
+/// Makes the keys that only the application uses, and accepts them; one that
+/// is there already is only accepted.
+async fn make_keys(req: Request) -> Result<Json<Made>, ApiError> {
+    let (who, app) = on_app(&req, Permission::ManageSecrets).await?;
+    let vault = crate::secrets::vault(&req)?;
+    let needs = state(&req).stores.needs();
+    let decided = needs.decisions(app.id).await?;
+    let proposal = latest(&req, app.id).await?;
+    let items = proposal.map(|(proposal, _, _)| proposal.items);
+    let there: Vec<String> = (vault.list(app.id).await?.into_iter())
+        .map(|secret| secret.name)
+        .collect();
+    let by = Some(who.user.id);
+    let mut made = Vec::new();
+    for item in items.unwrap_or_default() {
+        if !item.own || decided.iter().any(|d| d.key == item.key) {
+            continue;
+        }
+        let Some(name) = item.key.strip_prefix("env.") else {
+            continue;
+        };
+        if !there.iter().any(|known| known == name) {
+            let value = hostrix_secrets::made(name)?;
+            let version = vault.set(app.id, name, &value, by).await?;
+            let said = serde_json::json!({ "name": name, "version": version, "made": true });
+            audit(&req, who.user.id, "secret.set", &app, said).await;
+            made.push(name.to_owned());
+        }
+        needs
+            .decide(app.id, &item.key, "accepted", None, by)
+            .await?;
+        let said = serde_json::json!({ "key": item.key, "choice": "accepted", "value": null });
+        audit(&req, who.user.id, "need.decide", &app, said).await;
+    }
+    let said = serde_json::json!({ "made": made });
+    audit(&req, who.user.id, "need.keys", &app, said).await;
+    Ok(Json(Made { made }))
+}
+
 async fn forget(req: Request) -> Result<Response, ApiError> {
     let (who, app) = on_app(&req, Permission::ManageApps).await?;
     let key = req.param("key").unwrap_or_default().to_string();
@@ -179,6 +228,8 @@ async fn forget(req: Request) -> Result<Response, ApiError> {
 pub fn routes(app: &mut App) {
     app.get("/v1/apps/:id/needs", list_needs)
         .doc(crate::openapi::operation("GET", "/v1/apps/:id/needs"));
+    app.post("/v1/apps/:id/needs/keys", make_keys)
+        .doc(crate::openapi::operation("POST", "/v1/apps/:id/needs/keys"));
     app.put("/v1/apps/:id/needs/:key", decide)
         .doc(crate::openapi::operation("PUT", "/v1/apps/:id/needs/:key"));
     app.delete("/v1/apps/:id/needs/:key", forget)

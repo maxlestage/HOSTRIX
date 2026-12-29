@@ -28,6 +28,9 @@ pub struct LocalNode {
     left: Arc<Mutex<Vec<Left>>>,
 }
 
+/// What is said of an instance that ends at once.
+pub(crate) const STOPPED: &str = "it stopped at its start";
+
 impl std::fmt::Debug for LocalNode {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("LocalNode")
@@ -219,11 +222,9 @@ impl DataPlane for LocalNode {
                 healthy?;
             }
             () = stopped => {
-                return Err(HostrixError::Unavailable(
-                    "the instance did not become healthy: it stopped at its start (its logs say \
-                     why)"
-                        .into(),
-                ));
+                return Err(HostrixError::Unavailable(format!(
+                    "the instance did not become healthy: {STOPPED} (its logs say why)"
+                )));
             }
         }
         self.instances.health(instance, true).map(drop)

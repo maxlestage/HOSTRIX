@@ -780,3 +780,15 @@ async fn the_history_of_a_secret_outlives_its_versions() {
     assert!(stores.secrets().given(api).await.unwrap().is_empty());
     assert!(stores.secrets().uses(api).await.unwrap().is_empty());
 }
+
+#[test]
+fn a_key_is_drawn_at_random() {
+    let one = made("JWT_SECRET").unwrap();
+    assert_eq!(one.expose().len(), 64);
+    assert!(one.expose().chars().all(|c| c.is_ascii_hexdigit()));
+    assert_ne!(one.expose(), made("JWT_SECRET").unwrap().expose());
+    // As `php artisan key:generate` writes it.
+    let laravel = made("APP_KEY").unwrap();
+    let bytes = B64.decode(laravel.expose().strip_prefix("base64:").unwrap());
+    assert_eq!(bytes.unwrap().len(), 32);
+}

@@ -90,6 +90,16 @@ fn revoked_error(name: &str) -> HostrixError {
     HostrixError::Conflict(format!("the secret {name} was revoked: set it again"))
 }
 
+/// A key drawn at random, for the secret `name` that only an application uses:
+/// 32 bytes in hexadecimal, or as Laravel reads its `APP_KEY`.
+pub fn made(name: &str) -> HostrixResult<Secret<String>> {
+    let bytes: [u8; 32] = random()?;
+    Ok(Secret::new(match name {
+        "APP_KEY" => format!("base64:{}", B64.encode(bytes)),
+        _ => bytes.iter().map(|b| format!("{b:02x}")).collect(),
+    }))
+}
+
 /// A master key.
 #[derive(Clone)]
 pub struct MasterKey {

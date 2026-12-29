@@ -168,6 +168,10 @@ pub struct EnvNeed {
     /// Whether its name looks like a secret (a key, a token, a password,
     /// the address of a database): it belongs in the secrets.
     pub secret: bool,
+    /// Whether it is a key that this application alone uses (it signs its
+    /// sessions…): any long value drawn at random does.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own: bool,
     /// The value of the example file, never for a secret.
     pub example: Option<String>,
     /// Where it was found (`.env.example`, `src/db.js`), at most five.
@@ -416,6 +420,7 @@ fn add(needs: &mut Needs, around: &Compose) {
                 // With a value there, it may have another in the code.
                 required: !matches!(given, Given::Value(_)),
                 secret: looks_secret(name),
+                own: own_key(name),
                 example: None,
                 found_in: Vec::new(),
             });
@@ -480,6 +485,7 @@ fn rails_key(dir: &Path, detection: &Detection) -> Option<EnvNeed> {
         name: name.to_owned(),
         required: true,
         secret: true,
+        own: own_key(name),
         example: None,
         found_in: vec![place.to_owned()],
     })
@@ -632,6 +638,58 @@ pub fn looks_secret(name: &str) -> bool {
             && ADDRESSES.iter().any(|a| name.contains(a)))
 }
 
+/// Whether `name` is that of a key an application keeps for itself: nobody
+/// gives it, it only has to be long, and to stay the same.
+pub fn own_key(name: &str) -> bool {
+    const NAMES: &[&str] = &[
+        "APP_KEY",
+        "APP_KEYS",
+        "APP_SECRET",
+        "CRON_SECRET",
+        "PAYLOAD_SECRET",
+        "SECRET",
+        "SECRET_KEY",
+        "SECRET_KEY_BASE",
+        "DJANGO_SECRET_KEY",
+        "FLASK_SECRET_KEY",
+    ];
+    const ENDS: &[&str] = &[
+        "AUTH_SECRET",
+        "COOKIE_KEY",
+        "COOKIE_SECRET",
+        "ENCRYPTION_KEY",
+        "JWT_KEY",
+        "JWT_SECRET",
+        "JWT_REFRESH_SECRET",
+        "SALT",
+        "SESSION_KEY",
+        "SESSION_SECRET",
+    ];
+    // Those of the providers people sign in with come from them.
+    let given = ["OAUTH", "CLIENT", "PUBLIC"];
+    NAMES.contains(&name)
+        || ENDS.iter().any(|end| name.ends_with(end)) && !given.iter().any(|g| name.contains(g))
+}
+
+/// Whether the value of an example only stands for the one to give.
+fn stands_for(value: &str) -> bool {
+    let value = value.to_ascii_lowercase();
+    let value: String = value
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect();
+    [
+        "tobemodified",
+        "changeme",
+        "changethis",
+        "replaceme",
+        "replacewith",
+        "yoursecret",
+    ]
+    .iter()
+    .any(|word| value.contains(word))
+}
+
 /// The name in quotes at the start of `text`, and what follows it.
 fn quoted(text: &str) -> Option<(&str, &str)> {
     let text = text.trim_start();
@@ -758,6 +816,7 @@ fn variables(dir: &Path, files: &[String]) -> HostrixResult<Vec<EnvNeed>> {
             name: name.to_owned(),
             required: false,
             secret: looks_secret(name),
+            own: own_key(name),
             example: None,
             found_in: Vec::new(),
         });
@@ -773,7 +832,8 @@ fn variables(dir: &Path, files: &[String]) -> HostrixResult<Vec<EnvNeed>> {
         if let Some(text) = read_text(dir, file)? {
             for (name, value) in text.lines().filter_map(example_line) {
                 if variable_name(name) {
-                    note(name, value.is_empty(), Some(value), file);
+                    let asked = value.is_empty() || stands_for(value);
+                    note(name, asked, Some(value).filter(|_| !asked), file);
                 }
             }
         }
@@ -999,7 +1059,16 @@ fn storage(
         } else {
             sqlite_file.map(|file| format!("{file} in the repository"))
         };
-    if let Some(why) = sqlite_reason {
+    // It has its own folders for them.
+    let strapi = deps.contains_key("@strapi/strapi");
+    if strapi {
+        let uploads = "Strapi keeps the files people send in public/uploads/".to_owned();
+        add("uploads", "/app/public/uploads", uploads);
+    }
+    if let Some(why) = sqlite_reason.as_ref().filter(|_| strapi) {
+        let why = format!("Strapi keeps its SQLite database ({why}) in .tmp/");
+        add("data", "/app/.tmp", why);
+    } else if let Some(why) = sqlite_reason {
         add(
             "data",
             "/app/data",

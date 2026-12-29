@@ -5068,6 +5068,7 @@ async fn needs_are_shown_then_accepted_modified_refused_and_forgotten() {
         value: value.into(),
         required,
         reason: "read in server.js".into(),
+        own: false,
         choices: Vec::new(),
     };
     let proposal = Proposal {
@@ -13465,4 +13466,83 @@ async fn a_security_incident_is_contained_by_who_may_and_closed() {
     assert_eq!(written("security_incident.open"), 2);
     assert_eq!(written("security_incident.answer"), 2);
     assert_eq!(written("security_incident.close"), 1);
+}
+
+#[tokio::test]
+async fn the_keys_of_an_application_are_made_once_and_never_shown() {
+    use hostrix_database::stores::NewApp;
+    use hostrix_manifest::proposal::{Area, Proposal, Proposed};
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut o = DatabaseOptions::new(dir.path().join("db"), dir.path().join("key"));
+    o.sync = false;
+    let db = Database::open(o).unwrap();
+    migrations::migrate(&db).await.unwrap();
+    let stores = Stores::new(Arc::new(db), Arc::new(ManualClock::default()));
+    let mut state = ApiState::new(stores.clone());
+    let keyring = hostrix_secrets::Keyring::open(&dir.path().join("secrets")).unwrap();
+    let vault = hostrix_secrets::Vault::new(stores.clone(), keyring);
+    state.secrets = Some(vault.clone());
+    let (_, developer) = signed_as(&state, "dev@example.com", Role::Developer).await;
+    let (_, viewer) = signed_as(&state, "viv@example.com", Role::Viewer).await;
+    let client = TestClient::new(app(state));
+    let shop = stores.apps().create(NewApp::new("shop")).await.unwrap().id;
+    let make = |auth: &str| {
+        let asked = client.post("/v1/apps/shop/needs/keys");
+        let asked = asked.header("authorization", auth);
+        async move {
+            let res = asked.await;
+            (res.status().as_u16(), res.json::<Value>())
+        }
+    };
+    assert_eq!(make(&viewer).await.0, 403);
+    let (status, none) = make(&developer).await;
+    assert_eq!((status, &none["made"]), (200, &serde_json::json!([])));
+
+    let item = |name: &str, own| Proposed {
+        key: format!("env.{name}"),
+        area: Area::Secret,
+        value: String::new(),
+        required: true,
+        reason: "read in .env.example".into(),
+        own,
+        choices: Vec::new(),
+    };
+    let proposal = Proposal {
+        items: vec![
+            item("APP_KEY", true),
+            item("JWT_SECRET", true),
+            item("SESSION_SECRET", true),
+            item("STRIPE_SECRET_KEY", false),
+        ],
+        apart: false,
+    };
+    let body = serde_json::to_string(&proposal).unwrap();
+    let commit = "a".repeat(40);
+    stores.needs().propose(shop, &commit, &body).await.unwrap();
+    let mine = Secret::new("of-my-own-0001".to_owned());
+    vault
+        .set(shop, "SESSION_SECRET", &mine, None)
+        .await
+        .unwrap();
+
+    let doc: Value = client.get(openapi::PATH).await.json();
+    let (status, made) = make(&developer).await;
+    documented::conforms(&doc, "POST", "/v1/apps/:id/needs/keys", status, &made);
+    assert_eq!(
+        made,
+        serde_json::json!({ "made": ["APP_KEY", "JWT_SECRET"] })
+    );
+    let (_, again) = make(&developer).await;
+    assert_eq!(again["made"], serde_json::json!([]));
+    // One is not that of another, the one there is kept, and the key of the
+    // payments is asked for still.
+    let held = vault.list(shop).await.unwrap();
+    let held: Vec<(&str, i64)> = held.iter().map(|s| (s.name.as_str(), s.version)).collect();
+    assert_eq!(
+        held,
+        [("APP_KEY", 1), ("JWT_SECRET", 1), ("SESSION_SECRET", 1)]
+    );
+    let decided = stores.needs().decisions(shop).await.unwrap();
+    assert_eq!(decided.len(), 3, "{decided:?}");
 }

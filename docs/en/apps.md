@@ -637,6 +637,14 @@ with a value is set; a required one, or a secret, accepted is checked: the
 deployment stops before building, naming what is missing, until it is in the
 secrets or in `[env]`. A secret is never given a value here.
 
+The keys that only the application uses (`APP_KEYS`, `JWT_SECRET`, `SECRET_KEY_BASE`…, that
+sign its sessions or encrypt its data) come from nobody: *Make its keys*, in its settings, or
+`POST /v1/apps/:id/needs/keys`, draws them at random, keeps them in the secrets and accepts
+them. An example value that only holds the place (`tobemodified`, `changeme`) is asked for. An
+application that stops at its start says, in the error of the deployment, what it still
+expects. **Strapi** keeps its files in `public/uploads` and its SQLite database in `.tmp`: both
+volumes are proposed.
+
 The dashboard shows all this in the settings of the application: accept, change, refuse or decide
 again, then deploy.
 

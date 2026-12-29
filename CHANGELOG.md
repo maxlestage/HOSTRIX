@@ -201,6 +201,11 @@ it publishes it as a GitHub release of this repository only when
 - Java is read in `jvmToolchain(17)` and `JavaVersion.VERSION_1_8`.
 - **A Java project that does not say its version** is built in a container: the image asked for
   did not exist; nor did that of an exact version of Java (`21.0.5`), of Deno `2.5` or of .NET `10`.
+- **The keys of an application, made for you**: *Make its keys*, in its settings, draws at random
+  those that only it uses (`APP_KEYS`, `JWT_SECRET`, `SECRET_KEY_BASE`…) and keeps them in its
+  secrets, from the phone; `POST /v1/apps/:id/needs/keys`. A deployment that fails because the
+  application stops at its start says what it still asks for. Strapi is known: its keys, its
+  uploads and its SQLite database.
 - **Several applications in one repository** (`backend/` and `frontend/`): the folder of each is
   chosen in its settings, from the phone, or with `PUT /v1/apps/:id/needs/app.root`. Before, only
   one `app.root` could be said for all of them. A folder may have its own `hostrix.toml`, read

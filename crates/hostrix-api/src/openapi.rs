@@ -2111,6 +2111,7 @@ fn schemas(spec: OpenApi) -> OpenApi {
                 "key": { "type": "string", "description": "`env.NAME`, `storage.NAME`, `service.NAME`, `resources.memory_mib`, `resources.cpu_millis`, `deploy.command`, `workers.NAME`, `hours.NAME` or `app.root`." },
                 "area": { "type": "string", "enum": ["env", "secret", "storage", "service", "memory", "cpu", "release", "worker", "hour", "folder"] },
                 "value": { "type": "string", "description": "What is proposed: an example value (empty when none), a path, a variable name, a number." },
+                "own": { "type": "boolean", "description": "Whether it is a key that only the application uses, that HOSTRIX can make." },
                 "choices": { "type": "array", "items": { "type": "string" }, "description": "The values that are likely, when they are known: the folders of the applications of the repository." },
                 "required": { "type": "boolean", "description": "Whether the application fails without it (variables)." },
                 "reason": { "type": "string" },
@@ -7041,6 +7042,24 @@ fn describe(method: &str, path: &str) -> Operation {
             ),
             "The proposal and the decisions",
             schema("Needs"),
+        )),
+        ("POST", "/v1/apps/:id/needs/keys") => missing(ok(
+            app_id(
+                op.summary("Makes the keys that only the application uses")
+                    .description(
+                        "Those of the proposal said `own` and not decided yet, that sign its \
+                         sessions or encrypt its data (`APP_KEYS`, `JWT_SECRET`, \
+                         `SECRET_KEY_BASE`…): each is drawn at random, kept as a secret and \
+                         accepted, for the next deployment. One that is set already is only \
+                         accepted. Their values are never answered. Audited.",
+                    )
+                    .tag("apps")
+                    .operation_id("makeKeys"),
+            ),
+            "The names of those made",
+            object(&["made"], json!({
+                "made": { "type": "array", "items": { "type": "string" } }
+            })),
         )),
         ("PUT", "/v1/apps/:id/needs/:key") => missing(invalid(ok(
             need_key(app_id(

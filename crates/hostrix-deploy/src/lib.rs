@@ -581,11 +581,41 @@ impl Deployer {
         let result = self
             .run(&mut tracker, environment.id, &deployment.commit)
             .await;
+        let result = match result {
+            Err(HostrixError::Unavailable(why)) if why.contains(node::STOPPED) => {
+                let asked = self.not_given(app).await.unwrap_or_default();
+                Err(HostrixError::Unavailable(if asked.is_empty() {
+                    why
+                } else {
+                    format!("{why}; it asks for {}, not given yet", asked.join(", "))
+                }))
+            }
+            result => result,
+        };
         let outcome = self.conclude(tracker, result).await;
         if outcome.is_err() {
             self.recover_after_failure(app, environment.id).await;
         }
         outcome
+    }
+
+    /// The variables that `app` needs, that nobody gave nor decided.
+    async fn not_given(&self, app: AppId) -> HostrixResult<Vec<String>> {
+        let Some(proposal) = self.stores.needs().proposal(app).await? else {
+            return Ok(Vec::new());
+        };
+        let proposal: hostrix_manifest::proposal::Proposal =
+            serde_json::from_str(&proposal.body).unwrap_or_default();
+        let decided = self.stores.needs().decisions(app).await?;
+        let secrets = match &self.secrets {
+            Some(vault) => vault.list(app).await?,
+            None => Vec::new(),
+        };
+        Ok((proposal.items.into_iter())
+            .filter(|item| item.required && !decided.iter().any(|d| d.key == item.key))
+            .filter_map(|item| Some(item.key.strip_prefix("env.")?.to_owned()))
+            .filter(|name| !secrets.iter().any(|secret| secret.name == *name))
+            .collect())
     }
 
     /// `release` is live: when it is in production, `app` is no longer in

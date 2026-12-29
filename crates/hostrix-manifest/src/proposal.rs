@@ -86,6 +86,10 @@ pub struct Proposed {
     pub required: bool,
     /// Why it is proposed, for people to read.
     pub reason: String,
+    /// Whether it is a key that only the application uses, that HOSTRIX can
+    /// make.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own: bool,
     /// The values that are likely, when they are known.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub choices: Vec<String>,
@@ -181,6 +185,7 @@ pub fn propose(plan: &Plan, needs: &Needs) -> Proposal {
             value: folders.usual.clone(),
             required: false,
             reason: "the repository holds several applications".to_owned(),
+            own: false,
             choices: folders.all.clone(),
         });
     }
@@ -192,12 +197,16 @@ pub fn propose(plan: &Plan, needs: &Needs) -> Proposal {
         if env.required {
             reason.push_str("; the application needs it");
         }
+        if env.secret && env.own {
+            reason.push_str("; only it uses it: HOSTRIX can make it");
+        }
         items.push(Proposed {
             key: format!("env.{}", env.name),
             area: if env.secret { Area::Secret } else { Area::Env },
             value: env.example.clone().unwrap_or_default(),
             required: env.required,
             reason,
+            own: env.secret && env.own,
             choices: Vec::new(),
         });
     }
@@ -215,6 +224,7 @@ pub fn propose(plan: &Plan, needs: &Needs) -> Proposal {
             value: storage.path.clone(),
             required: false,
             reason: storage.reason.clone(),
+            own: false,
             choices: Vec::new(),
         });
     }
@@ -225,6 +235,7 @@ pub fn propose(plan: &Plan, needs: &Needs) -> Proposal {
             value: service.variable.clone(),
             required: false,
             reason: format!("{}: {} gives its address", service.reason, service.variable),
+            own: false,
             choices: Vec::new(),
         });
     }
@@ -236,6 +247,7 @@ pub fn propose(plan: &Plan, needs: &Needs) -> Proposal {
                 value: resources.memory_mib.to_string(),
                 required: false,
                 reason: resources.reason.clone(),
+                own: false,
                 choices: Vec::new(),
             });
         }
@@ -246,6 +258,7 @@ pub fn propose(plan: &Plan, needs: &Needs) -> Proposal {
                 value: resources.cpu_millis.to_string(),
                 required: false,
                 reason: resources.reason.clone(),
+                own: false,
                 choices: Vec::new(),
             });
         }
@@ -258,6 +271,7 @@ pub fn propose(plan: &Plan, needs: &Needs) -> Proposal {
             value: found.command.clone(),
             required: false,
             reason: found.reason.clone(),
+            own: false,
             choices: Vec::new(),
         });
     };
@@ -344,6 +358,7 @@ impl Proposal {
                 value: ".".to_owned(),
                 required: false,
                 reason: "where the application is in its repository".to_owned(),
+                own: false,
                 choices: Vec::new(),
             };
             self.items.insert(0, item);

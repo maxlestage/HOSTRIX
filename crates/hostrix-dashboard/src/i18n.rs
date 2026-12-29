@@ -410,6 +410,16 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
         "En segundo plano: {}",
     ),
     (
+        "Some are keys that only the application uses: no one gives them to you.",
+        "Certaines sont des clés que seule l'application utilise : personne ne vous les donne.",
+        "Algunas son claves que solo utiliza la aplicación: nadie se las da.",
+    ),
+    (
+        "Make its keys ({})",
+        "Fabriquer ses clés ({})",
+        "Crear sus claves ({})",
+    ),
+    (
         "Folder of the application in its repository",
         "Dossier de l'application dans son dépôt",
         "Carpeta de la aplicación en su repositorio",

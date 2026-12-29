@@ -70,6 +70,9 @@ pub struct Need {
     pub value: String,
     /// Whether it fails without it.
     pub required: bool,
+    /// Whether only the application uses it: it can be made.
+    #[serde(default)]
+    pub own: bool,
     /// What is likely, when that is known.
     #[serde(default)]
     pub choices: Vec<String>,
@@ -242,6 +245,12 @@ impl Dashboard {
         self.manage(method, path, decision);
     }
 
+    /// Makes the keys that only `app` uses, and accepts them.
+    pub fn make_keys(&mut self, app: &str) {
+        self.settings.deciding = true;
+        self.manage("POST", format!("/v1/apps/{app}/needs/keys"), None);
+    }
+
     pub(crate) fn app_deleted(&mut self, answer: &Answer) {
         self.managing.sending = false;
         match answer {
@@ -316,6 +325,19 @@ fn needs(d: &mut Dashboard, ui: &mut egui::Ui, app: &str) {
     };
     if needs.items.is_empty() {
         ui.label(RichText::new(t("Nothing.")).color(muted()));
+    }
+    let own = needs.items.iter();
+    let own = own.filter(|need| need.own && need.decision.is_none());
+    let count = own.count();
+    if count > 0 {
+        ui.label(t(
+            "Some are keys that only the application uses: no one gives them to you.",
+        ));
+        let make = fill(t("Make its keys ({})"), &[&count.to_string()]);
+        let make = egui::Button::new(make);
+        if ui.add_enabled(!d.managing.sending, make).clicked() {
+            d.make_keys(app);
+        }
     }
     for need in &needs.items {
         ui.horizontal_wrapped(|ui| {
