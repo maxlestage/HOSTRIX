@@ -483,19 +483,46 @@ mod incremental {
     }
 
     #[test]
+    fn the_member_of_a_workspace_keeps_its_own() {
+        let cache = tempfile::tempdir().unwrap();
+        let cache = BuildCache::new(cache.path());
+        let owner = AppId::new().into();
+        let built = project(&[
+            ("node_modules/.cache/a", ""),
+            ("apps/web/.next/cache/b", ""),
+        ]);
+        let web = Some("apps/web");
+        let kept = ["node_modules/.cache", "apps/web/.next/cache"];
+        assert_eq!(
+            cache.save(&owner, Stack::Node, web, built.path()).unwrap(),
+            kept
+        );
+        let next = project(&[("package.json", "{}")]);
+        assert_eq!(
+            cache
+                .restore(&owner, Stack::Node, web, next.path())
+                .unwrap(),
+            kept
+        );
+        assert!(next.path().join("apps/web/.next/cache/b").is_file());
+    }
+
+    #[test]
     fn an_existing_folder_is_never_overwritten() {
         let cache = tempfile::tempdir().unwrap();
         let cache = BuildCache::new(cache.path());
         let app = AppId::new();
         let built = project(&[(".next/cache/a", "old"), ("node_modules/.cache/b", "old")]);
         assert_eq!(
-            cache.save(&app.into(), Stack::Node, built.path()).unwrap(),
+            cache
+                .save(&app.into(), Stack::Node, None, built.path())
+                .unwrap(),
             [".next/cache", "node_modules/.cache"]
         );
         let next = project(&[(".next/cache/a", "mine")]);
         assert_eq!(
             cache
-                .restore(&app.into(), Stack::Node, next.path())
+                .restore(&app.into(), Stack::Node, None, next.path())
                 .unwrap(),
             ["node_modules/.cache"]
         );

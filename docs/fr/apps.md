@@ -119,6 +119,14 @@ Starlette) est ajouté ; un `Procfile` ou `run.command` en décide autrement. Un
 `package.json` à côté d'une application Laravel, Django, Flask ou Go construit
 ses fichiers statiques.
 
+Un dépôt de plusieurs paquets Node.js installés ensemble (les `workspaces` de
+npm, Yarn et Bun, `pnpm-workspace.yaml`, Turborepo) est construit depuis sa
+racine : ce que l'application utilise est construit avant elle, puis elle démarre
+dans son dossier. L'application est celle que lance le script `start` de la
+racine, sinon celle que les autres n'utilisent pas ; quand il y en a plusieurs,
+`app.root` dit laquelle. Un `build.command` à vous est lancé dans ce dossier, et
+décide alors de tout.
+
 Un projet de simples fichiers, écrits tels quels ou produits par une
 construction (Vite, Astro, Hugo…), est servi par HOSTRIX lui-même, nativement :
 

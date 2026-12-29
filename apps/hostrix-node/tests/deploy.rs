@@ -268,10 +268,11 @@ impl World {
             env: Default::default(),
         };
         self.node.start(&spec).await.unwrap();
-        self.node
-            .wait_healthy(instance, port, &watch)
-            .await
-            .unwrap();
+        if let Err(error) = self.node.wait_healthy(instance, port, &watch).await {
+            let log = self.dir.path().join(format!("logs/{instance}.log"));
+            let said = std::fs::read_to_string(log);
+            panic!("{error}; its log: {said:?}");
+        }
         self.node.keep(spec.clone(), watch);
         spec
     }

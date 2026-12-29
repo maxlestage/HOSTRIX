@@ -108,6 +108,31 @@ PROJECTS = {
         files={"package.json": '{"scripts":{"build":"nuxt build"},"dependencies":{"nuxt":"^2.15.8","webpack":"^4.46.0"}}',
                "pages/index.vue": "<template><p>Hello Nuxt 2</p></template>\n"},
         says="Hello Nuxt 2"),
+    # Several packages in one repository.
+    "workspace-npm": Project(
+        files={"package.json": '{"private":true,"workspaces":["apps/*","packages/*"]}',
+               "packages/words/package.json": '{"name":"@shop/words","version":"1.0.0","main":"dist/index.js",'
+                                              '"scripts":{"build":"mkdir -p dist && cp index.js dist"}}',
+               "packages/words/index.js": 'module.exports = "Hello workspace";\n',
+               "apps/api/package.json": '{"name":"@shop/api","version":"1.0.0","scripts":{"start":"node server.js"},'
+                                        '"dependencies":{"express":"*","@shop/words":"*"}}',
+               "apps/api/server.js": 'const app = require("express")();\n'
+                                     'app.get("/", (_, answer) => answer.send(require("@shop/words")));\n'
+                                     "app.listen(process.env.PORT);\n"},
+        says="Hello workspace"),
+    "turborepo": Project(
+        files={"package.json": '{"private":true,"packageManager":"pnpm@10.18.0","devDependencies":{"turbo":"^2"}}',
+               "pnpm-workspace.yaml": 'packages:\n  - "apps/*"\n  - "packages/*"\n',
+               "turbo.json": '{"tasks":{"build":{"dependsOn":["^build"],"outputs":["dist/**"]}}}',
+               "packages/words/package.json": '{"name":"@shop/words","version":"1.0.0","type":"module","main":"dist/index.js",'
+                                              '"scripts":{"build":"mkdir -p dist && cp index.js dist"}}',
+               "packages/words/index.js": 'export default "Hello Turborepo";\n',
+               "apps/web/package.json": '{"name":"web","version":"1.0.0","type":"module","scripts":{"build":"vite build"},'
+                                        '"dependencies":{"@shop/words":"workspace:*"},"devDependencies":{"vite":"*"}}',
+               "apps/web/index.html": "<title>page</title>\n",
+               "apps/web/vite.config.js": 'import words from "@shop/words";\n\nexport default {\n'
+                                          '  plugins: [{ name: "words", transformIndexHtml: (page) => page.replace("page", words) }],\n};\n'},
+        says="Hello Turborepo"),
     # Sites made from other files.
     "webpack": Project(
         files={"package.json": '{"scripts":{"start":"webpack-dev-server","build":"webpack --mode production"},'

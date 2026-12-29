@@ -623,6 +623,7 @@ pub fn pipeline(
             cache: toolbox.build_cache.clone(),
             owner: owner.clone(),
             stack: plan.stack,
+            member: plan.member.clone(),
         })
         .then(RestoreStep {
             cache: toolbox.cache.clone(),
@@ -644,6 +645,7 @@ pub fn pipeline(
             cache: toolbox.build_cache.clone(),
             owner,
             stack: plan.stack,
+            member: plan.member.clone(),
         })
         .then(PackageStep {
             package: pack.package,

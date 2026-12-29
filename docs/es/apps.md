@@ -118,6 +118,13 @@ sin servidor de producción, se añade Gunicorn (Flask, Django) o Uvicorn
 `package.json` junto a una aplicación Laravel, Django, Flask o Go construye sus
 archivos estáticos.
 
+Un repositorio de varios paquetes de Node.js instalados juntos (los `workspaces`
+de npm, Yarn y Bun, `pnpm-workspace.yaml`, Turborepo) se construye desde su raíz:
+lo que la aplicación utiliza se construye antes que ella, y luego arranca en su
+carpeta. La aplicación es la que lanza el script `start` de la raíz, si no la que
+los demás no utilizan; cuando hay varias, `app.root` dice cuál. Un
+`build.command` suyo se ejecuta en esa carpeta, y entonces lo decide todo.
+
 Un proyecto de simples archivos, escritos tal cual o producidos por una
 construcción (Vite, Astro, Hugo…), lo sirve el propio HOSTRIX, de forma nativa:
 

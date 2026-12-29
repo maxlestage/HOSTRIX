@@ -731,3 +731,50 @@ mod functions {
         assert!(error.contains("function.file"), "{error}");
     }
 }
+
+/// What the manifest says of a member of a workspace is said from its folder.
+#[test]
+fn a_member_of_a_workspace_is_planned_from_its_root() {
+    let planned = |manifest: &str| {
+        let dir = tempfile::tempdir().unwrap();
+        for (file, text) in [
+            ("package.json", r#"{"workspaces":["apps/*"]}"#),
+            (
+                "apps/api/package.json",
+                r#"{"name":"api","scripts":{"start":"node x.js"},"dependencies":{"express":"5"}}"#,
+            ),
+            ("hostrix.toml", manifest),
+        ] {
+            let file = dir.path().join(file);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        }
+        crate::plan::plan_for(dir.path()).unwrap()
+    };
+    for manifest in ["", "[app]\nroot = \"apps/api\"\n"] {
+        let plan = planned(manifest);
+        assert_eq!(
+            (plan.root.as_str(), plan.member.as_deref()),
+            (".", Some("apps/api"))
+        );
+        assert_eq!(plan.build.as_deref(), Some("npm install"));
+        assert_eq!(
+            plan.run.as_deref(),
+            Some("cd apps/api && exec npm run start")
+        );
+        assert!(
+            plan.explain().contains("Project: apps/api/ ("),
+            "{}",
+            plan.explain()
+        );
+    }
+    let own = "[app]\nroot = \"apps/api\"\n[run]\ncommand = \"node y.js\"\n";
+    assert_eq!(
+        planned(own).run.as_deref(),
+        Some("cd apps/api && exec node y.js")
+    );
+    // Its build is written: all is as before, in its folder.
+    let plan = planned(&format!("{own}[build]\ncommand = \"make\"\n"));
+    assert_eq!((plan.root.as_str(), plan.member), ("apps/api", None));
+    assert_eq!(plan.run.as_deref(), Some("node y.js"));
+}

@@ -46,6 +46,19 @@ pub fn incremental_dirs(stack: Stack) -> &'static [&'static str] {
     }
 }
 
+/// The folders kept of a project of `stack`; those of `member` too, when it is
+/// one of a workspace built from its root.
+fn kept(stack: Stack, member: Option<&str>) -> Vec<String> {
+    let dirs = incremental_dirs(stack);
+    let own = member
+        .into_iter()
+        .flat_map(|member| dirs.iter().map(move |dir| format!("{member}/{dir}")));
+    dirs.iter()
+        .map(|dir| (*dir).to_owned())
+        .chain(own)
+        .collect()
+}
+
 /// The fingerprint of what a build would make: the files of the checkout
 /// (before anything is installed in it), the plan, and the runtimes asked
 /// for.
@@ -147,19 +160,20 @@ impl BuildCache {
         &self,
         owner: &CacheOwner,
         stack: Stack,
+        member: Option<&str>,
         project: &Path,
-    ) -> HostrixResult<Vec<&'static str>> {
+    ) -> HostrixResult<Vec<String>> {
         let scope = self.scope(owner, stack);
         let mut restored = Vec::new();
-        for dir in incremental_dirs(stack) {
-            let saved = scope.join(dir);
+        for dir in kept(stack, member) {
+            let saved = scope.join(&dir);
             if !saved.is_dir() {
                 continue;
             }
-            let target = hostrix_core::tree::place(project, dir)?;
+            let target = hostrix_core::tree::place(project, &dir)?;
             if !target.exists() {
                 hostrix_core::tree::copy(&saved, &target)?;
-                restored.push(*dir);
+                restored.push(dir);
             }
         }
         Ok(restored)
@@ -171,16 +185,17 @@ impl BuildCache {
         &self,
         owner: &CacheOwner,
         stack: Stack,
+        member: Option<&str>,
         project: &Path,
-    ) -> HostrixResult<Vec<&'static str>> {
+    ) -> HostrixResult<Vec<String>> {
         let scope = self.scope(owner, stack);
         let mut saved = Vec::new();
-        for dir in incremental_dirs(stack) {
-            let source = hostrix_core::tree::inside(project, dir)?;
+        for dir in kept(stack, member) {
+            let source = hostrix_core::tree::inside(project, &dir)?;
             let Some(source) = source.filter(|source| source.is_dir()) else {
                 continue;
             };
-            let target = scope.join(dir);
+            let target = scope.join(&dir);
             let partial = scope.join(format!(".{}.partial", dir.replace('/', "_")));
             if partial.exists() {
                 hostrix_core::tree::remove(&partial)?;
@@ -193,7 +208,7 @@ impl BuildCache {
                 std::fs::create_dir_all(parent)?;
             }
             std::fs::rename(&partial, &target)?;
-            saved.push(*dir);
+            saved.push(dir);
         }
         Ok(saved)
     }
@@ -204,6 +219,7 @@ pub(crate) struct RestoreIncremental {
     pub(crate) cache: Option<BuildCache>,
     pub(crate) owner: CacheOwner,
     pub(crate) stack: Stack,
+    pub(crate) member: Option<String>,
 }
 
 #[async_trait]
@@ -222,9 +238,12 @@ impl Step for RestoreIncremental {
             ));
         }
         let (owner, stack, dir) = (self.owner.clone(), self.stack, ctx.dir.clone());
-        let restored = tokio::task::spawn_blocking(move || cache.restore(&owner, stack, &dir))
-            .await
-            .map_err(|e| HostrixError::other(e.to_string()))??;
+        let member = self.member.clone();
+        let restored = tokio::task::spawn_blocking(move || {
+            cache.restore(&owner, stack, member.as_deref(), &dir)
+        })
+        .await
+        .map_err(|e| HostrixError::other(e.to_string()))??;
         if restored.is_empty() {
             return Ok(StepOutcome::Skipped("no build cache yet".into()));
         }
@@ -239,6 +258,7 @@ pub(crate) struct SaveIncremental {
     pub(crate) cache: Option<BuildCache>,
     pub(crate) owner: CacheOwner,
     pub(crate) stack: Stack,
+    pub(crate) member: Option<String>,
 }
 
 #[async_trait]
@@ -252,9 +272,11 @@ impl Step for SaveIncremental {
             return Ok(StepOutcome::Skipped("no build cache".into()));
         };
         let (owner, stack, dir) = (self.owner.clone(), self.stack, ctx.dir.clone());
-        let saved = tokio::task::spawn_blocking(move || cache.save(&owner, stack, &dir))
-            .await
-            .map_err(|e| HostrixError::other(e.to_string()))??;
+        let member = self.member.clone();
+        let saved =
+            tokio::task::spawn_blocking(move || cache.save(&owner, stack, member.as_deref(), &dir))
+                .await
+                .map_err(|e| HostrixError::other(e.to_string()))??;
         if saved.is_empty() {
             return Ok(StepOutcome::Skipped("nothing to keep".into()));
         }

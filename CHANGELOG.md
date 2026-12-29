@@ -139,6 +139,10 @@ it publishes it as a GitHub release of this repository only when
 - **Java projects of several modules**: the module that makes the application is found and built
   with those it uses. **Maven and Gradle** are installed by HOSTRIX for a project without its
   wrapper, their checksums verified.
+- **Workspaces of Node.js** (npm, pnpm, Yarn, Bun, Turborepo): an application of the repository is
+  built from the root, after the packages it uses, and starts in its folder. The packages used by
+  others, the documentation and the tests are no longer taken for the application, which the
+  `start` script of the root may name.
 - **A site in a container** answers as it does natively: an application of one page no longer
   says `404` for its own addresses, `/about` finds `about.html`, and files named after their
   content are kept by browsers. Caddy serves it.

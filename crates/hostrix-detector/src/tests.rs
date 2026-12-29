@@ -2130,3 +2130,105 @@ fn the_application_of_a_java_project_is_found_among_its_modules() {
             .ends_with(" -jar web/api/build/quarkus-app/quarkus-run.jar")
     );
 }
+
+/// A member of a workspace is built from its root, after those it uses, and
+/// the others are not taken for the application.
+#[test]
+fn a_member_of_a_workspace_is_built_from_its_root() {
+    let root = r#"{"private":true,"workspaces":["apps/*","libs/**"]}"#;
+    let api = r#"{"name":"@shop/api","scripts":{"build":"tsc","start":"node dist/main.js"},
+        "dependencies":{"express":"5","@shop/words":"*","@shop/types":"*"}}"#;
+    let words = r#"{"name":"@shop/words","main":"index.js","scripts":{"build":"tsc"},"dependencies":{"@shop/base":"*"}}"#;
+    let base = r#"{"name":"@shop/base","scripts":{"build":"tsc"}}"#;
+    let docs = r#"{"name":"book","scripts":{"build":"astro build"},"dependencies":{"astro":"6"}}"#;
+    let files = [
+        ("package.json", root),
+        ("package-lock.json", "{}"),
+        ("apps/api/package.json", api),
+        ("apps/shop-docs/package.json", docs),
+        ("libs/deep/words/package.json", words),
+        ("libs/deep/words/index.js", ""),
+        ("libs/base/package.json", base),
+        ("libs/types/package.json", r#"{"name":"@shop/types"}"#),
+    ];
+    let found = |more: &[(&str, &str)], root: Option<&str>| {
+        let (_tmp, dir) = project("app", &[&files[..], more].concat());
+        analyze(&dir, root).unwrap()
+    };
+    let check = |analysis: &crate::analysis::Analysis| {
+        let chosen = analysis.chosen.as_ref().unwrap();
+        assert_eq!(chosen.root, "apps/api");
+        let hints = chosen.workspace.as_ref().unwrap();
+        assert_eq!(
+            hints.build.as_deref().unwrap(),
+            "npm ci && (cd libs/base && npm run build) && (cd libs/deep/words && npm run build) \
+             && (cd apps/api && npm run build)"
+        );
+        assert_eq!(
+            hints.run.as_deref(),
+            Some("cd apps/api && exec npm run start")
+        );
+        assert!(!analysis.ambiguous, "{}", analysis.explain());
+    };
+    check(&found(&[], None));
+    check(&found(&[], Some("apps/api")));
+
+    // A site, with pnpm and Turborepo.
+    let site = found(
+        &[
+            ("apps/shop-docs/astro.config.mjs", ""),
+            (
+                "package.json",
+                r#"{"packageManager":"pnpm@10.1.0","devDependencies":{"turbo":"2"}}"#,
+            ),
+            ("pnpm-workspace.yaml", "packages:\n  - 'apps/*'\n"),
+            ("pnpm-lock.yaml", ""),
+            (
+                "turbo.json",
+                r#"{"tasks":{"build":{"dependsOn":["^build"]}}}"#,
+            ),
+        ],
+        Some("apps/shop-docs"),
+    );
+    let hints = site.chosen.unwrap().workspace.unwrap();
+    assert_eq!(
+        hints.build.unwrap(),
+        "npx --yes pnpm@10.1.0 install --frozen-lockfile && \
+         npx --yes pnpm@10.1.0 exec turbo run build --filter=book --env-mode=loose"
+    );
+    assert_eq!(hints.output.as_deref(), Some("apps/shop-docs/dist"));
+    assert_eq!(hints.run, None);
+
+    // A program of another language, and its pages.
+    let program = found(
+        &[
+            ("go.mod", "module shop\n"),
+            ("main.go", "package main\nfunc main() {}\n"),
+            (
+                "package.json",
+                &root.replace(
+                    "\"private\"",
+                    "\"scripts\":{\"start\":\"npm start -w book\"},\"private\"",
+                ),
+            ),
+        ],
+        None,
+    );
+    assert_eq!(
+        program.chosen.as_ref().unwrap().finding.detection.stack,
+        Stack::Go
+    );
+    assert!(!program.ambiguous);
+
+    // Two applications: the one that the root starts.
+    let other = r#"{"name":"admin","scripts":{"start":"node x.js"},"dependencies":{"next":"16"}}"#;
+    let two = ("apps/admin/package.json", other);
+    assert!(found(&[two], None).ambiguous);
+    for start in ["npm start -w @shop/api", "node ./apps/api/dist/main.js"] {
+        let said = root.replace(
+            "\"private\"",
+            &format!("\"scripts\":{{\"start\":\"{start}\"}},\"private\""),
+        );
+        check(&found(&[two, ("package.json", &said)], None));
+    }
+}

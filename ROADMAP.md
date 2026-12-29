@@ -580,3 +580,4 @@ Objectif : prouver, puis publier.
 - [x] 48.21 Lecture de 38 projets publics écrits par d'autres : VuePress, webpack, Middleman, nanoc, Pelican, Sphinx et les espaces de travail Rust à outils reconnus, un serveur de développement n'est plus mis en ligne
 - [x] 48.22 152 autres projets publics lus : Nuxt 2, Laravel Mix, le dossier servi des projets PHP, les solutions .NET et leurs tests, Flask et Django tels qu'ils sont rangés, Vite présent pour les seuls tests
 - [x] 48.23 Projets Java à plusieurs modules, et Maven et Gradle installés par HOSTRIX pour ceux qui viennent sans leur « wrapper »
+- [x] 48.24 Dépôts Node.js à plusieurs paquets (npm, pnpm, Yarn, Bun, Turborepo) : construits depuis leur racine, avec ce que l'application utilise, et l'application distinguée des bibliothèques

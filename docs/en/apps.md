@@ -113,6 +113,13 @@ server for production, Gunicorn (Flask, Django) or Uvicorn (FastAPI, Starlette)
 is added; a `Procfile` or `run.command` decides otherwise. A `package.json`
 beside a Laravel, Django, Flask or Go application builds its assets.
 
+A repository of several Node.js packages installed together (the `workspaces` of
+npm, Yarn and Bun, `pnpm-workspace.yaml`, Turborepo) is built from its root: what
+the application uses is built before it, then it starts in its folder. The
+application is the one that the `start` script of the root starts, else the one
+that the others do not use; when there are several, `app.root` says which. A
+`build.command` of yours runs in that folder, and then decides everything.
+
 A project of plain files, written so or made by a build (Vite, Astro, Hugo…),
 is served by HOSTRIX itself, natively:
 

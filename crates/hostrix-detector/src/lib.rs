@@ -52,6 +52,7 @@ pub mod rust;
 pub mod rythme;
 pub mod static_site;
 pub mod wasm;
+pub mod workspace;
 
 /// How to build and run what was detected.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
