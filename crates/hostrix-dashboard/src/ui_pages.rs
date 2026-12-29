@@ -383,6 +383,8 @@ pub(crate) fn server(d: &mut Dashboard, ui: &mut egui::Ui) {
         d.open(crate::Screen::Server);
         return;
     }
+    said(d, ui);
+    crate::address::part(d, ui);
     if !loading(ui, &d.host_metrics)
         && let Load::Loaded(history) = &d.host_metrics
         && let Some(now) = &history.latest

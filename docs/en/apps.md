@@ -660,7 +660,7 @@ again, then deploy.
 - A custom domain: add it (`POST /v1/apps/:id/domains`, `{"hostname":
   "shop.example.com"}`), point it to the server, then verify it
   (`POST /v1/apps/:id/domains/:hostname/verify`): it must resolve only to the
-  addresses of `domains.server_addresses`. For an application of an
+  addresses of the server (found by itself, or `domains.server_addresses`). For an application of an
   organisation, it is also proved to be the organisation's, once: a record
   `TXT _hostrix.shop.example.com` (or of a domain above, `_hostrix.example.com`)
   with the value that the answer gives. Until then it is not served; once it

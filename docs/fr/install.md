@@ -34,7 +34,8 @@ Réglages, donnés en variables avant `bash` :
 | Variable | Effet |
 | --- | --- |
 | `HOSTRIX_EMAIL=vous@example.com` | Crée aussi le compte propriétaire ; le mot de passe est demandé (laissé vide : choisi dans un navigateur, avec le lien donné à la fin) |
-| `HOSTRIX_DOMAIN=hostrix.example.com` | Publie le tableau de bord à ce nom, en HTTPS (avec `HOSTRIX_EMAIL`, donnée à Let's Encrypt ; dans une nouvelle configuration) |
+| `HOSTRIX_DOMAIN=hostrix.example.com` | Publie le tableau de bord à ce nom, en HTTPS (avec `HOSTRIX_EMAIL`, donnée à Let's Encrypt ; une adresse déjà configurée est gardée) |
+| `HOSTRIX_DOMAIN=ip` | Pareil sans nom de domaine : à l'adresse du serveur, `https://203.0.113.5` |
 | `HOSTRIX_PASSWORD=…` | Le mot de passe, donné d'avance (12 caractères ou plus) |
 | `HOSTRIX_NAME="Votre nom"` | Le nom du propriétaire (`Owner` par défaut) |
 | `HOSTRIX_DOCKER=1` | Installe aussi Docker, pour les applications en conteneurs et les [bases de données](storage.md#bases-de-données), qu'une nouvelle configuration permet alors |
@@ -113,7 +114,21 @@ proxy, avec un certificat qu'il renouvelle ; en HTTP, il ne fait qu'envoyer
 vers HTTPS. Aucune application ne peut prendre ce nom. Tant que le DNS ne
 pointe pas encore vers le serveur, HOSTRIX réessaie seul.
 
-**Sans nom**, hostrixd n'écoute que sur `127.0.0.1:7070`, hors d'atteinte de
+**Sans nom de domaine**, à l'adresse IPv4 publique du serveur, avec un vrai
+certificat de Let's Encrypt (il vit six jours, HOSTRIX le renouvelle bien avant) :
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/maxlestage/HOSTRIX/master/scripts/install.sh |
+  HOSTRIX_DOMAIN=ip HOSTRIX_EMAIL=vous@example.com bash
+```
+
+La même ligne le fait sur un serveur déjà installé qui n'a pas d'adresse. Un
+nom se choisit plus tard depuis le téléphone, dans *Menu → Serveur → Son
+adresse* : HOSTRIX vérifie qu'il mène à ce serveur, obtient son certificat, puis
+redémarre avec lui, et reste aussi à l'adresse d'avant. Vos applications, elles,
+ont toujours besoin de leurs noms.
+
+**Sans rien dire**, hostrixd n'écoute que sur `127.0.0.1:7070`, hors d'atteinte de
 l'extérieur. Depuis votre ordinateur :
 
 ```sh

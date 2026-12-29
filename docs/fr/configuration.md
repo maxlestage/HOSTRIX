@@ -39,7 +39,7 @@ défaut : un fichier vide fonctionne. L'exemple commenté est
 | --- | --- | --- |
 | `listen` | `127.0.0.1:7070` | Où écoutent l'API et le tableau de bord |
 | `dashboard_dir` | `/usr/share/hostrix/dashboard` | Le tableau de bord servi sur `/` |
-| `public_url` | aucune | L'adresse du tableau de bord. En `https://`, dès qu'il y a des certificats (`proxy.acme_email`), HOSTRIX l'y publie lui-même, avec l'API et les webhooks ([comment](install.md#le-tableau-de-bord)) |
+| `public_url` | aucune | L'adresse du tableau de bord. En `https://`, dès qu'il y a des certificats (`proxy.acme_email`), HOSTRIX l'y publie lui-même, à un nom ou à l'adresse IPv4 publique du serveur, avec l'API et les webhooks ([comment](install.md#le-tableau-de-bord)). Un nom choisi depuis la page Serveur passe devant, sans la remplacer |
 | `rate_limit_per_second`, `rate_limit_burst` | `20`, `50` | Requêtes permises par adresse |
 | `trust_proxy` | `false` | Lire l'adresse du client dans `X-Forwarded-For` (seulement quand un autre proxy, qui l'écrit, publie l'API à la place de HOSTRIX) |
 
@@ -49,7 +49,7 @@ défaut : un fichier vide fonctionne. L'exemple commenté est
 | --- | --- | --- |
 | `http_port`, `https_port` | `80`, `443` | Les ports du proxy (aussi dans `hostrixd.socket`) |
 | `certificates` | `acme` | `acme` : Let's Encrypt (avec `acme_email`) ; `local` : une autorité du serveur (serveurs internes ou de préproduction), sa racine à approuver dans `data_dir/ssl/local-authority.pem` |
-| `acme_email` | aucune | Avec elle, chaque domaine d'une application reçoit un certificat Let's Encrypt, renouvelé 30 jours avant son expiration ; HTTP redirige alors vers HTTPS |
+| `acme_email` | aucune | Avec elle, chaque domaine d'une application reçoit un certificat Let's Encrypt, renouvelé 30 jours avant son expiration (plus tôt dans sa vie s'il est court) ; HTTP redirige alors vers HTTPS |
 | `app_port_start`, `app_port_end` | `41000`, `41999` | Les ports locaux donnés aux instances |
 | `max_body_mib` | `100` | Le plus grand corps de requête |
 | `max_connections` | `10000` | Connexions clientes simultanées ; les suivantes attendent |
@@ -97,7 +97,7 @@ défaut : un fichier vide fonctionne. L'exemple commenté est
 | Clé | Par défaut | Sens |
 | --- | --- | --- |
 | `base` | aucune | Chaque application reçoit `<nom>.<base>` ; le joker `*.<base>` doit pointer vers le serveur |
-| `server_addresses` | aucune | Les adresses publiques du serveur : un domaine personnalisé est vérifié s'il ne résout que vers elles |
+| `server_addresses` | trouvées seules | Les adresses publiques du serveur, à dire quand il est derrière un routeur qui les traduit : un domaine personnalisé est vérifié s'il ne résout que vers elles |
 
 ## `[network]`
 

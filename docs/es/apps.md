@@ -682,7 +682,7 @@ de nuevo, y luego desplegar.
 - Un dominio propio: añádalo (`POST /v1/apps/:id/domains`,
   `{"hostname": "tienda.example.com"}`), apúntelo al servidor, y verifíquelo
   (`POST /v1/apps/:id/domains/:hostname/verify`): solo debe resolver hacia las
-  direcciones de `domains.server_addresses`. Para una aplicación de una
+  direcciones del servidor (halladas solas, o `domains.server_addresses`). Para una aplicación de una
   organización, hay que probar además, una vez, que es suyo: un registro
   `TXT _hostrix.tienda.example.com` (o de un dominio superior,
   `_hostrix.example.com`) con el valor que da la respuesta. Hasta entonces no

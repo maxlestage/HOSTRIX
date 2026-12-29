@@ -38,7 +38,7 @@ file works. The commented example is
 | --- | --- | --- |
 | `listen` | `127.0.0.1:7070` | Where the API and the dashboard listen |
 | `dashboard_dir` | `/usr/share/hostrix/dashboard` | The dashboard served at `/` |
-| `public_url` | none | The address of the dashboard. In `https://`, once there are certificates (`proxy.acme_email`), HOSTRIX publishes it there itself, with the API and the webhooks ([how](install.md#the-dashboard)) |
+| `public_url` | none | The address of the dashboard. In `https://`, once there are certificates (`proxy.acme_email`), HOSTRIX publishes it there itself, at a name or at the public IPv4 address of the server, with the API and the webhooks ([how](install.md#the-dashboard)). A name chosen from the page Server goes before it, without replacing it |
 | `rate_limit_per_second`, `rate_limit_burst` | `20`, `50` | Requests allowed per address |
 | `trust_proxy` | `false` | Read the client address from `X-Forwarded-For` (only when another proxy, that sets it, publishes the API instead of HOSTRIX) |
 
@@ -48,7 +48,7 @@ file works. The commented example is
 | --- | --- | --- |
 | `http_port`, `https_port` | `80`, `443` | The ports of the proxy (also in `hostrixd.socket`) |
 | `certificates` | `acme` | `acme`: Let's Encrypt (with `acme_email`); `local`: an authority of the server (internal or staging servers), its root to trust in `data_dir/ssl/local-authority.pem` |
-| `acme_email` | none | With it, every domain of an application gets a Let's Encrypt certificate, renewed 30 days before it expires; HTTP then redirects to HTTPS |
+| `acme_email` | none | With it, every domain of an application gets a Let's Encrypt certificate, renewed 30 days before it expires (sooner in its life when it is short); HTTP then redirects to HTTPS |
 | `app_port_start`, `app_port_end` | `41000`, `41999` | The local ports given to the instances |
 | `max_body_mib` | `100` | The largest request body |
 | `max_connections` | `10000` | Client connections at once; the next ones wait |
@@ -96,7 +96,7 @@ file works. The commented example is
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `base` | none | Each application gets `<name>.<base>`; the wildcard `*.<base>` must point to the server |
-| `server_addresses` | none | The public addresses of the server: a custom domain is verified when it resolves only to them |
+| `server_addresses` | found by itself | The public addresses of the server, to say when it is behind a router that translates them: a custom domain is verified when it resolves only to them |
 
 ## `[network]`
 

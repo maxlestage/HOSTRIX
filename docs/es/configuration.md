@@ -41,7 +41,7 @@ archivo vacío funciona. El ejemplo comentado es
 | --- | --- | --- |
 | `listen` | `127.0.0.1:7070` | Dónde escuchan la API y el panel |
 | `dashboard_dir` | `/usr/share/hostrix/dashboard` | El panel servido en `/` |
-| `public_url` | ninguna | La dirección del panel. En `https://`, en cuanto hay certificados (`proxy.acme_email`), HOSTRIX lo publica allí por sí mismo, con la API y los webhooks ([cómo](install.md#el-panel)) |
+| `public_url` | ninguna | La dirección del panel. En `https://`, en cuanto hay certificados (`proxy.acme_email`), HOSTRIX lo publica allí por sí mismo, en un nombre o en la dirección IPv4 pública del servidor, con la API y los webhooks ([cómo](install.md#el-panel)). Un nombre elegido desde la página Servidor va delante, sin sustituirla |
 | `rate_limit_per_second`, `rate_limit_burst` | `20`, `50` | Peticiones permitidas por dirección |
 | `trust_proxy` | `false` | Leer la dirección del cliente en `X-Forwarded-For` (solo cuando otro proxy, que la escribe, publica la API en lugar de HOSTRIX) |
 
@@ -51,7 +51,7 @@ archivo vacío funciona. El ejemplo comentado es
 | --- | --- | --- |
 | `http_port`, `https_port` | `80`, `443` | Los puertos del proxy (también en `hostrixd.socket`) |
 | `certificates` | `acme` | `acme`: Let's Encrypt (con `acme_email`); `local`: una autoridad del servidor (servidores internos o de preproducción), su raíz a aceptar en `data_dir/ssl/local-authority.pem` |
-| `acme_email` | ninguna | Con ella, cada dominio de una aplicación recibe un certificado de Let's Encrypt, renovado 30 días antes de caducar; HTTP redirige entonces a HTTPS |
+| `acme_email` | ninguna | Con ella, cada dominio de una aplicación recibe un certificado de Let's Encrypt, renovado 30 días antes de caducar (antes en su vida si es corto); HTTP redirige entonces a HTTPS |
 | `app_port_start`, `app_port_end` | `41000`, `41999` | Los puertos locales dados a las instancias |
 | `max_body_mib` | `100` | El cuerpo de petición más grande |
 | `max_connections` | `10000` | Conexiones de clientes simultáneas; las siguientes esperan |
@@ -99,7 +99,7 @@ archivo vacío funciona. El ejemplo comentado es
 | Clave | Por defecto | Significado |
 | --- | --- | --- |
 | `base` | ninguna | Cada aplicación recibe `<nombre>.<base>`; el comodín `*.<base>` debe apuntar al servidor |
-| `server_addresses` | ninguna | Las direcciones públicas del servidor: un dominio propio se verifica cuando solo resuelve hacia ellas |
+| `server_addresses` | halladas solas | Las direcciones públicas del servidor, a decir cuando está detrás de un router que las traduce: un dominio propio se verifica cuando solo resuelve hacia ellas |
 
 ## `[network]`
 

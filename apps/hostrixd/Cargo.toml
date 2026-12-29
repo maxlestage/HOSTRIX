@@ -70,6 +70,7 @@ hostrix-tasks = { workspace = true }
 hostrix-traces = { workspace = true }
 futures-util = { workspace = true }
 getrandom = { workspace = true }
+reqwest = { workspace = true }
 
 clap = { workspace = true }
 listenfd = { workspace = true }
@@ -86,7 +87,6 @@ hostrix-git = { workspace = true, features = ["testing"] }
 toml = { workspace = true }
 hostrix-webhooks = { workspace = true }
 command-fds = { workspace = true }
-reqwest = { workspace = true }
 tokio-rustls = { workspace = true }
 tempfile = { workspace = true }
 

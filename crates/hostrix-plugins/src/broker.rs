@@ -8,11 +8,11 @@
 //! a notification says has a secret put anywhere.
 
 use std::collections::BTreeMap;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::time::Duration;
 
 use async_trait::async_trait;
 use hostrix_config::GivenSettings;
+use hostrix_core::net::public;
 use hostrix_core::prelude::{HostrixError, HostrixResult};
 use hostrix_core::secret::{MASK, MIN_MASKED, Secret};
 use hostrix_plugin_protocol::{
@@ -460,53 +460,6 @@ fn with_value(body: &str, at: &str, secret: &str) -> HostrixResult<String> {
     }
     *place = secret.into();
     Ok(value.to_string())
-}
-
-/// Whether `ip` is on the Internet: not this server, its network, nor a
-/// network that leads there under another number.
-pub fn public(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(ip) => public_v4(ip),
-        IpAddr::V6(ip) => public_v6(ip),
-    }
-}
-
-fn public_v4(ip: Ipv4Addr) -> bool {
-    let within = |[a, b, c, d]: [u8; 4], bits: u32| {
-        let mask = u32::MAX << (32 - bits);
-        u32::from(ip) & mask == u32::from(Ipv4Addr::new(a, b, c, d))
-    };
-    let reserved = [
-        ([0, 0, 0, 0], 8),       // this network, unspecified
-        ([10, 0, 0, 0], 8),      // private
-        ([100, 64, 0, 0], 10),   // of the provider (CGNAT)
-        ([127, 0, 0, 0], 8),     // loopback
-        ([169, 254, 0, 0], 16),  // link-local, the metadata of clouds
-        ([172, 16, 0, 0], 12),   // private
-        ([192, 0, 0, 0], 24),    // protocols
-        ([192, 0, 2, 0], 24),    // documentation
-        ([192, 88, 99, 0], 24),  // 6to4 relays
-        ([192, 168, 0, 0], 16),  // private
-        ([198, 18, 0, 0], 15),   // benchmarks
-        ([198, 51, 100, 0], 24), // documentation
-        ([203, 0, 113, 0], 24),  // documentation
-        ([224, 0, 0, 0], 3),     // multicast, reserved, broadcast
-    ];
-    !reserved.iter().any(|(net, bits)| within(*net, *bits))
-}
-
-fn public_v6(ip: Ipv6Addr) -> bool {
-    let [a, b, ..] = ip.segments();
-    // 2000::/3 is all of the Internet. Outside: loopback, link-local, ULA,
-    // multicast, and the IPv4 addresses written in IPv6 (mapped, NAT64).
-    a & 0xE000 == 0x2000
-        // Protocols and tunnels (Teredo).
-        && !(a == 0x2001 && b < 0x0200)
-        // Documentation.
-        && !(a == 0x2001 && b == 0x0DB8)
-        && !(a == 0x3FFF && b < 0x1000)
-        // 6to4: an IPv4 address, whatever it is.
-        && a != 0x2002
 }
 
 /// Looks names up, and gives only the addresses a plugin may reach. The

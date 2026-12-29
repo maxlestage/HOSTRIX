@@ -459,6 +459,9 @@ exists or not.
 | `POST /v1/quorum/servers` | manage_settings |
 | `DELETE /v1/quorum/servers/:server` | manage_settings |
 | `POST /v1/quorum/servers/:server/lead` | manage_settings |
+| `GET /v1/server/address` | manage_settings |
+| `PUT /v1/server/address` | manage_settings |
+| `DELETE /v1/server/address` | manage_settings |
 | `GET /v1/server/backups` | manage_settings |
 | `PUT /v1/server/backups` | manage_owners |
 | `DELETE /v1/server/backups` | manage_owners |

@@ -20,6 +20,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
+mod address;
 mod certify;
 mod copies;
 mod databases;
@@ -1534,11 +1535,28 @@ fn runtimes(config: &HostrixConfig) -> HostrixResult<hostrix_dependency::Install
     }
 }
 
+/// Whether systemd started this very process: what a service starts has its
+/// variables too, with the number of another process.
+fn by_systemd(invocation: Option<&std::ffi::OsStr>, started: Option<&str>) -> bool {
+    invocation.is_some() && started.is_none_or(|pid| pid == std::process::id().to_string())
+}
+
+/// [`by_systemd`], from the variables of this process.
+fn started_by_systemd() -> bool {
+    let started = std::env::var("SYSTEMD_EXEC_PID").ok();
+    by_systemd(
+        std::env::var_os("INVOCATION_ID").as_deref(),
+        started.as_deref(),
+    )
+}
+
 /// The cgroup systemd delegated to the service (`Delegate=`), where the
 /// builds and the plugins are limited; none when systemd did not start
 /// hostrixd. To be asked for once: hostrixd moves to a cgroup of its own.
 fn cgroups() -> Option<PathBuf> {
-    std::env::var_os("INVOCATION_ID")?;
+    if !started_by_systemd() {
+        return None;
+    }
     match hostrix_build_isolation::Delegated::detect() {
         Ok(delegated) => {
             tracing::info!(cgroup = %delegated.root().display(), "builds limited in their cgroups");
@@ -2919,6 +2937,8 @@ async fn run(
     let plugins = plugins::open(&config, cgroups.clone(), stores.clone()).await?;
     api_state.plugins = Some(Arc::clone(&plugins));
     let following_plugins = tokio::spawn(Arc::clone(&plugins).follow(stopped.clone()));
+    // What the configuration says, without what was chosen from the dashboard.
+    let file = HostrixConfig::load(config_file.as_deref())?;
     // The persistent volumes: folders of the server, given to the user of
     // the containers (10001).
     let storage = storage_of(&config);
@@ -2942,6 +2962,7 @@ async fn run(
             config.domains.base.as_deref(),
         )?
         .with_home(config.home())
+        .with_home(file.home())
         .with_home(config.objects_home()),
     );
     // Certificates from Let's Encrypt, once an address is given for it; or
@@ -3422,13 +3443,14 @@ async fn run(
     let again = Arc::new(tokio::sync::Notify::new());
     api_state.services = Some(Arc::new(services::Decided {
         config: config.clone(),
-        file: HostrixConfig::load(config_file.as_deref())?,
+        file: file.clone(),
+        certificates: certificates.clone(),
         sent: destination::Sent {
             by: server_backups,
             running: Arc::default(),
         },
         vars: hostrix_config::variables(config_file.as_deref())?,
-        again: std::env::var_os("INVOCATION_ID").map(|_| Arc::clone(&again)),
+        again: started_by_systemd().then(|| Arc::clone(&again)),
         probe: std::sync::Mutex::new(hostrix_metrics::SystemProbe::new()),
         docker: || {
             let docker = hostrix_container::DockerEngine::connect(hostrix_container::DOCKER_SOCKET);
@@ -3636,6 +3658,12 @@ async fn run(
         _ => None,
     };
     api_state.proxy_proof = at_home.as_ref().map(|(_, proof, _)| proof.clone());
+    // Another name was chosen since: who has the one of the configuration, or
+    // the name no longer being theirs, still comes in there.
+    let also = file
+        .home()
+        .filter(|host| Some(host) != config.home().as_ref());
+    api_state.also_at = also.iter().map(|host| format!("https://{host}")).collect();
     // Who comes in to the applications that ask it.
     if let Some(url) = &api_state.public_url {
         let issuer = hostrix_api::keys::issuer(&secrets, url, clock.clone()).await?;
@@ -3650,15 +3678,17 @@ async fn run(
     let server = hostrix_api::bind(hostrix_api::app(api_state), config.api.listen).await?;
     let api_addr = server.local_addr();
     if let Some((host, proof, certificates)) = at_home {
-        proxy.publish_home(&host, home::reached_at(api_addr), proof.expose())?;
-        tracing::info!(%host, "HOSTRIX itself is published there, in HTTPS");
-        tokio::spawn(home::keep_certificate(
-            certificates,
-            host,
-            events.clone(),
-            Arc::clone(&clock),
-            stopped.clone(),
-        ));
+        for host in std::iter::once(host).chain(also) {
+            proxy.publish_home(&host, home::reached_at(api_addr), proof.expose())?;
+            tracing::info!(%host, "HOSTRIX itself is published there, in HTTPS");
+            tokio::spawn(home::keep_certificate(
+                certificates.clone(),
+                host,
+                events.clone(),
+                Arc::clone(&clock),
+                stopped.clone(),
+            ));
+        }
     }
     let api = tokio::spawn(server.with_graceful_shutdown(async move {
         let _ = api_stopped.wait_for(|stopped| *stopped).await;
@@ -4044,6 +4074,17 @@ mod tests {
     use hostrix_database::stores::NewApp;
 
     use super::*;
+
+    #[test]
+    fn systemd_starts_again_the_process_it_started_and_no_other() {
+        let given = Some(std::ffi::OsStr::new("0123456789abcdef"));
+        let own = std::process::id().to_string();
+        assert!(by_systemd(given, Some(&own)));
+        // An older systemd does not say which one.
+        assert!(by_systemd(given, None));
+        assert!(!by_systemd(given, Some("1")), "a child of a service");
+        assert!(!by_systemd(None, None));
+    }
 
     #[test]
     fn the_cache_policy_follows_the_configuration() {

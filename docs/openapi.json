@@ -10147,6 +10147,45 @@
         "required": [],
         "type": "object"
       },
+      "ServerAddress": {
+        "properties": {
+          "also": {
+            "description": "The address of its configuration, where it is too when `at` was chosen from the dashboard.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "at": {
+            "description": "Where its dashboard, its API and its webhooks are.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ip": {
+            "description": "The address of the server on the Internet, for the DNS of a name.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "why_not": {
+            "description": "Why it is not decided here.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "at",
+          "also",
+          "ip",
+          "why_not"
+        ],
+        "type": "object"
+      },
       "ServerBackups": {
         "properties": {
           "bucket": {
@@ -50582,6 +50621,308 @@
         "x-hostrix-reach": "installation",
         "x-hostrix-roles": [
           "security",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/server/address": {
+      "delete": {
+        "description": "hostrixd starts again. Audited.",
+        "operationId": "removeServerAddress",
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "restarts": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "restarts"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Kept"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not now, or not here"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server does not decide of it"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Puts HOSTRIX back at the address of its configuration",
+        "tags": [
+          "nodes"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_settings",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "operator",
+          "admin",
+          "owner"
+        ]
+      },
+      "get": {
+        "description": "The address of its dashboard, its API and its webhooks.",
+        "operationId": "getServerAddress",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerAddress"
+                }
+              }
+            },
+            "description": "The address"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server does not decide of it"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Where HOSTRIX itself is",
+        "tags": [
+          "nodes"
+        ],
+        "x-hostrix-permission": "manage_settings",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "operator",
+          "admin",
+          "owner"
+        ]
+      },
+      "put": {
+        "description": "The name must lead to this server, and has its certificate before it is taken. hostrixd starts again with it, and stays at the address of its configuration too: 409 while something is deployed, when an application is at this name, or when it is not decided here. Audited.",
+        "operationId": "setServerAddress",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "name": {
+                    "description": "`hostrix.example.com`, or `https://` with it.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "restarts": {
+                      "description": "Whether hostrixd starts again with it now; else at its next start.",
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "restarts"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Kept"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not now, or not here"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The authority of the certificates did not give one, or this server does not decide of it"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Puts HOSTRIX at a name",
+        "tags": [
+          "nodes"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_settings",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "operator",
           "admin",
           "owner"
         ]

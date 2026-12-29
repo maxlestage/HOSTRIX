@@ -15,6 +15,8 @@ use crate::{Answer, Dashboard, Key, Load, parse, problem};
 const PATH: &str = "/v1/server/services";
 /// The backups of the server, among what it starts again for.
 pub(crate) const BACKUPS: &str = "backups";
+/// The address of HOSTRIX, too.
+pub(crate) const ADDRESS: &str = "address";
 /// How long between two looks at a server that starts again, in seconds.
 const AGAIN: f64 = 2.0;
 /// How long it is waited for.
@@ -69,8 +71,11 @@ struct Kept {
 
 impl Dashboard {
     fn ask_supply(&mut self) {
-        let backups = matches!(&self.supply.coming, Some((name, _)) if name == BACKUPS);
-        let path = if backups { "/v1/server/backups" } else { PATH };
+        let path = match &self.supply.coming {
+            Some((name, _)) if name == BACKUPS => "/v1/server/backups",
+            Some((name, _)) if name == ADDRESS => "/v1/server/address",
+            _ => PATH,
+        };
         self.ask(Key::Supply, "GET", path.into(), None);
     }
 
@@ -124,6 +129,11 @@ impl Dashboard {
                         return;
                     };
                     (sent.places.is_empty() != wanted, Load::NotAsked)
+                } else if name == ADDRESS {
+                    let Some(arrived) = self.arrived(answer) else {
+                        return;
+                    };
+                    (arrived, Load::NotAsked)
                 } else {
                     let Load::Loaded(all) = parse::<Vec<Service>>(answer) else {
                         return;
@@ -178,8 +188,13 @@ pub(crate) fn coming(d: &mut Dashboard, ui: &mut egui::Ui) -> bool {
         now
     });
     if now - since > PATIENCE {
+        let moved = matches!(&d.supply.coming, Some((name, _)) if name == ADDRESS);
         d.supply = Supply::default();
-        let text = t("HOSTRIX did not come back with it: it goes on as it was.");
+        let text = if moved {
+            t("HOSTRIX no longer answers here: open its other address.")
+        } else {
+            t("HOSTRIX did not come back with it: it goes on as it was.")
+        };
         d.said = Some((false, text.to_owned()));
         return false;
     }

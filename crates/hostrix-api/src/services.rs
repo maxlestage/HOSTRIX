@@ -16,6 +16,7 @@ use hostrix_permissions::Permission;
 use paquets::vitesse::{App, IntoResponse as _, Json, Request, Response};
 use serde::{Deserialize, Serialize};
 
+use crate::address::Address;
 use crate::auth::{body, require};
 use crate::destination::{Kept, NewBucket, ServerBackups};
 use crate::{ApiError, record, state};
@@ -72,6 +73,11 @@ pub trait Services: Send + Sync {
     async fn backups(&self) -> ServerBackups;
     /// Sends them to a bucket, once it is known to work; `None`: no longer.
     async fn send_backups(&self, to: Option<NewBucket>) -> HostrixResult<Kept>;
+    /// Where HOSTRIX itself is.
+    async fn address(&self) -> Address;
+    /// Puts it at a name that leads here; `None`: back to the address of its
+    /// configuration. `true`: hostrixd starts again with it at once.
+    async fn move_to(&self, name: Option<String>) -> HostrixResult<bool>;
     /// Makes one now, in the background.
     async fn back_up(&self) -> HostrixResult<()>;
 }

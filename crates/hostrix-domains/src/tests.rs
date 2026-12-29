@@ -188,6 +188,47 @@ async fn without_base_or_addresses_nothing_can_be_checked() {
 }
 
 #[tokio::test]
+async fn a_new_server_knows_its_addresses_by_itself() {
+    let expected = |domains: Domains| async move {
+        let seen = domains.check("shop.com").await.unwrap();
+        let expected: Vec<String> = seen.expected.iter().map(ToString::to_string).collect();
+        (seen.verified, expected.join(" "))
+    };
+    // Behind a router that translates: from the name HOSTRIX is at.
+    let (_dir, domains, dns, ..) = world(&[], None).await;
+    dns.set("shop.com", &[SERVER]);
+    dns.set("hostrix.shop.com", &[SERVER]);
+    let named = domains.clone().with_home(Some("hostrix.shop.com".into()));
+    assert_eq!(expected(named).await, (true, SERVER.to_owned()));
+    // Or from its address.
+    let at = domains.with_home(Some(SERVER.into()));
+    assert_eq!(expected(at).await, (true, SERVER.to_owned()));
+
+    // And what its packets leave with, that may be another.
+    struct Knows(Arc<MemoryResolver>);
+    #[async_trait]
+    impl Resolve for Knows {
+        async fn addresses(&self, host: &str) -> HostrixResult<Vec<IpAddr>> {
+            self.0.addresses(host).await
+        }
+        async fn texts(&self, host: &str) -> HostrixResult<Vec<String>> {
+            self.0.texts(host).await
+        }
+        fn own(&self) -> Vec<IpAddr> {
+            vec!["198.51.100.4".parse().unwrap()]
+        }
+    }
+    let (_dir, domains, dns, ..) = world(&[], None).await;
+    dns.set("shop.com", &[SERVER]);
+    let knows = Domains {
+        resolver: Arc::new(Knows(dns)),
+        ..domains.with_home(Some(SERVER.into()))
+    };
+    let both = format!("198.51.100.4 {SERVER}");
+    assert_eq!(expected(knows).await, (true, both));
+}
+
+#[tokio::test]
 async fn the_system_resolver_knows_localhost() {
     let found = SystemResolver.addresses("localhost").await.unwrap();
     assert!(

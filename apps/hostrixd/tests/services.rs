@@ -6,6 +6,7 @@
 #![allow(clippy::unwrap_used)]
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use common::{api, eventually, hostrixd, run, start_command, stop};
 use serde_json::{Value, json};
@@ -223,4 +224,84 @@ fn the_backups_go_to_a_bucket_chosen_from_the_dashboard_and_come_back() {
     let (_guard, address) = start_command(hostrixd(&second));
     let (_, seen) = ask(&address, "GET", path, &Value::Null);
     assert_eq!(seen["places"][0]["kept"], 1, "{seen}");
+}
+
+#[test]
+fn hostrix_is_at_a_name_chosen_from_the_dashboard_and_stays_where_it_was() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = server(dir.path(), "data", 24_380, "");
+    let text = std::fs::read_to_string(&config).unwrap();
+    let text = text.replace("[api]\n", "[api]\npublic_url = \"https://127.0.0.1\"\n");
+    // Its own authority: no other gives a certificate here.
+    let https = "https_port = 24381\ncertificates = \"local\"\n[log]\n";
+    let text = text.replace("[log]\n", https);
+    std::fs::write(&config, text).unwrap();
+    let config = owned(config);
+    let path = "/v1/server/address";
+    let null = Value::Null;
+    let start = || {
+        let mut command = hostrixd(&config);
+        command.env("INVOCATION_ID", "0123456789abcdef");
+        start_command(command)
+    };
+
+    let (mut guard, address) = start();
+    let (_, seen) = ask(&address, "GET", path, &null);
+    assert_eq!(
+        (&seen["at"], &seen["also"]),
+        (&json!("https://127.0.0.1"), &null),
+        "{seen}"
+    );
+    let named = json!({ "name": "hostrix.example.test" });
+    let (status, said) = ask(&address, "PUT", path, &named);
+    assert_eq!((status, said), (202, json!({ "restarts": true })));
+    let kept = dir
+        .path()
+        .join("data/ssl/certificates/hostrix.example.test");
+    assert!(kept.exists(), "its certificate is there before it is");
+    assert!(!guard.0.wait().unwrap().success(), "Restart=on-failure");
+    drop(guard);
+
+    // At both, each with its certificate, and none other.
+    let (mut guard, address) = start();
+    let (_, seen) = ask(&address, "GET", path, &null);
+    assert_eq!(seen["at"], "https://hostrix.example.test");
+    assert_eq!(seen["also"], "https://127.0.0.1");
+    let root = dir.path().join("data/ssl/local-authority.pem");
+    let answers = |name: &str| {
+        let asked = std::process::Command::new("curl")
+            .args([
+                "--noproxy",
+                "*",
+                "-sS",
+                "-o",
+                "/dev/null",
+                "-w",
+                "%{http_code}",
+            ])
+            .args(["--resolve", "hostrix.example.test:24381:127.0.0.1"])
+            .args(["--resolve", "other.example.test:24381:127.0.0.1"])
+            .arg("--cacert")
+            .arg(&root)
+            .arg(format!("https://{name}:24381/health"))
+            .output()
+            .unwrap();
+        String::from_utf8(asked.stdout).unwrap()
+    };
+    eventually("both answer", Duration::from_secs(20), || {
+        (answers("hostrix.example.test") == "200" && answers("127.0.0.1") == "200").then_some(())
+    });
+    assert_eq!(answers("other.example.test"), "000");
+
+    let (status, _) = ask(&address, "DELETE", path, &null);
+    assert_eq!(status, 202);
+    assert!(!guard.0.wait().unwrap().success());
+    drop(guard);
+    let (guard, address) = start();
+    let (_, seen) = ask(&address, "GET", path, &null);
+    assert_eq!(
+        (&seen["at"], &seen["also"]),
+        (&json!("https://127.0.0.1"), &null)
+    );
+    stop(guard);
 }

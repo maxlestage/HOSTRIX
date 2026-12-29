@@ -25,6 +25,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+pub mod address;
 pub mod advice;
 pub mod approvals;
 pub mod backups;
@@ -534,6 +535,8 @@ pub(crate) enum Key {
     AppDeleted,
     Alerts,
     AlertsTested,
+    /// Where HOSTRIX itself is.
+    Address,
     /// A channel added, or removed.
     ChannelAdded,
     ChannelRemoved,
@@ -765,6 +768,8 @@ pub struct Dashboard {
     pub buckets: buckets::Buckets,
     /// What is copied elsewhere.
     pub copies: copies::Copies,
+    /// Where HOSTRIX itself is.
+    pub address: address::Place,
     /// A channel of the alerts being typed.
     pub channel: channels::Form,
     /// What the server gives beside the applications.
@@ -881,6 +886,7 @@ impl Dashboard {
             advice: advice::Advice::default(),
             buckets: buckets::Buckets::default(),
             copies: copies::Copies::default(),
+            address: address::Place::default(),
             channel: channels::Form::default(),
             supply: supply::Supply::default(),
             destination: destination::Destination::default(),
@@ -1205,6 +1211,7 @@ impl Dashboard {
         self.advice = advice::Advice::default();
         self.buckets = buckets::Buckets::default();
         self.copies = copies::Copies::default();
+        self.address = address::Place::default();
         self.channel = channels::Form::default();
         self.supply = supply::Supply::default();
         self.destination = destination::Destination::default();
@@ -1254,6 +1261,8 @@ impl Dashboard {
                     "/v1/metrics?window=1h".into(),
                     None,
                 );
+                self.address.seen = Load::Loading;
+                self.ask_address();
             }
             Screen::Users => {
                 self.users = Load::Loading;

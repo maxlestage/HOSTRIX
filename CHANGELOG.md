@@ -210,6 +210,16 @@ it publishes it as a GitHub release of this repository only when
   makes one now. `GET`, `PUT`, `DELETE`, `POST /v1/server/backups`. A backup is due from the last one
   kept, no longer from the last start: a server started again every day was never backed up; one
   that failed is tried again within the hour.
+- **A server without a domain is reached from a phone**: with `HOSTRIX_DOMAIN=ip` and
+  `HOSTRIX_EMAIL`, the installer publishes the dashboard at the address of the server, in HTTPS,
+  with a real certificate for that address (Let's Encrypt, six days, renewed by itself); on a server already
+  installed without an address too, and a server that moves follows its new one. Certificates are
+  renewed by the share of their life that is left, ready for the shorter ones to come.
+- **The name of HOSTRIX, chosen from the phone**: the page Server puts the dashboard at a name of
+  one's own, once it leads there and has its certificate, and keeps the address before too.
+  `GET`, `PUT`, `DELETE /v1/server/address`.
+- **A domain is verified on a server just installed**: it knows its own addresses;
+  `domains.server_addresses` had to be written first.
 - **Who is told, chosen from the phone**: the page Alerts adds a channel, tried before it is
   kept, without a restart: Slack, Discord, e-mail, a webhook, and now ntfy and Telegram, which
   the configuration knows too. `PUT`, `DELETE /v1/alerts/channels/:channel`. The alerts of the

@@ -292,7 +292,8 @@ mod tests {
     async fn short_certificates_are_renewed_and_failures_said() {
         let short = LocalIssuer::new()
             .unwrap()
-            .valid_for(Duration::from_secs(5 * 24 * 3600));
+            // Since a minute, for half a minute more.
+            .valid_for(Duration::from_secs(30));
         let (_dir, certifier, app, bus) = world(Arc::new(short)).await;
         certifier.certify_app(app).await.unwrap();
         assert_eq!(certifier.renew().await.unwrap(), 1, "due: renewed");

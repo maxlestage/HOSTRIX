@@ -1899,6 +1899,18 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ),
     )
     .schema(
+        "ServerAddress",
+        object(
+            &["at", "also", "ip", "why_not"],
+            json!({
+                "at": { "type": ["string", "null"], "description": "Where its dashboard, its API and its webhooks are." },
+                "also": { "type": ["string", "null"], "description": "The address of its configuration, where it is too when `at` was chosen from the dashboard." },
+                "ip": { "type": ["string", "null"], "description": "The address of the server on the Internet, for the DNS of a name." },
+                "why_not": { "type": ["string", "null"], "description": "Why it is not decided here." }
+            }),
+        ),
+    )
+    .schema(
         "ServerBackups",
         object(
             &["why_not", "bucket", "places", "every_hours", "sealed", "running", "last_error"],
@@ -6826,6 +6838,44 @@ fn describe(method: &str, path: &str) -> Operation {
             "The backups",
             schema("ServerBackups"),
         ),
+        ("GET", "/v1/server/address") => ok(
+            op.summary("Where HOSTRIX itself is")
+                .description("The address of its dashboard, its API and its webhooks.")
+                .tag("nodes")
+                .operation_id("getServerAddress")
+                .response_json(503, "This server does not decide of it", schema("Problem")),
+            "The address",
+            schema("ServerAddress"),
+        ),
+        ("PUT", "/v1/server/address") => invalid(
+            op.summary("Puts HOSTRIX at a name")
+                .description(
+                    "The name must lead to this server, and has its certificate before it is \
+                     taken. hostrixd starts again with it, and stays at the address of its \
+                     configuration too: 409 while something is deployed, when an application is \
+                     at this name, or when it is not decided here. Audited.",
+                )
+                .tag("nodes")
+                .operation_id("setServerAddress")
+                .body(body(&["name"], json!({
+                    "name": { "type": "string", "description": "`hostrix.example.com`, or `https://` with it." }
+                })))
+                .response_json(202, "Kept", object(&["restarts"], json!({
+                    "restarts": { "type": "boolean", "description": "Whether hostrixd starts again with it now; else at its next start." }
+                })))
+                .response_json(409, "Not now, or not here", schema("Problem"))
+                .response_json(503, "The authority of the certificates did not give one, or this server does not decide of it", schema("Problem")),
+        ),
+        ("DELETE", "/v1/server/address") => op
+            .summary("Puts HOSTRIX back at the address of its configuration")
+            .description("hostrixd starts again. Audited.")
+            .tag("nodes")
+            .operation_id("removeServerAddress")
+            .response_json(202, "Kept", object(&["restarts"], json!({
+                "restarts": { "type": "boolean" }
+            })))
+            .response_json(409, "Not now, or not here", schema("Problem"))
+            .response_json(503, "This server does not decide of it", schema("Problem")),
         ("PUT", "/v1/server/backups") => invalid(
             op.summary("Sends the backups of the server to a bucket")
                 .description(

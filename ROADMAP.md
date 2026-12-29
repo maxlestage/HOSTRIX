@@ -606,3 +606,5 @@ Objectif : prouver, puis publier.
 - [x] 48.47 Les bases de données et les buckets du serveur se permettent depuis leur page, sans terminal : HOSTRIX redémarre de lui-même, et retire le choix s'il ne démarre pas avec
 - [x] 48.48 Les sauvegardes du serveur vont dans un bucket choisi depuis le téléphone : essayé avant d'être gardé, sa phrase secrète dite une fois, et ce qu'il contient affiché ; une sauvegarde est due depuis la dernière, plus depuis le démarrage
 - [x] 48.49 Qui est prévenu se choisit depuis la page Alertes, sans terminal ni redémarrage : Slack, Discord, ntfy, Telegram, e-mail ou webhook, essayé avant d'être gardé ; un budget dépassé arrive enfin aux canaux
+- [x] 48.50 Un serveur sans nom de domaine s'ouvre depuis un téléphone : tableau de bord en HTTPS à son adresse IP, avec un vrai certificat (Let's Encrypt, renouvelé seul), dès l'installation
+- [x] 48.51 Le nom de HOSTRIX se choisit depuis la page Serveur : vérifié, son certificat obtenu avant de changer, l'adresse d'avant gardée ; un domaine d'application se vérifie sur un serveur tout juste installé, sans rien régler

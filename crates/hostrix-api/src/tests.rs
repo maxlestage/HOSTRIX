@@ -10864,6 +10864,63 @@ mod machines {
         async fn back_up(&self) -> HostrixResult<()> {
             Ok(())
         }
+
+        async fn address(&self) -> crate::address::Address {
+            crate::address::Address {
+                at: Some("https://203.0.113.5".into()),
+                ip: Some("203.0.113.5".into()),
+                ..Default::default()
+            }
+        }
+
+        async fn move_to(&self, _name: Option<String>) -> HostrixResult<bool> {
+            Ok(true)
+        }
+    }
+
+    #[tokio::test]
+    async fn the_address_of_hostrix_is_chosen_by_who_manages_the_server() {
+        use serde_json::json;
+        let w = world_with(|state, _| {
+            state.services = Some(Arc::new(Deciding::default()));
+        })
+        .await;
+        let doc: Value = w.client.get(openapi::PATH).await.json();
+        let (admin, developer) = (w.of(Role::Admin), w.of(Role::Developer));
+        let path = "/v1/server/address";
+        assert_eq!(w.status("GET", path, developer, Value::Null).await, 403);
+        let (status, seen) = w.get(path, admin).await;
+        assert_eq!(status, 200, "{seen}");
+        documented::conforms(&doc, "GET", path, 200, &seen);
+        let named = |name: &str| json!({ "name": name });
+        let new = named("https://hostrix.example.com/");
+        assert_eq!(w.status("PUT", path, developer, new.clone()).await, 403);
+        assert_eq!(
+            w.status("PUT", path, admin, named("203.0.113.5")).await,
+            400
+        );
+        let (status, kept) = w.call("PUT", path, admin, new).await;
+        assert_eq!(status, 202, "{kept}");
+        documented::conforms(&doc, "PUT", path, 202, &kept);
+        let (status, kept) = w.call("DELETE", path, admin, Value::Null).await;
+        assert_eq!(status, 202, "{kept}");
+        documented::conforms(&doc, "DELETE", path, 202, &kept);
+        let entries = w.get("/v1/audit?limit=100", admin).await.1.to_string();
+        assert!(
+            entries.contains("server.address_removed")
+                && entries.contains("\"hostrix.example.com\"")
+        );
+
+        // An application is there.
+        let stores = &w.stores;
+        let environment = stores.environments().production(w.shop).await.unwrap().id;
+        stores
+            .domains()
+            .add(environment, "taken.example.com")
+            .await
+            .unwrap();
+        let taken = named("taken.example.com");
+        assert_eq!(w.status("PUT", path, admin, taken).await, 409);
     }
 
     /// Keeps the names of the channels added.

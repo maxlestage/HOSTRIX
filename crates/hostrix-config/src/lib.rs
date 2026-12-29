@@ -1956,7 +1956,8 @@ impl HostrixConfig {
 
     /// The name HOSTRIX publishes its own dashboard and API at, through its
     /// proxy: that of `api.public_url`, in `https://`, once there are
-    /// certificates (`proxy.acme_email`, or the local authority). None when
+    /// certificates (`proxy.acme_email`, or the local authority); or its
+    /// public IPv4 address, for a server without a name. None when
     /// another proxy does it (`api.trust_proxy`).
     pub fn home(&self) -> Option<String> {
         let url = self.api.public_url.as_deref()?;
@@ -1970,12 +1971,21 @@ impl HostrixConfig {
             .map_or(authority, |(host, _)| host)
             .trim_end_matches('.')
             .to_ascii_lowercase();
+        if let Ok(address) = host.parse::<std::net::Ipv4Addr>() {
+            // Its own authority certifies any; Let's Encrypt, those it reaches.
+            let local = self.proxy.certificates == "local";
+            return (local || hostrix_core::net::public(address.into())).then_some(host);
+        }
         let name = host.contains('.')
-            && host.parse::<std::net::IpAddr>().is_err()
             && host
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.');
         name.then_some(host)
+    }
+
+    /// The address of [`HostrixConfig::home`] when it has no name.
+    pub fn home_address(&self) -> Option<std::net::Ipv4Addr> {
+        self.home()?.parse().ok()
     }
 
     /// Whether its proxy has certificates, and nothing else is in front.
@@ -3566,15 +3576,26 @@ mod tests {
                 "{url}"
             );
         }
+        // Without a name: its address, when everybody reaches it.
+        let at = |address: &str| format!("public_url = \"https://{address}\"");
+        assert_eq!(home(&at("51.38.1.7/"), mail).as_deref(), Some("51.38.1.7"));
+        let local = "certificates = \"local\"";
+        assert_eq!(
+            home(&at("192.168.1.10"), local).as_deref(),
+            Some("192.168.1.10")
+        );
         let url = "public_url = \"https://hostrix.example.com\"";
-        assert!(home(url, "certificates = \"local\"").is_some());
+        assert!(home(url, local).is_some());
         // No certificate, another proxy, no name, in the clear.
         assert_eq!(home(url, ""), None);
         assert_eq!(home(&format!("{url}\ntrust_proxy = true"), mail), None);
         assert_eq!(home("", mail), None);
         for url in [
             "http://hostrix.example.com",
-            "https://203.0.113.7",
+            "https://192.168.1.10",
+            "https://100.64.0.1",
+            "https://127.0.0.1",
+            "https://[2001:db8::1]",
             "https://localhost",
         ] {
             assert_eq!(

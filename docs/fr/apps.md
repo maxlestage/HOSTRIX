@@ -698,7 +698,7 @@ refuser ou revenir dessus, puis déployer.
 - Un domaine personnalisé : ajoutez-le (`POST /v1/apps/:id/domains`,
   `{"hostname": "boutique.example.com"}`), faites-le pointer vers le serveur,
   puis vérifiez-le (`POST /v1/apps/:id/domains/:hostname/verify`) : il ne doit
-  résoudre que vers les adresses de `domains.server_addresses`. Pour une
+  résoudre que vers les adresses du serveur (trouvées seules, ou `domains.server_addresses`). Pour une
   application d'une organisation, il faut aussi prouver, une fois, qu'il est à
   elle : un enregistrement `TXT _hostrix.boutique.example.com` (ou d'un domaine
   au-dessus, `_hostrix.example.com`) avec la valeur que donne la réponse.

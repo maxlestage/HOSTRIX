@@ -145,13 +145,14 @@ async fn filter(
 
 /// Whether the page that opens the socket may: a browser always says where
 /// it comes from, and only the dashboard itself is let in.
-fn origin_allowed(req: &Request, public_url: Option<&str>) -> bool {
+fn origin_allowed(req: &Request, public_url: Option<&str>, also_at: &[String]) -> bool {
     let Some(origin) = req.header("origin").map(str::trim) else {
         return true; // not a browser: the credential is enough
     };
     let host = req.header("host").unwrap_or_default();
     if let Some(url) = public_url {
-        if origin.eq_ignore_ascii_case(url.trim_end_matches('/')) {
+        let mut at = also_at.iter().map(String::as_str).chain([url]);
+        if at.any(|url| origin.eq_ignore_ascii_case(url.trim_end_matches('/'))) {
             return true;
         }
         // Or through a tunnel (`ssh -L`), from this computer only.
@@ -225,7 +226,7 @@ pub(crate) async fn opener(
 
 /// Refuses a socket opened by a page that is not the dashboard's.
 pub(crate) fn from_our_pages(req: &Request) -> Result<(), ApiError> {
-    if origin_allowed(req, state(req).public_url.as_deref()) {
+    if origin_allowed(req, state(req).public_url.as_deref(), &state(req).also_at) {
         return Ok(());
     }
     Err(ApiError(HostrixError::Permission(

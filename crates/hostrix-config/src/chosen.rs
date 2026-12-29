@@ -1,6 +1,6 @@
 //! What is chosen from the dashboard, over the configuration file: whether
-//! this server runs databases and has buckets, and where its backups go,
-//! nothing else. `hostrixd` has no right on `/etc/hostrix`; it keeps the
+//! this server runs databases and has buckets, where its backups go and the
+//! name it is at, nothing else. `hostrixd` has no right on `/etc/hostrix`; it keeps the
 //! choice in a file of its data, and what is secret in it in `secrets/`.
 //!
 //! A variable (`HOSTRIX_DATABASES__ENABLED`) goes before the choice: it is how
@@ -39,6 +39,9 @@ pub struct Chosen {
     /// About `[objects]`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub objects: Option<ChosenObjects>,
+    /// The name HOSTRIX itself is at: `api.public_url`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
     /// Where the backups go, in a file of its own.
     #[serde(skip)]
     pub backups: Option<ChosenBackups>,
@@ -246,6 +249,11 @@ impl HostrixConfig {
         if let Some(objects) = chosen.objects.filter(|_| !fixed(vars, "objects")) {
             config.objects.enabled = objects.enabled;
         }
+        if let Some(name) = &chosen.address
+            && !vars.contains_key("HOSTRIX_API__PUBLIC_URL")
+        {
+            config.api.public_url = Some(format!("https://{name}"));
+        }
         // The destinations of the file are the only ones, when it has some.
         if let Some(backups) = chosen
             .backups
@@ -380,5 +388,27 @@ mod tests {
         assert!(said.contains(CHOSEN) && !said.contains("s3cret"), "{said}");
         std::fs::write(dir.path().join(CHOSEN), "[api]\nlisten = \"0.0.0.0:1\"").unwrap();
         assert!(Chosen::read(dir.path()).is_err());
+    }
+
+    #[test]
+    fn hostrix_is_at_the_name_chosen_unless_a_variable_says_where() {
+        let dir = tempfile::tempdir().unwrap();
+        let chosen = Chosen {
+            address: Some("hostrix.example.com".into()),
+            ..Chosen::default()
+        };
+        chosen.keep(dir.path()).unwrap();
+        assert_eq!(Chosen::read(dir.path()).unwrap(), chosen);
+        let file =
+            "[api]\npublic_url = \"https://51.38.1.7\"\n[proxy]\nacme_email = \"me@example.com\"";
+        let file = HostrixConfig::from_toml_str(file).unwrap();
+        let none = BTreeMap::new();
+        let home = file.with(&chosen, &none).home();
+        assert_eq!(home.as_deref(), Some("hostrix.example.com"));
+        assert_eq!(file.home().as_deref(), Some("51.38.1.7"));
+        assert_eq!(file.home_address(), "51.38.1.7".parse().ok());
+        let key = "HOSTRIX_API__PUBLIC_URL".to_owned();
+        let said = BTreeMap::from([(key, "https://51.38.1.7".to_owned())]);
+        assert_eq!(file.with(&chosen, &said), file);
     }
 }

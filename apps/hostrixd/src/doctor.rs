@@ -414,7 +414,8 @@ fn configuration(notes: &mut Notes, subject: &Subject<'_>, host: &dyn Host) {
             Verdict::Warning,
             "the dashboard has no public address".into(),
             "set [api] public_url to a name that points to this server (https://hostrix.example.com): \
-             HOSTRIX publishes its dashboard there, for a phone and for the webhooks of GitHub",
+             HOSTRIX publishes its dashboard there, for a phone and for the webhooks of GitHub; without \
+             a name, to its address (https://203.0.113.5), with [proxy] acme_email",
         );
     } else if let Some(host) = config.home() {
         notes.say(

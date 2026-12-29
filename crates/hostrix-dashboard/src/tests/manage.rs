@@ -1160,3 +1160,52 @@ fn a_channel_of_the_alerts_is_added_from_their_page() {
     d.remove_channel("ntfy");
     assert_eq!(count(&fake, "DELETE", path), 1);
 }
+
+#[test]
+fn hostrix_goes_to_a_name_from_the_page_of_the_server() {
+    let fake = server();
+    let (mut d, ctx) = with_apps(&fake);
+    let path = "/v1/server/address";
+    let at = |at: &str, also: Option<&str>| serde_json::json!({ "at": at, "also": also, "ip": "203.0.113.5", "why_not": null });
+    let ip = "https://203.0.113.5";
+    fake.ok(path, at(ip, None));
+    d.open(Screen::Server);
+    narrow(&mut d, &ctx);
+    narrow(&mut d, &ctx);
+    assert!(matches!(&d.address.seen, Load::Loaded(seen) if seen.at.as_deref() == Some(ip)));
+
+    d.address.name = " https://Hostrix.example.com/ ".into();
+    let refused = Failure {
+        status: 400,
+        message: "hostrix.example.com leads nowhere yet".into(),
+    };
+    fake.answer(path, Err(refused));
+    d.take_name();
+    let body = serde_json::json!({ "name": "hostrix.example.com" });
+    assert_eq!(sent(&fake, "PUT", path), body);
+    narrow(&mut d, &ctx);
+    assert!(matches!(&d.said, Some((false, why)) if why.contains("leads nowhere")));
+    assert!(!d.address.name.is_empty() && d.supply.coming.is_none());
+
+    // It starts again, and is there once it says so.
+    fake.ok(path, serde_json::json!({ "restarts": true }));
+    d.take_name();
+    narrow(&mut d, &ctx);
+    assert!(d.supply.coming.is_some());
+    narrow(&mut d, &ctx);
+    fake.ok(path, at("https://hostrix.example.com", Some(ip)));
+    let answer = Ok(at(ip, None).to_string());
+    d.supply_data(&Key::Supply, &answer);
+    assert!(d.supply.coming.is_some(), "the one before still answers");
+    let answer = Ok(at("https://hostrix.example.com", Some(ip)).to_string());
+    d.supply_data(&Key::Supply, &answer);
+    assert!(d.supply.coming.is_none());
+    assert!(matches!(d.said, Some((true, _))));
+    narrow(&mut d, &ctx);
+    narrow(&mut d, &ctx);
+
+    fake.ok(path, serde_json::json!({ "restarts": false }));
+    d.leave_name();
+    narrow(&mut d, &ctx);
+    assert_eq!(count(&fake, "DELETE", path), 1);
+}

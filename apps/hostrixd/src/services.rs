@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
+use hostrix_api::address::Address;
 use hostrix_api::destination::{Kept, NewBucket, ServerBackups};
 use hostrix_api::services::{Room, Service, Services, Wanted};
 use hostrix_config::{Chosen, ChosenBackups, ChosenDatabases, ChosenObjects, HostrixConfig, fixed};
@@ -29,6 +30,8 @@ pub struct Decided {
     pub file: HostrixConfig,
     /// The backups of the server.
     pub sent: Sent,
+    /// What has the certificates, when it has some.
+    pub certificates: Option<hostrix_ssl::Certificates>,
     /// The variables it was started with.
     pub vars: BTreeMap<String, String>,
     /// Told to stop hostrixd, which systemd starts again; `None`: nobody would.
@@ -108,7 +111,7 @@ impl Decided {
 
     /// Has hostrixd start again, once the answer has left. `false`: nobody
     /// would start it.
-    fn start_again(&self) -> bool {
+    pub(crate) fn start_again(&self) -> bool {
         let Some(again) = self.again.clone() else {
             return false;
         };
@@ -223,6 +226,14 @@ impl Services for Decided {
         chosen.keep(data)?;
         kept.restarts = self.start_again();
         Ok(kept)
+    }
+
+    async fn address(&self) -> Address {
+        self.placed()
+    }
+
+    async fn move_to(&self, name: Option<String>) -> HostrixResult<bool> {
+        self.put_at(name).await
     }
 
     async fn back_up(&self) -> HostrixResult<()> {

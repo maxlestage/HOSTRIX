@@ -75,7 +75,7 @@ pub async fn keep_certificate(
                         EventKind::Alert {
                             severity: Severity::Warning,
                             message: format!(
-                                "no certificate for {host}, the address of HOSTRIX (its DNS must point to this server): {error}"
+                                "no certificate for {host}, the address of HOSTRIX (it must lead to this server, its port 80 open): {error}"
                             ),
                         },
                     ));

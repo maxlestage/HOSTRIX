@@ -105,6 +105,10 @@ pub fn hostrixd(config: &Path) -> Command {
     for (key, _) in std::env::vars().filter(|(k, _)| k.starts_with("HOSTRIX_")) {
         command.env_remove(key);
     }
+    // As started by hand, even when systemd started the tests.
+    for key in ["INVOCATION_ID", "SYSTEMD_EXEC_PID"] {
+        command.env_remove(key);
+    }
     command.arg("--config").arg(config);
     command
 }

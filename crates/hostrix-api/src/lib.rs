@@ -70,6 +70,7 @@ pub const SUPPORTED_VERSIONS: &[&str] = &["v1", "v2"];
 pub const VERSION_HEADER: &str = "hostrix-api-version";
 
 pub mod access;
+pub mod address;
 pub mod advice;
 pub mod alerts;
 pub mod approvals;
@@ -1484,6 +1485,21 @@ pub const ROUTES: &[RouteSpec] = &[
     ),
     route(
         "GET",
+        "/v1/server/address",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
+        "PUT",
+        "/v1/server/address",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
+        "DELETE",
+        "/v1/server/address",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
+        "GET",
         "/v1/server/backups",
         Access::Needs(Permission::ManageSettings),
     ),
@@ -1794,6 +1810,8 @@ pub struct ApiState {
     pub copies: Option<hostrix_backup::Copies>,
     /// What prepares the updates of HOSTRIX itself.
     pub updates: Option<updates::Updates>,
+    /// The other addresses this HOSTRIX is at, beside `public_url`.
+    pub also_at: Vec<String>,
     /// What keeps the channels of the alerts added from the dashboard.
     pub channels: Option<Arc<dyn alerts::Channels>>,
     /// What decides of the services of this server.
@@ -1890,6 +1908,7 @@ impl ApiState {
             buckets: None,
             copies: None,
             updates: None,
+            also_at: Vec::new(),
             channels: None,
             services: None,
             plugins: None,
@@ -2307,6 +2326,7 @@ pub fn app(state: ApiState) -> App {
     regions::routes(&mut app);
     updates::routes(&mut app);
     services::routes(&mut app);
+    address::routes(&mut app);
     destination::routes(&mut app);
     plugins::routes(&mut app);
     network::routes(&mut app);

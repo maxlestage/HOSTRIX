@@ -128,15 +128,35 @@ HOSTRIX_EMAIL= bash /src/scripts/install.sh > /tmp/again.log
 grep -q "configuration kept" /tmp/again.log
 grep -q "# mine" /etc/hostrix/hostrix.toml
 
+# Again, with the address of a server that has no name: what tells it is a
+# program of the system, here one that says what the test wants.
+mkdir -p /tmp/route
+says() { printf '#!/bin/sh\necho "1.1.1.1 via 192.0.2.1 dev eth0 src %s uid 0"\n' "$1" > /tmp/route/ip; chmod +x /tmp/route/ip; }
+says 172.20.0.5
+if PATH="/tmp/route:$PATH" HOSTRIX_DOMAIN=ip bash /src/scripts/install.sh > /tmp/private.log 2>&1; then
+  echo "published at a private address" >&2; exit 1
+fi
+grep -q "your provider shows it" /tmp/private.log
+says 203.0.113.5
+PATH="/tmp/route:$PATH" HOSTRIX_DOMAIN=ip bash /src/scripts/install.sh > /tmp/address.log 2>&1 || { cat /tmp/address.log >&2; exit 1; }
+grep -q '^public_url = "https://203.0.113.5"' /etc/hostrix/hostrix.toml
+grep -q '^acme_email = "max@example.com"' /etc/hostrix/hostrix.toml
+[ "$(stat -c '%U:%G %a' /etc/hostrix/hostrix.toml)" = "root:hostrix 640" ]
+# What was said is not changed.
+HOSTRIX_DOMAIN=other.example.com bash /src/scripts/install.sh > /tmp/other.log 2>&1
+grep -q '^public_url = "https://203.0.113.5"' /etc/hostrix/hostrix.toml
+
 # The server moves: out of here, everything lost, then back on an empty one.
 # As the user hostrix, whose folder this is.
 hostrixd_as() { clean HOSTRIX_MOVE_PASSPHRASE="a passphrase to move" runuser -u hostrix -- /usr/local/bin/hostrixd --config /etc/hostrix/hostrix.toml "$@"; }
 hostrixd_as --move-out /var/lib/hostrix/move > /tmp/out.log 2>&1 || { cat /tmp/out.log >&2; exit 1; }
 cp -R /var/lib/hostrix/move /root/hostrix-move
 rm -rf /var/lib/hostrix /etc/hostrix
-HOSTRIX_EMAIL= HOSTRIX_MOVE_IN=/root/hostrix-move HOSTRIX_MOVE_PASSPHRASE="a passphrase to move" \
+says 203.0.113.9
+PATH="/tmp/route:$PATH" HOSTRIX_EMAIL= HOSTRIX_MOVE_IN=/root/hostrix-move HOSTRIX_MOVE_PASSPHRASE="a passphrase to move" \
   bash /src/scripts/install.sh > /tmp/moved.log 2>&1 || { cat /tmp/moved.log >&2; exit 1; }
 grep -q "server brought here" /tmp/moved.log
+grep -q '^public_url = "https://203.0.113.9"' /etc/hostrix/hostrix.toml
 grep -q "# mine" /etc/hostrix/hostrix.toml
 [ "$(stat -c '%U:%G %a' /etc/hostrix/hostrix.toml)" = "root:hostrix 640" ]
 [ ! -e /var/lib/hostrix/move-in ]
