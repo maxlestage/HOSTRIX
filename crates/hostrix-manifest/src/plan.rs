@@ -101,6 +101,10 @@ pub struct Plan {
     pub mode: ExecutionMode,
     /// The directory of the project, relative to the repository.
     pub root: String,
+    /// The folder of the project in its workspace, when it is built from the
+    /// root of it.
+    #[serde(default)]
+    pub member: Option<String>,
     /// The build command, when there is one.
     pub build: Option<String>,
     /// The tests, run after the build.
@@ -223,7 +227,15 @@ pub fn plan(manifest: Option<&Manifest>, analysis: &Analysis) -> HostrixResult<P
         }
     };
     let no_hints = Hints::default();
-    let hints = candidate.map_or(&no_hints, |c| &c.finding.hints);
+    // A member of a workspace is built from its root, with what it uses
+    // there; unless its build is written: it runs in its folder then.
+    let member = candidate
+        .filter(|_| m.build.command.is_none() && m.build.dockerfile.is_none())
+        .and_then(|c| Some((c.root.as_str(), c.workspace.as_ref()?)));
+    let hints = match member {
+        Some((_, hints)) => hints,
+        None => candidate.map_or(&no_hints, |c| &c.finding.hints),
+    };
     let mut origins = BTreeMap::new();
     let mut warnings = Vec::new();
     origins.insert(
@@ -249,12 +261,29 @@ pub fn plan(manifest: Option<&Manifest>, analysis: &Analysis) -> HostrixResult<P
         (None, Some(c)) => (c.root.clone(), Origin::Detected),
         (None, None) => (".".to_owned(), Origin::Default),
     };
+    let (root, member) = match member {
+        Some(_) => (".".to_owned(), Some(root)),
+        None => (root, None),
+    };
     origins.insert("root".to_owned(), root_origin);
 
     let (build, build_origin) = pick(m.build.command.clone(), hints.build.clone());
     origins.insert("build".to_owned(), build_origin);
-    let (output, _) = pick(m.build.output.clone(), hints.output.clone());
-    let (run, run_origin) = pick(m.run.command.clone(), hints.run.clone());
+    // What the manifest says is said from the folder of the project.
+    let (output, _) = pick(
+        m.build.output.as_ref().map(|output| match &member {
+            Some(member) => format!("{member}/{output}"),
+            None => output.clone(),
+        }),
+        hints.output.clone(),
+    );
+    let (run, run_origin) = pick(
+        m.run.command.as_ref().map(|command| match &member {
+            Some(member) => hostrix_detector::workspace::start_in(member, command),
+            None => command.clone(),
+        }),
+        hints.run.clone(),
+    );
     // A command of its own wins over the component found.
     let (component, component_origin) = pick(m.function.file.clone(), hints.function.clone());
     let function = component
@@ -381,8 +410,12 @@ pub fn plan(manifest: Option<&Manifest>, analysis: &Analysis) -> HostrixResult<P
         framework: candidate.and_then(|c| c.finding.detection.framework.clone()),
         mode,
         root,
+        test: m.build.test.as_ref().map(|test| match &member {
+            Some(member) => format!("cd {member} && {test}"),
+            None => test.clone(),
+        }),
+        member,
         build,
-        test: m.build.test.clone(),
         dockerfile: m.build.dockerfile.clone().or(hints.dockerfile.clone()),
         target: match m.build.dockerfile {
             Some(_) => m.build.target.clone(),
@@ -465,6 +498,10 @@ const RUBY: &[(&str, &str)] = &[
     ("RAILS_SERVE_STATIC_FILES", "1"),
 ];
 
+/// The address of the application is given to it at its start, when it has
+/// one: `PHX_HOST`.
+const ELIXIR: &[(&str, &str)] = &[("MIX_ENV", "prod"), ("PHX_SERVER", "true")];
+
 /// Auth.js refuses every sign-in without it but at two hosts it knows.
 const AUTH_JS: (&str, &str) = ("AUTH_TRUST_HOST", "true");
 
@@ -501,6 +538,7 @@ impl Plan {
             // Gin says each of its requests and its routes otherwise.
             Stack::Go if self.framework.as_deref() == Some("gin") => &[("GIN_MODE", "release")],
             Stack::Ruby => RUBY,
+            Stack::Elixir => ELIXIR,
             Stack::Php if self.framework.as_deref() == Some("symfony") => {
                 &[("APP_ENV", "prod"), PHP_WORKERS]
             }
@@ -513,6 +551,7 @@ impl Plan {
     pub fn production_build(&self) -> &'static [(&'static str, &'static str)] {
         match self.stack {
             Stack::Ruby => RUBY,
+            Stack::Elixir => &[("MIX_ENV", "prod")],
             Stack::Php if self.framework.as_deref() == Some("symfony") => &[("APP_ENV", "prod")],
             _ => &[],
         }
@@ -567,6 +606,13 @@ impl Plan {
         let _ = writeln!(text, "Runs as {mode} ({}).", self.origin("mode"));
         if self.root != "." {
             let _ = writeln!(text, "Project: {}/ ({}).", self.root, self.origin("root"));
+        }
+        if let Some(member) = &self.member {
+            let from = self.origin("root");
+            let _ = writeln!(
+                text,
+                "Project: {member}/ ({from}), from the root of its workspace."
+            );
         }
         if let Some(build) = &self.build {
             let _ = writeln!(text, "Build: {build} ({}).", self.origin("build"));

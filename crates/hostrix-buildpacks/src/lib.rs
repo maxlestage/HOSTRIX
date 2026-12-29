@@ -169,6 +169,7 @@ fn by_stack(plan: &Plan) -> Buildpack {
             ],
         ),
         Stack::Ruby => interpreted("ruby", &[], &["tmp", "log"]),
+        Stack::Elixir => interpreted("elixir", &[], &["assets/node_modules"]),
         Stack::Php => interpreted(
             "php",
             &[("COMPOSER_NO_INTERACTION", "1"), ("COMPOSER_NO_AUDIT", "1")],
@@ -623,6 +624,7 @@ pub fn pipeline(
             cache: toolbox.build_cache.clone(),
             owner: owner.clone(),
             stack: plan.stack,
+            member: plan.member.clone(),
         })
         .then(RestoreStep {
             cache: toolbox.cache.clone(),
@@ -644,6 +646,7 @@ pub fn pipeline(
             cache: toolbox.build_cache.clone(),
             owner,
             stack: plan.stack,
+            member: plan.member.clone(),
         })
         .then(PackageStep {
             package: pack.package,

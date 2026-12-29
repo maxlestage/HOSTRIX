@@ -731,6 +731,41 @@ mod modes {
         drop(dir);
     }
 
+    /// Without it, Phoenix sends its visitors to `example.com`.
+    #[tokio::test]
+    async fn phoenix_is_told_its_name() {
+        for said in [None, Some("www.example.net")] {
+            let env = said.map_or(String::new(), |host| {
+                format!("[env]\nPHX_HOST = \"{host}\"\n")
+            });
+            let manifest = format!("{env}{HEALTH}");
+            let files = [
+                ("hostrix.toml", manifest.as_str()),
+                ("mix.exs", "[deps: [{:phoenix, \"~> 1.8\"}]]\n"),
+            ];
+            let (_origin, _dir, engine, stores, app, deployer, listener, commit, instances) =
+                container_world(&files, None).await;
+            tokio::spawn(answer_200(listener));
+            let environment = stores.environments().production(app).await.unwrap().id;
+            let domains = stores.domains();
+            domains.add(environment, "z.example.com").await.unwrap();
+            let secured = domains.add(environment, "shop.example.com").await.unwrap();
+            let active = hostrix_database::models::TlsStatus::Active;
+            domains
+                .set_status(secured.id, true, active, None)
+                .await
+                .unwrap();
+            let done = deployer
+                .deploy(app, &commit, Trigger::Manual)
+                .await
+                .unwrap();
+            let handle = instances.get(done.instance).unwrap().status.handle.unwrap();
+            let env = engine.spec_of(&handle).unwrap().env;
+            assert_eq!(env["PHX_HOST"], said.unwrap_or("shop.example.com"));
+            assert_eq!(env["MIX_ENV"], "prod");
+        }
+    }
+
     #[tokio::test]
     async fn a_switch_keeps_the_configuration_and_volumes_guard_native() {
         let manifest = format!(

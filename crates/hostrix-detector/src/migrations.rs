@@ -9,7 +9,7 @@
 //! [`files`] finds them where the usual tools keep them; [`judge`] reads one:
 //! SQL (Prisma, sqlx, Diesel, goose, dbmate, Flyway…), or the code of an ORM
 //! (Rails, Django, Alembic, Laravel, Knex, Sequelize, TypeORM, Entity
-//! Framework), SQL written in its texts included. What undoes a migration
+//! Framework, Ecto), SQL written in its texts included. What undoes a migration
 //! (`down`, `downgrade`) is not looked at: it does not run on the way up.
 //!
 //! It reads, it does not run: a migration made by the code of the
@@ -23,7 +23,9 @@ use std::path::Path;
 const FOLDERS: &[&str] = &["migrations", "migration", "migrate"];
 
 /// The files read.
-const EXTENSIONS: &[&str] = &["sql", "rb", "py", "php", "js", "mjs", "cjs", "ts", "cs"];
+const EXTENSIONS: &[&str] = &[
+    "sql", "rb", "py", "php", "js", "mjs", "cjs", "ts", "cs", "exs",
+];
 
 /// How many are looked at, and how deep.
 const MAX_FILES: usize = 5_000;
@@ -125,9 +127,16 @@ pub fn read(name: &str, text: &str) -> Option<String> {
     if name.to_ascii_lowercase().ends_with(".sql") {
         return sql(&up);
     }
-    let hash = name.ends_with(".py") || name.ends_with(".rb") || name.ends_with(".php");
+    let hash = [".py", ".rb", ".php", ".exs"]
+        .iter()
+        .any(|end| name.ends_with(end));
     let (code, texts) = split(&up, hash);
-    calls(&code).or_else(|| texts.iter().find_map(|t| sql(t)))
+    let said = if name.ends_with(".exs") {
+        ecto(&code)
+    } else {
+        calls(&code)
+    };
+    said.or_else(|| texts.iter().find_map(|t| sql(t)))
 }
 
 /// `text` without what undoes it.
@@ -250,6 +259,37 @@ fn split(text: &str, hash: bool) -> (String, Vec<String>) {
         }
     }
     (code, texts)
+}
+
+/// What a migration of Ecto, one call a line, removes, renames or changes.
+fn ecto(code: &str) -> Option<String> {
+    code.lines().map(str::trim).find_map(|line| {
+        let end = line.find(|c: char| !(c.is_alphanumeric() || c == '_'))?;
+        let rest = line[end..].trim_start_matches(['(', ' ']);
+        let why = match &line[..end] {
+            // An index too, that holds nothing of its own.
+            "drop" | "drop_if_exists" if rest.starts_with("table") => "drops a table",
+            "remove" | "remove_if_exists" => "drops a column",
+            "rename" if rest.contains("to: table") => "renames a table",
+            "rename" => "renames a column",
+            // `modify :name, :text, null: false, from: :text`.
+            "modify" => {
+                let word = |text: &str| {
+                    let text = text.trim_start_matches([' ', '{', '(']);
+                    let end = text.find([',', ' ', ')', '}']).unwrap_or(text.len());
+                    text[..end].to_owned()
+                };
+                let new = rest.split_once(',').map(|(_, rest)| word(rest));
+                let old = rest.split_once("from:").map(|(_, rest)| word(rest));
+                if new.is_some() && new == old {
+                    return None;
+                }
+                "changes the type of a column"
+            }
+            _ => return None,
+        };
+        Some(why.to_owned())
+    })
 }
 
 /// What a call of an ORM removes, renames or changes.
@@ -574,6 +614,36 @@ mod tests {
                 "up: (q) => q.renameColumn('u', 'a', 'b'),\ndown: (q) => q.renameColumn('u', 'b', 'a')",
                 "renames a column",
             ),
+            (
+                "1.exs",
+                "def change do\n  drop_if_exists table(:posts)\nend",
+                "drops a table",
+            ),
+            (
+                "2.exs",
+                "def up do\n  alter table(:users) do\n    remove :age, :integer\n  end\nend",
+                "drops a column",
+            ),
+            (
+                "3.exs",
+                "rename table(:users), :name, to: :full_name",
+                "renames a column",
+            ),
+            (
+                "4.exs",
+                "rename table(:a), to: table(:b)",
+                "renames a table",
+            ),
+            (
+                "5.exs",
+                "modify :age, :bigint, from: :integer",
+                "changes the type of a column",
+            ),
+            (
+                "6.exs",
+                "execute \"ALTER TABLE users DROP COLUMN age\"",
+                "drops a column",
+            ),
         ] {
             assert_eq!(read(name, text).as_deref(), Some(why), "{name}: {text}");
         }
@@ -589,6 +659,16 @@ mod tests {
             (
                 "1.js",
                 "// dropTable\nexports.up = (k) => k('u').insert({});",
+            ),
+            (
+                "1.exs",
+                "def change do\n  # remove :age\n  create table(:users) do\n    add :age, :integer\n  end\n\
+                 \x20 drop index(:users, [:name])\n  alter table(:users) do\n\
+                 \x20   modify :name, :text, null: false, from: :text\n  end\nend",
+            ),
+            (
+                "2.exs",
+                "def up do\n  create table(:a)\nend\n\ndef down do\n  drop table(:a)\nend",
             ),
         ] {
             assert_eq!(read(name, text), None, "{name}: {text}");

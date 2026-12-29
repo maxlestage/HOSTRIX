@@ -27,6 +27,8 @@ pub enum Stack {
     Php,
     /// Ruby (Bundler).
     Ruby,
+    /// Elixir (Mix).
+    Elixir,
     /// Java (Maven, Gradle).
     Java,
     /// .NET.
@@ -51,6 +53,7 @@ impl Stack {
             Stack::Go => "Go",
             Stack::Php => "PHP",
             Stack::Ruby => "Ruby",
+            Stack::Elixir => "Elixir",
             Stack::Java => "Java",
             Stack::Dotnet => ".NET",
             Stack::Rythme => "Rythme",

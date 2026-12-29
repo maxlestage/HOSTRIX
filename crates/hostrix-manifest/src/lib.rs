@@ -7,7 +7,7 @@
 //!
 //! ```toml
 //! [app]
-//! stack = "rust"            # rust, node, python, go, php, ruby, java, dotnet, rythme, static, docker, wasm
+//! stack = "rust"            # rust, node, python, go, php, ruby, elixir, java, dotnet, rythme, static, docker, wasm
 //! mode = "native"           # or "container"
 //! root = "services/api"     # where the project is, in a monorepo
 //!

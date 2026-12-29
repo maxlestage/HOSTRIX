@@ -11,7 +11,7 @@
    page of the dashboard does both at once, and deploys.
 3. **Push**. GitHub calls `/v1/webhooks/github` (the delivery is checked with
    the webhook secret, and played only once); HOSTRIX fetches the commit and:
-   - **detects** the stack (Rust, Node, Deno, Python, Go, PHP, Ruby, Java, .NET,
+   - **detects** the stack (Rust, Node, Deno, Python, Go, PHP, Ruby, Elixir, Java, .NET,
      Rythme, a static site or a Dockerfile), or reads `hostrix.toml`;
    - **checks** the server can take it: the free disk (`deployments.min_free_disk_mib`), the memory of the new instances (`run.memory_mib` × `run.instances`, 128 MiB each when not said), the ports; if not, it stops there and says what is missing;
    - **builds** it, isolated, within the limits of `[builds]`, and runs the
@@ -76,11 +76,19 @@ Gradle, .NET, Bun, Deno, Rythme and Facile itself, from where they are published
 anything is unpacked (and, for Node.js, its list of checksums signed by one of
 its releasers, whose keys HOSTRIX carries), in `data_dir/runtimes`, then
 reused. A release keeps them first in its `PATH`; restored on a new server, it
-is built again. Another runtime missing (PHP, Ruby): a container
+is built again. Another runtime missing (PHP, Ruby, Elixir): a container
 ([`[runtimes]`](configuration.md#runtimes)), from the official image of the
 language. That of PHP is given what reaches MySQL and, with a `composer.json`,
 PostgreSQL, `bcmath`, `intl`, `pcntl` and `zip`, and the extensions that it or
 its packages ask for (`"ext-redis": "*"`).
+
+An older JavaScript project often asks for no version, and its tools do not run
+on the newest Node.js: webpack before 4.47 (and 5 before 5.61), node-sass, and
+Next.js before 13. The lock file says which ones it has: HOSTRIX then takes the
+last Node.js they run on, and says why in the log of the build. These versions
+(16, 14…) get no more corrections: update the project when you can. A version
+that the project asks for wins (`.nvmrc`, `engines`). In the same way, pnpm is
+the one that reads the lock file of the project.
 
 In a container, PHP 8.2 or later is served by [FrankenPHP](https://frankenphp.dev),
 several visitors at a time, and Laravel Octane uses it; errors go to the log,
@@ -113,6 +121,13 @@ server for production, Gunicorn (Flask, Django) or Uvicorn (FastAPI, Starlette)
 is added; a `Procfile` or `run.command` decides otherwise. A `package.json`
 beside a Laravel, Django, Flask or Go application builds its assets.
 
+A repository of several Node.js packages installed together (the `workspaces` of
+npm, Yarn and Bun, `pnpm-workspace.yaml`, Turborepo) is built from its root: what
+the application uses is built before it, then it starts in its folder. The
+application is the one that the `start` script of the root starts, else the one
+that the others do not use; when there are several, `app.root` says which. A
+`build.command` of yours runs in that folder, and then decides everything.
+
 A project of plain files, written so or made by a build (Vite, Astro, Hugo…),
 is served by HOSTRIX itself, natively:
 
@@ -128,11 +143,20 @@ is served by HOSTRIX itself, natively:
 In a container, [Caddy](https://caddyserver.com) does the same.
 
 An instance is told that it serves the public: `NODE_ENV=production` for
-Node.js, `RAILS_ENV` and `RACK_ENV` for Ruby, `APP_ENV=prod` for Symfony, `GIN_MODE=release` for Gin, and
+Node.js, `RAILS_ENV` and `RACK_ENV` for Ruby, `MIX_ENV` for Elixir, `APP_ENV=prod` for Symfony, `GIN_MODE=release` for Gin, and
 `PHP_CLI_SERVER_WORKERS=4` for the server of PHP (how many visitors it answers
 at once). A [variable](#variables) of yours wins. In production,
 Rails does not start without its key: put `RAILS_MASTER_KEY` (the content of
 `config/master.key`) or `SECRET_KEY_BASE` in the [secrets](#secrets).
+
+**Phoenix** (Elixir) asks for `SECRET_KEY_BASE` too (`mix phx.gen.secret`) and,
+with a database, for `DATABASE_URL`. It is given its domain in `PHX_HOST`,
+without which it sends its visitors to `example.com`: the one that has a
+certificate, else the oldest; a `PHX_HOST` of yours wins. Deploy again after
+changing the domain. HOSTRIX does not run its migrations: say it in
+`run.command`, `mix ecto.migrate && mix phx.server`. An umbrella is built and
+started from its root. The version of Elixir comes from `.tool-versions`,
+`mise.toml` or `elixir_buildpack.config`, else the newest that `mix.exs` accepts.
 
 It is also told to believe the proxy of HOSTRIX, which says who asks, for which
 name and whether over HTTPS, and removes what a visitor claims of it: Angular,
@@ -147,7 +171,7 @@ Every part is optional; an unknown key is an error, reported with where it is.
 
 ```toml
 [app]
-stack = "rust"            # rust, node, python, go, php, ruby, java, dotnet, rythme, static, docker
+stack = "rust"            # rust, node, python, go, php, ruby, elixir, java, dotnet, rythme, static, docker
 mode = "native"           # or "container"
 root = "services/api"     # where the project is, in a monorepo
 
@@ -307,8 +331,8 @@ makes it is marked `"reversible": false`, an alert says so, and:
 
 They are found in the folders `migrations`, `migration`, `migrate` and
 `alembic/versions`, in SQL (Prisma, sqlx, Diesel, goose, dbmate, Flyway…) or in
-the code of Rails, Django, Alembic, Laravel, Knex, Sequelize, TypeORM and Entity
-Framework; what undoes them (`down`) does not count.
+the code of Rails, Django, Alembic, Laravel, Knex, Sequelize, TypeORM, Entity
+Framework and Ecto; what undoes them (`down`) does not count.
 
 ```toml
 [migrations]

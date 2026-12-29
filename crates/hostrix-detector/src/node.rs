@@ -73,7 +73,9 @@ fn called(dir: &Path, package: &Value, pm: PackageManager) -> String {
         });
     match pm {
         PackageManager::Npm | PackageManager::Bun => pm.command().to_owned(),
-        PackageManager::Pnpm => format!("npx --yes pnpm@{}", asked.unwrap_or("latest")),
+        PackageManager::Pnpm => {
+            format!("npx --yes pnpm@{}", asked.unwrap_or_else(|| pnpm_of(dir)))
+        }
         PackageManager::Yarn => match asked {
             // Berry is another package; it is not there for the first ones.
             Some(version) if !version.starts_with("1.") => {
@@ -86,6 +88,26 @@ fn called(dir: &Path, package: &Value, pm: PackageManager) -> String {
             // The first one runs the one the project brings.
             None => "npx --yes yarn@1".to_owned(),
         },
+    }
+}
+
+/// The pnpm that reads the lock file of the project in `dir`: the newest
+/// refuses those of the ones before.
+fn pnpm_of(dir: &Path) -> &'static str {
+    use std::io::Read as _;
+    // Its first line, or nearly: the file may be larger than is read.
+    let mut start = String::new();
+    if let Ok(file) = std::fs::File::open(dir.join("pnpm-lock.yaml")) {
+        let _ = file.take(1024).read_to_string(&mut start);
+    }
+    let version = start
+        .lines()
+        .find_map(|line| line.strip_prefix("lockfileVersion:"))
+        .map(|version| version.trim().trim_matches(['\'', '"']));
+    match version.and_then(|version| version.split('.').next()) {
+        Some("5") => "7",
+        Some("6") => "8",
+        _ => "latest",
     }
 }
 
@@ -442,13 +464,13 @@ const ENTRIES: &[&str] = &[
     "index.mjs",
 ];
 
-fn has_dependency(package: &Value, name: &str) -> bool {
+pub(crate) fn has_dependency(package: &Value, name: &str) -> bool {
     ["dependencies", "devDependencies"]
         .iter()
         .any(|key| package.get(key).and_then(|d| d.get(name)).is_some())
 }
 
-fn script<'a>(package: &'a Value, name: &str) -> Option<&'a str> {
+pub(crate) fn script<'a>(package: &'a Value, name: &str) -> Option<&'a str> {
     package
         .get("scripts")
         .and_then(|s| s.get(name))
@@ -548,8 +570,24 @@ pub(crate) fn assets(dir: &Path) -> HostrixResult<Option<String>> {
     }))
 }
 
+/// How the package manager of the project in `dir` is called, and the command
+/// that installs its dependencies.
+pub(crate) fn installed(dir: &Path, package: &Value) -> (String, String) {
+    let (pm, _) = package_manager(dir, package);
+    let called = called(dir, package, pm);
+    let install = install(dir, pm, &called);
+    (called, install)
+}
+
 /// Looks at the project in `dir`.
 pub fn detect(dir: &Path) -> HostrixResult<Option<Finding>> {
+    detect_in(dir, None)
+}
+
+/// Looks at the project in `dir`, a member of the workspace whose root is
+/// `whole`: the package manager is the one of the root, and its build does
+/// not install what the root has.
+pub(crate) fn detect_in(dir: &Path, whole: Option<&Path>) -> HostrixResult<Option<Finding>> {
     let Some(text) = read_text(dir, "package.json")? else {
         return Ok(None);
     };
@@ -570,7 +608,14 @@ pub fn detect(dir: &Path) -> HostrixResult<Option<Finding>> {
         }
     };
 
-    let (pm, why) = package_manager(dir, &package);
+    let managed = match whole {
+        Some(root) => read_text(root, "package.json")?
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or(Value::Null),
+        None => package.clone(),
+    };
+    let at = whole.unwrap_or(dir);
+    let (pm, why) = package_manager(at, &managed);
     reasons.push(format!("{}: {why}", pm.command()));
     if package.get("workspaces").is_some() || dir.join("pnpm-workspace.yaml").is_file() {
         reasons.push("a workspace of several packages".to_owned());
@@ -684,7 +729,10 @@ pub fn detect(dir: &Path) -> HostrixResult<Option<Finding>> {
     }
 
     if framework.is_none()
-        && script(&package, "start").is_some_and(for_developers)
+        && ["start", "serve", "dev"]
+            .iter()
+            .find_map(|name| script(&package, name))
+            .is_some_and(for_developers)
         && script(&package, "build").is_some()
     {
         start = Some(Start::Static);
@@ -692,18 +740,23 @@ pub fn detect(dir: &Path) -> HostrixResult<Option<Finding>> {
     }
 
     let mut hints = Hints::default();
-    let called = called(dir, &package, pm);
-    let install = install(dir, pm, &called);
-    hints.build = Some(match script(&package, "build") {
+    let called = called(at, &managed, pm);
+    let made = match script(&package, "build") {
         Some(_) => {
             reasons.push("a build script".to_owned());
-            format!("{install} && {chosen}{called} run build")
+            Some(format!("{chosen}{called} run build"))
         }
-        None => match builds {
-            Some(command) => format!("{install} && {command}"),
+        None => builds,
+    };
+    hints.build = if whole.is_some() {
+        made
+    } else {
+        let install = install(at, pm, &called);
+        Some(match made {
+            Some(made) => format!("{install} && {made}"),
             None => install,
-        },
-    });
+        })
+    };
     hints.output = output;
     let start_script = script(&package, "start").is_some();
     let main = package
@@ -734,7 +787,7 @@ pub fn detect(dir: &Path) -> HostrixResult<Option<Finding>> {
             Some(match pm {
                 PackageManager::Bun => "bun run start".to_owned(),
                 // Without a `node_modules`, Yarn alone finds the packages.
-                PackageManager::Yarn if plug_and_play(dir) => format!("{called} run start"),
+                PackageManager::Yarn if plug_and_play(at) => format!("{called} run start"),
                 _ => "npm run start".to_owned(),
             })
         }

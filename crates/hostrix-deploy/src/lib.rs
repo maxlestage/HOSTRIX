@@ -1654,10 +1654,20 @@ impl Deployer {
             Some(vault) => Some(vault.call_token(app).await?),
             None => None,
         };
+        let host = self.main_domain(app, environment).await?;
+
         // An instance exactly as the release describes it.
         let spec_of = |instance: InstanceId, port: u16| -> HostrixResult<InstanceSpec> {
             let mut spec =
                 frozen.spec(app, release.id, release.version, instance, port, secrets)?;
+            // Phoenix writes its addresses with it, and believes it alone.
+            if let Some(host) = host
+                .as_ref()
+                .filter(|_| frozen.framework.as_deref() == Some("phoenix"))
+            {
+                let name = "PHX_HOST".to_owned();
+                spec.env.entry(name).or_insert_with(|| host.clone());
+            }
             // Where the other applications are: all of them, or only what it
             // was given when they are kept apart.
             if let Some(network) = &self.network {
@@ -2033,6 +2043,24 @@ impl Deployer {
                 format!("answers of the release before may still be given: {error}"),
             ),
         }
+    }
+
+    /// The name by which visitors reach `environment`: one with its
+    /// certificate first, then the oldest.
+    async fn main_domain(
+        &self,
+        app: AppId,
+        environment: EnvironmentId,
+    ) -> HostrixResult<Option<String>> {
+        let domains = self.stores.domains().served(app).await?;
+        Ok(domains
+            .into_iter()
+            .filter(|domain| domain.environment == environment)
+            .min_by_key(|domain| {
+                let secured = domain.tls == hostrix_database::models::TlsStatus::Active;
+                (!secured, domain.created_at)
+            })
+            .map(|domain| domain.hostname))
     }
 
     /// The routes of the domains of `environment` to `upstreams`. HTTPS is

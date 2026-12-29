@@ -92,6 +92,7 @@ pub fn tools_of(runtime: Runtime) -> &'static [&'static str] {
         Runtime::Rust => &["rustc", "cargo"],
         Runtime::Go => &["go"],
         Runtime::Ruby => &["ruby", "gem"],
+        Runtime::Elixir => &["elixir", "mix", "erl"],
         Runtime::Php => &["php"],
         Runtime::Java => &["java"],
         Runtime::Maven => &["mvn"],

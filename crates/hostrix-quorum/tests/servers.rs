@@ -344,7 +344,12 @@ async fn a_server_is_invited_joins_and_is_sent_away() {
     // Two votes would stand no loss, and stop at the loss of either one.
     assert!(!there("cloud-2").unwrap().votes);
     assert!(leading.may_lead("cloud-2").is_err());
-    assert_eq!(second.leader().unwrap().name, "cloud-1");
+    until("it knows who leads", &|| {
+        second
+            .leader()
+            .is_some_and(|leader| leader.name == "cloud-1")
+    })
+    .await;
 
     // What is built here is copied there, in several pieces, then goes with
     // what replaced it.

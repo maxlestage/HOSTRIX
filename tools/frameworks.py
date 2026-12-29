@@ -108,7 +108,55 @@ PROJECTS = {
         files={"package.json": '{"scripts":{"build":"nuxt build"},"dependencies":{"nuxt":"^2.15.8","webpack":"^4.46.0"}}',
                "pages/index.vue": "<template><p>Hello Nuxt 2</p></template>\n"},
         says="Hello Nuxt 2"),
+    # Several packages in one repository.
+    "workspace-npm": Project(
+        files={"package.json": '{"private":true,"workspaces":["apps/*","packages/*"]}',
+               "packages/words/package.json": '{"name":"@shop/words","version":"1.0.0","main":"dist/index.js",'
+                                              '"scripts":{"build":"mkdir -p dist && cp index.js dist"}}',
+               "packages/words/index.js": 'module.exports = "Hello workspace";\n',
+               "apps/api/package.json": '{"name":"@shop/api","version":"1.0.0","scripts":{"start":"node server.js"},'
+                                        '"dependencies":{"express":"*","@shop/words":"*"}}',
+               "apps/api/server.js": 'const app = require("express")();\n'
+                                     'app.get("/", (_, answer) => answer.send(require("@shop/words")));\n'
+                                     "app.listen(process.env.PORT);\n"},
+        says="Hello workspace"),
+    "turborepo": Project(
+        files={"package.json": '{"private":true,"packageManager":"pnpm@10.18.0","devDependencies":{"turbo":"^2"}}',
+               "pnpm-workspace.yaml": 'packages:\n  - "apps/*"\n  - "packages/*"\n',
+               "turbo.json": '{"tasks":{"build":{"dependsOn":["^build"],"outputs":["dist/**"]}}}',
+               "packages/words/package.json": '{"name":"@shop/words","version":"1.0.0","type":"module","main":"dist/index.js",'
+                                              '"scripts":{"build":"mkdir -p dist && cp index.js dist"}}',
+               "packages/words/index.js": 'export default "Hello Turborepo";\n',
+               "apps/web/package.json": '{"name":"web","version":"1.0.0","type":"module","scripts":{"build":"vite build"},'
+                                        '"dependencies":{"@shop/words":"workspace:*"},"devDependencies":{"vite":"*"}}',
+               "apps/web/index.html": "<title>page</title>\n",
+               "apps/web/vite.config.js": 'import words from "@shop/words";\n\nexport default {\n'
+                                          '  plugins: [{ name: "words", transformIndexHtml: (page) => page.replace("page", words) }],\n};\n'},
+        says="Hello Turborepo"),
     # Sites made from other files.
+    # As they were made a few years ago.
+    "webpack-4": Project(
+        files={"package.json": '{"scripts": {"dev": "webpack-dev-server", "build": "webpack --mode production && cp page.html dist/index.html"}, '
+                               '"devDependencies": {"webpack": "4.41.5", "webpack-cli": "3.3.12"}}',
+               "webpack.config.js": "module.exports = {};\n", "src/index.js": 'document.title = "x";\n',
+               "page.html": "Hello webpack 4\n"},
+        make="npm install --package-lock-only --lockfile-version 1", says="Hello webpack 4"),
+    "node-sass": Project(
+        files={"package.json": '{"scripts": {"build": "node-sass a.scss a.css", "start": "node index.js"}, '
+                               '"devDependencies": {"node-sass": "4.14.1"}}',
+               "a.scss": 'a { b { content: "Hello node-sass"; } }\n',
+               "index.js": 'const css = require("fs").readFileSync("a.css");\n'
+                           'require("http").createServer((_, r) => r.end(css)).listen(process.env.PORT);\n'},
+        make="npm install --package-lock-only --lockfile-version 1", says="Hello node-sass"),
+    "next-11": Project(
+        files={"package.json": '{"scripts": {"build": "next build", "start": "next start"}, '
+                               '"dependencies": {"next": "11.1.4", "react": "17", "react-dom": "17"}}',
+               "pages/index.js": 'export default function Home() {\n  return "Hello Next.js 11";\n}\n'},
+        make="npm install --package-lock-only", says="Hello Next.js 11"),
+    "pnpm-7": Project(
+        files={"package.json": '{"scripts": {"start": "node index.js"}, "dependencies": {"express": "4"}}',
+               "index.js": 'require("express")().get("/", (_, r) => r.send("Hello pnpm 7")).listen(process.env.PORT)\n'},
+        make="npx --yes pnpm@7 install --lockfile-only", says="Hello pnpm 7"),
     "webpack": Project(
         files={"package.json": '{"scripts":{"start":"webpack-dev-server","build":"webpack --mode production"},'
                                '"devDependencies":{"webpack":"*","webpack-cli":"*","html-webpack-plugin":"*"}}',
@@ -166,6 +214,13 @@ PROJECTS = {
              "&& rm -rf .git",
         # The page that says it is well: there is no other yet.
         path="/up", says="green", env={"SECRET_KEY_BASE": "0" * 64}, modes=("container",)),
+    # Elixir, as its own image makes it.
+    "phoenix": Project(
+        make="docker run --rm -v $PWD:/app -w /app docker.io/library/elixir:latest sh -c '"
+             "mix local.hex --force && mix archive.install hex phx_new --force && "
+             "yes | mix phx.new . --app shop --no-ecto --no-install && chown -R '$(id -u)' .'",
+        # Where it says it is: by the name of the application.
+        path="/", says="Phoenix Framework", env={"SECRET_KEY_BASE": "0" * 64}, modes=("container",)),
     # Others.
     "gin": Project(
         make="go mod tidy",

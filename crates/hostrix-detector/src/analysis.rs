@@ -10,6 +10,10 @@
 //!   every folder) are looked at. Two projects about as likely as each
 //!   other make the analysis ambiguous: `app.root` in `hostrix.toml` then
 //!   says which one.
+//! - **Workspaces** of Node.js: the packages the others use, their
+//!   documentation and their tests are not the application; the one that the
+//!   `start` script of the root names is. It is built from the root
+//!   ([`crate::workspace`]).
 //! - **Explanation**: [`Analysis::explain`] says, in plain words, what was
 //!   chosen, why, how it is built and started, and what else was possible.
 
@@ -21,9 +25,10 @@ use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use serde::{Deserialize, Serialize};
 
 use crate::needs::Needs;
+use crate::workspace::Workspace;
 use crate::{
-    Finding, deno, docker, dotnet, go, java, node, php, python, ruby, rust, rythme, static_site,
-    wasm,
+    Finding, Hints, deno, docker, dotnet, elixir, go, java, node, php, python, ruby, rust, rythme,
+    static_site, wasm,
 };
 
 /// Folders never looked into.
@@ -31,6 +36,8 @@ pub(crate) const SKIPPED: &[&str] = &[
     "node_modules",
     "target",
     "vendor",
+    "deps",
+    "_build",
     "dist",
     "build",
     "out",
@@ -57,6 +64,8 @@ const WORKSPACE_FILES: &[&str] = &[
     "pnpm-workspace.yaml",
     "rush.json",
 ];
+/// How many members of a workspace are looked at.
+const MAX_MEMBERS: usize = 60;
 /// Two candidates closer than this are about as likely as each other.
 const AMBIGUITY_GAP: u8 = 10;
 /// How much an ambiguity costs the confidence of the choice.
@@ -70,6 +79,10 @@ pub struct Candidate {
     pub root: String,
     /// What was found there.
     pub finding: Finding,
+    /// How it is built and started from the root of the repository, when it
+    /// is a member of a workspace of Node.js.
+    #[serde(default)]
+    pub workspace: Option<Hints>,
 }
 
 /// What the analysis of a repository concluded.
@@ -105,7 +118,7 @@ type Detect = fn(&Path) -> HostrixResult<Option<Finding>>;
 
 /// Every detector, on `dir`.
 fn findings(dir: &Path) -> HostrixResult<Vec<Finding>> {
-    let detectors: [Detect; 13] = [
+    let detectors: [Detect; 14] = [
         rust::detect,
         node::detect,
         deno::detect,
@@ -113,6 +126,7 @@ fn findings(dir: &Path) -> HostrixResult<Vec<Finding>> {
         go::detect,
         php::detect,
         ruby::detect,
+        elixir::detect,
         java::detect,
         dotnet::detect,
         rythme::detect,
@@ -218,8 +232,75 @@ fn at(dir: &Path, root: &str) -> HostrixResult<Vec<Candidate>> {
         .map(|finding| Candidate {
             root: root.to_owned(),
             finding,
+            workspace: None,
         })
         .collect())
+}
+
+/// What the workspace of `dir` says of those found in it: how they are built
+/// from its root, and which one is the application.
+fn in_workspace(
+    dir: &Path,
+    space: &Workspace,
+    candidates: &mut Vec<Candidate>,
+) -> HostrixResult<()> {
+    for candidate in candidates.iter_mut() {
+        if candidate.finding.detection.stack == Stack::Node {
+            candidate.workspace = space.hints(dir, &candidate.root)?;
+            if candidate.workspace.is_some() {
+                let reason = "a member of the workspace: built from its root";
+                candidate.finding.detection.reasons.push(reason.to_owned());
+            }
+        }
+    }
+    let serves = |c: &Candidate| c.root != "." && runs(std::slice::from_ref(c));
+    // A program of another language at the root: its members are its pages.
+    if let Some(program) = candidates.iter().position(|c| {
+        let stack = c.finding.detection.stack;
+        c.root == "." && stack != Stack::Node && rank(stack) == 3 && c.finding.hints.run.is_some()
+    }) {
+        let sure = candidates[program].finding.detection.confidence;
+        for candidate in candidates.iter_mut().filter(|c| c.root != ".") {
+            let detection = &mut candidate.finding.detection;
+            detection.confidence = detection.confidence.min(sure.saturating_sub(AMBIGUITY_GAP));
+        }
+        return Ok(());
+    }
+    let started = space.started().map(str::to_owned);
+    if let Some(started) = started
+        && candidates.iter().any(|c| c.root == started && serves(c))
+    {
+        for candidate in candidates.iter_mut() {
+            let detection = &mut candidate.finding.detection;
+            if candidate.root == started && detection.stack == Stack::Node {
+                detection.confidence = 95;
+                let reason = "the start script of the root starts it";
+                detection.reasons.push(reason.to_owned());
+            } else {
+                detection.confidence = detection.confidence.min(80);
+            }
+        }
+        return Ok(());
+    }
+    // A library is an application to no one, unless there is nothing else.
+    if candidates
+        .iter()
+        .any(|c| serves(c) && !space.is_used(&c.root))
+    {
+        candidates.retain(|c| !space.is_used(&c.root));
+    }
+    if candidates
+        .iter()
+        .any(|c| serves(c) && !space.is_aside(&c.root))
+    {
+        for candidate in candidates.iter_mut().filter(|c| space.is_aside(&c.root)) {
+            let detection = &mut candidate.finding.detection;
+            detection.confidence = detection.confidence.min(60);
+            let reason = "it shows or tests the others";
+            detection.reasons.push(reason.to_owned());
+        }
+    }
+    Ok(())
 }
 
 /// Analyzes the repository checked out in `dir`; `root` (from `app.root`)
@@ -238,6 +319,15 @@ pub fn analyze(dir: &Path, root: Option<&str>) -> HostrixResult<Analysis> {
             )));
         }
         let mut candidates = at(dir, root)?;
+        if root != "."
+            && let Some(space) = crate::workspace::read(dir)?
+        {
+            for candidate in &mut candidates {
+                if candidate.finding.detection.stack == Stack::Node {
+                    candidate.workspace = space.hints(dir, root)?;
+                }
+            }
+        }
         candidates.sort_by(order);
         return with_needs(dir, conclude(candidates, false));
     }
@@ -271,6 +361,15 @@ pub fn analyze(dir: &Path, root: Option<&str>) -> HostrixResult<Analysis> {
                 }
             }
         }
+        let space = crate::workspace::read(dir)?;
+        if let Some(space) = &space {
+            // Wherever the workspace says they are.
+            for path in space.paths().take(MAX_MEMBERS) {
+                if !nested.iter().any(|c: &Candidate| c.root == path) {
+                    nested.extend(at(dir, path)?);
+                }
+            }
+        }
         let projects: std::collections::BTreeSet<&str> =
             nested.iter().map(|c| c.root.as_str()).collect();
         monorepo = workspace || projects.len() > 1;
@@ -278,6 +377,9 @@ pub fn analyze(dir: &Path, root: Option<&str>) -> HostrixResult<Analysis> {
             // The root of a workspace only describes the workspace.
             candidates.retain(|c| runs(std::slice::from_ref(c)));
             candidates.extend(nested);
+            if let Some(space) = &space {
+                in_workspace(dir, space, &mut candidates)?;
+            }
         }
     }
     candidates.sort_by(order);

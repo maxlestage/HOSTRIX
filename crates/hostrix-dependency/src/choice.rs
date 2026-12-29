@@ -102,15 +102,33 @@ pub fn image_for(runtime: Runtime, version: Option<&str>) -> Option<String> {
         Runtime::Rust => ("docker.io/library/rust", ""),
         Runtime::Go => ("docker.io/library/golang", ""),
         Runtime::Ruby => ("docker.io/library/ruby", ""),
+        Runtime::Elixir => ("docker.io/library/elixir", ""),
         Runtime::Php => ("docker.io/library/php", "cli"),
         Runtime::Java => ("docker.io/library/eclipse-temurin", "jdk"),
         Runtime::Dotnet => ("mcr.microsoft.com/dotnet/sdk", ""),
         // Added to the image of Java where a build calls them.
         Runtime::Maven | Runtime::Gradle | Runtime::Rythme | Runtime::Facile => return None,
     };
+    // Java has no tag for a number less than whole (`21.0.5_11`), and .NET none
+    // for a major version alone; Deno has whole ones only, the last of 1 being
+    // known.
+    let named = version.and_then(|v| v.parse::<Version>().ok());
+    let said = match (runtime, &named) {
+        (Runtime::Java, Some(v)) => Some(v.major.to_string()),
+        (Runtime::Dotnet, Some(v)) if v.minor.is_none() => Some(format!("{}.0", v.major)),
+        (Runtime::Deno, Some(v)) if v.patch.is_none() => Some(match v.major {
+            1 => "1.46.3".to_owned(),
+            _ => "latest".to_owned(),
+        }),
+        _ => None,
+    };
+    let version = said.as_deref().or(version);
     let tag = match (version, variant) {
         (Some(version), "") => version.to_owned(),
         (Some(version), variant) => format!("{version}-{variant}"),
+        // The only one without a tag for its variant: its newest is a JDK of
+        // the last LTS.
+        (None, _) if runtime == Runtime::Java => "latest".to_owned(),
         (None, "") => "latest".to_owned(),
         (None, variant) => variant.to_owned(),
     };
@@ -315,7 +333,7 @@ impl Probe for SystemProbe {
                 break;
             }
         }
-        let tools: [(Runtime, &str, &[&str]); 14] = [
+        let tools: [(Runtime, &str, &[&str]); 15] = [
             (Runtime::Node, "node", &["--version"]),
             (Runtime::Bun, "bun", &["--version"]),
             (Runtime::Deno, "deno", &["--version"]),
@@ -331,6 +349,7 @@ impl Probe for SystemProbe {
             (Runtime::Rust, "rustc", &["--version"]),
             (Runtime::Go, "go", &["version"]),
             (Runtime::Ruby, "ruby", &["--version"]),
+            (Runtime::Elixir, "elixir", &["--short-version"]),
             (Runtime::Php, "php", &["--version"]),
             // The compiler: `java` alone may be there without it.
             (Runtime::Java, "javac", &["-version"]),

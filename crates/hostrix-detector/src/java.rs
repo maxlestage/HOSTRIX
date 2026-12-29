@@ -222,7 +222,7 @@ pub fn detect(dir: &Path) -> HostrixResult<Option<Finding>> {
         reasons.push(format!("the wrapper {tool}"));
     } else {
         reasons.push(format!(
-            "no wrapper: {tool} must be on the server (add mvnw or gradlew, it comes with the project)"
+            "no wrapper: the {tool} of the server, or one that HOSTRIX installs"
         ));
     }
     let mut hints = Hints::default();

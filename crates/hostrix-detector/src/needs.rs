@@ -53,7 +53,23 @@ const EXAMPLE_FILES: &[&str] = &[
 
 /// Variables HOSTRIX or the system gives every instance.
 const PROVIDED: &[&str] = &[
-    "PORT", "PATH", "HOME", "PWD", "USER", "HOSTNAME", "LANG", "TZ", "TERM", "SHELL", "TMPDIR",
+    "PORT",
+    "PATH",
+    "HOME",
+    "PWD",
+    "USER",
+    "HOSTNAME",
+    "LANG",
+    "TZ",
+    "TERM",
+    "SHELL",
+    "TMPDIR",
+    "MIX_ENV",
+    "PHX_HOST",
+    "PHX_SERVER",
+    "NODE_ENV",
+    "RAILS_ENV",
+    "RACK_ENV",
 ];
 
 /// The files that list dependencies.
@@ -66,6 +82,7 @@ const DEPENDENCY_FILES: &[&str] = &[
     "go.mod",
     "composer.json",
     "Gemfile",
+    "mix.exs",
     "pom.xml",
     "build.gradle",
     "build.gradle.kts",
@@ -208,6 +225,7 @@ impl Service {
                 "github.com/jackc/pgx/v5",
                 "org.postgresql",
                 "npgsql",
+                "postgrex",
             ],
             Service::Mysql => &[
                 "mysql",
@@ -218,6 +236,7 @@ impl Service {
                 "github.com/go-sql-driver/mysql",
                 "mysql-connector-j",
                 "mariadb",
+                "myxql",
             ],
             Service::Redis => &[
                 "redis",
@@ -227,6 +246,7 @@ impl Service {
                 "spring-boot-starter-data-redis",
                 "stackexchange.redis",
                 "valkey",
+                "redix",
             ],
             Service::Mongodb => &[
                 "mongodb",
@@ -235,6 +255,7 @@ impl Service {
                 "motor",
                 "go.mongodb.org/mongo-driver",
                 "mongodb/mongodb",
+                "mongodb_driver",
                 "spring-boot-starter-data-mongodb",
             ],
             Service::Rabbitmq => &[
@@ -243,6 +264,7 @@ impl Service {
                 "lapin",
                 "github.com/rabbitmq/amqp091-go",
                 "bunny",
+                "amqp",
                 "spring-boot-starter-amqp",
             ],
             Service::Smtp => &[
@@ -251,6 +273,7 @@ impl Service {
                 "symfony/mailer",
                 "phpmailer/phpmailer",
                 "spring-boot-starter-mail",
+                "gen_smtp",
             ],
         }
     }
@@ -449,9 +472,14 @@ enum Language {
     Ruby,
     Java,
     CSharp,
+    Elixir,
 }
 
 fn language(name: &str) -> Option<Language> {
+    // The settings of Elixir for elsewhere than production.
+    if ["dev.exs", "test.exs"].contains(&name) || name.ends_with("_test.exs") {
+        return None;
+    }
     let extension = name.rsplit_once('.')?.1;
     Some(match extension {
         "js" | "mjs" | "cjs" | "jsx" | "ts" | "mts" | "cts" | "tsx" | "vue" | "svelte" => {
@@ -464,6 +492,7 @@ fn language(name: &str) -> Option<Language> {
         "rb" => Language::Ruby,
         "java" | "kt" => Language::Java,
         "cs" => Language::CSharp,
+        "ex" | "exs" => Language::Elixir,
         _ => return None,
     })
 }
@@ -479,6 +508,8 @@ enum Read {
     Lookup(&'static str),
     /// `ENV["NAME"]`.
     Index(&'static str),
+    /// `System.get_env("NAME") || raise "…"`: missed only when it is said so.
+    Raised(&'static str),
 }
 
 fn reads(language: Language) -> &'static [Read] {
@@ -495,6 +526,11 @@ fn reads(language: Language) -> &'static [Read] {
         Language::Ruby => &[Read::Call("ENV.fetch("), Read::Index("ENV[")],
         Language::Java => &[Read::Call("System.getenv(")],
         Language::CSharp => &[Read::Call("GetEnvironmentVariable(")],
+        Language::Elixir => &[
+            Read::Raised("System.get_env("),
+            Read::Lookup("System.fetch_env("),
+            Read::Call("System.fetch_env!("),
+        ],
     }
 }
 
@@ -557,11 +593,19 @@ fn falls_back(after: &str) -> bool {
 
 /// The variables read in `text`, each with whether it has a fallback.
 fn read_in(text: &str, language: Language) -> Vec<(String, bool)> {
+    let code;
+    let text = if language == Language::Elixir {
+        code = crate::elixir::code(text);
+        &code
+    } else {
+        text
+    };
     let mut found = Vec::new();
     for read in reads(language) {
         let (Read::Member(prefix)
         | Read::Call(prefix)
         | Read::Lookup(prefix)
+        | Read::Raised(prefix)
         | Read::Index(prefix)) = *read;
         for (at, _) in text.match_indices(prefix) {
             let rest = &text[at + prefix.len()..];
@@ -586,6 +630,17 @@ fn read_in(text: &str, language: Language) -> Vec<(String, bool)> {
                         continue;
                     };
                     (name, true)
+                }
+                Read::Raised(_) => {
+                    let Some((name, after)) = quoted(rest) else {
+                        continue;
+                    };
+                    let raised = after
+                        .trim_start()
+                        .strip_prefix(')')
+                        .and_then(|after| after.trim_start().strip_prefix("||"))
+                        .is_some_and(|after| after.trim_start().starts_with("raise"));
+                    (name, !raised)
                 }
                 Read::Index(_) => {
                     let Some((name, after)) = quoted(rest) else {
@@ -676,8 +731,14 @@ fn dependencies(dir: &Path) -> HostrixResult<BTreeMap<String, String>> {
     let mut found = BTreeMap::new();
     let mut files: Vec<String> = DEPENDENCY_FILES.iter().map(|f| (*f).to_owned()).collect();
     files.extend(crate::files_ending(dir, ".csproj"));
+    for member in crate::elixir::members(dir)? {
+        files.push(format!("{member}/mix.exs"));
+    }
     for file in files {
-        if let Some(text) = read_text(dir, &file)? {
+        if let Some(mut text) = read_text(dir, &file)? {
+            if file.ends_with("mix.exs") {
+                text = crate::elixir::code(&text);
+            }
             for token in text.split(|c: char| !(c.is_ascii_alphanumeric() || "_.-/@".contains(c))) {
                 let token = token.trim_matches(|c| c == '.' || c == '/');
                 if !token.is_empty() {
@@ -724,6 +785,8 @@ fn storage(
         "modernc.org/sqlite",
         "microsoft.data.sqlite",
         "sqlite-jdbc",
+        "exqlite",
+        "ecto_sqlite3",
     ];
     let mut found: Vec<StorageNeed> = Vec::new();
     let mut add = |name: &str, path: &str, reason: String| {
@@ -906,6 +969,7 @@ fn resources(detection: &Detection, hints: &Hints) -> Option<ResourceNeed> {
         Stack::Ruby => (384, 500, "a Ruby server"),
         Stack::Java if heavy(&["quarkus", "micronaut"]) => (512, 1000, "a compact Java framework"),
         Stack::Java => (1024, 1000, "a Java virtual machine"),
+        Stack::Elixir => (384, 500, "an Elixir application"),
         Stack::Dotnet => (384, 1000, "an ASP.NET Core application"),
         Stack::Docker => (256, 500, "a container whose needs are unknown"),
         Stack::Static | Stack::Wasm => return None,

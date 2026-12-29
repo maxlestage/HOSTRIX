@@ -16,9 +16,13 @@ pub const PYTHON: &str = ".python";
 /// project: they do not go in the artifact.
 pub const TOOLS: &str = ".hostrix-tools";
 
+/// Where the tools of Mix are, in the folder of an Elixir project: it does not
+/// start without them.
+pub const MIX: &str = ".mix";
+
 /// Puts the programs installed in the project at `dir` first in the `PATH`
 /// of `env` (`usual` when it says none), and says where its Python packages
-/// are.
+/// and the tools of Mix are.
 pub fn with_programs(env: &mut BTreeMap<String, String>, dir: &str, usual: &str) {
     let dir = dir.trim_end_matches('/');
     let path = env.get("PATH").map_or(usual, String::as_str);
@@ -26,11 +30,13 @@ pub fn with_programs(env: &mut BTreeMap<String, String>, dir: &str, usual: &str)
     env.insert("PATH".to_owned(), path);
     env.entry("PYTHONUSERBASE".to_owned())
         .or_insert_with(|| format!("{dir}/{PYTHON}"));
+    env.entry("MIX_HOME".to_owned())
+        .or_insert_with(|| format!("{dir}/{MIX}"));
 }
 
 /// Whether the project at `dir` installed programs.
 pub fn has_programs(dir: &Path) -> bool {
-    dir.join(PYTHON).is_dir() || dir.join("node_modules/.bin").is_dir()
+    dir.join(PYTHON).is_dir() || dir.join(MIX).is_dir() || dir.join("node_modules/.bin").is_dir()
 }
 
 #[cfg(test)]
@@ -46,6 +52,7 @@ mod tests {
             "/app/.python/bin:/app/node_modules/.bin:/usr/bin:/bin"
         );
         assert_eq!(env["PYTHONUSERBASE"], "/app/.python");
+        assert_eq!(env["MIX_HOME"], "/app/.mix");
 
         // What the application says stays.
         let mut env = BTreeMap::from([

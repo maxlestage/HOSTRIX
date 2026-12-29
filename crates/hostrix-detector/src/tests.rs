@@ -368,6 +368,26 @@ mod node {
     }
 
     #[test]
+    fn pnpm_is_the_one_that_reads_the_lock_file() {
+        for (lock, pnpm) in [
+            ("lockfileVersion: 5.4\n", "pnpm@7 "),
+            ("lockfileVersion: '6.0'\n", "pnpm@8 "),
+            ("lockfileVersion: '9.0'\n", "pnpm@latest "),
+            ("", "pnpm@latest "),
+        ] {
+            let (_tmp, dir) = project(
+                "web",
+                &[
+                    ("package.json", r#"{"scripts":{"start":"node a.js"}}"#),
+                    ("pnpm-lock.yaml", lock),
+                ],
+            );
+            let build = node(&dir).hints.build.unwrap();
+            assert!(build.contains(pnpm), "{lock}: {build}");
+        }
+    }
+
+    #[test]
     fn a_next_application_with_pnpm() {
         let (_tmp, dir) = project(
             "web",
@@ -1257,6 +1277,161 @@ mod ruby {
     }
 }
 
+mod elixir {
+    use super::*;
+
+    const PHOENIX: &str = r#"defmodule Shop.MixProject do
+  def project do
+    [app: :shop, elixir: "~> 1.17", deps: deps(), aliases: aliases()]
+  end
+
+  def application do
+    [mod: {Shop.Application, []}, extra_applications: [:logger]]
+  end
+
+  # {:raxx, "~> 1.0"}
+  defp deps do
+    [{:phoenix, "~> 1.8"}, {:postgrex, ">= 0.0.0"}, {:bandit, "~> 1.5"}]
+  end
+
+  defp aliases do
+    ["assets.deploy": ["esbuild shop --minify", "phx.digest"]]
+  end
+end
+"#;
+    const BASE: &str = "mix local.hex --force && mix local.rebar --force && mix deps.get --only prod && mix compile";
+
+    fn elixir(dir: &Path) -> Finding {
+        crate::elixir::detect(dir).unwrap().unwrap()
+    }
+
+    #[test]
+    fn a_phoenix_application() {
+        let (_tmp, dir) = project("shop", &[("mix.exs", PHOENIX)]);
+        let found = elixir(&dir);
+        assert_eq!(found.detection.stack, Stack::Elixir);
+        assert_eq!(found.detection.framework.as_deref(), Some("phoenix"));
+        assert_eq!(
+            found.hints.build,
+            Some(format!("{BASE} && mix assets.deploy"))
+        );
+        assert_eq!(found.hints.run.as_deref(), Some("mix phx.server"));
+        assert_eq!(found.hints.runtime_version.as_deref(), Some("~> 1.17"));
+    }
+
+    /// Before Phoenix 1.6, webpack makes the assets.
+    #[test]
+    fn a_phoenix_application_with_npm() {
+        let old = PHOENIX.replace("assets.deploy", "test");
+        let (_tmp, dir) = project(
+            "shop",
+            &[
+                ("mix.exs", old.as_str()),
+                (
+                    "assets/package.json",
+                    r#"{"scripts": {"deploy": "webpack"}}"#,
+                ),
+                ("assets/package-lock.json", "{}"),
+            ],
+        );
+        assert_eq!(
+            elixir(&dir).hints.build,
+            Some(format!(
+                "{BASE} && npm ci --prefix assets && npm run deploy --prefix assets && mix phx.digest"
+            ))
+        );
+    }
+
+    /// Before Phoenix 1.6, the build stops without its secrets.
+    #[test]
+    fn what_is_read_while_it_is_built_has_a_value() {
+        let (_tmp, dir) = project(
+            "shop",
+            &[
+                ("mix.exs", PHOENIX),
+                (
+                    "config/prod.secret.exs",
+                    "url = System.get_env(\"DATABASE_URL\") ||\n  raise \"missing\"\n\
+                     key = System.fetch_env!(\"SECRET_KEY_BASE\")\n\
+                     size = System.get_env(\"POOL_SIZE\") || \"10\"\n",
+                ),
+                (
+                    "config/runtime.exs",
+                    "System.fetch_env!(\"READ_AT_ITS_START\")\n",
+                ),
+            ],
+        );
+        let build = elixir(&dir).hints.build.unwrap();
+        let key = "0".repeat(64);
+        let early = format!(
+            "export DATABASE_URL=\"${{DATABASE_URL:-ecto://build:build@localhost/build}}\" \
+             SECRET_KEY_BASE=\"${{SECRET_KEY_BASE:-{key}}}\" && mix local.hex"
+        );
+        assert!(build.starts_with(&early), "{build}");
+    }
+
+    #[test]
+    fn an_umbrella_is_built_from_its_root() {
+        let (_tmp, dir) = project(
+            "shop",
+            &[
+                (
+                    "mix.exs",
+                    "def project do\n[apps_path: \"apps\", deps: []]\nend\n",
+                ),
+                (
+                    "apps/shop/mix.exs",
+                    "[app: :shop, mod: {Shop.Application, []}, deps: [{:myxql, \"~> 0.7\"}]]\n",
+                ),
+                ("apps/shop_web/mix.exs", PHOENIX),
+                ("apps/notes/README.md", ""),
+            ],
+        );
+        assert_eq!(
+            crate::elixir::members(&dir).unwrap(),
+            ["apps/shop", "apps/shop_web"]
+        );
+        let analysis = crate::analyze(&dir, None).unwrap();
+        assert!(!analysis.ambiguous, "{analysis:?}");
+        let chosen = analysis.chosen.unwrap();
+        assert_eq!(chosen.root, ".");
+        assert_eq!(
+            chosen.finding.hints.build,
+            Some(format!("{BASE} && (cd apps/shop_web && mix assets.deploy)"))
+        );
+        let services: Vec<_> = analysis.needs.services.iter().map(|s| s.service).collect();
+        assert_eq!(
+            services,
+            [
+                crate::needs::Service::Postgresql,
+                crate::needs::Service::Mysql
+            ]
+        );
+    }
+
+    #[test]
+    fn a_program_is_started_and_a_library_is_not() {
+        let program = "[app: :bot, mod: {Bot.Application, []}, deps: [{:plug_cowboy, \"~> 2.0\"}]]";
+        let (_tmp, dir) = project("bot", &[("mix.exs", program)]);
+        let found = elixir(&dir);
+        assert_eq!(found.hints.run.as_deref(), Some("mix run --no-halt"));
+        assert_eq!(found.hints.build.as_deref(), Some(BASE));
+        assert_eq!(found.detection.framework, None);
+
+        for library in [
+            "[app: :words, deps: []]",
+            "[app: :words, package: package(), mod: {Words.Application, []}]",
+        ] {
+            let (_tmp, dir) = project("words", &[("mix.exs", library)]);
+            assert_eq!(elixir(&dir).hints.run, None);
+        }
+
+        // What it names outside the project is not read.
+        let (_tmp, dir) = project("shop", &[("mix.exs", "[apps_path: \"../apps\"]")]);
+        assert!(crate::elixir::members(&dir).unwrap().is_empty());
+    }
+}
+
 mod java {
     use super::*;
 
@@ -1899,6 +2074,12 @@ fn what_a_site_is_made_with_is_known() {
     // Their `start` serves the developer alone.
     let vuepress = r#"{"scripts":{"start":"vuepress dev docs","build":"vuepress build docs"},"devDependencies":{"vuepress":"1"}}"#;
     assert_eq!(made(&[("package.json", vuepress)]).1, "docs/.vuepress/dist");
+    // By another name.
+    let named = r#"{"scripts":{"dev":"webpack serve","build":"webpack"},"devDependencies":{"webpack":"5"}}"#;
+    let (_tmp, dir) = project("web", &[("package.json", named)]);
+    let found = crate::node::detect(&dir).unwrap().unwrap();
+    assert_eq!(found.hints.output.as_deref(), Some("dist"));
+    assert_eq!(found.hints.run, None);
     let webpack = r#"{"scripts":{"start":"webpack-dev-server","build":"webpack"},"devDependencies":{"webpack":"5"}}"#;
     assert_eq!(made(&[("package.json", webpack)]).1, "dist");
     let config =
@@ -2129,4 +2310,106 @@ fn the_application_of_a_java_project_is_found_among_its_modules() {
         run.unwrap()
             .ends_with(" -jar web/api/build/quarkus-app/quarkus-run.jar")
     );
+}
+
+/// A member of a workspace is built from its root, after those it uses, and
+/// the others are not taken for the application.
+#[test]
+fn a_member_of_a_workspace_is_built_from_its_root() {
+    let root = r#"{"private":true,"workspaces":["apps/*","libs/**"]}"#;
+    let api = r#"{"name":"@shop/api","scripts":{"build":"tsc","start":"node dist/main.js"},
+        "dependencies":{"express":"5","@shop/words":"*","@shop/types":"*"}}"#;
+    let words = r#"{"name":"@shop/words","main":"index.js","scripts":{"build":"tsc"},"dependencies":{"@shop/base":"*"}}"#;
+    let base = r#"{"name":"@shop/base","scripts":{"build":"tsc"}}"#;
+    let docs = r#"{"name":"book","scripts":{"build":"astro build"},"dependencies":{"astro":"6"}}"#;
+    let files = [
+        ("package.json", root),
+        ("package-lock.json", "{}"),
+        ("apps/api/package.json", api),
+        ("apps/shop-docs/package.json", docs),
+        ("libs/deep/words/package.json", words),
+        ("libs/deep/words/index.js", ""),
+        ("libs/base/package.json", base),
+        ("libs/types/package.json", r#"{"name":"@shop/types"}"#),
+    ];
+    let found = |more: &[(&str, &str)], root: Option<&str>| {
+        let (_tmp, dir) = project("app", &[&files[..], more].concat());
+        analyze(&dir, root).unwrap()
+    };
+    let check = |analysis: &crate::analysis::Analysis| {
+        let chosen = analysis.chosen.as_ref().unwrap();
+        assert_eq!(chosen.root, "apps/api");
+        let hints = chosen.workspace.as_ref().unwrap();
+        assert_eq!(
+            hints.build.as_deref().unwrap(),
+            "npm ci && (cd libs/base && npm run build) && (cd libs/deep/words && npm run build) \
+             && (cd apps/api && npm run build)"
+        );
+        assert_eq!(
+            hints.run.as_deref(),
+            Some("cd apps/api && exec npm run start")
+        );
+        assert!(!analysis.ambiguous, "{}", analysis.explain());
+    };
+    check(&found(&[], None));
+    check(&found(&[], Some("apps/api")));
+
+    // A site, with pnpm and Turborepo.
+    let site = found(
+        &[
+            ("apps/shop-docs/astro.config.mjs", ""),
+            (
+                "package.json",
+                r#"{"packageManager":"pnpm@10.1.0","devDependencies":{"turbo":"2"}}"#,
+            ),
+            ("pnpm-workspace.yaml", "packages:\n  - 'apps/*'\n"),
+            ("pnpm-lock.yaml", ""),
+            (
+                "turbo.json",
+                r#"{"tasks":{"build":{"dependsOn":["^build"]}}}"#,
+            ),
+        ],
+        Some("apps/shop-docs"),
+    );
+    let hints = site.chosen.unwrap().workspace.unwrap();
+    assert_eq!(
+        hints.build.unwrap(),
+        "npx --yes pnpm@10.1.0 install --frozen-lockfile && \
+         npx --yes pnpm@10.1.0 exec turbo run build --filter=book --env-mode=loose"
+    );
+    assert_eq!(hints.output.as_deref(), Some("apps/shop-docs/dist"));
+    assert_eq!(hints.run, None);
+
+    // A program of another language, and its pages.
+    let program = found(
+        &[
+            ("go.mod", "module shop\n"),
+            ("main.go", "package main\nfunc main() {}\n"),
+            (
+                "package.json",
+                &root.replace(
+                    "\"private\"",
+                    "\"scripts\":{\"start\":\"npm start -w book\"},\"private\"",
+                ),
+            ),
+        ],
+        None,
+    );
+    assert_eq!(
+        program.chosen.as_ref().unwrap().finding.detection.stack,
+        Stack::Go
+    );
+    assert!(!program.ambiguous);
+
+    // Two applications: the one that the root starts.
+    let other = r#"{"name":"admin","scripts":{"start":"node x.js"},"dependencies":{"next":"16"}}"#;
+    let two = ("apps/admin/package.json", other);
+    assert!(found(&[two], None).ambiguous);
+    for start in ["npm start -w @shop/api", "node ./apps/api/dist/main.js"] {
+        let said = root.replace(
+            "\"private\"",
+            &format!("\"scripts\":{{\"start\":\"{start}\"}},\"private\""),
+        );
+        check(&found(&[two, ("package.json", &said)], None));
+    }
 }
