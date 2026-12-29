@@ -1556,6 +1556,7 @@ fn every_text_has_its_french_and_its_spanish() {
         include_str!("destination.rs"),
         include_str!("supply.rs"),
         include_str!("joining.rs"),
+        include_str!("provider.rs"),
         include_str!("advice.rs"),
         include_str!("bills.rs"),
         include_str!("disks.rs"),

@@ -612,3 +612,4 @@ Objectif : prouver, puis publier.
 - [x] 48.53 Un deuxième serveur rejoint le premier avec une seule ligne, donnée par la page Nœuds : à usage unique, valable une heure ; les nœuds passent par le port 443, rien à ouvrir
 - [x] 48.54 Les nœuds et la recherche des vulnérabilités s'activent depuis leurs pages ; un nœud se retire depuis la sienne et son nom peut resservir
 - [x] 48.55 Une application va sur les nœuds depuis ses réglages, sans changer son dépôt
+- [x] 48.56 La connexion avec Google, GitLab, Microsoft ou son propre fournisseur se choisit depuis la page Utilisateurs, par le propriétaire : essayée, puis utilisée aussitôt

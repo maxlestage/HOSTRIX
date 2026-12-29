@@ -858,6 +858,78 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
         "Cela compte à son prochain déploiement.",
         "Cuenta a partir de su próximo despliegue.",
     ),
+    ("Another one", "Un autre", "Otro"),
+    (
+        "In the Google Cloud console, under APIs & Services, then Credentials, make an OAuth client of the type Web application.",
+        "Dans la console Google Cloud, sous API et services, puis Identifiants, créez un client OAuth de type Application Web.",
+        "En la consola de Google Cloud, en API y servicios, luego Credenciales, cree un cliente OAuth de tipo Aplicación web.",
+    ),
+    (
+        "In GitLab, in the settings of your account, under Applications, add one that is confidential, with the scopes openid and email.",
+        "Dans GitLab, dans les réglages de votre compte, sous Applications, ajoutez-en une confidentielle, avec les portées openid et email.",
+        "En GitLab, en los ajustes de su cuenta, en Aplicaciones, añada una confidencial, con los alcances openid y email.",
+    ),
+    (
+        "In the Microsoft Entra admin center, under App registrations, add one for the accounts of your organisation only, of the type Web. Microsoft never says that it verified an address: tick the box below.",
+        "Dans le centre d'administration Microsoft Entra, sous Inscriptions d'applications, ajoutez-en une pour les comptes de votre organisation seulement, de type Web. Microsoft ne dit jamais qu'il a vérifié une adresse : cochez la case plus bas.",
+        "En el centro de administración de Microsoft Entra, en Registros de aplicaciones, añada uno solo para las cuentas de su organización, de tipo Web. Microsoft nunca dice que verificó una dirección: marque la casilla de abajo.",
+    ),
+    (
+        "Any provider of OpenID Connect: Keycloak, Authentik, Auth0… Declare HOSTRIX there.",
+        "Tout fournisseur OpenID Connect : Keycloak, Authentik, Auth0… Déclarez-y HOSTRIX.",
+        "Cualquier proveedor de OpenID Connect: Keycloak, Authentik, Auth0… Declare HOSTRIX allí.",
+    ),
+    (
+        "Signing in without a password",
+        "Se connecter sans mot de passe",
+        "Iniciar sesión sin contraseña",
+    ),
+    ("With {}", "Avec {}", "Con {}"),
+    (
+        "Those who have an account here sign in with the one they have there, at the same e-mail address. Nobody gets an account by it, and the passwords go on working.",
+        "Qui a un compte ici se connecte avec celui qu'il a là-bas, à la même adresse e-mail. Personne n'obtient de compte ainsi, et les mots de passe marchent toujours.",
+        "Quien tiene una cuenta aquí entra con la que tiene allí, con la misma dirección de correo. Nadie obtiene una cuenta así, y las contraseñas siguen sirviendo.",
+    ),
+    (
+        "The address it sends people back to, to give there:",
+        "L'adresse de retour, à donner là-bas :",
+        "La dirección de vuelta, para dar allí:",
+    ),
+    (
+        "The identifier of your organisation there (tenant)",
+        "L'identifiant de votre organisation là-bas (tenant)",
+        "El identificador de su organización allí (tenant)",
+    ),
+    (
+        "Its address (issuer)",
+        "Son adresse (issuer)",
+        "Su dirección (issuer)",
+    ),
+    (
+        "The identifier it gives (client ID)",
+        "L'identifiant qu'il donne (client ID)",
+        "El identificador que da (client ID)",
+    ),
+    (
+        "The secret it gives (client secret)",
+        "Le secret qu'il donne (client secret)",
+        "El secreto que da (client secret)",
+    ),
+    (
+        "It knows only my people",
+        "Il ne connaît que les miens",
+        "Solo conoce a mi gente",
+    ),
+    (
+        "It does not always say that it verified an address. Ticked, any address it gives counts: only for one where nobody makes an account by themselves.",
+        "Il ne dit pas toujours qu'il a vérifié une adresse. Coché, toute adresse qu'il donne compte : seulement si personne ne peut y créer un compte de lui-même.",
+        "No siempre dice que verificó una dirección. Marcado, cuenta cualquier dirección que dé: solo si nadie puede crearse allí una cuenta por su cuenta.",
+    ),
+    (
+        "Try it and keep it",
+        "L'essayer et le garder",
+        "Probarlo y guardarlo",
+    ),
     ("{} is there.", "{} est là.", "{} ya está."),
     ("Add a machine", "Ajouter une machine", "Añadir una máquina"),
     (

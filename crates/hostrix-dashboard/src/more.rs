@@ -423,6 +423,7 @@ impl Dashboard {
             key @ (Key::ChannelAdded | Key::ChannelRemoved) => self.channel_data(&key, &answer),
             key @ (Key::Supply | Key::SupplyChosen) => self.supply_data(&key, &answer),
             Key::Invited => self.joining_data(&answer),
+            key @ (Key::Provider | Key::ProviderChosen) => self.provider_data(&key, &answer),
             key @ (Key::Destination | Key::DestinationAsked) => {
                 self.destination_data(&key, &answer);
             }

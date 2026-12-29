@@ -156,6 +156,11 @@ fn settle(value: &mut Value) {
     match value {
         Value::Object(fields) => {
             fields.retain(|name, _| !MOVING.contains(&name.as_str()));
+            // The hours looked at, up to this one: it may change in between.
+            if fields.contains_key("since") && fields.contains_key("until") {
+                fields.remove("since");
+                fields.remove("until");
+            }
             fields.values_mut().for_each(settle);
         }
         Value::Array(all) => all.iter_mut().for_each(settle),

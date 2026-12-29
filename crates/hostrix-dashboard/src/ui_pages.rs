@@ -559,4 +559,5 @@ pub(crate) fn users(d: &mut Dashboard, ui: &mut egui::Ui) {
         d.create_user();
     }
     crate::identities::section(d, ui);
+    crate::provider::part(d, ui);
 }

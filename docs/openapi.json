@@ -52116,6 +52116,402 @@
         ]
       }
     },
+    "/v1/server/sign-in": {
+      "delete": {
+        "description": "The passwords go on working. Audited.",
+        "operationId": "forgetSignInProvider",
+        "responses": {
+          "204": {
+            "description": "None now"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The configuration decides of it"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server does not decide of it"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Signs nobody in with a provider any more",
+        "tags": [
+          "nodes"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_owners",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "owner"
+        ]
+      },
+      "get": {
+        "description": "For the owners: beside the passwords, OpenID Connect.",
+        "operationId": "getSignInProvider",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "callback": {
+                      "description": "Where it sends people back: to be declared there.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "provider": {
+                      "properties": {
+                        "client_id": {
+                          "type": "string"
+                        },
+                        "issuer": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "secret": {
+                          "description": "Whether HOSTRIX has a secret there: never what it is.",
+                          "type": "boolean"
+                        },
+                        "trust_unverified_email": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "issuer",
+                        "client_id",
+                        "secret",
+                        "trust_unverified_email"
+                      ],
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
+                    "why_not": {
+                      "description": "Why it is not decided here.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "provider",
+                    "callback",
+                    "why_not"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The one there is"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server does not decide of it"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "The provider people sign in with",
+        "tags": [
+          "nodes"
+        ],
+        "x-hostrix-permission": "manage_owners",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "owner"
+        ]
+      },
+      "put": {
+        "description": "It is asked who it is first, then counts at once, instead of the one before. The accounts have to exist, at the same address. 409 when the configuration decides of it, or when HOSTRIX has no https:// address. Audited, without its secret.",
+        "operationId": "chooseSignInProvider",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "client_id": {
+                    "type": "string"
+                  },
+                  "client_secret": {
+                    "description": "Without it, the one kept for this issuer and this identifier.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "issuer": {
+                    "description": "Like `https://accounts.google.com`.",
+                    "type": "string"
+                  },
+                  "name": {
+                    "description": "What the button says.",
+                    "type": "string"
+                  },
+                  "trust_unverified_email": {
+                    "description": "Whether an address counts when it does not say it verified it: only for one that knows nobody but your people.",
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "issuer",
+                  "name",
+                  "client_id"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "callback": {
+                      "description": "Where it sends people back: to be declared there.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "provider": {
+                      "properties": {
+                        "client_id": {
+                          "type": "string"
+                        },
+                        "issuer": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "secret": {
+                          "description": "Whether HOSTRIX has a secret there: never what it is.",
+                          "type": "boolean"
+                        },
+                        "trust_unverified_email": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "issuer",
+                        "client_id",
+                        "secret",
+                        "trust_unverified_email"
+                      ],
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
+                    "why_not": {
+                      "description": "Why it is not decided here.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "provider",
+                    "callback",
+                    "why_not"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Kept"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not on this server"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server does not decide of it"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Signs people in with a provider",
+        "tags": [
+          "nodes"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_owners",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "owner"
+        ]
+      }
+    },
     "/v1/service-accounts": {
       "get": {
         "operationId": "listServiceAccounts",

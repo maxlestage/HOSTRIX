@@ -834,6 +834,13 @@ también se abre uno a mano: `hostrix security-incidents open "un portátil perd
 Se puede iniciar sesión con la cuenta que se tiene en otra parte (Google, GitLab,
 Keycloak, Microsoft Entra…: cualquier proveedor OpenID Connect; GitHub no lo es).
 
+Desde el panel, por quien es propietario: página **Usuarios** → *Iniciar sesión sin
+contraseña*. Elija el proveedor, dele la dirección de vuelta que se muestra, y escriba aquí
+el identificador y el secreto que da. HOSTRIX lo prueba antes de guardarlo; cuenta enseguida,
+sin reiniciarse.
+
+O en la configuración, que pasa antes:
+
 1. En el proveedor, declare una aplicación web cuya dirección de redirección sea
    `api.public_url` seguida de `/`: `https://hostrix.example.com/`.
 2. En `hostrix.toml`:

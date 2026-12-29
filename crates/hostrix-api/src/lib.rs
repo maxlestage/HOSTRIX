@@ -110,6 +110,7 @@ pub mod oidc;
 pub mod openapi;
 pub mod organizations;
 pub mod plugins;
+pub mod provider;
 pub mod push;
 pub mod quorum;
 pub mod recommendations;
@@ -1491,6 +1492,21 @@ pub const ROUTES: &[RouteSpec] = &[
     ),
     route(
         "GET",
+        "/v1/server/sign-in",
+        Access::Needs(Permission::ManageOwners),
+    ),
+    route(
+        "PUT",
+        "/v1/server/sign-in",
+        Access::Needs(Permission::ManageOwners),
+    ),
+    route(
+        "DELETE",
+        "/v1/server/sign-in",
+        Access::Needs(Permission::ManageOwners),
+    ),
+    route(
+        "GET",
         "/v1/server/address",
         Access::Needs(Permission::ManageSettings),
     ),
@@ -1772,7 +1788,9 @@ pub struct ApiState {
     /// The secret that signs the webhooks of the App of the configuration.
     pub webhook_secret: Option<Secret<String>>,
     /// The provider people may sign in with.
-    pub sign_on: Option<Arc<hostrix_oidc::SignOn>>,
+    pub sign_on: hostrix_oidc::Current,
+    /// What keeps the one chosen from the dashboard.
+    pub providers: Option<Arc<dyn provider::Providers>>,
     /// What checks the tokens of programs, once one comes.
     /// What signs who enters the applications that ask it; none without an
     /// address of its own.
@@ -1905,7 +1923,8 @@ impl ApiState {
             github: None,
             github_link: None,
             webhook_secret: None,
-            sign_on: None,
+            sign_on: Default::default(),
+            providers: None,
             issuer: None,
             key_files: None,
             watch: None,
@@ -2196,7 +2215,7 @@ async fn info(req: Request) -> ApiResult<Info> {
         started_at: state.started_at,
         uptime_secs: (now - state.started_at).num_seconds().max(0),
         public_url: state.public_url.clone(),
-        sign_in_with: state.sign_on.as_ref().map(|s| s.name().to_owned()),
+        sign_in_with: state.sign_on.get().map(|s| s.name().to_owned()),
     }))
 }
 
@@ -2323,6 +2342,7 @@ pub fn app(state: ApiState) -> App {
         .doc(crate::openapi::operation("GET", "/v1/info"));
     auth::routes(&mut app);
     oidc::routes(&mut app);
+    provider::routes(&mut app);
     access::routes(&mut app);
     organizations::routes(&mut app);
     users::routes(&mut app);

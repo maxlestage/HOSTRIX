@@ -533,6 +533,7 @@ versions = [
       ["48.53" true false "Un deuxième serveur rejoint le premier avec une seule ligne, donnée par la page Nœuds : à usage unique, valable une heure ; les nœuds passent par le port 443, rien à ouvrir"]
       ["48.54" true false "Les nœuds et la recherche des vulnérabilités s'activent depuis leurs pages ; un nœud se retire depuis la sienne et son nom peut resservir"]
       ["48.55" true false "Une application va sur les nœuds depuis ses réglages, sans changer son dépôt"]
+      ["48.56" true false "La connexion avec Google, GitLab, Microsoft ou son propre fournisseur se choisit depuis la page Utilisateurs, par le propriétaire : essayée, puis utilisée aussitôt"]
     ]]
   ]]
 ]

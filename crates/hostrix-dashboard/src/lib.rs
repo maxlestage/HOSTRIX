@@ -58,6 +58,7 @@ pub mod notify;
 pub mod offline;
 pub mod organizations;
 mod pages;
+pub mod provider;
 pub mod regions;
 pub mod restore;
 pub mod security;
@@ -455,6 +456,10 @@ pub(crate) enum Key {
     SupplyChosen,
     /// The line that makes a machine a node.
     Invited,
+    /// The provider people sign in with.
+    Provider,
+    /// Whether another one was taken.
+    ProviderChosen,
     /// The backups of the server, and one asked now.
     Destination,
     DestinationAsked,
@@ -786,6 +791,8 @@ pub struct Dashboard {
     pub channel: channels::Form,
     /// What the server gives beside the applications.
     pub supply: supply::Supply,
+    /// The provider people sign in with.
+    pub provider: provider::SignIn,
     /// The machine being added to the nodes.
     pub joining: joining::Form,
     /// The backups of the server.
@@ -905,6 +912,7 @@ impl Dashboard {
             channel: channels::Form::default(),
             supply: supply::Supply::default(),
             joining: joining::Form::default(),
+            provider: provider::SignIn::default(),
             destination: destination::Destination::default(),
             incidents: Load::NotAsked,
             incident: incident::Shown::default(),
@@ -1231,6 +1239,7 @@ impl Dashboard {
         self.channel = channels::Form::default();
         self.supply = supply::Supply::default();
         self.joining = joining::Form::default();
+        self.provider = provider::SignIn::default();
         self.destination = destination::Destination::default();
         self.incidents = Load::NotAsked;
         self.incident = incident::Shown::default();
@@ -1286,6 +1295,7 @@ impl Dashboard {
                 self.said = None;
                 self.ask(Key::Users, "GET", "/v1/users".into(), None);
                 self.ask_identities();
+                self.ask_provider();
             }
             Screen::Nodes => {
                 self.said = None;

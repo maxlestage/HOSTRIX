@@ -6859,6 +6859,62 @@ fn describe(method: &str, path: &str) -> Operation {
                     .response_json(200, "Chosen", schema("DeployStrategy")),
             ),
         )),
+        ("GET", "/v1/server/sign-in") => op
+            .summary("The provider people sign in with")
+            .description("For the owners: beside the passwords, OpenID Connect.")
+            .tag("nodes")
+            .operation_id("getSignInProvider")
+            .response_json(200, "The one there is", object(&["provider", "callback", "why_not"], json!({
+                    "provider": { "type": ["object", "null"], "required": ["name", "issuer", "client_id", "secret", "trust_unverified_email"], "properties": {
+                        "name": { "type": "string" },
+                        "issuer": { "type": "string" },
+                        "client_id": { "type": "string" },
+                        "secret": { "type": "boolean", "description": "Whether HOSTRIX has a secret there: never what it is." },
+                        "trust_unverified_email": { "type": "boolean" }
+                    } },
+                    "callback": { "type": ["string", "null"], "description": "Where it sends people back: to be declared there." },
+                    "why_not": { "type": ["string", "null"], "description": "Why it is not decided here." }
+                })))
+            .response_json(503, "This server does not decide of it", schema("Problem")),
+        ("PUT", "/v1/server/sign-in") => invalid(
+            op.summary("Signs people in with a provider")
+                .description(
+                    "It is asked who it is first, then counts at once, instead of the one before. \
+                     The accounts have to exist, at the same address. 409 when the configuration \
+                     decides of it, or when HOSTRIX has no https:// address. Audited, without its \
+                     secret.",
+                )
+                .tag("nodes")
+                .operation_id("chooseSignInProvider")
+                .body(body(&["issuer", "name", "client_id"], json!({
+                    "issuer": { "type": "string", "description": "Like `https://accounts.google.com`." },
+                    "name": { "type": "string", "description": "What the button says." },
+                    "client_id": { "type": "string" },
+                    "client_secret": { "type": ["string", "null"], "description": "Without it, the one kept for this issuer and this identifier." },
+                    "trust_unverified_email": { "type": "boolean", "description": "Whether an address counts when it does not say it verified it: only for one that knows nobody but your people." }
+                })))
+                .response_json(200, "Kept", object(&["provider", "callback", "why_not"], json!({
+                    "provider": { "type": ["object", "null"], "required": ["name", "issuer", "client_id", "secret", "trust_unverified_email"], "properties": {
+                        "name": { "type": "string" },
+                        "issuer": { "type": "string" },
+                        "client_id": { "type": "string" },
+                        "secret": { "type": "boolean", "description": "Whether HOSTRIX has a secret there: never what it is." },
+                        "trust_unverified_email": { "type": "boolean" }
+                    } },
+                    "callback": { "type": ["string", "null"], "description": "Where it sends people back: to be declared there." },
+                    "why_not": { "type": ["string", "null"], "description": "Why it is not decided here." }
+                })))
+                .response_json(409, "Not on this server", schema("Problem"))
+                .response_json(503, "This server does not decide of it", schema("Problem")),
+        ),
+        ("DELETE", "/v1/server/sign-in") => op
+            .summary("Signs nobody in with a provider any more")
+            .description("The passwords go on working. Audited.")
+            .tag("nodes")
+            .operation_id("forgetSignInProvider")
+            .response(204, "None now")
+            .response_json(409, "The configuration decides of it", schema("Problem"))
+            .response_json(503, "This server does not decide of it", schema("Problem")),
         ("GET", "/v1/server/backups") => ok(
             op.summary("The backups of the whole server")
                 .description(

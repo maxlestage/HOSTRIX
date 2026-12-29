@@ -1033,6 +1033,69 @@ fn the_databases_of_a_server_are_turned_on_from_its_page() {
 }
 
 #[test]
+fn the_owner_chooses_who_people_sign_in_with() {
+    let fake = server();
+    let (mut d, ctx) = with_apps(&fake);
+    let path = "/v1/server/sign-in";
+    let provided = |one: serde_json::Value| {
+        serde_json::json!({ "provider": one, "why_not": null,
+            "callback": "https://hostrix.example.com/" })
+    };
+    let refused = Failure {
+        status: 403,
+        message: "for the owners".into(),
+    };
+    fake.answer(path, Err(refused));
+    d.open(Screen::Users);
+    narrow(&mut d, &ctx);
+    assert_eq!(d.provider.seen, Load::NotAsked, "nothing for the others");
+
+    fake.ok(path, provided(serde_json::Value::Null));
+    d.open(Screen::Users);
+    for kind in ["", "Google", "GitLab", "Microsoft", "Another one"] {
+        d.provider.kind = kind.into();
+        narrow(&mut d, &ctx);
+        assert_eq!(d.provider.body(), None, "{kind}: not enough");
+    }
+    d.provider.client_id = " hostrix ".into();
+    d.provider.trust = true;
+    d.provider.kind = "Google".into();
+    let google = d.provider.body().unwrap();
+    assert_eq!(google["issuer"], "https://accounts.google.com");
+    assert_eq!(google["trust_unverified_email"], false, "it says it");
+    d.provider.kind = "Microsoft".into();
+    assert_eq!(d.provider.body(), None, "its tenant");
+    d.provider.place = "0f1e".into();
+    d.provider.secret = "s3cr3t".into();
+    let body = serde_json::json!({ "name": "Microsoft", "client_id": "hostrix",
+        "issuer": "https://login.microsoftonline.com/0f1e/v2.0",
+        "client_secret": "s3cr3t", "trust_unverified_email": true });
+
+    // Refused: what is typed stays.
+    let silent = Failure {
+        status: 400,
+        message: "it does not answer".into(),
+    };
+    fake.answer(path, Err(silent));
+    d.choose_provider();
+    assert_eq!(sent(&fake, "PUT", path), body);
+    narrow(&mut d, &ctx);
+    assert!(matches!(d.said, Some((false, _))) && !d.provider.secret.is_empty());
+    let one = serde_json::json!({ "name": "Microsoft", "client_id": "hostrix", "secret": true,
+        "issuer": "https://login.microsoftonline.com/0f1e/v2.0", "trust_unverified_email": true });
+    fake.ok(path, provided(one.clone()));
+    d.choose_provider();
+    fake.ok(path, provided(one));
+    narrow(&mut d, &ctx);
+    narrow(&mut d, &ctx);
+    assert!(d.provider.secret.is_empty(), "no longer here");
+    assert!(matches!(&d.provider.seen, Load::Loaded(now) if now.provider.is_some()));
+    fake.answer(path, Ok(String::new()));
+    d.forget_provider();
+    assert_eq!(count(&fake, "DELETE", path), 1);
+}
+
+#[test]
 fn a_machine_is_added_to_the_nodes_with_one_line() {
     let fake = server();
     let (mut d, ctx) = with_apps(&fake);

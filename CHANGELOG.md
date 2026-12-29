@@ -37,6 +37,9 @@ it publishes it as a GitHub release of this repository only when
   other machine could have it.
 - **The vulnerabilities are looked up as soon as asked for** on the page of an application,
   without editing the configuration of the server.
+- **Signing in with Google, GitLab, Microsoft or one's own provider is chosen from the
+  dashboard** (*Users → Signing in without a password*), by an owner: tried first, then used at
+  once. `GET`, `PUT` and `DELETE /v1/server/sign-in`.
 - **A node that stops answering no longer keeps the visitors waiting**: after five seconds, they
   go to the other instances, long before the node is said lost. A request that only reads
   (`GET`, `HEAD`, `OPTIONS`) goes once to another instance when the first one ends without a word.
