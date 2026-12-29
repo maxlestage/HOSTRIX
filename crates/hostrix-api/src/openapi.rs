@@ -2111,6 +2111,12 @@ fn schemas(spec: OpenApi) -> OpenApi {
                 "key": { "type": "string", "description": "`env.NAME`, `storage.NAME`, `service.NAME`, `resources.memory_mib`, `resources.cpu_millis`, `deploy.command`, `workers.NAME`, `hours.NAME` or `app.root`." },
                 "area": { "type": "string", "enum": ["env", "secret", "storage", "service", "memory", "cpu", "release", "worker", "hour", "folder"] },
                 "value": { "type": "string", "description": "What is proposed: an example value (empty when none), a path, a variable name, a number." },
+                "database": object(&["engine", "name", "ready"], json!({
+                    "engine": { "type": "string", "enum": ["postgresql", "mariadb", "mysql", "valkey", "redis"] },
+                    "name": { "type": ["string", "null"], "description": "The one given to it; null while it can be made." },
+                    "ready": { "type": "boolean", "description": "Whether the application has its address." },
+                    "organizations": { "type": "array", "items": { "type": "string" }, "description": "For an application of no organisation, those it may be put in to have one." }
+                })),
                 "own": { "type": "boolean", "description": "Whether it is a key that only the application uses, that HOSTRIX can make." },
                 "choices": { "type": "array", "items": { "type": "string" }, "description": "The values that are likely, when they are known: the folders of the applications of the repository." },
                 "required": { "type": "boolean", "description": "Whether the application fails without it (variables)." },
@@ -7061,6 +7067,28 @@ fn describe(method: &str, path: &str) -> Operation {
                 "made": { "type": "array", "items": { "type": "string" } }
             })),
         )),
+        ("POST", "/v1/apps/:id/needs/database") => missing(invalid(
+            app_id(
+                op.summary("Makes the database that a service of the proposal asks for")
+                    .description(
+                        "`service.postgresql`, `service.mysql` (MariaDB) or `service.redis` \
+                         (Valkey): the database is made in the organisation of the application, \
+                         given to it, and the item accepted. `database.ready` of the item says \
+                         when the application has its address, for the next deployment. Its size \
+                         changes at any time. Needs `manage_apps` on the organisation too, and \
+                         `[databases] enabled` (`503`). Audited.",
+                    )
+                    .tag("apps")
+                    .operation_id("makeNeedDatabase")
+                    .body(body(&["key"], json!({
+                        "key": { "type": "string", "description": "The item: `service.NAME`." },
+                        "organization": { "type": "string", "description": "For an application of no organisation, the one to put it in, among `database.organizations` of the item, in the project of its name. None when the server has none: `home` is made." }
+                    }))),
+            )
+.response_json(202, "It is being made", object(&["variable"], json!({
+                "variable": { "type": "string", "description": "The variable that gives its address." }
+            })),
+        ))),
         ("PUT", "/v1/apps/:id/needs/:key") => missing(invalid(ok(
             need_key(app_id(
                 op.summary("Accepts, modifies or refuses what was proposed")

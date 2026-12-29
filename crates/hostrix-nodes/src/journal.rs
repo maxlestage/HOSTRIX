@@ -391,6 +391,7 @@ pub(crate) mod tests {
                 unhealthy_threshold: 3,
                 dir: None,
                 env: Default::default(),
+                asked: false,
             },
         )
     }

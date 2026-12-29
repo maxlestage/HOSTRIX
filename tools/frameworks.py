@@ -56,6 +56,8 @@ class Project:
     accepted: tuple = ()
     # It does not start without its keys, that HOSTRIX says, then makes.
     keys: bool = False
+    # The service it talks to, whose database HOSTRIX makes and gives it.
+    database: str = ""
 
 
 DOCKERFILE_NODE = """FROM node:lts-slim
@@ -114,6 +116,40 @@ PROJECTS = {
         make=f"{NPX} @angular/cli@latest new app --directory . --defaults --skip-git --skip-install --ssr",
         says="ng-version"),
     "nest": Project(make=f"{NPX} @nestjs/cli@latest new . --skip-git --skip-install --package-manager npm", says="Hello World!"),
+    # Their migrations are in the repository, their database is not: HOSTRIX makes it.
+    "prisma": Project(
+        make="npm install --no-audit --no-fund prisma@latest > /dev/null && "
+             "npx prisma orm init --target postgres --authoring psl --yes --no-interactive > /dev/null 2>&1 && "
+             "npx prisma migration plan --name first --no-interactive > /dev/null 2>&1 && rm -rf node_modules",
+        files={"package.json": '{"private":true,"type":"module","scripts":{"start":"node server.ts"}}',
+               "server.ts": 'import { createServer } from "node:http";\nimport { db } from "./src/prisma/db.ts";\n\n'
+                            "createServer(async (_, answer) => {\n"
+                            '  const nobody = await db.orm.public.User.where({ email: "nobody" }).first();\n'
+                            "  answer.end(`Hello ${nobody}`);\n}).listen(process.env.PORT);\n"},
+        says="Hello null", accepted=("deploy.command",), database="service.postgresql"),
+    "prisma-7": Project(
+        files={"package.json": '{"private":true,"scripts":{"build":"prisma generate","start":"node server.js"},'
+                               '"dependencies":{"@prisma/adapter-pg":"^7","@prisma/client":"^7","prisma":"^7"}}',
+               "prisma.config.ts": 'import { defineConfig } from "prisma/config";\n\nexport default defineConfig({\n'
+                                   '  schema: "prisma/schema.prisma",\n  migrations: { path: "prisma/migrations" },\n'
+                                   '  datasource: { url: process.env["DATABASE_URL"] },\n});\n',
+               "prisma/schema.prisma": 'generator client {\n  provider = "prisma-client-js"\n}\n\n'
+                                       'datasource db {\n  provider = "postgresql"\n}\n\n'
+                                       "model Word {\n  id   Int    @id @default(autoincrement())\n  said String\n}\n",
+               "prisma/migrations/migration_lock.toml": 'provider = "postgresql"\n',
+               "prisma/migrations/20260101000000_first/migration.sql":
+                   'CREATE TABLE "Word" ("id" SERIAL NOT NULL, "said" TEXT NOT NULL, '
+                   'CONSTRAINT "Word_pkey" PRIMARY KEY ("id"));\n'
+                   """INSERT INTO "Word" ("said") VALUES ('Hello from its database');\n""",
+               "server.js": 'const { PrismaPg } = require("@prisma/adapter-pg");\n'
+                            'const { PrismaClient } = require("@prisma/client");\n'
+                            "const adapter = new PrismaPg({ connectionString: process.env.DATABASE_URL });\n"
+                            "const words = new PrismaClient({ adapter }).word;\n"
+                            'require("http").createServer(async (_, answer) => {\n'
+                            "  const first = await words.findFirst().catch((error) => ({ said: String(error) }));\n"
+                            "  answer.end(first.said);\n}).listen(process.env.PORT);\n"},
+        make="npm install --package-lock-only --no-audit --no-fund > /dev/null",
+        says="Hello from its database", accepted=("deploy.command",), database="service.postgresql"),
     # A CMS, whose keys and data are given to it.
     "strapi": Project(
         make=f"{NPX} create-strapi-app@latest made --quickstart --no-run --skip-cloud --no-install --no-git-init "
@@ -228,6 +264,24 @@ PROJECTS = {
                                "application = get_wsgi_application()\n"},
         says="Hello Django 3"),
     # Its table, and the row it shows, are made by its migration alone.
+    "django-postgres": Project(
+        files={"requirements.txt": "Django\ngunicorn\ndj-database-url\npsycopg[binary]\n",
+               "manage.py": "import os\nimport sys\n\nfrom django.core.management import execute_from_command_line\n\n"
+                            'os.environ.setdefault("DJANGO_SETTINGS_MODULE", "shop.settings")\n'
+                            "execute_from_command_line(sys.argv)\n",
+               "shop/__init__.py": "",
+               "shop/settings.py": "import os\n\nimport dj_database_url\n\n"
+                                   'SECRET_KEY = "for a trial"\nALLOWED_HOSTS = ["*"]\n'
+                                   'INSTALLED_APPS = ["django.contrib.contenttypes", "django.contrib.auth"]\n'
+                                   'ROOT_URLCONF = "shop.urls"\nWSGI_APPLICATION = "shop.wsgi.application"\n'
+                                   'DATABASES = {"default": dj_database_url.parse(os.environ["DATABASE_URL"])}\n',
+               "shop/urls.py": "from django.contrib.auth.models import Permission\nfrom django.http import HttpResponse\n"
+                               "from django.urls import path\n\n"
+                               'urlpatterns = [path("", lambda _: HttpResponse(f"Hello {Permission.objects.count()} kept"))]\n',
+               "shop/wsgi.py": "import os\n\nfrom django.core.wsgi import get_wsgi_application\n\n"
+                               'os.environ.setdefault("DJANGO_SETTINGS_MODULE", "shop.settings")\n'
+                               "application = get_wsgi_application()\n"},
+        says="Hello 16 kept", accepted=("deploy.command",), database="service.postgresql"),
     "django-migrated": Project(
         files={"requirements.txt": "Django\ngunicorn\n",
                "hostrix.toml": '[run]\nvolumes = { data = "/data" }\n',
@@ -499,6 +553,9 @@ class Frameworks(Load):
         self.config.write_text(load.CONFIG.format(
             data=self.folder / "data", parallel=self.options.parallel, **self.ports, mirror=mirror,
             github=f"http://127.0.0.1:{github.server_port}", key=key, secret=load.WEBHOOKS))
+        if any(PROJECTS[name].database for name in self.options.names or PROJECTS):
+            with self.config.open("a") as config:
+                config.write("[databases]\nenabled = true\n")
         self.program("--create-owner", EMAIL, "--name", "Owner", env={"HOSTRIX_OWNER_PASSWORD": PASSWORD})
         self.commits = {}
 
@@ -563,6 +620,8 @@ class Frameworks(Load):
             self.api.good("POST", f"{at}/needs/keys", {})
             self.api.good("POST", f"{at}/environments/production/deploy", {})
             wrong = self.deployed(at, 2, within)
+        if project.database:
+            wrong = self.with_database(at, project.database)
         if project.accepted and not wrong:
             for key in project.accepted:
                 self.api.good("PUT", f"{at}/needs/{key}", {"choice": "accepted"})
@@ -582,6 +641,23 @@ class Frameworks(Load):
                 return None
             time.sleep(1)
         return self.with_logs(at, f"{project.path} answers {status}: {text[:300]}")
+
+    def with_database(self, at, key):
+        """Has the database that the item `key` asks for made: `None`, or what is wrong."""
+        own = lambda: next(
+            (item.get("database") for item in self.api.good("GET", f"{at}/needs")[0]["items"] if item["key"] == key), None)
+        offered = own()
+        if not offered:
+            return f"no database is offered for {key}"
+        # The first application is put in the organisation made for it, the others in the same.
+        where = {"organization": offered["organizations"][0]} if offered.get("organizations") else {}
+        self.api.good("POST", f"{at}/needs/database", {"key": key, **where})
+        until = time.monotonic() + 600
+        while not own()["ready"]:
+            if time.monotonic() > until:
+                return "its database is not ready in 10 minutes"
+            time.sleep(2)
+        return None
 
     def deployed(self, at, count, within):
         """Waits for the end of the deployment number `count`: `None`, or what is wrong."""

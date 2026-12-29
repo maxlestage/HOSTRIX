@@ -53,6 +53,22 @@ pub enum Engine {
 }
 
 impl Engine {
+    /// What a database made for an application is given: enough to start,
+    /// and more whenever it is asked.
+    pub const fn modest(self) -> Capacity {
+        let (memory_mib, disk_mib) = match self {
+            Engine::Postgresql | Engine::Mariadb => (384, 4096),
+            Engine::Mysql => (768, 4096),
+            Engine::Valkey | Engine::Redis => (128, 512),
+        };
+        Capacity {
+            cpu_millis: 500,
+            memory_mib,
+            disk_mib,
+            gpus: 0,
+        }
+    }
+
     /// Every engine.
     pub const ALL: [Engine; 5] = [
         Engine::Postgresql,

@@ -275,6 +275,18 @@ impl Service {
                 "org.postgresql",
                 "npgsql",
                 "postgrex",
+                "@prisma/adapter-pg",
+                "@prisma/orm-postgres",
+                "@db/postgres",
+                "psycopg2cffi",
+                "github.com/jackc/pgx",
+                "gorm.io/driver/postgres",
+                "ext-pgsql",
+                "ext-pdo_pgsql",
+                "npgsql.entityframeworkcore.postgresql",
+                "r2dbc-postgresql",
+                "quarkus-jdbc-postgresql",
+                "sqlx-postgres",
             ],
             Service::Mysql => &[
                 "mysql",
@@ -286,6 +298,19 @@ impl Service {
                 "mysql-connector-j",
                 "mariadb",
                 "myxql",
+                "@prisma/adapter-mariadb",
+                "aiomysql",
+                "asyncmy",
+                "gorm.io/driver/mysql",
+                "ext-mysqli",
+                "ext-pdo_mysql",
+                "mysql-connector-java",
+                "mariadb-java-client",
+                "mysqlconnector",
+                "mysql.data",
+                "pomelo.entityframeworkcore.mysql",
+                "quarkus-jdbc-mysql",
+                "sqlx-mysql",
             ],
             Service::Redis => &[
                 "redis",
@@ -296,9 +321,28 @@ impl Service {
                 "stackexchange.redis",
                 "valkey",
                 "redix",
+                "bull",
+                "bullmq",
+                "connect-redis",
+                "@redis/client",
+                "@keyv/redis",
+                "django-redis",
+                "channels-redis",
+                "channels_redis",
+                "rq",
+                "sidekiq",
+                "resque",
+                "laravel/horizon",
+                "ext-redis",
+                "github.com/redis/go-redis",
+                "github.com/go-redis/redis/v8",
+                "jedis",
+                "lettuce-core",
+                "microsoft.extensions.caching.stackexchangeredis",
             ],
             Service::Mongodb => &[
                 "mongodb",
+                "@prisma/orm-mongo",
                 "mongoose",
                 "pymongo",
                 "motor",
@@ -306,6 +350,12 @@ impl Service {
                 "mongodb/mongodb",
                 "mongodb_driver",
                 "spring-boot-starter-data-mongodb",
+                "@nestjs/mongoose",
+                "mongoengine",
+                "beanie",
+                "mongoid",
+                "mongodb.driver",
+                "mongodb-driver-sync",
             ],
             Service::Rabbitmq => &[
                 "amqplib",
@@ -315,6 +365,10 @@ impl Service {
                 "bunny",
                 "amqp",
                 "spring-boot-starter-amqp",
+                "amqp-connection-manager",
+                "aio-pika",
+                "rabbitmq.client",
+                "php-amqplib/php-amqplib",
             ],
             Service::Smtp => &[
                 "nodemailer",
@@ -361,11 +415,12 @@ pub fn detect(
 ) -> HostrixResult<Needs> {
     let files = sources(dir);
     let deps = dependencies(dir)?;
+    let env = variables(dir, &files)?;
     let mut needs = Needs {
         folders: None,
-        env: variables(dir, &files)?,
+        services: services::services(dir, &deps, &env)?,
+        env,
         storage: storage(dir, detection, &deps)?,
-        services: services(&deps),
         packages: crate::packages::read(dir)?,
         processes: processes(dir)?,
         migration: crate::beside::migration(dir, &deps, &crate::migrations::files(dir, &[]))?,
@@ -987,23 +1042,6 @@ pub(crate) fn processes(dir: &Path) -> HostrixResult<BTreeMap<String, String>> {
     Ok(all.filter(|(name, _)| name != "web").collect())
 }
 
-fn services(deps: &BTreeMap<String, String>) -> Vec<ServiceNeed> {
-    Service::ALL
-        .into_iter()
-        .filter_map(|service| {
-            let (package, file) = service
-                .packages()
-                .iter()
-                .find_map(|p| deps.get(*p).map(|file| (*p, file)))?;
-            Some(ServiceNeed {
-                service,
-                variable: service.variable().to_owned(),
-                reason: format!("{package} in {file}"),
-            })
-        })
-        .collect()
-}
-
 fn storage(
     dir: &Path,
     detection: &Detection,
@@ -1228,5 +1266,6 @@ fn resources(detection: &Detection, hints: &Hints) -> Option<ResourceNeed> {
     })
 }
 
+mod services;
 #[cfg(test)]
 mod tests;

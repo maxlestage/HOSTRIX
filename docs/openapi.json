@@ -6721,6 +6721,44 @@
             },
             "type": "array"
           },
+          "database": {
+            "properties": {
+              "engine": {
+                "enum": [
+                  "postgresql",
+                  "mariadb",
+                  "mysql",
+                  "valkey",
+                  "redis"
+                ],
+                "type": "string"
+              },
+              "name": {
+                "description": "The one given to it; null while it can be made.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "organizations": {
+                "description": "For an application of no organisation, those it may be put in to have one.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "ready": {
+                "description": "Whether the application has its address.",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "engine",
+              "name",
+              "ready"
+            ],
+            "type": "object"
+          },
           "decision": {
             "description": "Null while nobody decided.",
             "oneOf": [
@@ -20259,6 +20297,141 @@
           "billing",
           "developer",
           "operator",
+          "security",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/apps/{id}/needs/database": {
+      "post": {
+        "description": "`service.postgresql`, `service.mysql` (MariaDB) or `service.redis` (Valkey): the database is made in the organisation of the application, given to it, and the item accepted. `database.ready` of the item says when the application has its address, for the next deployment. Its size changes at any time. Needs `manage_apps` on the organisation too, and `[databases] enabled` (`503`). Audited.",
+        "operationId": "makeNeedDatabase",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "key": {
+                    "description": "The item: `service.NAME`.",
+                    "type": "string"
+                  },
+                  "organization": {
+                    "description": "For an application of no organisation, the one to put it in, among `database.organizations` of the item, in the project of its name. None when the server has none: `home` is made.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "key"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "variable": {
+                      "description": "The variable that gives its address.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "variable"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "It is being made"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Makes the database that a service of the proposal asks for",
+        "tags": [
+          "apps"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_secrets",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
           "security",
           "admin",
           "owner"

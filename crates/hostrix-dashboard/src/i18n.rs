@@ -415,6 +415,26 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
         "Algunas son claves que solo utiliza la aplicación: nadie se las da.",
     ),
     (
+        "Its database {} is ready.",
+        "Sa base {} est prête.",
+        "Su base {} está lista.",
+    ),
+    (
+        "Its database {} is being made: a minute or two.",
+        "Sa base {} se prépare : une minute ou deux.",
+        "Su base {} se está creando: uno o dos minutos.",
+    ),
+    (
+        "Make its {} database",
+        "Créer sa base {}",
+        "Crear su base {}",
+    ),
+    (
+        "Make its {} database, in the organisation {}",
+        "Créer sa base {}, dans l'organisation {}",
+        "Crear su base {}, en la organización {}",
+    ),
+    (
         "Make its keys ({})",
         "Fabriquer ses clés ({})",
         "Crear sus claves ({})",

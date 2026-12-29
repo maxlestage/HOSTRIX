@@ -26,7 +26,8 @@
 #                                   in a new configuration
 #   HOSTRIX_NAME="Your name"        its name (Owner by default)
 #   HOSTRIX_DOCKER=1                also installs Docker, for applications
-#                                   in containers
+#                                   in containers and for databases, which a
+#                                   new configuration then turns on
 #   HOSTRIX_MACHINES=1              also installs what virtual machines need
 #                                   (QEMU and passt), and turns them on in a
 #                                   new configuration
@@ -549,6 +550,9 @@ install_files() {
     if [ "$WITH_MACHINES" = 1 ]; then
       machines_on
     fi
+    if [ "$WITH_DOCKER" = 1 ] || { real && command -v docker >/dev/null 2>&1; }; then
+      databases_on
+    fi
     if [ -n "$DOMAIN" ]; then
       publish_at
     fi
@@ -579,6 +583,24 @@ publish_at() {
 
 machines_on() {
   sed -i '/^\[compute\]/,/^\[/ s/^enabled *= *false/enabled = true/' "$ETC/hostrix.toml"
+}
+
+# Lets this server run databases, in at most half of its memory and of its
+# free disk: one is only made when somebody asks for it.
+databases_on() {
+  local memory disk
+  memory=$(awk '$1 == "MemTotal:" { print int($2 / 2048) }' /proc/meminfo)
+  disk=$(df -Pm "$DATA" | awk 'NR == 2 { print int($4 / 2) }')
+  [ "${memory:-0}" -le 2048 ] || memory=2048
+  [ "${disk:-0}" -le 20480 ] || disk=20480
+  if [ "${memory:-0}" -lt 384 ] || [ "${disk:-0}" -lt 4096 ]; then
+    warn "too little memory or disk for a database: [databases] stays off"
+    return 0
+  fi
+  sed -i -e '/^\[databases\]/,/^\[/ s/^enabled = false/enabled = true/' \
+    -e "/^\[databases\]/,/^\[/ s/^memory_mib = .*/memory_mib = $memory/" \
+    -e "/^\[databases\]/,/^\[/ s/^disk_mib = .*/disk_mib = $disk/" "$ETC/hostrix.toml"
+  say "databases on: $memory MiB of memory and $disk MiB of disk for them all"
 }
 
 # Turns the firewall on in the configuration just made, with the ports the

@@ -248,6 +248,10 @@ lleva a él, nunca se duerme, y la versión anterior se detiene antes de que arr
 una pull request se construye sin arrancarla, salvo con `[deploy] in_previews = true`. Si también
 sirve páginas, dele `health.path`, o `health.tcp = true`.
 
+Sin `health.path`, lo que cuenta es que se abra el puerto. A una versión nueva se le pregunta
+además algo (`GET /`), responda lo que responda: un servidor que abre su puerto y luego se
+detiene, porque le falta una variable o su base, no se pone en línea.
+
 ## El `hostrix.toml` de un repositorio
 
 Opcional, en la raíz del repositorio, para decir lo que la detección no puede

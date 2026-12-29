@@ -124,6 +124,7 @@ fn policy(check: HealthCheck) -> Policy {
         grace: Duration::from_secs(2),
         healthy_threshold: 1,
         unhealthy_threshold: 2,
+        asked: false,
     }
 }
 
@@ -407,4 +408,54 @@ async fn a_port_held_open_by_an_engine_is_not_an_application() {
         });
         tcp(port, true).await.unwrap();
     }
+}
+
+/// A server that opens its port `hangs` times without a word, then answers.
+async fn hesitant(hangs: usize) -> u16 {
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        let mut asked = 0;
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let mut question = [0u8; 1024];
+            // The check of the port asks nothing.
+            if stream.read(&mut question).await.unwrap_or(0) == 0 {
+                continue;
+            }
+            asked += 1;
+            if asked > hangs {
+                let _ = stream.write_all(b"HTTP/1.1 500 Oops\r\n\r\n").await;
+            }
+        }
+    });
+    port
+}
+
+#[tokio::test]
+async fn a_new_release_is_asked_something_once_its_port_is_open() {
+    let none = CommandContext::default();
+    let mut rules = policy(HealthCheck::Tcp);
+    rules.grace = Duration::from_secs(20);
+    rules.interval = Duration::from_millis(10);
+    // Whatever it answers.
+    rules.asked = true;
+    wait_until_healthy(&rules, hesitant(3).await, &none)
+        .await
+        .unwrap();
+    // One that always hangs up speaks otherwise.
+    wait_until_healthy(&rules, hesitant(1000).await, &none)
+        .await
+        .unwrap();
+    // Unless it takes longer than it has.
+    rules.grace = Duration::from_millis(30);
+    let error = wait_until_healthy(&rules, hesitant(1000).await, &none)
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("hangs up"), "{error}");
+    rules.asked = false;
+    wait_until_healthy(&rules, hesitant(1000).await, &none)
+        .await
+        .unwrap();
 }

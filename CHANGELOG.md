@@ -201,6 +201,16 @@ it publishes it as a GitHub release of this repository only when
 - Java is read in `jvmToolchain(17)` and `JavaVersion.VERSION_1_8`.
 - **A Java project that does not say its version** is built in a container: the image asked for
   did not exist; nor did that of an exact version of Java (`21.0.5`), of Deno `2.5` or of .NET `10`.
+- **The database of an application, in one tap**: when the project talks to PostgreSQL, MySQL or
+  Redis, its settings offer to make it, give it and follow it until it is ready, from the phone;
+  an application of no organisation is put in one. `POST /v1/apps/:id/needs/database`. The
+  installer turns the databases on when Docker is there.
+- **More databases recognised**: Prisma 7 and 8 (`prisma db migrate`), the addresses given in
+  `.env.example`, `DB_CONNECTION` of Laravel, the usual libraries of each language, and the
+  variable the code really reads. A Django project that starts is proposed `migrate` too.
+- **A release that opens its port and stops is no longer put online**: when only its port is
+  checked, a new release is also asked something; one that stops instead of answering fails its
+  deployment, and the one before goes on.
 - **The keys of an application, made for you**: *Make its keys*, in its settings, draws at random
   those that only it uses (`APP_KEYS`, `JWT_SECRET`, `SECRET_KEY_BASE`…) and keeps them in its
   secrets, from the phone; `POST /v1/apps/:id/needs/keys`. A deployment that fails because the

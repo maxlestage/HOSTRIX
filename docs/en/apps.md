@@ -236,6 +236,10 @@ that nothing is answered twice. It is started again when it stops. The preview o
 request is built and not started, unless `[deploy] in_previews = true`. If it serves pages too,
 give it `health.path`, or `health.tcp = true`.
 
+Without `health.path`, opening the port is what counts. A new release is also asked something
+(`GET /`), whatever it answers: a server that opens its port and then stops, because it lacks a
+variable or its database, is not put online.
+
 ## `hostrix.toml` of a repository
 
 Optional, at the root of the repository, to say what detection cannot guess.

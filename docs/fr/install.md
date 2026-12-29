@@ -37,7 +37,7 @@ Réglages, donnés en variables avant `bash` :
 | `HOSTRIX_DOMAIN=hostrix.example.com` | Publie le tableau de bord à ce nom, en HTTPS (avec `HOSTRIX_EMAIL`, donnée à Let's Encrypt ; dans une nouvelle configuration) |
 | `HOSTRIX_PASSWORD=…` | Le mot de passe, donné d'avance (12 caractères ou plus) |
 | `HOSTRIX_NAME="Votre nom"` | Le nom du propriétaire (`Owner` par défaut) |
-| `HOSTRIX_DOCKER=1` | Installe aussi Docker, pour les applications en conteneurs |
+| `HOSTRIX_DOCKER=1` | Installe aussi Docker, pour les applications en conteneurs et les [bases de données](storage.md#bases-de-données), qu'une nouvelle configuration permet alors |
 | `HOSTRIX_MACHINES=1` | Installe aussi QEMU et passt, pour les [machines virtuelles](servers.md#machines-virtuelles), et les active dans une nouvelle configuration |
 | `HOSTRIX_FIREWALL=1` | Active le pare-feu dans une nouvelle configuration, avec les ports d'écoute du serveur SSH |
 | `HOSTRIX_ARCHIVE=/chemin.tar.gz` | Installe cette archive (faite par `scripts/package.sh`) au lieu de télécharger |

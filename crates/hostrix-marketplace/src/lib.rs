@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
-use hostrix_contracts::cloud::{Capacity, Engine, Resource};
+use hostrix_contracts::cloud::Resource;
 use hostrix_contracts::events::{Event, EventKind, EventSink};
 use hostrix_contracts::installation::{BeforeUpdate, InstallationState, InstalledDatabase};
 use hostrix_contracts::prelude::*;
@@ -189,22 +189,6 @@ fn made(length: u8) -> HostrixResult<Secret<String>> {
         }
     }
     Ok(Secret::new(made))
-}
-
-/// What a database made for something installed is given: enough to start,
-/// and more whenever it is asked.
-fn size(engine: Engine) -> Capacity {
-    let (memory_mib, disk_mib) = match engine {
-        Engine::Postgresql | Engine::Mariadb => (384, 4096),
-        Engine::Mysql => (768, 4096),
-        Engine::Valkey | Engine::Redis => (128, 512),
-    };
-    Capacity {
-        cpu_millis: 500,
-        memory_mib,
-        disk_mib,
-        gpus: 0,
-    }
 }
 
 /// What is installed, whatever it is.
@@ -553,7 +537,7 @@ impl Marketplace {
             name: name.clone(),
             engine: need.engine,
             version: None,
-            capacity: size(need.engine),
+            capacity: need.engine.modest(),
         };
         let by = Some(home.by);
         let made = databases

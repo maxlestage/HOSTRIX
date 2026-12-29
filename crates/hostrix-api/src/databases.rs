@@ -43,6 +43,11 @@ use crate::organizations::on_org;
 use crate::regions::key;
 use crate::{ApiError, record, state};
 
+/// Whether this server runs databases, or why not.
+pub(crate) fn running(req: &Request) -> Result<(), ApiError> {
+    databases(req).map(drop)
+}
+
 fn databases(req: &Request) -> Result<Databases, ApiError> {
     let databases = state(req).databases.clone();
     Ok(databases.ok_or_else(|| {
@@ -295,6 +300,86 @@ async fn create_database(req: Request) -> Result<Response, ApiError> {
         .create(key(&req, who)?, Some(who.user.id), new)
         .await?;
     answer(&req, &caller, "database.create", &organization, made).await
+}
+
+/// Makes a database of `engine` for `app`, that reads its address in
+/// `variable`. Nothing is left of it when it cannot be given.
+pub(crate) async fn make_for(
+    req: &Request,
+    caller: &Caller,
+    organization: OrganizationId,
+    app: &hostrix_database::models::App,
+    engine: Engine,
+    variable: &str,
+) -> Result<(), ApiError> {
+    let databases = databases(req)?;
+    let stores = &state(req).stores;
+    let organization = stores.organizations().get(organization).await?;
+    let by = Some(caller.who.user.id);
+    let taken = databases.list(Some(organization.id)).await?;
+    let name = free_name(&app.name, engine, |name| {
+        taken.iter().any(|one| one.name == name)
+    });
+    let new = NewDatabase {
+        organization: organization.id,
+        name,
+        engine,
+        version: None,
+        capacity: engine.modest(),
+    };
+    let made = databases
+        .create(key(req, &caller.who)?, by, new)
+        .await?
+        .resource;
+    let mut tries = 0;
+    let given = loop {
+        tries += 1;
+        let now = databases.list(Some(organization.id)).await?.into_iter();
+        let now = now.into_iter().find(|one| one.id == made.id);
+        let now = now.ok_or_else(|| HostrixError::not_found("database", &made.name))?;
+        let once = format!("{} is given {}", app.id, made.id);
+        let ask = Ask::Give(app.id, variable.to_owned());
+        match databases.ask(once, by, &now, None, ask).await {
+            // It changed between the reading and the writing.
+            Err(error)
+                if error.kind() == ErrorKind::Conflict
+                    && tries < 5
+                    && databases
+                        .list(None)
+                        .await?
+                        .iter()
+                        .any(|one| one.id == now.id && one.version != now.version) =>
+            {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+            Err(error) => {
+                // Nobody else knows of it yet.
+                let once = format!("{} never had {}", app.id, made.id);
+                let _ = databases.ask(once, by, &now, None, Ask::Remove).await;
+                return Err(error.into());
+            }
+            Ok(done) => break done,
+        }
+    };
+    answer(req, caller, "database.create", &organization, given).await?;
+    Ok(())
+}
+
+/// The name of the database of `app`: `shop-db`, `shop-cache`, then with a
+/// number while it is `taken`.
+fn free_name(app: &str, engine: Engine, taken: impl Fn(&str) -> bool) -> String {
+    let what = match engine {
+        Engine::Valkey | Engine::Redis => "cache",
+        _ => "db",
+    };
+    let app: String = app.chars().take(31).collect();
+    let app = app.trim_end_matches('-');
+    let first = format!("{app}-{what}");
+    let others = (2..1000).map(|n| format!("{app}-{what}-{n}"));
+    std::iter::once(first.clone())
+        .chain(others)
+        .find(|name| !taken(name))
+        .unwrap_or(first)
 }
 
 /// Audits what was asked, and answers the database as it is now.

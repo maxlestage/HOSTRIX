@@ -3851,6 +3851,45 @@ async fn a_bot_that_goes_on_running_is_in_service() {
     deployer.retire_app(world.app).await.unwrap();
 }
 
+/// Opens its port, then loads the application: a server that forks, as many do.
+const LATE_SERVER: &str = r#"
+import os, socket, sys, time
+held = socket.create_server(("127.0.0.1", int(os.environ["PORT"])))
+time.sleep(1.2)
+if os.environ.get("WHOLE") != "yes":
+    sys.exit("DATABASE_URL is not set")
+while True:
+    asking, _ = held.accept()
+    if asking.recv(1024):
+        asking.sendall(b"HTTP/1.1 404 No\\r\\nContent-Length: 0\\r\\n\\r\\n")
+    asking.close()
+"#;
+
+#[tokio::test]
+async fn a_release_that_opens_its_port_and_stops_is_not_put_online() {
+    let mut world = world().await;
+    let deployer = world.deployer.clone();
+    world.origin.commit("late.py", LATE_SERVER);
+    let manifest = |whole: &str| {
+        format!(
+            "[app]\nstack = \"python\"\n[build]\ncommand = \"true\"\n[run]\n\
+             command = \"exec python3 late.py\"\n[env]\nWHOLE = \"{whole}\"\n\
+             [health]\ntcp = true\ngrace_secs = 20\n"
+        )
+    };
+    let commit = (world.origin).commit("hostrix.toml", &manifest("yes"));
+    let v1 = deployer.deploy(world.app, &commit, Trigger::Manual).await;
+    let v1 = v1.unwrap();
+    let commit = (world.origin).commit("hostrix.toml", &manifest("no"));
+    let error = deployer.deploy(world.app, &commit, Trigger::Manual).await;
+    let error = error.unwrap_err().to_string();
+    assert!(error.contains("it stopped at its start"), "{error}");
+    let running = live(&world);
+    assert_eq!(running.len(), 1);
+    assert_eq!(running[0].id, v1.instance, "the one before serves still");
+    deployer.retire_app(world.app).await.unwrap();
+}
+
 /// An application whose answers say its version, and fail when it is `bad`.
 const CANARY_SERVER: &str = r#"
 import http.server, os

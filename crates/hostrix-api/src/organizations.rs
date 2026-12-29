@@ -155,7 +155,7 @@ async fn member_views(req: &Request, grants: &[GrantRecord]) -> HostrixResult<Ve
     Ok(views)
 }
 
-async fn audit(
+pub(crate) async fn audit(
     req: &Request,
     actor: UserId,
     action: &str,

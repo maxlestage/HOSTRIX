@@ -92,6 +92,7 @@ fn policy(
             grace: watch.grace,
             healthy_threshold: watch.healthy_threshold,
             unhealthy_threshold: watch.unhealthy_threshold,
+            asked: watch.asked,
         },
         CommandContext {
             instance: Some((instances.clone(), instance)),

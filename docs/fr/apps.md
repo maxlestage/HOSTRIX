@@ -251,6 +251,10 @@ démarre (`strategy = "standard"`), pour ne pas répondre deux fois. Il est rela
 La préversion d'une pull request est construite sans être démarrée, sauf avec
 `[deploy] in_previews = true`. S'il sert aussi des pages, donnez-lui `health.path`, ou `health.tcp = true`.
 
+Sans `health.path`, c'est l'ouverture du port qui compte. Une nouvelle version reçoit en plus une
+question (`GET /`), quelle que soit sa réponse : un serveur qui ouvre son port puis s'arrête, parce
+qu'il lui manque une variable ou sa base, n'est pas mis en ligne.
+
 ## Le `hostrix.toml` d'un dépôt
 
 Facultatif, à la racine du dépôt, pour dire ce que la détection ne peut

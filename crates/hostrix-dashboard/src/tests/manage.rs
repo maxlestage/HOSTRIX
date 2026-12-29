@@ -679,6 +679,35 @@ fn an_application_is_set_and_deleted_once_its_name_is_typed() {
     assert_eq!(sent(&fake, "PUT", path), debug);
     frame(&ctx, &mut d);
     assert!(d.settings.decided && d.settings.typed.is_none());
+    // Its database, made from here, then followed until it is ready.
+    let made = "/v1/apps/shop/needs/database";
+    fake.ok(made, serde_json::json!({ "variable": "DATABASE_URL" }));
+    d.make_database("shop", "service.postgresql", Some("acme"));
+    assert_eq!(count(&fake, "POST", made), 1);
+    frame(&ctx, &mut d);
+    let before = count(&fake, "GET", "/v1/apps/shop/needs");
+    let own = |ready: bool| {
+        serde_json::json!({ "commit": null, "proposed_at": null, "unused": [], "items": [
+            { "key": "service.postgresql", "area": "service", "reason": "pg is a dependency",
+              "value": "DATABASE_URL", "required": false, "decision": null, "database":
+                { "engine": "postgresql", "name": "shop-db", "ready": ready } }] })
+    };
+    fake.ok("/v1/apps/shop/needs", own(false));
+    d.ask_settings("shop");
+    for _ in 0..4 {
+        d.settings.asked_at = -10.0;
+        frame(&ctx, &mut d);
+    }
+    assert!(count(&fake, "GET", "/v1/apps/shop/needs") > before + 1);
+    fake.ok("/v1/apps/shop/needs", own(true));
+    d.settings.asked_at = -10.0;
+    frame(&ctx, &mut d);
+    frame(&ctx, &mut d);
+    let settled = count(&fake, "GET", "/v1/apps/shop/needs");
+    d.settings.asked_at = -10.0;
+    frame(&ctx, &mut d);
+    assert_eq!(count(&fake, "GET", "/v1/apps/shop/needs"), settled);
+    assert!(d.settings.decided, "it may be deployed");
     let keys = "/v1/apps/shop/needs/keys";
     fake.ok(keys, serde_json::json!({ "made": ["API_KEY"] }));
     d.make_keys("shop");

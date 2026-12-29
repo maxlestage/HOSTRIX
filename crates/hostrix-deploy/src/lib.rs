@@ -1821,6 +1821,8 @@ impl Deployer {
                 env.extend(secrets.iter().map(|(k, v)| (k.clone(), v.clone())));
                 env
             },
+            // A function runs for whoever asks.
+            asked: kind == Placed::New && frozen.stack != hostrix_contracts::model::Stack::Wasm,
         };
 
         // 12. Reserve a port for each instance: those that never stopped, in

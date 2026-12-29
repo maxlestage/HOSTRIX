@@ -9,7 +9,8 @@ elles ; les buckets rangent des fichiers par nom pour tout programme qui parle S
 PostgreSQL, MariaDB, MySQL, Valkey et Redis, tels que leurs éditeurs les font, sur votre
 serveur. HOSTRIX les crée, les donne à vos applications, les redémarre et les surveille.
 
-Dans `/etc/hostrix/hostrix.toml` ([Docker](install.md) est nécessaire) :
+L'installateur les permet dans une nouvelle configuration quand
+[Docker](install.md) est là. Sinon, dans `/etc/hostrix/hostrix.toml` :
 
 ```toml
 [databases]
@@ -17,7 +18,13 @@ enabled = true
 memory_mib = 2048   # ce qu'elles ont, toutes ensemble
 ```
 
-puis `systemctl restart hostrixd`. Ensuite, depuis la page **Bases de données** ou un terminal :
+puis `systemctl restart hostrixd`.
+
+Le plus simple : dans les réglages d'une application qui en demande une, *Créer sa base
+PostgreSQL* (ou MariaDB, ou Valkey) la crée, la lui donne et dit quand elle est prête ; il ne
+reste qu'à déployer. Une base est d'une organisation : une application qui n'est d'aucune est
+rangée dans celle que vous choisissez, ou dans `home`, créée pour elle, s'il n'y en a pas.
+`POST /v1/apps/:id/needs/database` fait de même. Ensuite, depuis la page **Bases de données** ou un terminal :
 
 ```bash
 hostrix databases create shop-db postgresql --app shop   # créée, et donnée à l'application shop

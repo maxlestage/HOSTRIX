@@ -9,7 +9,8 @@ by name for any program that speaks S3.
 PostgreSQL, MariaDB, MySQL, Valkey and Redis, as their publishers make them, on your server.
 HOSTRIX makes them, gives them to your applications, starts them again and watches them.
 
-In `/etc/hostrix/hostrix.toml` ([Docker](install.md) is needed):
+The installer turns them on in a new configuration when [Docker](install.md) is
+there. Otherwise, in `/etc/hostrix/hostrix.toml`:
 
 ```toml
 [databases]
@@ -17,7 +18,13 @@ enabled = true
 memory_mib = 2048   # what they have, all together
 ```
 
-then `systemctl restart hostrixd`. Then, from the **Databases** page or a terminal:
+then `systemctl restart hostrixd`.
+
+The simplest: in the settings of an application that asks for one, *Make its PostgreSQL
+database* (or MariaDB, or Valkey) makes it, gives it to the application and says when it is
+ready; all that is left is to deploy. A database is of an organisation: an application of none
+is put in the one you choose, or in `home`, made for it, when there is none.
+`POST /v1/apps/:id/needs/database` does the same. Then, from the **Databases** page or a terminal:
 
 ```bash
 hostrix databases create shop-db postgresql --app shop   # made, and given to the application shop

@@ -10800,6 +10800,114 @@ mod machines {
     }
 
     #[tokio::test]
+    async fn an_application_is_made_the_database_it_asks_for() {
+        use hostrix_databases::simulated::SimulatedServer;
+        use hostrix_databases::{Databases, Parts};
+        use serde_json::json;
+        let server = SimulatedServer::new(Capacity {
+            cpu_millis: 4000,
+            memory_mib: 4096,
+            disk_mib: 40_000,
+            gpus: 0,
+        });
+        let mut made = None;
+        let w = world_with(|state, dir| {
+            let secrets = dir.join("keys");
+            std::fs::create_dir_all(&secrets).unwrap();
+            let keyring = hostrix_secrets::Keyring::open(&secrets).unwrap();
+            let vault = hostrix_secrets::Vault::new(state.stores.clone(), keyring);
+            let databases = Databases::new(Parts {
+                store: Arc::new(state.stores.resources()),
+                hosts: [("server".to_owned(), Arc::new(server.clone()) as _)].into(),
+                others: None,
+                vault: vault.clone(),
+                network: None,
+                keep_days: 7,
+                events: Arc::clone(&state.events) as _,
+                clock: Arc::clone(state.stores.clock()),
+            });
+            state.secrets = Some(vault);
+            state.databases = Some(databases.clone());
+            made = Some((databases, state.stores.clone()));
+        })
+        .await;
+        let (databases, stores) = made.unwrap();
+        let doc: Value = w.client.get(openapi::PATH).await.json();
+        let (admin, developer) = (w.of(Role::Admin), w.of(Role::Developer));
+        let project = |items: Value| json!({ "items": items }).to_string();
+        let item = |key: &str, area: &str, value: &str| {
+            json!({ "key": key, "area": area, "value": value, "required": area == "secret",
+                    "reason": "the code says so" })
+        };
+        for app in ["desk", "diary"] {
+            let new = json!({ "name": app });
+            let (status, new) = w.call("POST", "/v1/apps", admin, new).await;
+            assert_eq!(status, 201, "{new}");
+            let id = new["id"].as_str().unwrap().parse().unwrap();
+            let body = project(json!([
+                item("env.DATABASE_URL", "secret", ""),
+                item("service.postgresql", "service", "DATABASE_URL"),
+                item("service.redis", "service", "REDIS_URL"),
+                item("service.smtp", "service", "SMTP_URL"),
+            ]));
+            stores
+                .needs()
+                .propose(id, &"a".repeat(40), &body)
+                .await
+                .unwrap();
+        }
+        let (needs, make) = ("/v1/apps/desk/needs", "/v1/apps/desk/needs/database");
+        let (_, all) = w.get(needs, admin).await;
+        documented::conforms(&doc, "GET", "/v1/apps/:id/needs", 200, &all);
+        let offer = json!({ "engine": "postgresql", "name": null, "ready": false });
+        assert_eq!(all["items"][1]["database"], offer);
+        assert!(all["items"][3]["database"].is_null(), "{all}");
+
+        // The first organisation is made for it, by who may.
+        let asked = json!({ "key": "service.postgresql" });
+        assert_eq!(w.status("POST", make, developer, asked.clone()).await, 403);
+        for wrong in ["service.smtp", "env.DATABASE_URL"] {
+            let wrong = json!({ "key": wrong });
+            assert_eq!(w.status("POST", make, admin, wrong).await, 400);
+        }
+        let none = json!({ "key": "service.mongodb" });
+        assert_eq!(w.status("POST", make, admin, none).await, 404);
+        assert!(stores.organizations().list().await.unwrap().is_empty());
+        let (status, done) = w.call("POST", make, admin, asked.clone()).await;
+        assert_eq!(status, 202, "{done}");
+        documented::conforms(&doc, "POST", "/v1/apps/:id/needs/database", 202, &done);
+        let (_, all) = w.get(needs, admin).await;
+        assert_eq!(all["items"][1]["database"]["name"], "desk-db");
+        assert_eq!(all["items"][1]["decision"]["choice"], "accepted");
+        assert_eq!(all["items"][0]["decision"]["choice"], "accepted");
+        assert_eq!(w.status("POST", make, admin, asked.clone()).await, 409);
+        databases.settle().await.unwrap();
+        let (_, all) = w.get(needs, admin).await;
+        assert_eq!(all["items"][1]["database"]["ready"], true, "{all}");
+        let (_, secrets) = w.get("/v1/apps/desk/secrets", admin).await;
+        assert!(secrets.to_string().contains("DATABASE_URL"), "{secrets}");
+        let cache = json!({ "key": "service.redis" });
+        assert_eq!(w.status("POST", make, admin, cache).await, 202);
+        let (_, all) = w.get(needs, admin).await;
+        assert_eq!(all["items"][2]["database"]["name"], "desk-cache");
+
+        // Another application of none is put where it is said.
+        let make = "/v1/apps/diary/needs/database";
+        let (_, all) = w.get("/v1/apps/diary/needs", admin).await;
+        assert_eq!(
+            all["items"][1]["database"]["organizations"],
+            json!(["home"])
+        );
+        assert_eq!(w.status("POST", make, admin, asked).await, 400);
+        for (organization, answer) in [("nowhere", 404), ("home", 202)] {
+            let asked = json!({ "key": "service.postgresql", "organization": organization });
+            assert_eq!(w.status("POST", make, admin, asked).await, answer);
+        }
+        let (_, list) = w.get("/v1/organizations/home/databases", admin).await;
+        assert_eq!(list.as_array().map(Vec::len), Some(3), "{list}");
+    }
+
+    #[tokio::test]
     async fn a_database_is_made_given_and_taken_back() {
         use hostrix_databases::simulated::SimulatedServer;
         use hostrix_databases::{Databases, Parts};

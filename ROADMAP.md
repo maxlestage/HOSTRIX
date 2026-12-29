@@ -601,3 +601,5 @@ Objectif : prouver, puis publier.
 - [x] 48.42 Un envoi ne redéploie que les applications qu'il touche, quand un dépôt en porte plusieurs ; les réglages de `hostrix.toml` restés sans effet (`[deploy] auto` et `branch`, `[build] memory_mib` et `timeout_secs`) font ce que la documentation dit
 - [x] 48.43 Les clés que seule l'application utilise (`APP_KEYS`, `JWT_SECRET`…) sont fabriquées en une touche, depuis le téléphone ; un démarrage raté dit ce que l'application attend encore ; Strapi est connu (clés, fichiers, base SQLite)
 - [x] 48.44 Une clé, un volume, une instance de plus ou une mise en sommeil ne refont plus la construction : redéployer prend quelques secondes
+- [x] 48.45 La base de données d'une application créée en une touche dans ses réglages, donnée et suivie jusqu'au déploiement ; l'installateur permet les bases quand Docker est là ; essais avec Django, Prisma 7 et Prisma 8 sur un vrai PostgreSQL
+- [x] 48.46 Une version qui ouvre son port puis s'arrête n'est plus mise en ligne : la précédente continue

@@ -78,6 +78,40 @@ pub struct Need {
     pub choices: Vec<String>,
     /// What was decided.
     pub decision: Option<Decision>,
+    /// The database that answers it, when this server can run one.
+    #[serde(default)]
+    pub database: Option<NeedDatabase>,
+}
+
+/// Between two looks at a database being made, in seconds.
+const AGAIN: f64 = 3.0;
+
+/// The database that answers a service an application talks to.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct NeedDatabase {
+    /// What it is (`postgresql`).
+    pub engine: String,
+    /// The one given to it; none yet: it can be made.
+    pub name: Option<String>,
+    /// Whether the application has its address.
+    pub ready: bool,
+    /// For an application of no organisation, those it may be put in.
+    #[serde(default)]
+    pub organizations: Vec<String>,
+}
+
+impl NeedDatabase {
+    /// The name of its engine, as people write it.
+    pub fn title(&self) -> &str {
+        match self.engine.as_str() {
+            "postgresql" => "PostgreSQL",
+            "mariadb" => "MariaDB",
+            "mysql" => "MySQL",
+            "valkey" => "Valkey",
+            "redis" => "Redis",
+            other => other,
+        }
+    }
 }
 
 impl Need {
@@ -170,6 +204,9 @@ pub struct Settings {
     pub deciding: bool,
     /// See `deciding`.
     pub decided: bool,
+    /// When a database being made was last looked at, by the clock of the
+    /// page.
+    pub asked_at: f64,
     /// Its previews.
     pub previews: Load<Vec<Preview>>,
     /// Its volumes.
@@ -202,6 +239,16 @@ impl Dashboard {
             let path = format!("/v1/apps/{app}/{path}");
             self.ask(Key::Settings(app.to_owned(), part), "GET", path, None);
         }
+    }
+
+    fn ask_needs(&mut self, app: &str) {
+        let path = format!("/v1/apps/{app}/needs");
+        self.ask(
+            Key::Settings(app.to_owned(), Part::Needs),
+            "GET",
+            path,
+            None,
+        );
     }
 
     /// The answers of this tab.
@@ -249,6 +296,16 @@ impl Dashboard {
     pub fn make_keys(&mut self, app: &str) {
         self.settings.deciding = true;
         self.manage("POST", format!("/v1/apps/{app}/needs/keys"), None);
+    }
+
+    /// Makes the database that `key` asks for, and gives it to `app`, put in
+    /// `organization` when it is of none.
+    pub fn make_database(&mut self, app: &str, key: &str, organization: Option<&str>) {
+        let mut body = serde_json::json!({ "key": key });
+        if let Some(organization) = organization {
+            body["organization"] = organization.into();
+        }
+        self.manage("POST", format!("/v1/apps/{app}/needs/database"), Some(body));
     }
 
     pub(crate) fn app_deleted(&mut self, answer: &Answer) {
@@ -315,6 +372,48 @@ fn canary(d: &mut Dashboard, ui: &mut egui::Ui, app: &str) {
     ui.add_space(8.0);
 }
 
+/// The database a service asks for: made here, then followed.
+fn need_database(d: &mut Dashboard, ui: &mut egui::Ui, app: &str, need: &Need) {
+    let Some(own) = &need.database else { return };
+    match &own.name {
+        Some(name) if own.ready => {
+            ui.label(fill(t("Its database {} is ready."), &[name]));
+        }
+        Some(name) => {
+            ui.horizontal_wrapped(|ui| {
+                ui.spinner();
+                ui.label(fill(
+                    t("Its database {} is being made: a minute or two."),
+                    &[name],
+                ));
+            });
+        }
+        None if need
+            .decision
+            .as_ref()
+            .is_some_and(|d| d.choice == "refused") => {}
+        None => {
+            let engine = own.title();
+            let ready = !d.managing.sending;
+            ui.horizontal_wrapped(|ui| {
+                if own.organizations.is_empty() {
+                    let make = egui::Button::new(fill(t("Make its {} database"), &[engine]));
+                    if ui.add_enabled(ready, make).clicked() {
+                        d.make_database(app, &need.key, None);
+                    }
+                }
+                for organization in &own.organizations {
+                    let text = t("Make its {} database, in the organisation {}");
+                    let make = egui::Button::new(fill(text, &[engine, organization]));
+                    if ui.add_enabled(ready, make).clicked() {
+                        d.make_database(app, &need.key, Some(organization));
+                    }
+                }
+            });
+        }
+    }
+}
+
 fn needs(d: &mut Dashboard, ui: &mut egui::Ui, app: &str) {
     ui.label(RichText::new(t("What it asks for")).strong());
     if loading(ui, &d.settings.needs) {
@@ -357,7 +456,21 @@ fn needs(d: &mut Dashboard, ui: &mut egui::Ui, app: &str) {
             }
         });
         ui.label(RichText::new(&need.reason).small().color(muted()));
+        need_database(d, ui, app, need);
         need_choices(d, ui, app, need);
+    }
+    let made = needs.items.iter().filter_map(|need| need.database.as_ref());
+    if made.clone().any(|own| own.name.is_some() && !own.ready) {
+        let now = ui.input(|i| i.time);
+        if now - d.settings.asked_at > AGAIN {
+            d.settings.asked_at = now;
+            // It may be deployed as soon as it is ready.
+            d.settings.decided = true;
+            d.ask_needs(app);
+        }
+        let after = std::time::Duration::from_millis(500);
+        ui.ctx().request_repaint_after(after);
+        return;
     }
     if d.settings.decided {
         ui.horizontal_wrapped(|ui| {

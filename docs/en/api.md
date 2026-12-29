@@ -473,6 +473,7 @@ exists or not.
 | `POST /v1/capacity/simulate` | manage_settings |
 | `GET /v1/apps/:id/needs` | view_apps |
 | `POST /v1/apps/:id/needs/keys` | manage_secrets |
+| `POST /v1/apps/:id/needs/database` | manage_secrets |
 | `PUT /v1/apps/:id/needs/:key` | manage_apps |
 | `DELETE /v1/apps/:id/needs/:key` | manage_apps |
 | `GET /v1/metrics` | view_metrics |

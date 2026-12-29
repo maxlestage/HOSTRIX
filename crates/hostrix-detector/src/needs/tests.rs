@@ -104,7 +104,7 @@ fn a_node_api_and_what_it_expects() {
             (Service::Redis, "REDIS_URL")
         ]
     );
-    assert_eq!(needs.services[0].reason, "pg in package.json");
+    assert_eq!(needs.services[0].reason, "DATABASE_URL in .env.example");
     assert!(needs.storage.is_empty());
 
     let resources = needs.resources.as_ref().unwrap();
