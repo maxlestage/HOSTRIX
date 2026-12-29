@@ -624,3 +624,8 @@ Objectif : prouver, puis publier.
 - [x] 48.65 La page d'une application l'ouvre : ses adresses sont des liens, avec leur environnement ; sans adresse, elle dit comment en avoir une
 - [x] 48.66 Redémarrer et revenir en arrière valent pour chaque environnement, plus seulement la production
 - [x] 48.67 GitHub suit l'adresse de HOSTRIX quand elle change ; restauré sur un autre serveur, il le dit et les pushes s'y envoient d'un toucher
+- [x] 48.68 N'importe quel dépôt Git se déploie en collant son adresse : GitLab, Codeberg, Bitbucket, son propre serveur, ou GitHub sans App
+- [x] 48.69 HOSTRIX regarde lui-même les branches suivies : rien n'est à brancher ailleurs que sur GitHub, et un push manqué pendant un arrêt est rattrapé
+- [x] 48.70 Un dépôt privé ailleurs que sur GitHub se lit avec un jeton de son serveur, essayé avant d'être gardé
+- [x] 48.71 Beaucoup de pushes d'un coup ne lisent plus tous les dépôts en même temps : la mémoire reste basse
+- [x] 48.72 Les dépôts Nx récents (24.2) se construisent de nouveau sur le serveur : la construction a une racine à elle, le système y reste en lecture seule

@@ -278,21 +278,9 @@ pub fn check_name(what: &str, name: &str) -> HostrixResult<()> {
     }
 }
 
-/// A GitHub repository: `owner/name`.
+/// A repository: `owner/name` on GitHub, its address elsewhere.
 pub fn check_repository(repository: &str) -> HostrixResult<()> {
-    let valid = |part: &str| {
-        !part.is_empty()
-            && part.len() <= 100
-            && part
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
-    };
-    match repository.split_once('/') {
-        Some((owner, name)) if valid(owner) && valid(name) && name != "." && name != ".." => Ok(()),
-        _ => Err(HostrixError::invalid(format!(
-            "`{repository}` is not a GitHub repository (expected `owner/name`)"
-        ))),
-    }
+    hostrix_core::repository::check(repository)
 }
 
 /// A host name, returned in lower case (`Shop.Example.com` → `shop.example.com`).

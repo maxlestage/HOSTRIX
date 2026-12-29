@@ -85,6 +85,9 @@ fn cut(text: &str) -> String {
 impl GitHubApp {
     /// The installation of the App that covers `repository`.
     pub async fn installation_for(&self, repository: &str) -> HostrixResult<u64> {
+        if hostrix_core::repository::host(repository).is_some() {
+            return Err(HostrixError::not_found("GitHub repository", repository));
+        }
         let path = format!("/repos/{repository}/installation");
         let answer = self.as_app(Method::Get, path, None).await?;
         if answer.status != 200 {

@@ -214,6 +214,26 @@ esa rama despliega.
 - Conectar y olvidar requieren un administrador (`manage_settings`); `[github]` en
   `hostrix.toml` da una App en su lugar.
 
+### Un repositorio de otro lugar
+
+Sin la App de GitHub, o en otro lugar que GitHub (GitLab, Codeberg, Bitbucket, un
+servidor suyo): en la página **GitHub**, pegue la dirección del repositorio en
+**Cualquier repositorio público**, y luego **Desplegarlo**.
+
+- Nadie anuncia los pushes de estos repositorios: HOSTRIX mira sus ramas cada dos
+  minutos (`deployments.look_every_secs`) y despliega lo nuevo. Recupera igual un
+  push de GitHub perdido durante una parada. Volver a una versión anterior se
+  mantiene: solo un commit nuevo despliega.
+- **Privado**, en otro lugar que GitHub: la página pide un token de ese servidor,
+  que solo lea los repositorios. Se prueba primero, se guarda en
+  `secrets/repository-tokens.json`, solo para `hostrixd`, y va en las copias
+  selladas. Hay uno por servidor, dado por un administrador; **Olvidar su token**
+  lo borra. En GitHub, la App lee los repositorios privados.
+- La dirección es `https://`, y su servidor se alcanza desde Internet: una
+  dirección de la red privada se rechaza.
+- Las vistas previas de las pull requests y el estado de los despliegues siguen
+  siendo solo de GitHub.
+
 ## Actualizaciones de versión
 
 - Volver a ejecutar el instalador actualiza los programas, el panel y las

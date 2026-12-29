@@ -4851,3 +4851,169 @@ async fn a_build_that_would_bring_a_vulnerability_is_refused_until_it_is_accepte
     accepted.await.unwrap();
     deploy().await.unwrap();
 }
+
+/// Nobody tells of the pushes: HOSTRIX looks, and says each new commit once.
+#[tokio::test]
+async fn the_branches_are_looked_at_for_what_nobody_told() {
+    let mut world = world().await;
+    let mut tips = crate::branches::Tips::default();
+    let deployer = world.deployer.clone();
+    let told = |world: &World| -> Vec<(String, String, bool)> {
+        let all = world.bus.history(&Filter::all().kind("git_pushed"));
+        let one = |event: &Arc<Event>| match &event.kind {
+            EventKind::GitPushed {
+                branch,
+                commit,
+                deploy,
+                ..
+            } => (branch.clone().unwrap(), commit.clone(), *deploy),
+            other => panic!("{other:?}"),
+        };
+        all.iter().map(one).collect()
+    };
+    let mut app = world.stores.apps().get(world.app).await.unwrap();
+    app.repository = Some("gitlab.com/acme/web/shop".into());
+    let mut app = world.stores.apps().update(app).await.unwrap();
+
+    // Never deployed: nothing begins by itself.
+    assert_eq!(
+        deployer
+            .look_at_branches(&world.bus, &mut tips)
+            .await
+            .unwrap(),
+        0
+    );
+    let deployments = world.stores.deployments();
+    let production = world
+        .stores
+        .environments()
+        .production(app.id)
+        .await
+        .unwrap();
+    let deployed = async |commit: &str| {
+        let made = deployments.create(production.id, commit, Trigger::Manual, None);
+        made.await.unwrap();
+    };
+    let first = world.origin.commits.last().unwrap().clone();
+    deployed(&first).await;
+    assert_eq!(
+        deployer
+            .look_at_branches(&world.bus, &mut tips)
+            .await
+            .unwrap(),
+        0
+    );
+
+    // A new commit is told of once, deployed or not.
+    world.origin.commit("NEWS", "one");
+    let second = world.origin.commits.last().unwrap().clone();
+    assert_eq!(
+        deployer
+            .look_at_branches(&world.bus, &mut tips)
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        deployer
+            .look_at_branches(&world.bus, &mut tips)
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(told(&world), [("main".to_owned(), second.clone(), true)]);
+    deployed(&second).await;
+    // Back to the first by hand: it stays, after a restart too.
+    deployed(&first).await;
+    assert_eq!(
+        deployer
+            .look_at_branches(&world.bus, &mut tips)
+            .await
+            .unwrap(),
+        0
+    );
+    let mut tips = crate::branches::Tips::default();
+    assert_eq!(
+        deployer
+            .look_at_branches(&world.bus, &mut tips)
+            .await
+            .unwrap(),
+        0
+    );
+
+    // GitHub has until the next look to tell of it itself.
+    app.repository = Some("acme/shop".into());
+    app = world.stores.apps().update(app).await.unwrap();
+    world.origin.commit("NEWS", "two");
+    let third = world.origin.commits.last().unwrap().clone();
+    assert_eq!(
+        deployer
+            .look_at_branches(&world.bus, &mut tips)
+            .await
+            .unwrap(),
+        0
+    );
+    deployed(&third).await;
+    assert_eq!(
+        deployer
+            .look_at_branches(&world.bus, &mut tips)
+            .await
+            .unwrap(),
+        0
+    );
+    world.origin.commit("NEWS", "three");
+    let fourth = world.origin.commits.last().unwrap().clone();
+    assert_eq!(
+        deployer
+            .look_at_branches(&world.bus, &mut tips)
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        deployer
+            .look_at_branches(&world.bus, &mut tips)
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(told(&world).last().unwrap().1, fourth);
+
+    // GitHub told of it, and its turn to be deployed has not come.
+    world.origin.commit("NEWS", "heard");
+    let heard = world.origin.commits.last().unwrap().clone();
+    let kind = EventKind::GitPushed {
+        repository: "acme/shop".into(),
+        branch: Some("main".into()),
+        tag: None,
+        commit: heard,
+        pusher: "ana".into(),
+        message: None,
+        deploy: true,
+    };
+    let clock = deployer.clock.clone();
+    (world.bus).publish(Event::new(clock.as_ref(), Some(app.id), kind));
+    for _ in 0..2 {
+        assert_eq!(
+            deployer
+                .look_at_branches(&world.bus, &mut tips)
+                .await
+                .unwrap(),
+            0
+        );
+    }
+
+    // Not followed: not looked at.
+    app.auto_deploy = false;
+    world.stores.apps().update(app).await.unwrap();
+    world.origin.commit("NEWS", "four");
+    for _ in 0..3 {
+        assert_eq!(
+            deployer
+                .look_at_branches(&world.bus, &mut tips)
+                .await
+                .unwrap(),
+            0
+        );
+    }
+}

@@ -216,6 +216,26 @@ branche déploie ensuite.
 - Il faut un administrateur (`manage_settings`) pour relier ou oublier ;
   `[github]` dans `hostrix.toml` donne une App à la place.
 
+### Un dépôt d'ailleurs
+
+Sans App GitHub, ou ailleurs que sur GitHub (GitLab, Codeberg, Bitbucket, votre
+propre serveur) : sur la page **GitHub**, collez l'adresse du dépôt sous
+**N'importe quel dépôt public**, puis **Le déployer**.
+
+- Personne n'annonce les pushes de ces dépôts : HOSTRIX regarde leurs branches
+  toutes les deux minutes (`deployments.look_every_secs`) et déploie ce qui est
+  nouveau. Il rattrape de même un push GitHub manqué pendant un arrêt. Revenir à
+  une version précédente tient : seul un nouveau commit déploie.
+- **Privé**, ailleurs que sur GitHub : la page demande un jeton de ce serveur, qui
+  lit seulement les dépôts. Essayé d'abord, il est gardé dans
+  `secrets/repository-tokens.json`, pour `hostrixd` seul, et va dans les
+  sauvegardes scellées. Il en faut un par serveur, donné par un administrateur ;
+  **Oublier son jeton** l'efface. Sur GitHub, l'App lit les dépôts privés.
+- L'adresse est en `https://`, et son serveur est joignable depuis Internet : une
+  adresse du réseau privé est refusée.
+- Les aperçus des demandes de fusion et l'état des déploiements restent propres à
+  GitHub.
+
 ## Mises à niveau
 
 - Relancer l'installateur met à niveau les programmes, le tableau de bord et les

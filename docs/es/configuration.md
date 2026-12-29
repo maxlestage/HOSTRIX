@@ -84,6 +84,7 @@ archivo vacío funciona. El ejemplo comentado es
 | `artifacts_max_mib` | `0` | Lo que pueden pesar los artefactos de una aplicación, los más antiguos primero (`0`: sin límite); el más reciente y los de las versiones en servicio se quedan siempre |
 | `previews` | `false` | Cada pull request (nunca la de un fork) tiene su vista previa: un entorno `preview-<número>`, desplegado en cada push, en `preview-<número>-<app>.<domains.base>` |
 | `preview_ttl_hours` | `72` | Una vista previa sin push desde hace este tiempo se elimina (también se va al cerrarse su pull request) |
+| `look_every_secs` | `120` | Cada repositorio que sigue una aplicación se mira con este intervalo, por los commits que nadie anunció: un repositorio fuera de GitHub, sin la App de GitHub, o un push hecho durante una parada. `0`: nunca |
 | `blue_green_keep_mins` | `30` | Con la estrategia blue-green, la versión anterior sigue lista este tiempo para volver atrás |
 | `native_isolation` | `process` | Cómo se ejecutan las aplicaciones nativas: `process` (procesos de hostrixd) o `systemd`: cada una un servicio propio creado por hostrix-agent, con un usuario Linux propio (`DynamicUser` de systemd), su artefacto de solo lectura en `/app`, una carpeta donde escribir (`$STATE_DIRECTORY`), un `/tmp` propio, los datos y la configuración de HOSTRIX fuera de su vista, ninguna capacidad. Como servicios siguen mientras HOSTRIX se reinicia o se actualiza, y se retoman tal como están; como procesos se paran y arrancan de nuevo con él |
 

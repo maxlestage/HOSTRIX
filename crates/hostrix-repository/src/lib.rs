@@ -29,13 +29,22 @@ use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::ErrorKind;
 use hostrix_core::clock::{Clock, Timestamp};
 use hostrix_core::secret::Secret;
-use hostrix_git::{FetchRequest, Git};
+use hostrix_git::{FetchRequest, Git, Seen};
 use hostrix_github::GitHubApp;
 use hostrix_manifest::Manifest;
-use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
+use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard, OwnedSemaphorePermit, Semaphore};
+
+pub mod servers;
 
 /// The file, inside a cached repository, holding when a build last used it.
 pub const LAST_USED_FILE: &str = "hostrix-last-used";
+
+/// The empty repository the others are looked at from.
+const LOOK_DIR: &str = ".look";
+/// How many repositories are fetched at once.
+const FETCHES: usize = 4;
+/// How long a server has to say what a repository has.
+const LOOK_WITHIN: Duration = Duration::from_secs(30);
 
 /// When to forget cached repositories.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,6 +114,8 @@ pub struct RepositoryCache {
     clock: Arc<dyn Clock>,
     locks: Arc<Locks>,
     credentials: Option<Arc<dyn Credentials>>,
+    /// Each fetch holds what it receives in memory: only so many at once.
+    fetches: Arc<Semaphore>,
 }
 
 impl RepositoryCache {
@@ -117,7 +128,14 @@ impl RepositoryCache {
             clock,
             locks: Arc::default(),
             credentials: None,
+            fetches: Arc::new(Semaphore::new(FETCHES)),
         }
+    }
+
+    /// Waits for its turn to fetch.
+    async fn turn(&self) -> HostrixResult<OwnedSemaphorePermit> {
+        let turn = Arc::clone(&self.fetches).acquire_owned().await;
+        turn.map_err(|_| HostrixError::other("the fetches are closed"))
     }
 
     /// The same cache, fetching as anybody does: only what is public.
@@ -174,7 +192,9 @@ impl RepositoryCache {
         {
             request.token = credentials.token_for(repository).await?;
         }
+        outside(repository, &mut request).await?;
         let _guard = self.lock(repository).await?;
+        let _turn = self.turn().await?;
         let checkout = match self.git.checkout(repository, request.clone(), &dest).await {
             Err(error)
                 if error.kind() == ErrorKind::Unavailable
@@ -212,8 +232,11 @@ impl RepositoryCache {
         if let Some(credentials) = &self.credentials {
             request.token = credentials.token_for(repository).await?;
         }
+        outside(repository, &mut request).await?;
         let _guard = self.lock(repository).await?;
+        let turn = self.turn().await?;
         let fetched = tokio::task::spawn_blocking(move || {
+            let _turn = turn;
             hostrix_git::fetch(
                 &repo_dir,
                 &request,
@@ -301,6 +324,32 @@ impl RepositoryCache {
         Ok(())
     }
 
+    /// The branches of `repository`, at `url`, and the one it shows first:
+    /// asked now, nothing is fetched.
+    pub async fn look(&self, repository: &str, url: &str) -> HostrixResult<Seen> {
+        hostrix_core::repository::check(repository)?;
+        let mut request = FetchRequest::branch(url, "main");
+        if let Some(credentials) = &self.credentials {
+            request.token = credentials.token_for(repository).await?;
+        }
+        outside(repository, &mut request).await?;
+        let dir = self.root.join(LOOK_DIR);
+        // One at a time makes it; then they only read it.
+        let _guard = match dir.join("HEAD").exists() {
+            true => None,
+            false => Some(self.lock_of(LOOK_DIR).lock_owned().await),
+        };
+        let looking = tokio::task::spawn_blocking(move || hostrix_git::look(&dir, &request));
+        match tokio::time::timeout(LOOK_WITHIN, looking).await {
+            Ok(seen) => {
+                seen.map_err(|e| HostrixError::other(format!("the git task failed: {e}")))?
+            }
+            Err(_) => Err(HostrixError::Unavailable(format!(
+                "{repository} does not answer"
+            ))),
+        }
+    }
+
     /// Every repository in the cache, the least recently used first.
     pub async fn list(&self) -> HostrixResult<Vec<CachedRepository>> {
         let root = self.root.clone();
@@ -362,6 +411,29 @@ impl RepositoryCache {
     }
 }
 
+/// Prepares `request` for a repository that is not on GitHub: anybody may
+/// name one, so that its server is on the Internet, and sends nowhere else.
+async fn outside(repository: &str, request: &mut FetchRequest) -> HostrixResult<()> {
+    let Some(host) = hostrix_core::repository::host(repository) else {
+        return Ok(());
+    };
+    request.redirects = false;
+    // A copy of it on this server, in the tests.
+    if !request.url.starts_with("http") {
+        return Ok(());
+    }
+    let found = tokio::net::lookup_host((host, 443)).await;
+    let mut found = found
+        .map_err(|_| HostrixError::Unavailable(format!("{host} is not found")))?
+        .peekable();
+    if found.peek().is_none() || !found.all(|at| hostrix_core::net::public(at.ip())) {
+        return Err(HostrixError::invalid(format!(
+            "{host} is not a server on the Internet"
+        )));
+    }
+    Ok(())
+}
+
 async fn remove_dir(dir: &Path) -> HostrixResult<()> {
     match tokio::fs::remove_dir_all(dir).await {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
@@ -401,8 +473,9 @@ fn scan(root: &Path) -> HostrixResult<Vec<CachedRepository>> {
         }
         for repo in std::fs::read_dir(owner.path())? {
             let repo = repo?;
-            let file_name = repo.file_name();
-            let Some(name) = file_name.to_str().and_then(|n| n.strip_suffix(".git")) else {
+            let first = owner.file_name().to_string_lossy().into_owned();
+            let name = repo.file_name().to_string_lossy().into_owned();
+            let Some(repository) = Git::of_dir(&first, &name) else {
                 continue;
             };
             if !repo.file_type()?.is_dir() {
@@ -410,7 +483,7 @@ fn scan(root: &Path) -> HostrixResult<Vec<CachedRepository>> {
             }
             let path = repo.path();
             found.push(CachedRepository {
-                repository: format!("{}/{name}", owner.file_name().to_string_lossy()),
+                repository,
                 bytes: size_of(&path)?,
                 last_used: last_used(&path)?,
             });

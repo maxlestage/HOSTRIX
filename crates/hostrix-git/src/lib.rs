@@ -33,6 +33,9 @@ use tokio::sync::Semaphore;
 /// The user name GitHub expects with an installation token.
 pub const TOKEN_USER: &str = "x-access-token";
 
+/// What stands for a `/` in the name of a directory: no repository has one.
+const DEEPER: &str = "+";
+
 /// What to fetch.
 #[derive(Debug, Clone)]
 pub struct FetchRequest {
@@ -51,6 +54,8 @@ pub struct FetchRequest {
     /// Whether Git LFS files are downloaded in place of their pointers
     /// (no by default).
     pub lfs: bool,
+    /// Whether the server may send elsewhere (yes by default).
+    pub redirects: bool,
 }
 
 impl FetchRequest {
@@ -64,6 +69,7 @@ impl FetchRequest {
             token: None,
             submodules: true,
             lfs: false,
+            redirects: true,
         }
     }
 
@@ -77,6 +83,7 @@ impl FetchRequest {
             token: None,
             submodules: true,
             lfs: false,
+            redirects: true,
         }
     }
 
@@ -280,6 +287,131 @@ pub fn differ(repo_dir: &Path, before: &str, after: &str, aside: &[String]) -> H
 /// The names of a folder: their mode, whether each is a folder, their object.
 type Entries = std::collections::BTreeMap<String, (u16, bool, gix::ObjectId)>;
 
+/// Makes `repo` follow no redirection.
+fn stays(repo: &mut gix::Repository) -> HostrixResult<()> {
+    repo.config_snapshot_mut()
+        .set_raw_value("http.followRedirects", "false")
+        .map(drop)
+        .map_err(|e| failed("cannot set the repository up", e))
+}
+
+/// The repository at `url`, whose references `specs` are asked for.
+fn remote<'r>(
+    repo: &'r gix::Repository,
+    url: &str,
+    specs: &[String],
+) -> HostrixResult<gix::Remote<'r>> {
+    repo.remote_at(url)
+        .map_err(|e| HostrixError::invalid(format!("the repository URL is not valid: {e}")))?
+        .with_fetch_tags(Tags::None)
+        .with_refspecs(specs.iter().map(String::as_str), Direction::Fetch)
+        .map_err(|e| failed("invalid refspec", e))
+}
+
+/// What a server that asks who fetches is answered: `token`, or nobody.
+fn credentials(
+    token: Option<Secret<String>>,
+) -> impl FnMut(
+    gix::credentials::helper::Action,
+) -> Result<Option<gix::credentials::protocol::Outcome>, gix::error::Error> {
+    move |action| match action {
+        gix::credentials::helper::Action::Get(context) => {
+            Ok(token
+                .as_ref()
+                .map(|token| gix::credentials::protocol::Outcome {
+                    credentials: gix::sec::identity::Credentials::UsernamePassword {
+                        username: user_of(context.host.as_deref()).to_owned(),
+                        password: token.expose().clone(),
+                        oauth_refresh_token: None,
+                    },
+                    next: context.into(),
+                }))
+        }
+        _ => Ok(None),
+    }
+}
+
+/// The user name `host` expects with a token; most take any.
+fn user_of(host: Option<&str>) -> &'static str {
+    match host {
+        Some("bitbucket.org") => "x-token-auth",
+        _ => TOKEN_USER,
+    }
+}
+
+/// Why the references of a repository cannot be read. A server that wants to
+/// know who asks says no more: it is private, or not there.
+fn unread(error: impl std::error::Error) -> HostrixError {
+    let error = failed("cannot list the references of the repository", error);
+    let text = error.to_string();
+    if text.contains("credential") || text.contains("HTTP status 401") {
+        return HostrixError::not_found("repository", "it is private, or not there");
+    }
+    error
+}
+
+/// What a repository has, seen without fetching it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Seen {
+    /// The branch it shows first; `None` when it is empty.
+    pub default_branch: Option<String>,
+    /// Its branches, by name, and the commit each is at.
+    pub branches: std::collections::BTreeMap<String, String>,
+}
+
+/// Looks at the repository of `request`, whatever branch it names, from the
+/// empty repository at `repo_dir` (created when missing): nothing is fetched.
+pub fn look(repo_dir: &Path, request: &FetchRequest) -> HostrixResult<Seen> {
+    let mut repo = open_or_init(repo_dir)?;
+    if !request.redirects {
+        stays(&mut repo)?;
+    }
+    let specs = [
+        "HEAD:refs/hostrix/look/HEAD".to_owned(),
+        "+refs/heads/*:refs/hostrix/look/heads/*".to_owned(),
+    ];
+    let remote = remote(&repo, &request.url, &specs)?;
+    let (found, _) = remote
+        .connect(Direction::Fetch)
+        .map_err(|e| failed("cannot reach the repository", e))?
+        .with_credentials(credentials(request.token.clone()))
+        .ref_map(gix::progress::Discard, Default::default())
+        .map_err(unread)?;
+    let mut seen = Seen {
+        default_branch: None,
+        branches: std::collections::BTreeMap::new(),
+    };
+    let branch = |name: &gix::bstr::BString| {
+        let name = name.to_string();
+        name.strip_prefix("refs/heads/").map(str::to_owned)
+    };
+    for reference in found.remote_refs {
+        use gix::protocol::handshake::Ref;
+        match reference {
+            Ref::Symbolic {
+                full_ref_name,
+                target,
+                ..
+            } if full_ref_name == "HEAD" => seen.default_branch = branch(&target),
+            Ref::Direct {
+                full_ref_name,
+                object,
+            }
+            | Ref::Symbolic {
+                full_ref_name,
+                object,
+                ..
+            } => {
+                if let Some(name) = branch(&full_ref_name) {
+                    seen.branches.insert(name, object.to_string());
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(seen)
+}
+
 /// Fetches what `request` asks for into the bare repository at
 /// `repo_dir` (created when missing), and answers the commit to build.
 ///
@@ -292,7 +424,10 @@ pub fn fetch(
     interrupt: &AtomicBool,
 ) -> HostrixResult<Fetched> {
     request.validate()?;
-    let repo = open_or_init(repo_dir)?;
+    let mut repo = open_or_init(repo_dir)?;
+    if !request.redirects {
+        stays(&mut repo)?;
+    }
 
     let mut specs = Vec::new();
     if let Some(branch) = &request.branch {
@@ -301,36 +436,15 @@ pub fn fetch(
     if let Some(commit) = &request.commit {
         specs.push(format!("{commit}:refs/hostrix/commits/{commit}"));
     }
-    let remote = repo
-        .remote_at(request.url.as_str())
-        .map_err(|e| HostrixError::invalid(format!("the repository URL is not valid: {e}")))?
-        .with_fetch_tags(Tags::None)
-        .with_refspecs(specs.iter().map(String::as_str), Direction::Fetch)
-        .map_err(|e| failed("invalid refspec", e))?;
-
+    let remote = remote(&repo, &request.url, &specs)?;
     let connection = remote
         .connect(Direction::Fetch)
-        .map_err(|e| failed("cannot reach the repository", e))?;
-    let token = request.token.clone();
-    let connection = connection.with_credentials(move |action| match action {
-        gix::credentials::helper::Action::Get(context) => {
-            Ok(token
-                .as_ref()
-                .map(|token| gix::credentials::protocol::Outcome {
-                    credentials: gix::sec::identity::Credentials::UsernamePassword {
-                        username: TOKEN_USER.to_owned(),
-                        password: token.expose().clone(),
-                        oauth_refresh_token: None,
-                    },
-                    next: context.into(),
-                }))
-        }
-        _ => Ok(None),
-    });
+        .map_err(|e| failed("cannot reach the repository", e))?
+        .with_credentials(credentials(request.token.clone()));
 
     let mut fetch = connection
         .prepare_fetch(gix::progress::Discard, Default::default())
-        .map_err(|e| failed("cannot list the references of the repository", e))?;
+        .map_err(unread)?;
     if let Some(branch) = &request.branch {
         let wanted = format!("refs/heads/{branch}");
         let advertised = fetch.ref_map().mappings.iter().any(|m| {
@@ -617,25 +731,19 @@ impl Git {
         }
     }
 
-    /// The directory holding `repository` (`owner/name`).
+    /// The directory holding `repository`: `owner/name` on GitHub, or its
+    /// address elsewhere, in the folder of its server.
     pub fn repo_dir(&self, repository: &str) -> HostrixResult<PathBuf> {
-        let mut parts = repository.split('/');
-        let valid = |part: &str| {
-            !part.is_empty()
-                && part != "."
-                && part != ".."
-                && part
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
-        };
-        match (parts.next(), parts.next(), parts.next()) {
-            (Some(owner), Some(name), None) if valid(owner) && valid(name) => {
-                Ok(self.repos.join(owner).join(format!("{name}.git")))
-            }
-            _ => Err(HostrixError::invalid(format!(
-                "{repository:?} is not a repository name like owner/name"
-            ))),
-        }
+        hostrix_core::repository::check(repository)?;
+        let (first, rest) = repository.split_once('/').unwrap_or((repository, ""));
+        let name = rest.replace('/', DEEPER);
+        Ok(self.repos.join(first).join(format!("{name}.git")))
+    }
+
+    /// The repository whose directory is `name`, in the folder `first`.
+    pub fn of_dir(first: &str, name: &str) -> Option<String> {
+        let name = name.strip_suffix(".git")?.replace(DEEPER, "/");
+        Some(format!("{first}/{name}"))
     }
 
     /// Fetches `request` for `repository` and writes its files into

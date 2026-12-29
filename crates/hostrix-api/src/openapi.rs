@@ -3646,6 +3646,16 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ),
     )
     .schema(
+        "RepositoryServer",
+        object(
+            &["server", "apps"],
+            json!({
+                "server": { "type": "string", "description": "Like `gitlab.com`." },
+                "apps": { "type": "array", "items": { "type": "string" }, "description": "The applications deployed from it." }
+            }),
+        ),
+    )
+    .schema(
         "Received",
         object(
             &["status", "delivery", "event", "published"],
@@ -5295,8 +5305,8 @@ fn describe(method: &str, path: &str) -> Operation {
                     "name": { "type": "string" },
                     "organization": { "type": "string", "description": "The organisation of the project: its id or its name." },
                     "project": { "type": "string", "description": "The project to make it in: its id or its name." },
-                    "repository": { "type": "string", "description": "`owner/name` on GitHub." },
-                    "branch": { "type": "string", "default": "main" },
+                    "repository": { "type": "string", "description": "`owner/name` on GitHub, or the address of one that is elsewhere." },
+                    "branch": { "type": "string", "description": "Its default branch, unless given; `main` when it cannot be read." },
                     "auto_deploy": { "type": "boolean", "default": true }
                 }))),
             "The application (its address is in `Location`)",
@@ -8963,17 +8973,76 @@ fn describe(method: &str, path: &str) -> Operation {
             .operation_id("listRepositories")
             .response_json(200, "The repositories, by name", list_of("Repository"))
             .response_json(503, "No GitHub App is connected", schema("Problem")),
+        ("GET", "/v1/repositories/look") => invalid(ok(
+            op.summary("What is at the address of a repository")
+                .description(
+                    "Its branches and the one it shows first, asked now to its server; nothing is \
+                     fetched. The address is typed or pasted by a person: `owner/name` on GitHub, \
+                     that of a page of it, or what `git clone` is given.",
+                )
+                .tag("apps")
+                .operation_id("lookAtRepository")
+                .query("address", "The address of the repository", json!({ "type": "string" }))
+                .response_json(503, "Its server does not answer", schema("Problem")),
+            "The repository, as an application is given it",
+            object(&["repository", "default_branch", "branches"], json!({
+                "repository": { "type": "string", "description": "`owner/name` on GitHub, `server/owner/name` elsewhere." },
+                "default_branch": { "type": ["string", "null"], "description": "Null when it is empty." },
+                "branches": { "type": "array", "items": { "type": "string" }, "description": "200 at most." }
+            })),
+        )),
+        ("PUT", "/v1/repositories/token") => invalid(ok(
+            op.summary("Keeps the token that reads private repositories")
+                .description(
+                    "Those of the server of `address`, which is not GitHub: GitHub has its App. It is \
+                     tried on this repository first. Only the applications given their repository by \
+                     who manages the installation are fetched with it. Never answered again. Audited, \
+                     without it.",
+                )
+                .tag("apps")
+                .operation_id("keepRepositoryToken")
+                .body(body(&["address", "token"], json!({
+                    "address": { "type": "string", "description": "The address of a private repository." },
+                    "token": { "type": "string", "format": "password", "description": "A token of its server that reads the repositories." }
+                })))
+                .response_json(409, "The repository is on GitHub", schema("Problem"))
+                .response_json(503, "Its server does not answer", schema("Problem")),
+            "The servers a token is kept for",
+            list_of("RepositoryServer"),
+        )),
+        ("GET", "/v1/repositories/servers") => ok(
+            op.summary("The servers a token is kept for")
+                .tag("apps")
+                .operation_id("listRepositoryServers")
+                .response_json(503, "This HOSTRIX fetches no repository", schema("Problem")),
+            "The servers, by name",
+            list_of("RepositoryServer"),
+        ),
+        ("DELETE", "/v1/repositories/servers/:server") => missing(ok(
+            op.summary("Forgets the token of a server")
+                .description(
+                    "The applications keep running; those whose repository is private are no longer \
+                     deployed. Audited.",
+                )
+                .tag("apps")
+                .operation_id("forgetRepositoryToken")
+                .path_param("server", "The server, like `gitlab.com`", json!({ "type": "string" }))
+                .response_json(503, "This HOSTRIX fetches no repository", schema("Problem")),
+            "The servers left",
+            list_of("RepositoryServer"),
+        )),
         ("PUT", "/v1/apps/:id/repository") => missing(invalid(ok(
             app_id(
                 op.summary("Connects a repository to an application")
                     .description(
-                        "The GitHub App must reach the repository. The branch deployed is its \
-                         default branch unless one is given.",
+                        "One the GitHub App reaches, or one that anybody reads, on GitHub or on \
+                         another server. The branch deployed is its default branch unless one is \
+                         given.",
                     )
                     .tag("github")
                     .operation_id("connectRepository")
                     .body(body(&["repository"], json!({
-                        "repository": { "type": "string", "description": "`owner/name`." },
+                        "repository": { "type": "string", "description": "`owner/name` on GitHub, or the address of one that is elsewhere." },
                         "branch": { "type": "string" }
                     }))),
             ),

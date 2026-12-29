@@ -740,6 +740,9 @@ async fn private_repositories_are_fetched_with_an_installation_token() {
     assert!(asked.get("repositories").is_none());
     assert!(app.clone_token("someone/public").await.unwrap().is_none());
     assert!(app.clone_token("acme/broken").await.is_err());
+    // Not even asked about.
+    let elsewhere = app.clone_token("gitlab.com/acme/private").await;
+    assert!(elsewhere.unwrap().is_none());
     assert_eq!(
         clone_url("acme/private"),
         "https://github.com/acme/private.git"

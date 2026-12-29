@@ -2486,6 +2486,29 @@ async fn advising(
     }
 }
 
+/// Looks at the branches the applications follow `every` so often.
+async fn looking(
+    deployer: hostrix_deploy::Deployer,
+    bus: Arc<EventBus>,
+    every: std::time::Duration,
+    mut stop: tokio::sync::watch::Receiver<bool>,
+) {
+    let mut tick = tokio::time::interval(every);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    // Not at once: what runs is being started again.
+    tick.tick().await;
+    let mut tips = hostrix_deploy::branches::Tips::default();
+    loop {
+        tokio::select! {
+            _ = tick.tick() => {}
+            _ = stop.wait_for(|s| *s) => break,
+        }
+        if let Err(error) = deployer.look_at_branches(&bus, &mut tips).await {
+            tracing::warn!(%error, "the branches were not looked at: the next time will");
+        }
+    }
+}
+
 /// Checks the volumes against their quota every ten minutes (an alert
 /// when an application nears or passes it), and deletes the volumes and the
 /// logs of the applications deleted.
@@ -2761,9 +2784,14 @@ async fn run(
         )
         .await?;
     let (github, github_link) = github_app(&config, Arc::clone(&clock))?;
-    // The cache of repositories, fetching private ones with the App's tokens.
+    // The cache of repositories, fetching private ones with the App's tokens, or
+    // with that of their server.
+    let readers = Arc::new(hostrix_repository::servers::Readers::open(
+        github.clone(),
+        &config.paths.secrets(),
+    )?);
     let repositories = RepositoryCache::new(config.paths.repositories(), Arc::clone(&clock))
-        .with_credentials(Arc::new(github.clone()));
+        .with_credentials(readers.clone());
     let events = EventBus::new(1024, 10_000);
     for problem in unsound {
         events.publish(Event::new(
@@ -3443,6 +3471,15 @@ async fn run(
     }));
     api_state.first_account = Some(Arc::new(first_account(&config)));
     tokio::spawn(advising(advisor, config.healing.advice, stopped.clone()));
+    if config.deployments.look_every_secs > 0 {
+        let every = std::time::Duration::from_secs(config.deployments.look_every_secs.into());
+        tokio::spawn(looking(
+            deployer.clone(),
+            events.clone(),
+            every,
+            stopped.clone(),
+        ));
+    }
     // And what went wrong is kept, with what was measured and said then.
     let recorder = hostrix_healing::Recorder {
         stores: stores.clone(),
@@ -3632,6 +3669,15 @@ async fn run(
         &config.paths.data_dir.join(hostrix_update::AGENT_TOKEN),
     )?);
     api_state.github = Some(github);
+    api_state.repositories = Some(hostrix_api::repositories::Repositories {
+        cache: repositories.clone(),
+        url_of: {
+            let github = config.github.clone();
+            Arc::new(move |repository: &str| github.clone_url(repository))
+        },
+        github: config.github.url.clone(),
+        readers,
+    });
     api_state.github_link = github_link.map(Arc::new);
     if let Some(link) = api_state.github_link.clone() {
         let (data, clock) = (config.paths.data_dir.clone(), Arc::clone(&clock));

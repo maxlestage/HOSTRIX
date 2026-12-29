@@ -393,9 +393,18 @@ async fn create_app(req: Request) -> Result<Response, ApiError> {
     }
     let who = caller.who.clone();
     let mut new = NewApp::new(input.name.trim());
-    new.repository = input.repository.map(|r| r.trim().to_string());
+    new.repository = match input.repository {
+        Some(typed) => Some(crate::repositories::tidy(&req, &typed)?),
+        None => None,
+    };
     if let Some(branch) = input.branch {
         new.branch = branch.trim().to_string();
+    } else if let Some(repository) = &new.repository {
+        // The one it shows first; one that is not there yet will have `main`.
+        let seen = crate::repositories::seen(&req, &caller, repository).await;
+        if let Some(branch) = seen.ok().flatten().and_then(|seen| seen.default_branch) {
+            new.branch = branch;
+        }
     }
     if let Some(auto_deploy) = input.auto_deploy {
         new.auto_deploy = auto_deploy;
@@ -507,7 +516,10 @@ async fn change_app(req: Request) -> Result<Json<AppView>, ApiError> {
     }
     let input_repository = input.repository.is_some();
     if let Some(repository) = input.repository {
-        app.repository = repository.map(|r| r.trim().to_string());
+        app.repository = match repository {
+            Some(typed) => Some(crate::repositories::tidy(&req, &typed)?),
+            None => None,
+        };
     }
     if let Some(branch) = input.branch {
         if branch.trim().is_empty() {

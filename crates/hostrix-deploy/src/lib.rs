@@ -83,6 +83,7 @@ use serde::{Deserialize, Serialize};
 
 pub mod autoscale;
 pub mod bluegreen;
+pub mod branches;
 pub mod cache;
 pub mod canary;
 pub mod environments;

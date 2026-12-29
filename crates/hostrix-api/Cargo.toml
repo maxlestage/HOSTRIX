@@ -27,6 +27,8 @@ hostrix-permissions = { workspace = true }
 hostrix-plugins = { workspace = true }
 hostrix-quorum = { workspace = true }
 hostrix-release = { workspace = true }
+hostrix-repository = { workspace = true }
+hostrix-git = { workspace = true }
 hostrix-rollback = { workspace = true }
 hostrix-domains = { workspace = true }
 hostrix-healing = { workspace = true }
@@ -65,6 +67,7 @@ hostrix-plugins = { workspace = true, features = ["testing"] }
 hostrix-snapshot = { workspace = true }
 hostrix-config = { workspace = true }
 hostrix-runtime = { workspace = true }
+hostrix-git = { workspace = true, features = ["testing"] }
 hostrix-github = { workspace = true, features = ["testing"] }
 hostrix-proxy = { workspace = true }
 tempfile = { workspace = true }

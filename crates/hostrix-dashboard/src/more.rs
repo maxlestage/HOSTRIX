@@ -375,6 +375,9 @@ impl Dashboard {
             }
             key @ (Key::Github
             | Key::Repositories
+            | Key::RepositoryFound
+            | Key::RepositoryServers
+            | Key::RepositoryToken
             | Key::GithubBegun
             | Key::GithubFinished
             | Key::GithubForgotten

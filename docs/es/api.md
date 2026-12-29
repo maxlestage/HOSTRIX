@@ -526,3 +526,7 @@ Sin él, la respuesta es 403, exista o no la aplicación.
 | `POST /v1/github/here` | manage_settings |
 | `DELETE /v1/github` | manage_settings |
 | `GET /v1/github/repositories` | manage_apps |
+| `GET /v1/repositories/look` | manage_apps |
+| `PUT /v1/repositories/token` | manage_settings |
+| `GET /v1/repositories/servers` | manage_settings |
+| `DELETE /v1/repositories/servers/:server` | manage_settings |

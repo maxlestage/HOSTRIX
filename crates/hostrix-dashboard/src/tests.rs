@@ -3412,6 +3412,62 @@ fn github_is_connected_then_a_repository_deployed_from_a_phone() {
     let posted = fake.posted.lock().unwrap().clone().unwrap();
     assert_eq!(posted[1..], ["manifest", "{}", "github"]);
 
+    // Or any repository by its address; private, with a token of its server.
+    let fake = server();
+    fake.kept.lock().unwrap().replace("hxs_secret".into());
+    fake.ok("/v1/github", none);
+    fake.ok("/v1/repositories/servers", serde_json::json!([]));
+    let mut dashboard = Dashboard::new(fake.clone());
+    frame(&ctx, &mut dashboard);
+    dashboard.open(Screen::Github);
+    frame(&ctx, &mut dashboard);
+    let look = "/v1/repositories/look?address=https%3A%2F%2Fgitlab.com%2Facme%2FMy_Shop";
+    let refused = serde_json::json!({ "detail": "nobody reads it" }).to_string();
+    fake.answer(
+        look,
+        Err(Failure {
+            status: 400,
+            message: refused,
+        }),
+    );
+    dashboard.github_form.address = " https://gitlab.com/acme/My_Shop ".into();
+    dashboard.look_at_address();
+    for lang in Lang::ALL {
+        dashboard.set_lang(lang);
+        frame_at(&ctx, &mut dashboard, 320.0);
+        let used = frame_at(&ctx, &mut dashboard, 320.0);
+        assert!(used.max.x <= 320.5, "{lang:?}: {used:?}");
+    }
+    dashboard.set_lang(Lang::En);
+    assert!(dashboard.github_form.unread);
+    let reading = serde_json::json!([{ "server": "gitlab.com", "apps": [] }]);
+    fake.ok("/v1/repositories/token", reading);
+    fake.ok(
+        look,
+        serde_json::json!({ "repository": "gitlab.com/acme/My_Shop", "default_branch": "trunk", "branches": ["trunk"] }),
+    );
+    dashboard.github_form.token = " glpat-1 ".into();
+    dashboard.give_repository_token();
+    for _ in 0..3 {
+        frame_at(&ctx, &mut dashboard, 320.0);
+    }
+    assert_eq!(
+        sent(&fake, "/v1/repositories/token"),
+        serde_json::json!({ "address": "https://gitlab.com/acme/My_Shop", "token": "glpat-1" })
+    );
+    let new = dashboard.github_form.new_app.clone().unwrap();
+    assert_eq!(
+        (
+            new.repository.as_str(),
+            new.branch.as_str(),
+            new.name.as_str()
+        ),
+        ("gitlab.com/acme/My_Shop", "trunk", "my-shop")
+    );
+    dashboard.github_form.new_app = None;
+    let used = frame_at(&ctx, &mut dashboard, 320.0);
+    assert!(used.max.x <= 320.5, "{used:?}");
+
     // Back with the code: connected, and its page is shown first.
     let fake = server();
     fake.kept.lock().unwrap().replace("hxs_secret".into());

@@ -1032,10 +1032,34 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
         "De dónde viene su código",
     ),
     (
-        "owner/repository, on GitHub",
-        "propriétaire/dépôt, sur GitHub",
-        "propietario/repositorio, en GitHub",
+        "its address, or owner/name on GitHub",
+        "son adresse, ou nom/dépôt sur GitHub",
+        "su dirección, o nombre/repositorio en GitHub",
     ),
+    (
+        "Any public repository",
+        "N'importe quel dépôt public",
+        "Cualquier repositorio público",
+    ),
+    (
+        "On GitHub, GitLab, Codeberg, Bitbucket or a server of your own: paste its address. HOSTRIX looks every two minutes for what is new there.",
+        "Sur GitHub, GitLab, Codeberg, Bitbucket ou votre propre serveur : collez son adresse. HOSTRIX regarde toutes les deux minutes ce qu'il y a de nouveau.",
+        "En GitHub, GitLab, Codeberg, Bitbucket o un servidor suyo: pegue su dirección. HOSTRIX mira cada dos minutos qué hay de nuevo.",
+    ),
+    (
+        "Private, on another server than GitHub? Make a token there that only reads the repositories, and paste it. It reads those of this server from now on.",
+        "Privé, ailleurs que sur GitHub ? Créez là-bas un jeton qui lit seulement les dépôts, et collez-le. Il lira désormais ceux de ce serveur.",
+        "¿Privado, en otro servidor que GitHub? Cree allí un token que solo lea los repositorios, y péguelo. Leerá desde ahora los de ese servidor.",
+    ),
+    ("token", "jeton", "token"),
+    ("Give this token", "Donner ce jeton", "Dar este token"),
+    (
+        "The private repositories of {} are read.",
+        "Les dépôts privés de {} sont lus.",
+        "Se leen los repositorios privados de {}.",
+    ),
+    ("Forget its token", "Oublier son jeton", "Olvidar su token"),
+    ("Deploy it", "Le déployer", "Desplegarlo"),
     ("branch", "branche", "rama"),
     (
         "Put online at each push",
