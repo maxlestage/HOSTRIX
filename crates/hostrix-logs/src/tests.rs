@@ -188,6 +188,7 @@ async fn the_output_of_instances_is_collected_whole_lines_only() {
     );
     let app = AppId::new();
     let spec = InstanceSpec {
+        listens: None,
         placement: Default::default(),
         instance: InstanceId::new(),
         app,

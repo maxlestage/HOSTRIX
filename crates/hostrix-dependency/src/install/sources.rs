@@ -1,19 +1,22 @@
-//! Where Python, Bun and Java are published for every Linux distribution,
-//! each version with its checksum.
+//! Where Python, Bun, Deno, Java, Rust and .NET are published for every Linux
+//! distribution, each version with its checksum.
 //!
 //! - **Python**: the builds of the python-build-standalone project (those uv
 //!   installs), that need nothing of the server but its libc;
-//! - **Bun**: its packages in the registry of npm;
+//! - **Bun** and **Deno**: their packages in the registry of npm;
 //! - **Java**: Amazon Corretto, an OpenJDK kept up to date for free: its
-//!   newest build of each major version.
+//!   newest build of each major version;
+//! - **Rust**: the archives of its project: the compiler, Cargo, and the
+//!   standard library, for this server and for the functions;
+//! - **.NET**: the SDKs of Microsoft.
 
 use async_trait::async_trait;
 use base64::Engine as _;
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use serde::Deserialize;
 
-use super::{Fetch, Platform, Release, ReleaseSource};
-use crate::Version;
+use super::{Fetch, Layout, Part, Platform, Release, ReleaseSource};
+use crate::{RuntimeRequest, Version};
 
 /// The releases of Python, from the index of python-build-standalone.
 #[derive(Debug, Clone)]
@@ -110,24 +113,60 @@ impl ReleaseSource for PythonReleases {
                 sha256: archive.sha256.clone(),
                 checksums_url: None,
                 signature_url: None,
+                layout: Layout::Folder,
+                parts: Vec::new(),
             });
         }
         Ok(found)
     }
 }
 
-/// The releases of Bun, from its packages in the registry of npm.
+/// The releases of a runtime, from its packages in the registry of npm: one
+/// for each platform.
 #[derive(Debug, Clone)]
-pub struct BunReleases {
+pub struct NpmReleases {
     /// `https://registry.npmjs.org`.
     pub registry: String,
+    /// The runtime.
+    pub name: &'static str,
+    /// Its packages for Linux, then for macOS: `x64`, then `arm64`.
+    pub packages: [&'static str; 4],
 }
 
-impl Default for BunReleases {
-    fn default() -> Self {
-        BunReleases {
+impl NpmReleases {
+    fn of(name: &'static str, packages: [&'static str; 4]) -> Self {
+        NpmReleases {
             registry: "https://registry.npmjs.org".to_owned(),
+            name,
+            packages,
         }
+    }
+
+    /// Bun: for x64, the one that runs on every processor, those of the
+    /// smallest servers too.
+    pub fn bun() -> Self {
+        Self::of(
+            "Bun",
+            [
+                "@oven/bun-linux-x64-baseline",
+                "@oven/bun-linux-aarch64",
+                "@oven/bun-darwin-x64-baseline",
+                "@oven/bun-darwin-aarch64",
+            ],
+        )
+    }
+
+    /// Deno.
+    pub fn deno() -> Self {
+        Self::of(
+            "Deno",
+            [
+                "@deno/linux-x64-glibc",
+                "@deno/linux-arm64-glibc",
+                "@deno/darwin-x64",
+                "@deno/darwin-arm64",
+            ],
+        )
     }
 }
 
@@ -149,21 +188,18 @@ struct NpmDist {
 }
 
 #[async_trait]
-impl ReleaseSource for BunReleases {
+impl ReleaseSource for NpmReleases {
     async fn releases(&self, fetch: &dyn Fetch, platform: Platform) -> HostrixResult<Vec<Release>> {
-        let name = match (platform.os, platform.arch) {
-            // The one that runs on every processor, those of the smallest
-            // servers too.
-            ("linux", "x64") => "bun-linux-x64-baseline",
-            ("linux", _) => "bun-linux-aarch64",
-            (_, "x64") => "bun-darwin-x64-baseline",
-            _ => "bun-darwin-aarch64",
+        let [linux_x64, linux_arm, macos_x64, macos_arm] = self.packages;
+        let package = match (platform.os, platform.arch) {
+            ("linux", "x64") => linux_x64,
+            ("linux", _) => linux_arm,
+            (_, "x64") => macos_x64,
+            _ => macos_arm,
         };
-        let text = fetch
-            .text(&format!("{}/@oven/{name}", self.registry))
-            .await?;
+        let text = fetch.text(&format!("{}/{package}", self.registry)).await?;
         let package: NpmPackage = serde_json::from_str(&text).map_err(|e| {
-            HostrixError::Unavailable(format!("the index of Bun cannot be read: {e}"))
+            HostrixError::Unavailable(format!("the index of {} cannot be read: {e}", self.name))
         })?;
         Ok(package
             .versions
@@ -175,6 +211,8 @@ impl ReleaseSource for BunReleases {
                     url: release.dist.tarball,
                     checksums_url: None,
                     signature_url: None,
+                    layout: Layout::Folder,
+                    parts: Vec::new(),
                 })
             })
             .collect())
@@ -244,6 +282,8 @@ impl ReleaseSource for JavaReleases {
                     sha256: Some(archive.get("checksum_sha256")?.as_str()?.to_owned()),
                     checksums_url: None,
                     signature_url: None,
+                    layout: Layout::Folder,
+                    parts: Vec::new(),
                 })
             })
             .collect())
@@ -263,4 +303,235 @@ fn java_version(major: &str, resource: &str) -> Option<Version> {
         return None;
     }
     Some(Version::new(major, parts.next()??, parts.next()??))
+}
+
+/// The releases of Rust, from the list of those its project ever published.
+#[derive(Debug, Clone)]
+pub struct RustReleases {
+    /// `https://static.rust-lang.org`.
+    pub base: String,
+}
+
+impl Default for RustReleases {
+    fn default() -> Self {
+        RustReleases {
+            base: "https://static.rust-lang.org".to_owned(),
+        }
+    }
+}
+
+/// What the functions are compiled for (`[function]`), and since when Rust
+/// publishes its standard library for it.
+const FUNCTIONS: (&str, u64) = ("wasm32-wasip2", 82);
+
+#[async_trait]
+impl ReleaseSource for RustReleases {
+    async fn releases(&self, fetch: &dyn Fetch, platform: Platform) -> HostrixResult<Vec<Release>> {
+        let text = fetch.text(&format!("{}/manifests.txt", self.base)).await?;
+        let arch = if platform.arch == "x64" {
+            "x86_64"
+        } else {
+            "aarch64"
+        };
+        let system = if platform.os == "darwin" {
+            "apple-darwin"
+        } else {
+            "unknown-linux-gnu"
+        };
+        let host = format!("{arch}-{system}");
+        // `…/dist/2026-10-15/channel-rust-1.99.1.toml`, and the same as
+        // `1.99`, `stable`, `beta`…
+        let versions: std::collections::BTreeSet<Version> = text
+            .lines()
+            .filter_map(|line| {
+                line.rsplit_once("/channel-rust-")?
+                    .1
+                    .trim()
+                    .strip_suffix(".toml")?
+                    .parse::<Version>()
+                    .ok()
+            })
+            .filter(|version| version.is_stable() && version.patch.is_some())
+            .collect();
+        Ok(versions
+            .into_iter()
+            .map(|version| {
+                let part = |name: &str, target: &str| {
+                    let url = format!("{}/dist/{name}-{version}-{target}.tar.gz", self.base);
+                    Part {
+                        checksums_url: format!("{url}.sha256"),
+                        url,
+                    }
+                };
+                let compiler = part("rustc", &host);
+                let mut parts = vec![part("cargo", &host), part("rust-std", &host)];
+                let (functions, since) = FUNCTIONS;
+                if (version.major, version.minor) >= (1, Some(since)) {
+                    parts.push(part("rust-std", functions));
+                }
+                Release {
+                    version,
+                    url: compiler.url,
+                    sha256: None,
+                    checksums_url: Some(compiler.checksums_url),
+                    signature_url: None,
+                    layout: Layout::Component,
+                    parts,
+                }
+            })
+            .collect())
+    }
+}
+
+/// The SDKs of .NET, from the index of Microsoft: one list for each
+/// `major.minor`, that gives the checksums.
+#[derive(Debug, Clone)]
+pub struct DotnetReleases {
+    /// The list of the lists.
+    pub index: String,
+}
+
+impl Default for DotnetReleases {
+    fn default() -> Self {
+        DotnetReleases {
+            index:
+                "https://builds.dotnet.microsoft.com/dotnet/release-metadata/releases-index.json"
+                    .to_owned(),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct DotnetIndex {
+    #[serde(rename = "releases-index")]
+    lines: Vec<DotnetLine>,
+}
+
+#[derive(Deserialize)]
+struct DotnetLine {
+    #[serde(rename = "channel-version")]
+    channel: String,
+    #[serde(rename = "latest-sdk")]
+    newest: String,
+    #[serde(rename = "releases.json")]
+    releases: String,
+}
+
+#[derive(Deserialize)]
+struct DotnetLineReleases {
+    releases: Vec<DotnetRelease>,
+}
+
+#[derive(Deserialize)]
+struct DotnetRelease {
+    #[serde(default)]
+    sdk: Option<DotnetSdk>,
+    #[serde(default)]
+    sdks: Option<Vec<DotnetSdk>>,
+}
+
+#[derive(Deserialize)]
+struct DotnetSdk {
+    #[serde(default)]
+    version: Option<String>,
+    #[serde(default)]
+    files: Vec<DotnetFile>,
+}
+
+#[derive(Deserialize)]
+struct DotnetFile {
+    name: String,
+    #[serde(default)]
+    url: String,
+    #[serde(default)]
+    hash: String,
+}
+
+impl DotnetReleases {
+    async fn lines(&self, fetch: &dyn Fetch) -> HostrixResult<Vec<DotnetLine>> {
+        let index: DotnetIndex = read(&fetch.text(&self.index).await?)?;
+        Ok(index.lines)
+    }
+
+    async fn of(
+        &self,
+        lines: impl Iterator<Item = &DotnetLine>,
+        fetch: &dyn Fetch,
+        platform: Platform,
+    ) -> HostrixResult<Vec<Release>> {
+        let os = if platform.os == "darwin" {
+            "osx"
+        } else {
+            platform.os
+        };
+        let file = format!("dotnet-sdk-{os}-{}.tar.gz", platform.arch);
+        let mut found: Vec<Release> = Vec::new();
+        for line in lines {
+            let list: DotnetLineReleases = read(&fetch.text(&line.releases).await?)?;
+            let sdks = list.releases.into_iter().flat_map(|release| {
+                release
+                    .sdks
+                    .unwrap_or_default()
+                    .into_iter()
+                    .chain(release.sdk)
+            });
+            for sdk in sdks {
+                let version = sdk.version.and_then(|v| v.parse::<Version>().ok());
+                let Some(version) = version.filter(Version::is_stable) else {
+                    continue;
+                };
+                let Some(file) = sdk.files.into_iter().find(|f| f.name == file) else {
+                    continue;
+                };
+                if file.hash.len() == 128 && !found.iter().any(|known| known.version == version) {
+                    found.push(Release {
+                        version,
+                        url: file.url,
+                        sha256: Some(file.hash),
+                        checksums_url: None,
+                        signature_url: None,
+                        layout: Layout::Root,
+                        parts: Vec::new(),
+                    });
+                }
+            }
+        }
+        Ok(found)
+    }
+}
+
+fn read<T: serde::de::DeserializeOwned>(text: &str) -> HostrixResult<T> {
+    serde_json::from_str(text)
+        .map_err(|e| HostrixError::Unavailable(format!("the index of .NET cannot be read: {e}")))
+}
+
+#[async_trait]
+impl ReleaseSource for DotnetReleases {
+    async fn releases(&self, fetch: &dyn Fetch, platform: Platform) -> HostrixResult<Vec<Release>> {
+        let lines = self.lines(fetch).await?;
+        self.of(lines.iter(), fetch, platform).await
+    }
+
+    async fn releases_for(
+        &self,
+        fetch: &dyn Fetch,
+        platform: Platform,
+        request: &RuntimeRequest,
+    ) -> HostrixResult<Vec<Release>> {
+        // More than a megabyte each: the one that has what is asked.
+        let lines = self.lines(fetch).await?;
+        let newest: Vec<Version> = lines
+            .iter()
+            .filter_map(|line| line.newest.parse().ok())
+            .collect();
+        let wanted = match request.resolve(&newest) {
+            Some(version) => Some((version.major, version.minor)),
+            None => (request.requirement.line()).map(|v| (v.major, v.minor.or(Some(0)))),
+        };
+        let has = |line: &&DotnetLine| {
+            let of = line.channel.parse::<Version>().ok();
+            of.map(|v| (v.major, v.minor)) == wanted
+        };
+        self.of(lines.iter().filter(has), fetch, platform).await
+    }
 }

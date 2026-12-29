@@ -118,6 +118,42 @@ fn several_binaries_need_a_choice() {
     let reasons = found.detection.reasons.join(" | ");
     assert!(reasons.contains("`server`, `worker`"), "{reasons}");
 
+    // What started it elsewhere decides, as it did there.
+    let with = |web: &str| {
+        let web = format!("release: ./migrate\nweb: {web}\n");
+        let files = [files[0], files[1], files[2], ("Procfile", web.as_str())];
+        let (_tmp, dir) = project("tools", &files);
+        rust(&dir)
+    };
+    let command = "LOG=info exec ./target/release/server --port $PORT";
+    let found = with(command);
+    assert_eq!(found.hints.run.as_deref(), Some(command));
+    assert_eq!(found.detection.confidence, 95);
+    let build = found.hints.build.unwrap();
+    assert!(build.ends_with(" --bin server"), "{build}");
+    // Built otherwise: what cargo makes here is not what serves.
+    let found = with("cd site && exec target/release/site");
+    assert_eq!(found.hints.run, None);
+    let reasons = found.detection.reasons.join(" | ");
+    assert!(
+        reasons.contains("Procfile is not a binary of this"),
+        "{reasons}"
+    );
+    // A Dockerfile makes it then, rather than the command line tool beside it.
+    let tool = [
+        ("Cargo.toml", "[package]\nname = \"tool\"\n"),
+        ("src/main.rs", MAIN),
+        ("Dockerfile", "FROM debian\nEXPOSE 8080\n"),
+        ("Procfile", "web: exec bin/tool serve site\n"),
+    ];
+    let stack = |files: &[(&str, &str)]| {
+        let (_tmp, dir) = project("tool", files);
+        let chosen = analyze(&dir, None).unwrap().chosen.unwrap();
+        chosen.finding.detection.stack
+    };
+    assert_eq!(stack(&tool), Stack::Docker);
+    assert_eq!(stack(&tool[..3]), Stack::Rust);
+
     // default-run decides.
     let (_tmp, dir) = project(
         "tools",
@@ -1765,4 +1801,50 @@ fn a_rust_workspace_with_several_binaries_stays_at_its_root() {
             .iter()
             .any(|r| r.contains("[workspace.metadata.hostrix] bin"))
     );
+}
+
+/// What Heroku starts, without what is only there.
+#[test]
+fn a_procfile_says_what_starts() {
+    let run = |files: &[(&str, &str)]| {
+        let (_tmp, dir) = project("app", files);
+        let chosen = analyze(&dir, None).unwrap().chosen.unwrap();
+        chosen.finding.hints.run.unwrap()
+    };
+    let package = r#"{"scripts":{"start":"nodemon"},"dependencies":{"express":"5"}}"#;
+    let node = |web: &str| run(&[("package.json", package), ("Procfile", web)]);
+    assert_eq!(node("web: node dist/server.js\n"), "node dist/server.js");
+    assert_eq!(node("web: bin/boot\n"), "npm run start");
+    assert_eq!(node("worker: node queue.js\n"), "npm run start");
+
+    let php = |web: &str| {
+        let files = [
+            ("composer.json", "{}"),
+            ("web/index.php", ""),
+            ("Procfile", web),
+        ];
+        run(&files)
+    };
+    let served = php("web: vendor/bin/heroku-php-nginx -C nginx.conf web/\n");
+    assert_eq!(served, "php -S 0.0.0.0:$PORT -t web");
+    let refused = php("web: vendor/bin/heroku-php-apache2 ../$(id)\n");
+    assert!(refused.contains("-t . "), "{refused}");
+    assert_eq!(php("web: frankenphp run\n"), "frankenphp run");
+}
+
+#[test]
+fn the_port_of_an_image_is_that_of_the_web() {
+    let port = |text: &str| {
+        let (_tmp, dir) = project("app", &[("Dockerfile", text)]);
+        crate::docker::detect(&dir).unwrap().unwrap().hints.port
+    };
+    assert_eq!(port("FROM a\nEXPOSE 443/tcp 80\n"), Some(80));
+    assert_eq!(port("FROM a\nEXPOSE 5432\nEXPOSE 8080\n"), Some(8080));
+    assert_eq!(port("FROM a\nEXPOSE 9000 9001\n"), Some(9000));
+    assert_eq!(
+        port("FROM a\nENV X=1 PORT=\"7000\"\nEXPOSE 80\n"),
+        Some(7000)
+    );
+    assert_eq!(port("FROM a\nENV PORT 7000\n"), Some(7000));
+    assert_eq!(port("FROM a\nENV PORT=7000\nFROM b\n"), None);
 }

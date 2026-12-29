@@ -23,7 +23,7 @@ use hostrix_dependency::choice::image_of;
 use hostrix_dependency::{Runtime, RuntimeRequest};
 use hostrix_manifest::Plan;
 
-use crate::ContainerEngine;
+use crate::{ContainerEngine, DEFAULT_USER};
 
 /// The name the generated Dockerfile takes in the context.
 pub const GENERATED: &str = "Dockerfile.hostrix";
@@ -141,15 +141,41 @@ pub fn context(dir: &Path, extra: Option<(&str, &str)>) -> HostrixResult<Vec<u8>
         }
     }
     if let Some((name, content)) = extra {
-        let mut header = tar::Header::new_gnu();
-        header.set_size(content.len() as u64);
-        header.set_mode(0o644);
-        header.set_cksum();
-        tar.append_data(&mut header, name, content.as_bytes())?;
+        add(&mut tar, name, content)?;
     }
     let mut bytes = tar.into_inner()?;
     bytes.flush()?;
     Ok(bytes)
+}
+
+/// Adds the text file `name` to `tar`.
+pub(crate) fn add(tar: &mut tar::Builder<Vec<u8>>, name: &str, content: &str) -> HostrixResult<()> {
+    let mut header = tar::Header::new_gnu();
+    header.set_size(content.len() as u64);
+    header.set_mode(0o644);
+    header.set_cksum();
+    tar.append_data(&mut header, name, content.as_bytes())?;
+    Ok(())
+}
+
+/// Where the applications of the images HOSTRIX writes keep their own files.
+const HOME: &str = "/home/app";
+
+/// Added to the image of a project that would run as root: HOSTRIX does not
+/// run it so. What it may write to, as root would have, is then of its user:
+/// the folder it starts in, and those of the usual servers (nginx, Apache,
+/// Caddy). The libraries and the large files stay as they are, not to be in
+/// the image twice.
+fn not_root() -> String {
+    format!(
+        "USER 0\n\
+         RUN here=\"$PWD\"; [ \"$here\" != / ] || here=; \
+         for dir in $here /run /var/run /var/cache /var/log /var/lib/nginx /data /config; do \
+         [ ! -d \"$dir\" ] || find \"$dir/\" -xdev \
+         \\( -name node_modules -o -name vendor -o -name .venv -o -name venv \\) -prune -o \
+         \\( -type d -o -size -40960 \\) -exec chown -h {DEFAULT_USER} {{}} + ; done\n\
+         USER {DEFAULT_USER}\n"
+    )
 }
 
 /// A shell command as an exec-form JSON array, for `CMD`.
@@ -281,8 +307,16 @@ pub fn generate(plan: &Plan, requests: &[RuntimeRequest]) -> HostrixResult<Strin
     let _ = writeln!(text, "FROM {image}");
     // Before the project: kept from a build to the next.
     text.push_str(&beside(plan.build.as_deref().unwrap_or_default(), requests));
-    let _ = writeln!(text, "WORKDIR /app");
-    let _ = writeln!(text, "COPY . .");
+    // The application writes to its own folder: Laravel, Rails, Next.js… do
+    // not start otherwise. Its user has a name, that Java asks for.
+    let (id, group) = DEFAULT_USER.split_once(':').unwrap_or((DEFAULT_USER, "0"));
+    let _ = writeln!(
+        text,
+        "RUN echo app:x:{id}:{group}::{HOME}:/bin/sh >> /etc/passwd && \
+         echo app:x:{group}: >> /etc/group && mkdir -p /app {HOME} && \
+         chown {DEFAULT_USER} /app {HOME}\nWORKDIR /app\nENV HOME={HOME}"
+    );
+    let _ = writeln!(text, "COPY --chown={DEFAULT_USER} . .");
     // What the project installs for itself, as in a native build.
     let _ = writeln!(
         text,
@@ -298,8 +332,15 @@ pub fn generate(plan: &Plan, requests: &[RuntimeRequest]) -> HostrixResult<Strin
         let _ = writeln!(text, "ENV {}", building.join(" "));
     }
     if let Some(build) = &plan.build {
-        let _ = writeln!(text, "RUN {build}");
+        // Given to it in the same layer: the files are in the image once.
+        // Its group writes there too: with a volume, the user is another.
+        let _ = writeln!(
+            text,
+            "RUN trap 'chown -Rh {DEFAULT_USER} /app {HOME}; chmod -R g+rwX /app {HOME}' EXIT; \
+             {build}"
+        );
     }
+    let _ = writeln!(text, "USER {DEFAULT_USER}");
     let mut env = vec![format!("PORT={port}"), "HOST=0.0.0.0".to_owned()];
     env.extend(
         pairs(plan.production())
@@ -346,6 +387,7 @@ pub async fn build(
             (GENERATED.to_owned(), Some(text))
         }
     };
+    let own = generated.is_none();
     let dir = dir.to_path_buf();
     let tar = tokio::task::spawn_blocking(move || {
         context(&dir, generated.as_deref().map(|text| (GENERATED, text)))
@@ -353,5 +395,15 @@ pub async fn build(
     .await
     .map_err(|e| HostrixError::other(e.to_string()))??;
     logs.line(&format!("sending a context of {} KiB", tar.len() / 1024));
-    engine.build(tar, &dockerfile, image, logs).await
+    engine.build(tar, &dockerfile, image, logs).await?;
+    if own && engine.user_of(image).await?.is_none() {
+        logs.line(&format!(
+            "it would run as root: HOSTRIX runs it as {DEFAULT_USER}, who may write to its folder"
+        ));
+        // An image without a shell has nothing to be given: it stays as it is.
+        if let Err(error) = engine.add_to(image, &not_root()).await {
+            tracing::debug!(%image, %error, "its folder stays that of root");
+        }
+    }
+    Ok(())
 }

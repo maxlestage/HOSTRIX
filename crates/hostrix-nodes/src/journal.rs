@@ -364,6 +364,7 @@ pub(crate) mod tests {
         let build = BuildId::new();
         (
             InstanceSpec {
+                listens: None,
                 placement: Default::default(),
                 instance: InstanceId::new(),
                 app: AppId::new(),

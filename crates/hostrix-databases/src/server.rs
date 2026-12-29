@@ -376,6 +376,8 @@ impl Server {
         }
         let limit = |much: u64| u32::try_from(much).ok().filter(|much| *much > 0);
         let spec = ContainerSpec {
+            inside: None,
+            group: None,
             name,
             image,
             command: Some(launch.command),

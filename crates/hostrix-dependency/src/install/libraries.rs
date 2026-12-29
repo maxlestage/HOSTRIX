@@ -20,7 +20,23 @@ pub fn asked_by(runtime: Runtime, version: &Version) -> Option<&'static str> {
     (runtime == Runtime::Node && version.major >= NEEDS_ATOMIC).then_some(ATOMIC)
 }
 
-/// Whether the server whose root is `root` has the library `name`.
+/// What .NET writes dates, numbers and names of every language with; the end
+/// of its name is its version.
+pub const ICU: &str = "libicuuc.so.";
+
+/// What Rust asks of the server besides itself.
+pub const LINKS: &str = "a C compiler links its programs: `apt install gcc libc6-dev` on Debian \
+                         and Ubuntu, `dnf install gcc` on Red Hat and Fedora";
+
+/// Whether the server whose root is `root` links programs.
+pub fn links(root: &Path) -> bool {
+    ["usr/bin/cc", "usr/local/bin/cc"]
+        .iter()
+        .any(|cc| root.join(cc).exists())
+}
+
+/// Whether the server whose root is `root` has the library `name` (whatever
+/// its version when it ends with a dot).
 pub fn has(root: &Path, name: &str) -> bool {
     let folder = |parent: &str| root.join(parent);
     let of_debian = |parent: &str| {
@@ -37,7 +53,15 @@ pub fn has(root: &Path, name: &str) -> bool {
     .into_iter()
     .chain(of_debian("usr/lib"))
     .chain(of_debian("lib"))
-    .any(|folder| folder.join(name).exists())
+    .any(|folder| {
+        if !name.ends_with('.') {
+            return folder.join(name).exists();
+        }
+        let files = std::fs::read_dir(folder).into_iter().flatten().flatten();
+        files
+            .into_iter()
+            .any(|file| file.file_name().to_string_lossy().starts_with(name))
+    })
 }
 
 /// How to install `name`, by the distributions.

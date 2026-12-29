@@ -117,14 +117,15 @@ pub fn image_of(request: &RuntimeRequest) -> Option<String> {
 
 /// Decides how a project of `requests` runs on a server of `capabilities`.
 /// `asked` is the mode of `hostrix.toml`, `dockerfile` whether the project
-/// brings its own image, `installable` whether HOSTRIX can install a
-/// runtime by itself.
+/// brings its own image, `installable` whether HOSTRIX can install what a
+/// request asks for by itself, or else why it cannot, when there is more to
+/// say.
 pub fn choose(
     requests: &[RuntimeRequest],
     capabilities: &Capabilities,
     asked: Option<ExecutionMode>,
     dockerfile: bool,
-    installable: impl Fn(Runtime) -> bool,
+    installable: impl Fn(&RuntimeRequest) -> Result<(), Option<String>>,
 ) -> HostrixResult<Decision> {
     let mut reasons = Vec::new();
     let engine = capabilities.engine.as_ref();
@@ -141,19 +142,21 @@ pub fn choose(
             .runtimes
             .get(&request.runtime)
             .filter(|version| request.requirement.matches(version));
-        match present {
-            Some(version) => reasons.push(format!(
+        if let Some(version) = present {
+            reasons.push(format!(
                 "{} {version} is on the server ({} asks {})",
                 request.runtime, request.source, request.requirement
-            )),
-            None if installable(request.runtime) => {
-                reasons.push(format!(
-                    "{} {} will be installed",
-                    request.runtime, request.requirement
-                ));
+            ));
+            continue;
+        }
+        let asked = format!("{} {}", request.runtime, request.requirement);
+        match installable(request) {
+            Ok(()) => {
+                reasons.push(format!("{asked} will be installed"));
                 to_install.push(request.clone());
             }
-            None => missing.push(format!("{} {}", request.runtime, request.requirement)),
+            Err(None) => missing.push(asked),
+            Err(Some(why)) => missing.push(format!("{asked} ({why})")),
         }
     }
     let native_possible = missing.is_empty() && !dockerfile;
@@ -211,10 +214,7 @@ pub fn choose(
     }
     container(
         reasons,
-        format!(
-            "HOSTRIX cannot install {} natively: a container",
-            missing.join(", ")
-        ),
+        format!("HOSTRIX cannot install {}: a container", missing.join(", ")),
     )
 }
 
@@ -243,8 +243,28 @@ pub struct SystemProbe;
 /// Runs `program args`, answering its output (both streams) when it
 /// succeeds within five seconds.
 pub(crate) async fn output_of(program: &str, args: &[&str]) -> Option<String> {
-    let run = tokio::process::Command::new(program)
-        .args(args)
+    said(tokio::process::Command::new(program).args(args)).await
+}
+
+/// The same, where the builds look for their programs, and without a home
+/// folder: what one user installed for themself (rustup, nvm…) is not there
+/// for them.
+async fn for_builds(program: &str, args: &[&str]) -> Option<String> {
+    let path = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+    let found = path
+        .split(':')
+        .map(|folder| std::path::Path::new(folder).join(program))
+        .find(|file| file.is_file())?;
+    let mut command = tokio::process::Command::new(found);
+    command.args(args).env("PATH", path).env("HOME", "/");
+    for kept in ["RUSTUP_HOME", "CARGO_HOME", "RUSTUP_TOOLCHAIN"] {
+        command.env_remove(kept);
+    }
+    said(&mut command).await
+}
+
+async fn said(command: &mut tokio::process::Command) -> Option<String> {
+    let run = command
         .stdin(std::process::Stdio::null())
         .kill_on_drop(true)
         .output();
@@ -280,9 +300,10 @@ impl Probe for SystemProbe {
                 break;
             }
         }
-        let tools: [(Runtime, &str, &[&str]); 11] = [
+        let tools: [(Runtime, &str, &[&str]); 12] = [
             (Runtime::Node, "node", &["--version"]),
             (Runtime::Bun, "bun", &["--version"]),
+            (Runtime::Deno, "deno", &["--version"]),
             // Debian and others split it: without these, nothing installs.
             (
                 Runtime::Python,
@@ -303,7 +324,7 @@ impl Probe for SystemProbe {
             (Runtime::Facile, "facile", &["version"]),
         ];
         for (runtime, program, args) in tools {
-            if let Some(version) = output_of(program, args)
+            if let Some(version) = for_builds(program, args)
                 .await
                 .as_deref()
                 .and_then(version_in)

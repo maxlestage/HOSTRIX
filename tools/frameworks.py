@@ -1,0 +1,301 @@
+#!/usr/bin/env python3
+"""The projects of the usual frameworks, deployed as their own tools write them.
+
+    cargo build --release -p hostrixd
+    tools/frameworks.py                       # all of them, natively and in containers
+    tools/frameworks.py --mode native next laravel
+    tools/frameworks.py --list
+
+Each project is made now, by the newest version of the tool of its framework
+(`npx create-next-app`, `composer create-project`, `rails new`…), pushed as it
+is to a real hostrixd, then asked through the proxy, as over HTTPS. What people
+start from changes without asking HOSTRIX: this says so before they do.
+
+Needs git, openssl, Docker (for the containers), and the tools of the frameworks
+asked: Node.js, Python, PHP and Composer, Ruby, .NET, and nothing but the
+standard library of Python for itself.
+"""
+
+import argparse
+import concurrent.futures
+import dataclasses
+import http.client
+import json
+import os
+import pathlib
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+import load
+from load import EMAIL, PASSWORD, Load, say
+
+BOTH = ("native", "container")
+NPX = "npx --yes"
+
+
+@dataclasses.dataclass
+class Project:
+    """How it is made, in an empty folder, and what it then answers."""
+
+    make: str = ""
+    files: dict = dataclasses.field(default_factory=dict)
+    path: str = "/"
+    says: str = ""
+    modes: tuple = BOTH
+    env: dict = dataclasses.field(default_factory=dict)
+
+
+DOCKERFILE_NODE = """FROM node:lts-slim
+WORKDIR /srv
+{user}COPY . .
+EXPOSE 3000
+CMD ["node", "server.js"]
+"""
+# Listens on its own port, whatever $PORT is, and writes beside itself.
+WRITES = """require("fs").appendFileSync("visits.txt", "1");
+require("http").createServer((_, answer) => answer.end("user " + process.getuid())).listen(3000);
+"""
+
+PROJECTS = {
+    # Node.js.
+    "express": Project(
+        files={
+            "package.json": '{"name":"app","scripts":{"start":"node index.js"},"dependencies":{"express":"*"}}',
+            "index.js": 'const app = require("express")();\n'
+                        'app.set("trust proxy", true);\n'
+                        'app.get("/", (q, r) => r.send(`Hello ${q.protocol} ${process.env.NODE_ENV}`));\n'
+                        "app.listen(process.env.PORT || 3000);\n",
+        },
+        says="Hello https production"),
+    "next": Project(make=f"{NPX} create-next-app@latest . --yes --skip-install --disable-git", says="<html"),
+    "vite": Project(make=f"{NPX} create-vite@latest . --template react --no-interactive", path="/deep/link", says='id="root"'),
+    "astro": Project(make=f"{NPX} create-astro@latest . --template minimal --no-install --no-git --yes", says="<html"),
+    "angular": Project(
+        make=f"{NPX} @angular/cli@latest new app --directory . --defaults --skip-git --skip-install --ssr",
+        says="ng-version"),
+    "nest": Project(make=f"{NPX} @nestjs/cli@latest new . --skip-git --skip-install --package-manager npm", says="Hello World!"),
+    # Deno.
+    "deno": Project(
+        files={"deno.json": '{"imports": {"hono": "npm:hono@4"}}',
+               "main.ts": 'import { Hono } from "hono";\n\nconst app = new Hono();\n'
+                          'app.get("/", (c) => c.text("Hello Deno"));\nDeno.serve(app.fetch);\n'},
+        says="Hello Deno"),
+    "fresh": Project(make=f"{NPX} deno run -Ar jsr:@fresh/init --force .", says="<html"),
+    # Python.
+    "flask": Project(
+        files={"requirements.txt": "flask\n",
+               "app.py": "from flask import Flask\n\napp = Flask(__name__)\n\n\n"
+                         '@app.route("/")\ndef hello():\n    return "Hello, World!"\n'},
+        says="Hello, World!"),
+    "fastapi": Project(
+        files={"requirements.txt": "fastapi[standard]\n",
+               "main.py": "from fastapi import FastAPI, Request\n\napp = FastAPI()\n\n\n"
+                          '@app.get("/")\ndef root(request: Request):\n    return {"at": str(request.base_url)}\n'},
+        says="https://fastapi-"),
+    "django": Project(
+        make="python3 -m venv ../venv && ../venv/bin/pip install -q django && ../venv/bin/django-admin startproject mysite . "
+             "&& sed -i 's/^ALLOWED_HOSTS = .*/ALLOWED_HOSTS = [\"*\"]/' mysite/settings.py && echo django > requirements.txt",
+        says="install worked successfully"),
+    # PHP.
+    "laravel": Project(
+        make="composer create-project --quiet --no-install --no-scripts laravel/laravel .",
+        says="<html",
+        env={"APP_KEY": "base64:a2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2s=",
+             "SESSION_DRIVER": "file", "CACHE_STORE": "file"}),
+    "php": Project(files={"index.php": '<?php echo "Hello PHP";\n'}, says="Hello PHP"),
+    # Ruby.
+    "rails": Project(
+        make="gem install --silent --no-document --install-dir ../gems rails && "
+             "GEM_HOME=$PWD/../gems ../gems/bin/rails new . --name=app --minimal --skip-git --skip-bundle --skip-docker "
+             "&& rm -rf .git",
+        # The page that says it is well: there is no other yet.
+        path="/up", says="green", env={"SECRET_KEY_BASE": "0" * 64}, modes=("container",)),
+    # Others.
+    "gin": Project(
+        make="go mod tidy",
+        files={"go.mod": "module example.com/app\n\ngo 1.25\n",
+               "main.go": 'package main\n\nimport "github.com/gin-gonic/gin"\n\nfunc main() {\n\tr := gin.Default()\n'
+                          '\tr.GET("/", func(c *gin.Context) { c.String(200, "Hello Gin") })\n\tr.Run()\n}\n'},
+        says="Hello Gin"),
+    "axum": Project(
+        files={"Cargo.toml": '[package]\nname = "app"\nversion = "0.1.0"\nedition = "2024"\n\n[dependencies]\n'
+                             'axum = "*"\ntokio = { version = "1", features = ["full"] }\n',
+               "src/main.rs": 'use axum::{Router, routing::get};\n\n#[tokio::main]\nasync fn main() {\n'
+                              '    let app = Router::new().route("/", get(|| async { "Hello Axum" }));\n'
+                              '    let port = std::env::var("PORT").unwrap();\n'
+                              '    let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{port}")).await.unwrap();\n'
+                              "    axum::serve(listener, app).await.unwrap();\n}\n"},
+        says="Hello Axum"),
+    "rust-function": Project(make=f"cp -r {load.ROOT}/templates/rust-function/. .", says="", modes=("native",)),
+    "dotnet": Project(make="dotnet new web --name app --output .", says="Hello World!"),
+    "spring": Project(
+        make="curl -fsS 'https://start.spring.io/starter.tgz?dependencies=web&type=maven-project' | tar xz && "
+             "dir=$(dirname $(find src/main/java -name '*Application.java')) && "
+             "{ grep ^package $dir/*Application.java; cat ../Home.java; } > $dir/Home.java",
+        files={"../Home.java": "import org.springframework.web.bind.annotation.*;\n"
+                               "import org.springframework.web.servlet.support.ServletUriComponentsBuilder;\n\n"
+                               "@RestController\nclass Home {\n"
+                               '    @GetMapping("/")\n    String home() {\n'
+                               '        return "at " + ServletUriComponentsBuilder.fromCurrentRequest().toUriString();\n    }\n}\n'},
+        says="at https://spring-"),
+    # Images, as they are written for Docker.
+    "nginx": Project(
+        files={"Dockerfile": "FROM nginx:alpine\nCOPY index.html /usr/share/nginx/html/\nEXPOSE 80\n", "index.html": "Hello nginx\n"},
+        says="Hello nginx", modes=("container",)),
+    "image-of-root": Project(
+        files={"Dockerfile": DOCKERFILE_NODE.format(user=""), "server.js": WRITES}, says="user 10001", modes=("container",)),
+    "image-with-user": Project(
+        files={"Dockerfile": DOCKERFILE_NODE.format(user="RUN chown node .\nUSER node\n"), "server.js": WRITES},
+        says="user 1000", modes=("container",)),
+}
+
+
+class Frameworks(Load):
+    """A hostrixd given real projects instead of a small program."""
+
+    def prepare(self):
+        self.config = self.folder / "hostrix.toml"
+        key, mirror = self.folder / "app.pem", self.folder / "git"
+        (mirror / "acme").mkdir(parents=True)
+        load.run("openssl", "genrsa", "-out", str(key), "2048")
+        github = load.Server(("127.0.0.1", 0), load.GitHub)
+        load.threading.Thread(target=github.serve_forever, daemon=True).start()
+        self.config.write_text(load.CONFIG.format(
+            data=self.folder / "data", parallel=self.options.parallel, **self.ports, mirror=mirror,
+            github=f"http://127.0.0.1:{github.server_port}", key=key, secret=load.WEBHOOKS))
+        self.program("--create-owner", EMAIL, "--name", "Owner", env={"HOSTRIX_OWNER_PASSWORD": PASSWORD})
+        self.commits = {}
+
+    def make(self, name):
+        """Has the project `name` made, in a repository; why it is not."""
+        project, top = PROJECTS[name], self.folder / "projects" / name
+        folder = top / "app"
+        folder.mkdir(parents=True)
+        for file, text in project.files.items():
+            (folder / file).parent.mkdir(parents=True, exist_ok=True)
+            (folder / file).write_text(text)
+        if project.make:
+            made = subprocess.run(["bash", "-ec", project.make], cwd=folder, capture_output=True, text=True,
+                                  stdin=subprocess.DEVNULL, timeout=900, env={**os.environ, "CI": "1"})
+            if made.returncode:
+                return (made.stdout + made.stderr)[-1500:]
+        said = ""
+        for table, given in (("build.env", dict(self.options.build_env)), ("env", project.env)):
+            if given:
+                said += f"[{table}]\n" + "".join(f"{key} = {json.dumps(value)}\n" for key, value in given.items())
+        if said:
+            (folder / "hostrix.toml").write_text(said)
+        shutil.rmtree(folder / ".git", ignore_errors=True)
+        who = {f"GIT_{role}_{what}": value for role in ("AUTHOR", "COMMITTER")
+               for what, value in (("NAME", "Trial"), ("EMAIL", "trial@example.com"))}
+        git = lambda *words: load.run("git", *words, cwd=folder, env={**os.environ, **who})
+        git("init", "-q", "-b", "main")
+        git("add", "-A")
+        git("commit", "-q", "-m", "As it was made")
+        self.commits[name] = git("rev-parse", "HEAD").strip()
+        for mode in project.modes:
+            git("clone", "-q", "--bare", ".", str(self.folder / "git/acme" / f"{name}-{mode}.git"))
+        return None
+
+    def ask(self, app, path):
+        """What a visitor gets."""
+        link = http.client.HTTPConnection("127.0.0.1", self.ports["proxy"], timeout=60)
+        try:
+            link.request("GET", path, headers={"host": f"{app}.apps.test", "accept": "text/html,*/*"})
+            answer = link.getresponse()
+            return answer.status, answer.read().decode(errors="replace")
+        except OSError as error:
+            return 0, str(error)
+        finally:
+            link.close()
+
+    def tried(self, name, mode, within=1500):
+        """Deploys it: `None`, or what is wrong."""
+        project, app = PROJECTS[name], f"{name}-{mode}"
+        made, _ = self.api.good("POST", "/v1/apps", {"name": app, "repository": f"acme/{app}", "branch": "main"})
+        at = f"/v1/apps/{made['id']}"
+        self.api.good("POST", f"{at}/mode", {"mode": mode})
+        self.pushed(f"acme/{app}", self.commits[name])
+        until = time.monotonic() + within
+        while True:
+            time.sleep(2)
+            said, _ = self.api.good("GET", f"{at}/deployments")
+            if said and said[0]["status"] in ("succeeded", "failed", "cancelled"):
+                break
+            if time.monotonic() > until:
+                return f"not deployed in {within} s"
+        if said[0]["status"] != "succeeded":
+            return self.with_logs(at, f"{said[0]['status']}: {said[0].get('error')}")
+        status, text = self.ask(app, project.path)
+        # The trial has no certificate: what depends on HTTPS says `http` here.
+        expected = project.says
+        if status != 200 or not any(wanted in text for wanted in (expected, expected.replace("https", "http"))):
+            return self.with_logs(at, f"{project.path} answers {status}: {text[:300]}")
+        return None
+
+    def with_logs(self, at, why):
+        status, lines, _ = self.api.call("GET", f"{at}/logs?limit=30")
+        lines = [line.get("line", "") for line in lines] if status == 200 and isinstance(lines, list) else []
+        return "\n".join([why, *(f"    | {line[:300]}" for line in lines)])
+
+
+def main():
+    words = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    words.add_argument("names", nargs="*", metavar="NAME", help="those to try; none: all")
+    words.add_argument("--list", action="store_true", help="say their names, and stop")
+    words.add_argument("--mode", choices=BOTH, action="append", help="natively or in a container; none: both")
+    words.add_argument("--hostrixd", default=str(load.ROOT / "target/release/hostrixd"))
+    words.add_argument("--parallel", type=int, default=2, help="builds at once")
+    words.add_argument("--build-env", action="append", default=[], metavar="NAME=VALUE",
+                       type=lambda text: tuple(text.split("=", 1)), help="for the builds of this machine alone")
+    words.add_argument("--keep", type=pathlib.Path, help="work in this folder, and leave it")
+    options = words.parse_args()
+    if options.list:
+        return print("\n".join(PROJECTS))
+    names, modes = options.names or list(PROJECTS), options.mode or BOTH
+    if unknown := [name for name in names if name not in PROJECTS]:
+        raise SystemExit(f"unknown: {', '.join(unknown)} (--list says them)")
+    wrong = 0
+    # Stopped from outside, it still stops what it started.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit("stopped"))
+    with tempfile.TemporaryDirectory(prefix="hostrix-frameworks-", ignore_cleanup_errors=True) as folder:
+        if options.keep:
+            options.keep.mkdir(parents=True)
+        trial = Frameworks((options.keep or pathlib.Path(folder)).resolve(), options)
+
+        def one(name):
+            mine = [mode for mode in PROJECTS[name].modes if mode in modes]
+            if not mine:
+                return []
+            why = trial.make(name)
+            if why:
+                return [(name, "made", 0, why)]
+            results = []
+            for mode in mine:
+                since = time.monotonic()
+                why = trial.tried(name, mode)
+                results.append((name, mode, time.monotonic() - since, why))
+                say(f"{'✗' if why else '✓'} {name}, {mode}: {time.monotonic() - since:.0f} s")
+            return results
+
+        try:
+            trial.prepare()
+            trial.start()
+            with concurrent.futures.ThreadPoolExecutor(options.parallel + 1) as pool:
+                for results in pool.map(one, names):
+                    for name, mode, took, why in results:
+                        wrong += why is not None
+                        print(f"{'✗' if why else '✓'} {name:16} {mode:10} {took:5.0f} s" + (f"\n{why}" if why else ""), flush=True)
+            trial.stop()
+        finally:
+            trial.end()
+    if wrong:
+        raise SystemExit(f"{wrong} not deployed as made")
+
+
+if __name__ == "__main__":
+    main()

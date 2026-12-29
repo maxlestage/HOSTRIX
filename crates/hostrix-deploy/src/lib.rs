@@ -760,8 +760,16 @@ impl Deployer {
             dockerfile,
             &requests,
             &capabilities,
-            |runtime| installer.as_ref().is_some_and(|i| i.provides(runtime)),
+            |request| {
+                installer
+                    .as_ref()
+                    .map_or(Err(None), |i| i.can_install(request))
+            },
         )?;
+        if selection.mode == ExecutionMode::Container && dockerfile {
+            // Its own image is what runs, not what its language does usually.
+            plan.take_from_image(&project)?;
+        }
         if selection.mode == ExecutionMode::Native && !plan.volumes.is_empty() {
             let names: Vec<&str> = plan.volumes.iter().map(|v| v.name.as_str()).collect();
             return Err(HostrixError::invalid(format!(
@@ -874,6 +882,7 @@ impl Deployer {
         // The runtimes HOSTRIX installs, first in the PATH of the build and
         // of the instances.
         let mut runtime_bins: Vec<String> = Vec::new();
+        let mut runtime_env: BTreeMap<String, String> = BTreeMap::new();
         // The version of each, that the dependencies kept depend on.
         let mut versions: BTreeMap<String, String> = requests
             .iter()
@@ -902,7 +911,7 @@ impl Deployer {
                     .get(&r.runtime)
                     .is_some_and(|version| r.requirement.matches(version))
             })
-            .filter(|r| installer.as_ref().is_some_and(|i| i.provides(r.runtime)))
+            .filter(|r| installer.as_ref().is_some_and(|i| i.can_install(r).is_ok()))
             .collect();
         match (&self.toolbox.installer, native) {
             (_, false) => t.skip("the image brings its runtime"),
@@ -923,12 +932,18 @@ impl Deployer {
                         log.line(&line);
                     }
                     bins.push(installed.bin.display().to_string());
+                    if mode::runs_with(&plan, request.runtime) {
+                        runtime_bins.push(installed.bin.display().to_string());
+                    }
+                    runtime_env.extend(installed.env);
                     versions.insert(
                         format!("runtime.{}", installed.runtime),
                         installed.version.to_string(),
                     );
                 }
-                runtime_bins.clone_from(&bins);
+                for (name, value) in &runtime_env {
+                    env.entry(name.clone()).or_insert_with(|| value.clone());
+                }
                 bins.push(
                     env.get("PATH")
                         .cloned()
@@ -1198,6 +1213,9 @@ impl Deployer {
             },
             run_names.variables().into_iter().collect(),
         );
+        for (name, value) in runtime_env {
+            frozen.env.entry(name).or_insert(value);
+        }
         if !runtime_bins.is_empty() {
             let rest = frozen
                 .env

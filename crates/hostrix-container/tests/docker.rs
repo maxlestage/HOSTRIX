@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use hostrix_container::{
-    BuildLimits, ContainerEngine as _, ContainerRuntime, DOCKER_SOCKET, DockerEngine,
+    BuildLimits, ContainerEngine as _, ContainerRuntime, DOCKER_SOCKET, DockerEngine, image,
 };
 use hostrix_contracts::model::{
     Artifact, ExecutionMode, InstanceSpec, ResourceLimits, VolumeMount,
@@ -19,6 +19,7 @@ use hostrix_storage::Storage;
 
 fn alpine(app: AppId, port: u16, command: &str) -> InstanceSpec {
     InstanceSpec {
+        listens: None,
         placement: Default::default(),
         instance: InstanceId::new(),
         app,
@@ -81,6 +82,60 @@ async fn an_application_writes_in_its_volume_and_the_server_keeps_it() {
     storage.replace(app, "data", put_back).unwrap();
     assert!(!written.exists() && folder.join("two").exists());
     assert!(storage.remove(app, "data").unwrap());
+}
+
+/// As most Dockerfiles are written: root, a port of their own; or a user that
+/// has a name.
+#[tokio::test]
+async fn an_image_made_for_root_runs_without_it() {
+    if std::env::var("HOSTRIX_DOCKER").as_deref() != Ok("1") {
+        return;
+    }
+    let engine = Arc::new(DockerEngine::connect(DOCKER_SOCKET).unwrap());
+    let runtime = ContainerRuntime::new(engine.clone(), Arc::new(SystemClock));
+    let serve = "CMD id -u > /srv/www/index.html && exec httpd -f -p 80 -h /srv/www\n";
+    let from = "FROM docker.io/library/busybox:stable\nRUN mkdir -p /srv/www && \
+                echo no > /srv/www/index.html\nWORKDIR /srv\nEXPOSE 80\n";
+    let named = "RUN adduser -D -u 1234 web && chown -R web /srv\nUSER web\n";
+    for (port, user, expected) in [(32_302, "", "10001"), (32_303, named, "1234")] {
+        let project = tempfile::tempdir().unwrap();
+        let text = format!("{from}{user}{serve}");
+        std::fs::write(project.path().join("Dockerfile"), text).unwrap();
+        let mut plan = hostrix_manifest::plan_for(project.path()).unwrap();
+        plan.take_from_image(project.path()).unwrap();
+        let mut spec = alpine(AppId::new(), port, "");
+        let image = image::tag(spec.app, spec.artifact.build);
+        image::build(
+            engine.as_ref(),
+            project.path(),
+            &plan,
+            &[],
+            &image,
+            &NullLogs,
+        )
+        .await
+        .unwrap();
+        spec.artifact.location = image.clone();
+        spec.artifact.start_command = None;
+        spec.listens = plan.port;
+        runtime.start(&spec, &NullLogs).await.unwrap();
+        let mut said = String::new();
+        for _ in 0..50 {
+            let ran = ["wget", "-qO-", "http://127.0.0.1:80/"].map(str::to_owned);
+            let name = format!("hostrix-{}", spec.instance);
+            said = (engine.run_in(&name, &ran, &[]).await)
+                .map(|ran| String::from_utf8_lossy(&ran.out).into_owned())
+                .unwrap_or_default();
+            if said.trim() == expected {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        let published = std::net::TcpStream::connect(("127.0.0.1", port)).is_ok();
+        runtime.stop(spec.instance, 0).await.unwrap();
+        engine.remove_image(&image).await.unwrap();
+        assert_eq!((said.trim(), published), (expected, true));
+    }
 }
 
 /// hostrixd restarts: what the engine says of the container is enough to take

@@ -8,6 +8,9 @@
 #   through the proxy, redeployed and restarted; what is past the limits of
 #   tools/lib/load.ry fails. By hand, `apps` says how many (1000…); then four
 #   regions under a global server, that is killed, and one of them after it;
+# - the frameworks: projects made now by the newest tools of Next.js, Angular,
+#   Laravel, Rails, Spring…, deployed as they are, natively and in containers
+#   (tools/frameworks.py): what people start from changes without asking;
 # - the RustSec advisories: new ones are published every day, even when
 #   nothing is pushed (`cargo audit`, `cargo deny check advisories`).
 #
@@ -66,6 +69,23 @@ jobs:
           name: nightly-fuzz-artifacts
           path: fuzz/artifacts
           retention-days: 30
+
+  frameworks:
+    name: The projects of the usual frameworks
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: The sandbox of the builds
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: cargo build --release --locked -p hostrixd
+      - name: Room for the images
+        run: sudo rm -rf /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+      - run: tools/frameworks.py
 
   load:
     name: Load (a hundred applications)

@@ -592,6 +592,34 @@ fn an_application_asks_for_the_nodes_of_a_cluster() {
     );
 }
 
+/// The image of the project is what runs, not what its language does usually.
+#[test]
+fn its_dockerfile_says_the_port_and_the_page() {
+    use hostrix_contracts::model::HealthCheck;
+    let of = |manifest: &str| {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |name: &str, text: &str| std::fs::write(dir.path().join(name), text).unwrap();
+        write(
+            "package.json",
+            r#"{"scripts":{"start":"node ."},"dependencies":{"express":"^5"}}"#,
+        );
+        write("hostrix.toml", manifest);
+        write(
+            "Dockerfile",
+            "FROM node AS build\nEXPOSE 9229\nFROM nginx\nEXPOSE 80 443\n\
+             HEALTHCHECK CMD curl -f http://localhost/up || exit 1\n",
+        );
+        let mut plan = plan_for(dir.path()).unwrap();
+        assert_eq!(plan.stack, hostrix_contracts::model::Stack::Node);
+        plan.take_from_image(dir.path()).unwrap();
+        (plan.port, plan.health.unwrap().check)
+    };
+    let page = |path: &str| HealthCheck::Http { path: path.into() };
+    assert_eq!(of(""), (Some(80), page("/up")));
+    let said = of("[run]\nport = 8080\n[health]\npath = \"/ok\"\n");
+    assert_eq!(said, (Some(8080), page("/ok")));
+}
+
 mod functions {
     use super::*;
     use hostrix_contracts::function::FunctionSpec;

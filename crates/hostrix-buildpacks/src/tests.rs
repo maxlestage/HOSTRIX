@@ -356,6 +356,8 @@ async fn runtimes_are_installed_and_put_first_in_path() {
                 sha256: Some(sha),
                 checksums_url: None,
                 signature_url: None,
+                layout: Default::default(),
+                parts: Vec::new(),
             }])),
         );
     let artifacts = tempfile::tempdir().unwrap();

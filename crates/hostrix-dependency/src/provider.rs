@@ -132,6 +132,9 @@ pub struct InstallReport {
     /// The fingerprint of the key of its publishers that signed its list of
     /// checksums, when they sign it.
     pub signed_by: Option<String>,
+    /// What its programs are told, to run on this server.
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
 }
 
 impl InstallReport {
@@ -166,6 +169,16 @@ impl InstallReport {
 pub trait RuntimeProvider: Send + Sync + std::fmt::Debug {
     /// Whether it can provide `runtime`.
     fn provides(&self, runtime: Runtime) -> bool;
+
+    /// Whether it can install what `request` asks for on this server, or else
+    /// why it cannot, when there is more to say.
+    fn can_install(&self, request: &RuntimeRequest) -> Result<(), Option<String>> {
+        if self.provides(request.runtime) {
+            Ok(())
+        } else {
+            Err(None)
+        }
+    }
 
     /// Where its shared runtimes are.
     fn root(&self) -> &Path;
@@ -203,6 +216,13 @@ pub trait RuntimeProvider: Send + Sync + std::fmt::Debug {
 impl RuntimeProvider for Installer {
     fn provides(&self, runtime: Runtime) -> bool {
         self.installs(runtime)
+    }
+
+    fn can_install(&self, request: &RuntimeRequest) -> Result<(), Option<String>> {
+        if !self.installs(request.runtime) {
+            return Err(None);
+        }
+        self.hindered(request).map_or(Ok(()), |why| Err(Some(why)))
     }
 
     fn root(&self) -> &Path {
@@ -271,6 +291,7 @@ impl RuntimeProvider for Installer {
             .map(|s| s.trim().to_owned())
             .filter(|s| !s.is_empty());
         Ok(InstallReport {
+            env: installer.environment(request.runtime),
             status: if before.contains(&installed.version) {
                 InstallStatus::AlreadyInstalled
             } else {

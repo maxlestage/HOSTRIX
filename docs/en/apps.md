@@ -11,7 +11,7 @@
    page of the dashboard does both at once, and deploys.
 3. **Push**. GitHub calls `/v1/webhooks/github` (the delivery is checked with
    the webhook secret, and played only once); HOSTRIX fetches the commit and:
-   - **detects** the stack (Rust, Node, Python, Go, PHP, Ruby, Java, .NET,
+   - **detects** the stack (Rust, Node, Deno, Python, Go, PHP, Ruby, Java, .NET,
      Rythme, a static site or a Dockerfile), or reads `hostrix.toml`;
    - **checks** the server can take it: the free disk (`deployments.min_free_disk_mib`), the memory of the new instances (`run.memory_mib` × `run.instances`, 128 MiB each when not said), the ports; if not, it stops there and says what is missing;
    - **builds** it, isolated, within the limits of `[builds]`, and runs the
@@ -69,18 +69,25 @@ anything fails.
 A native application runs with the runtime versions it asks for
 (`.nvmrc`, `.python-version`, `go.mod`, `.facile-version`,
 `.rythme-version`…). The server's own are used when they fit; otherwise
-HOSTRIX installs Node.js, Python, Go, Java (Amazon Corretto), Bun, Rythme and
-Facile itself, from where they are published, the checksum checked before
+HOSTRIX installs Node.js, Python, Go, Rust, Java (Amazon Corretto), .NET, Bun, Deno,
+Rythme and Facile itself, from where they are published, the checksum checked before
 anything is unpacked (and, for Node.js, its list of checksums signed by one of
 its releasers, whose keys HOSTRIX carries), in `data_dir/runtimes`, then
 reused. A release keeps them first in its `PATH`; restored on a new server, it
-is built again. Another runtime missing (PHP, Ruby, .NET): a container
+is built again. Another runtime missing (PHP, Ruby): a container
 ([`[runtimes]`](configuration.md#runtimes)), from the official image of the
 language. That of PHP is given what reaches MySQL and, with a `composer.json`,
 PostgreSQL, `bcmath`, `intl`, `pcntl` and `zip`; for another extension, bring a
 `Dockerfile`.
 
-Without a version asked, Node.js and Java are their latest long-term one, and
+Rust links its programs with the C compiler of the server: without one, a Rust
+project goes in a container, and without a container engine either, HOSTRIX says
+what to install (`apt install gcc libc6-dev` on Debian and Ubuntu, `dnf install
+gcc` on Red Hat and Fedora). So does one that asks for a nightly version. .NET
+writes dates and numbers as every language does with the library ICU, and all of
+them in one way on a server without it.
+
+Without a version asked, Node.js, Java and .NET are their latest long-term one, and
 Python the latest that has been corrected a few times. Node.js needs the
 library `libatomic` from its version 25: the installer adds it, and a server
 without it gets the version before.
@@ -110,7 +117,7 @@ In a container, a small server (BusyBox) does the same, but for the browser that
 keeps files, and the status is 404 for the addresses inside an application.
 
 An instance is told that it serves the public: `NODE_ENV=production` for
-Node.js, `RAILS_ENV` and `RACK_ENV` for Ruby, `APP_ENV=prod` for Symfony, and
+Node.js, `RAILS_ENV` and `RACK_ENV` for Ruby, `APP_ENV=prod` for Symfony, `GIN_MODE=release` for Gin, and
 `PHP_CLI_SERVER_WORKERS=4` for the server of PHP (how many visitors it answers
 at once). A [variable](#variables) of yours wins. In production,
 Rails does not start without its key: put `RAILS_MASTER_KEY` (the content of
@@ -406,6 +413,12 @@ What to know:
 ## What an instance receives
 
 - `PORT`: the port to listen on (on `127.0.0.1`); the proxy brings the traffic.
+  In a container, it is the one its Dockerfile says (`EXPOSE`), or `run.port`:
+  an image that listens on its own port alone (nginx on 80) is reached there. It
+  must listen on `0.0.0.0`.
+- In a container, a user that is not root: that of its image (`USER`), or
+  `10001`, to whom HOSTRIX gives the folder of the application. What it writes
+  outside a [volume](#volumes) goes with the container.
 - The variables of `[env]`, then the secrets of the application given to its
   instances (see [Secrets](#secrets)).
 - `HOSTRIX_SERVICE_<NAME>`: where each other application is
@@ -469,6 +482,15 @@ without a fallback, a secret when the name says so), the data it keeps
 (SQLite, uploads, the `VOLUME`s of a Dockerfile), the services it talks to
 (PostgreSQL, MySQL, Redis, MongoDB, RabbitMQ, SMTP) and the memory and CPU an
 instance usually takes. What `hostrix.toml` already says is not proposed.
+
+A `compose.yaml` (or `docker-compose.yml`) is read for this: the variables, the
+named volumes and the port of the service that is built from the project, and
+the databases beside it. It is not run: the application goes as any other, and
+its database is one HOSTRIX keeps and backs up ([databases](storage.md#databases)). What
+points to another service of the file (`postgres://…@db/…`) is asked again,
+without that value; a folder of the machine (`./src:/app`) is left out. Of
+several services that are built, each is an application, with its folder in
+`app.root`.
 
 Nothing applies before a decision: `GET /v1/apps/:id/needs` shows the
 proposal; `PUT /v1/apps/:id/needs/:key` with `{"choice": "accepted"}`,

@@ -569,3 +569,8 @@ Objectif : prouver, puis publier.
 - [x] 48.10 Démonstration du cloud complet : organisation, bases, fichiers, machines et réseau privé, région, facture, sur une machine (`scripts/demonstrate-cloud.py`) ; sur plusieurs vrais serveurs avec 32.6
 - [ ] 48.11 ⏸ Publication de HOSTRIX Ultimate Cloud
 - [x] 48.12 Les applications ne s'arrêtent plus quand HOSTRIX redémarre ou se met à jour (conteneurs et services `systemd` repris tels quels) ; la dernière version publiée, avec ses données, mise à jour vers la nouvelle à chaque envoi (`scripts/test-upgrade.py`)
+- [x] 48.13 Les projets des frameworks courants se déploient tels que leurs outils les écrivent (vingt essayés, en natif et en conteneur) ; une image Docker garde son port et son utilisateur, et n'est en ligne que si elle écoute
+- [x] 48.14 Chaque nuit, des projets neufs de ces frameworks, écrits par la dernière version de leurs outils, sont déployés tels quels sur un vrai hostrixd (`tools/frameworks.py`)
+- [x] 48.15 Rust et .NET installés par HOSTRIX lui-même, comme Node.js, Python, Go et Java : leurs projets n'ont plus besoin de Docker
+- [x] 48.16 Un projet fait pour Docker Compose dit de quoi il a besoin : variables, volumes, port et bases lus dans son `compose.yaml`, et proposés
+- [x] 48.17 Deno et Fresh reconnus, installés et déployés, en natif et en conteneur

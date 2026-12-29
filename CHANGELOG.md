@@ -72,6 +72,12 @@ it publishes it as a GitHub release of this repository only when
   even when the application stopped at once, or listens on `127.0.0.1` inside the container: the
   release was taken for a good one, and visitors got an error (502). Now the deployment fails, says
   why, and the release before stays. An application with a `health.path` was never concerned.
+- **What is written for Docker runs as it is written**: a container is reached on the port its
+  Dockerfile says (`EXPOSE`, or `run.port`), when it does not read `$PORT` (nginx on 80); it runs
+  as the user of its image, when that is not root; otherwise the application may write to its own
+  folder, that belonged to root: Laravel answered an error (500) in a container, and nginx did not
+  start. `HEALTHCHECK` is used for a project of any language that has a Dockerfile. The containers
+  there are made again once, at the first start of this version.
 - **Two images can be built at the same time**: the cleaning at the end of a deployment broke the
   build of another ("lease does not exist").
 - **Dockerfiles that need BuildKit are built**: `RUN --mount`, `COPY --chmod`, here-documents,
@@ -101,6 +107,9 @@ it publishes it as a GitHub release of this repository only when
   - **Angular, Docusaurus, VitePress, Eleventy, Hexo, Vue CLI**, and the exports of Next.js, Nuxt
     and React Router are served as the plain files they are, from where their tool puts them. An
     Express or Fastify server that also builds its pages with Vite is started, not left out;
+  - the `web:` line of a **`Procfile`** says how Rust and Node.js projects start too; when it
+    starts what `cargo build` does not make at the root (a site beside a tool), the `Dockerfile` of
+    the project is used rather than the tool;
   - **Hugo** is brought when the server has none (`HUGO_VERSION` in `[build.env]` says which), and
     Jekyll gets Ruby;
   - **the frameworks believe the proxy of HOSTRIX**, that removes what a visitor claims in
@@ -114,6 +123,16 @@ it publishes it as a GitHub release of this repository only when
   is seen at once by those who had come already, and films can be read from the middle. **A folder
   is no longer listed, nor `.env` and `hostrix.toml` shown.** Update the nodes before you deploy a
   site on them; sites already online change at their next deployment.
+- **Rust and .NET are installed by HOSTRIX**, as Node.js, Python, Go and Java are, each archive
+  checked: their projects, and the functions in Rust, need no container engine any more (Rust
+  needs the C compiler of the server: `apt install gcc libc6-dev`). What one user of the server
+  installed for themself alone (rustup, nvm) is no longer taken for a runtime of the server.
+- **A `compose.yaml` is read**: the variables, the volumes and the port of the project, and the
+  databases beside it, are proposed as what it needs. It is not run itself.
+- **Deno** is recognized: its `start` task, or the file it starts from, on the port HOSTRIX
+  gives, with its packages kept in the release; Fresh too. HOSTRIX installs it.
+- **A program compiled from Rust or Go runs without its compiler**: a node no longer downloads
+  it to start one.
 - A secret read at the very moment the master key is replaced no longer fails.
 - **A `.dockerignore` that lists the `Dockerfile`**, as many do, no longer breaks the build; and
   `[builds] network = "none"` holds for images too.

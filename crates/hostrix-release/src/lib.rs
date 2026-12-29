@@ -233,6 +233,10 @@ impl ReleaseConfig {
             release,
             artifact: self.artifact.clone(),
             port,
+            // What its image or `run.port` says; natively, `$PORT` alone does.
+            listens: self
+                .port
+                .filter(|_| self.artifact.mode == ExecutionMode::Container),
             env,
             limits: self.limits,
             volumes: self.volumes.clone(),

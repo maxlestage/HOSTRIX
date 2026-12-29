@@ -453,7 +453,13 @@ fn own_pin(dir: &Path, runtime: Runtime) -> HostrixResult<Option<(String, String
             .as_deref()
             .and_then(first_line)
             .map(|v| (v, ".facile-version".to_owned())),
-        Runtime::Deno => None,
+        Runtime::Deno => match read(dir, ".deno-version")? {
+            Some(text) => first_line(&text).map(|v| (v, ".deno-version".to_owned())),
+            None => read(dir, ".dvmrc")?
+                .as_deref()
+                .and_then(first_line)
+                .map(|v| (v, ".dvmrc".to_owned())),
+        },
     };
     Ok(found)
 }
@@ -474,6 +480,9 @@ fn needed(dir: &Path, stack: Stack) -> HostrixResult<Vec<Runtime>> {
     Ok(match stack {
         // Many tools of its projects start with `node` all the same.
         Stack::Node if bun => vec![Runtime::Bun, Runtime::Node],
+        Stack::Node if !frontend && (has("deno.json") || has("deno.jsonc")) => {
+            vec![Runtime::Deno]
+        }
         Stack::Node => vec![Runtime::Node],
         Stack::Python if assets => vec![Runtime::Python, Runtime::Node],
         Stack::Python => vec![Runtime::Python],

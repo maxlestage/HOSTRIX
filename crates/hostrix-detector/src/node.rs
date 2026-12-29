@@ -597,7 +597,13 @@ pub fn detect(dir: &Path) -> HostrixResult<Option<Finding>> {
         .and_then(Value::as_str)
         .filter(|m| dir.join(m).is_file());
     let entry = ENTRIES.iter().find(|e| dir.join(e).is_file());
+    // Heroku's own servers (`bin/boot`) are not there.
+    let web = crate::procfile_web(dir)?.filter(|web| !web.starts_with("bin/"));
     hints.run = match start {
+        Some(Start::Script) | None if web.is_some() => {
+            reasons.push("the web process of the Procfile".to_owned());
+            web
+        }
         _ if started.is_some() => {
             reasons.push("rendered by its server".to_owned());
             started

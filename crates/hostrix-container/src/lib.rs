@@ -42,6 +42,7 @@ use tokio::io::AsyncWriteExt as _;
 
 mod buildkit;
 pub mod image;
+mod user;
 
 /// The default socket of the Docker Engine.
 pub const DOCKER_SOCKET: &str = "/var/run/docker.sock";
@@ -67,7 +68,7 @@ pub const LABEL_MADE: &str = "dev.hostrix.made";
 
 /// How [`DockerEngine`] makes what a [`ContainerSpec`] says: to raise when that
 /// changes, for the containers there to be made again.
-const MADE: u32 = 1;
+const MADE: u32 = 2;
 
 /// What the engine is.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -93,8 +94,10 @@ pub struct ContainerSpec {
     pub command: Option<Vec<String>>,
     /// Its variables.
     pub env: BTreeMap<String, String>,
-    /// The port published on `127.0.0.1`, the same inside.
+    /// The port published on `127.0.0.1`.
     pub port: Option<u16>,
+    /// The port inside, when it is not the same.
+    pub inside: Option<u16>,
     /// Its labels.
     pub labels: BTreeMap<String, String>,
     /// The network it joins.
@@ -103,6 +106,8 @@ pub struct ContainerSpec {
     pub restart_on_failure: bool,
     /// The user it runs as (`10001:10001`); `None`: the image's.
     pub user: Option<String>,
+    /// The group it is in too: that the files of its image belong to.
+    pub group: Option<String>,
     /// Its memory, in mebibytes, without swap.
     pub memory_mib: Option<u32>,
     /// Thousandths of a CPU (1000 = one CPU).
@@ -127,9 +132,11 @@ impl ContainerSpec {
             self.image,
             self.command,
             self.port,
+            self.inside,
             self.network,
             self.restart_on_failure,
             self.user,
+            self.group,
             self.memory_mib,
             self.cpu_millis,
             self.pids,
@@ -196,6 +203,12 @@ pub trait ContainerEngine: Send + Sync + std::fmt::Debug {
     async fn info(&self) -> HostrixResult<EngineInfo>;
     /// Whether the image is on the server.
     async fn has_image(&self, image: &str) -> HostrixResult<bool>;
+    /// The user `image` runs as, in numbers (`1000:1000`); `None`: root, or
+    /// one it does not have.
+    async fn user_of(&self, image: &str) -> HostrixResult<Option<String>> {
+        let _ = image;
+        Ok(None)
+    }
     /// Pulls the image from its registry.
     async fn pull(&self, image: &str) -> HostrixResult<()>;
     /// The network `name`, created when missing; its identifier. `apart`:
@@ -270,6 +283,11 @@ pub trait ContainerEngine: Send + Sync + std::fmt::Debug {
         tag: &str,
         logs: &dyn LogSink,
     ) -> HostrixResult<()>;
+    /// Adds the instructions `more` to the image `tag`, that is there.
+    async fn add_to(&self, tag: &str, more: &str) -> HostrixResult<()> {
+        let _ = (tag, more);
+        Ok(())
+    }
 }
 
 /// `nginx:1.29` → (`nginx`, `1.29`); `ghcr.io/a/b@sha256:…` kept whole.
@@ -350,6 +368,98 @@ pub struct BuildLimits {
 }
 
 impl DockerEngine {
+    /// Has the engine build an image itself, `pull`ing again what it is made
+    /// from.
+    async fn build_from(
+        &self,
+        context: Vec<u8>,
+        dockerfile: &str,
+        tag: &str,
+        pull: bool,
+        logs: &dyn LogSink,
+    ) -> HostrixResult<()> {
+        let mut options = bollard::query_parameters::BuildImageOptionsBuilder::default()
+            .dockerfile(dockerfile)
+            .t(tag)
+            .rm(true)
+            .forcerm(true)
+            .pull(if pull { "true" } else { "false" });
+        if let Some(mib) = self.builds.memory_mib {
+            // No swap besides.
+            let bytes = i64::from(mib) * 1024 * 1024;
+            options = options.memory(bytes).memswap(bytes);
+        }
+        if let Some(millis) = self.builds.cpu_millis {
+            options = options.cpuperiod(100_000).cpuquota(i64::from(millis) * 100);
+        }
+        if self.builds.offline {
+            options = options.networkmode("none");
+        }
+        let options = options.build();
+        let mut progress = self.client().await.build_image(
+            options,
+            None,
+            Some(bollard::body_full(context.into())),
+        );
+        let timeout = self.builds.timeout.unwrap_or(std::time::Duration::MAX);
+        // Left there, its connection closes, and the engine stops the build.
+        let late = tokio::time::sleep(timeout);
+        tokio::pin!(late);
+        loop {
+            let step = tokio::select! {
+                step = progress.next() => step,
+                () = &mut late => {
+                    return Err(HostrixError::Timeout(format!(
+                        "the image was not built in {} s",
+                        timeout.as_secs()
+                    )));
+                }
+            };
+            let Some(step) = step else { break };
+            let step = step.map_err(|e| docker_error(tag, e))?;
+            if let Some(detail) = step.error_detail {
+                return Err(HostrixError::invalid(format!(
+                    "the image build failed: {}",
+                    detail.message.unwrap_or_default()
+                )));
+            }
+            if let Some(text) = step.stream {
+                for line in text.lines().filter(|l| !l.trim().is_empty()) {
+                    logs.line(line);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// A small text file of a container, empty when it has none.
+    async fn file_of(&self, id: &str, path: &str) -> HostrixResult<String> {
+        const MOST: usize = 1024 * 1024;
+        let options = bollard::query_parameters::DownloadFromContainerOptionsBuilder::default()
+            .path(path)
+            .build();
+        let client = self.client().await;
+        let mut sent = client.download_from_container(id, Some(options));
+        let mut tar = Vec::new();
+        while let Some(part) = sent.next().await {
+            match part {
+                Ok(part) => tar.extend_from_slice(&part),
+                Err(bollard::errors::Error::DockerResponseServerError {
+                    status_code: 404, ..
+                }) => return Ok(String::new()),
+                Err(e) => return Err(docker_error(path, e)),
+            }
+            if tar.len() > MOST {
+                return Err(HostrixError::invalid(format!("{path} is too large")));
+            }
+        }
+        let mut text = String::new();
+        if let Some(file) = tar::Archive::new(tar.as_slice()).entries()?.next() {
+            std::io::Read::read_to_string(&mut file?, &mut text)?;
+        }
+        Ok(text)
+    }
+
     /// The identifier of the network of this name, if there is one.
     async fn network_named(&self, name: &str) -> HostrixResult<Option<String>> {
         let filters = HashMap::from([("name", vec![name])]);
@@ -506,6 +616,30 @@ impl ContainerEngine for DockerEngine {
         }
     }
 
+    async fn user_of(&self, image: &str) -> HostrixResult<Option<String>> {
+        let none = None::<bollard::query_parameters::InspectImageOptions>;
+        let found = self.client().await.inspect_image(image, none).await;
+        let found = found.map_err(|e| docker_error(image, e))?;
+        let said = found.config.and_then(|config| config.user);
+        let said = said.unwrap_or_default();
+        if said.is_empty() || user::numbers(&said).is_some() {
+            return Ok(user::numbers(&said).flatten());
+        }
+        // A name: what the files of the image say of it. They are read from a
+        // container that never starts.
+        let looked = ContainerSpec {
+            name: format!("hostrix-look-{}", InstanceId::new()),
+            image: image.to_owned(),
+            command: Some(vec!["true".to_owned()]),
+            ..ContainerSpec::default()
+        };
+        let id = self.create(&looked).await?;
+        let users = self.file_of(&id, "/etc/passwd").await;
+        let groups = self.file_of(&id, "/etc/group").await;
+        self.remove(&id).await?;
+        Ok(user::named(&said, &users?, &groups?))
+    }
+
     async fn pull(&self, image: &str) -> HostrixResult<()> {
         let _arriving = self.arriving.read().await;
         let (name, tag) = split_image(image);
@@ -569,9 +703,10 @@ impl ContainerEngine for DockerEngine {
     }
 
     async fn create(&self, spec: &ContainerSpec) -> HostrixResult<String> {
-        let port_bindings = spec.port.map(|port| {
+        let inside = spec.inside.or(spec.port);
+        let port_bindings = spec.port.zip(inside).map(|(port, inside)| {
             HashMap::from([(
-                format!("{port}/tcp"),
+                format!("{inside}/tcp"),
                 Some(vec![PortBinding {
                     host_ip: Some("127.0.0.1".to_owned()),
                     host_port: Some(port.to_string()),
@@ -584,7 +719,7 @@ impl ContainerEngine for DockerEngine {
             image: Some(spec.image.clone()),
             cmd: spec.command.clone(),
             env: Some(spec.env.iter().map(|(k, v)| format!("{k}={v}")).collect()),
-            exposed_ports: spec.port.map(|port| vec![format!("{port}/tcp")]),
+            exposed_ports: inside.map(|port| vec![format!("{port}/tcp")]),
             labels: Some(spec.labels.clone().into_iter().collect()),
             host_config: Some(HostConfig {
                 port_bindings,
@@ -597,6 +732,7 @@ impl ContainerEngine for DockerEngine {
                     }),
                     maximum_retry_count: spec.restart_on_failure.then_some(5),
                 }),
+                group_add: spec.group.clone().map(|group| vec![group]),
                 memory,
                 // The same as the memory: no swap.
                 memory_swap: memory,
@@ -954,58 +1090,24 @@ impl ContainerEngine for DockerEngine {
                 .build(context, file, &why, tag, &self.builds, logs)
                 .await;
         }
-        let mut options = bollard::query_parameters::BuildImageOptionsBuilder::default()
-            .dockerfile(dockerfile)
-            .t(tag)
-            .rm(true)
-            .forcerm(true)
-            .pull("true");
-        if let Some(mib) = self.builds.memory_mib {
-            // No swap besides.
-            let bytes = i64::from(mib) * 1024 * 1024;
-            options = options.memory(bytes).memswap(bytes);
-        }
-        if let Some(millis) = self.builds.cpu_millis {
-            options = options.cpuperiod(100_000).cpuquota(i64::from(millis) * 100);
-        }
-        if self.builds.offline {
-            options = options.networkmode("none");
-        }
-        let options = options.build();
-        let mut progress = self.client().await.build_image(
-            options,
-            None,
-            Some(bollard::body_full(context.into())),
-        );
-        let timeout = self.builds.timeout.unwrap_or(std::time::Duration::MAX);
-        // Left there, its connection closes, and the engine stops the build.
-        let late = tokio::time::sleep(timeout);
-        tokio::pin!(late);
-        loop {
-            let step = tokio::select! {
-                step = progress.next() => step,
-                () = &mut late => {
-                    return Err(HostrixError::Timeout(format!(
-                        "the image was not built in {} s",
-                        timeout.as_secs()
-                    )));
-                }
-            };
-            let Some(step) = step else { break };
-            let step = step.map_err(|e| docker_error(tag, e))?;
-            if let Some(detail) = step.error_detail {
-                return Err(HostrixError::invalid(format!(
-                    "the image build failed: {}",
-                    detail.message.unwrap_or_default()
-                )));
-            }
-            if let Some(text) = step.stream {
-                for line in text.lines().filter(|l| !l.trim().is_empty()) {
-                    logs.line(line);
-                }
-            }
-        }
-        Ok(())
+        self.build_from(context, dockerfile, tag, true, logs).await
+    }
+
+    async fn add_to(&self, tag: &str, more: &str) -> HostrixResult<()> {
+        let text = format!("FROM {tag}\n{more}");
+        let mut tar = tar::Builder::new(Vec::new());
+        image::add(&mut tar, image::GENERATED, &text)?;
+        let context = tar.into_inner()?;
+        let _arriving = self.arriving.read().await;
+        // What it is made from is here, and in no registry.
+        self.build_from(
+            context,
+            image::GENERATED,
+            tag,
+            false,
+            &hostrix_contracts::ports::NullLogs,
+        )
+        .await
     }
 }
 
@@ -1029,6 +1131,8 @@ struct MemoryState {
     stats: BTreeMap<String, ContainerStats>,
     said: BTreeMap<String, Vec<String>>,
     dangling: u64,
+    /// The users of the images that say one.
+    users: BTreeMap<String, String>,
 }
 
 impl MemoryState {
@@ -1068,6 +1172,11 @@ impl MemoryEngine {
     /// Pretends `image` is on the server.
     pub fn add_image(&self, image: &str) {
         self.lock().images.push(image.to_owned());
+    }
+
+    /// Pretends `image` runs as `user`.
+    pub fn runs_as(&self, image: &str, user: &str) {
+        self.lock().users.insert(image.to_owned(), user.to_owned());
     }
 
     /// The images built: their tag, their Dockerfile and the files of their
@@ -1172,6 +1281,19 @@ impl ContainerEngine for MemoryEngine {
         let mut state = self.lock();
         let pruned = std::mem::take(&mut state.dangling);
         Ok(pruned)
+    }
+
+    async fn user_of(&self, image: &str) -> HostrixResult<Option<String>> {
+        Ok(self.lock().users.get(image).cloned())
+    }
+
+    async fn add_to(&self, tag: &str, more: &str) -> HostrixResult<()> {
+        let mut state = self.lock();
+        let user = more.lines().rev().find_map(|l| l.strip_prefix("USER "));
+        if let Some(user) = user {
+            state.users.insert(tag.to_owned(), user.to_owned());
+        }
+        Ok(())
     }
 
     async fn has_image(&self, image: &str) -> HostrixResult<bool> {
@@ -1337,6 +1459,7 @@ impl ContainerEngine for MemoryEngine {
         tag: &str,
         logs: &dyn LogSink,
     ) -> HostrixResult<()> {
+        self.lock().users.remove(tag);
         let mut archive = tar::Archive::new(context.as_slice());
         let mut files = Vec::new();
         for entry in archive.entries()? {
@@ -1570,9 +1693,21 @@ impl ContainerRuntime {
 
     /// The container of `spec`, as it is to be made; its label
     /// [`LABEL_MADE`] says so.
-    fn describe(&self, spec: &InstanceSpec) -> HostrixResult<ContainerSpec> {
+    async fn describe(&self, spec: &InstanceSpec) -> HostrixResult<ContainerSpec> {
+        let user = match &self.user {
+            // That of its image, which its files may belong to, unless it is
+            // root.
+            Some(usual) => {
+                let own = self.engine.user_of(&spec.artifact.location).await?;
+                Some(own.unwrap_or_else(|| usual.clone()))
+            }
+            None => None,
+        };
+        // Its own port, whatever the one of the server: many images listen on
+        // theirs alone.
+        let inside = spec.listens.unwrap_or(spec.port);
         let mut env = spec.env.clone();
-        env.insert("PORT".into(), spec.port.to_string());
+        env.insert("PORT".into(), inside.to_string());
         env.entry("HOST".into())
             .or_insert_with(|| "0.0.0.0".to_owned());
         let volumes: Vec<(String, String)> = spec
@@ -1596,6 +1731,7 @@ impl ContainerRuntime {
                 .map(|command| vec!["/bin/sh".to_owned(), "-c".to_owned(), command.clone()]),
             env,
             port: Some(spec.port),
+            inside: Some(inside),
             labels: BTreeMap::from([
                 (LABEL_APP.to_owned(), spec.app.to_string()),
                 (LABEL_INSTANCE.to_owned(), spec.instance.to_string()),
@@ -1604,7 +1740,8 @@ impl ContainerRuntime {
             ]),
             network: Some(self.network().to_owned()),
             restart_on_failure: true,
-            user: self.user.clone(),
+            user: user.clone(),
+            group: None,
             memory_mib: spec.limits.memory_mib,
             cpu_millis: spec.limits.cpu_millis,
             pids: Some(DEFAULT_PIDS),
@@ -1615,8 +1752,13 @@ impl ContainerRuntime {
         };
         if let (Some(_), Some(_), Some((folder, _))) =
             (&self.user, &self.storage, container.volumes.first())
+            && let Some(owner) = owner(folder)?
         {
-            container.user = owner(folder)?.or(container.user);
+            // It still reaches what is written for that of its image.
+            container.group = user
+                .as_deref()
+                .and_then(|user| Some(user.split_once(':')?.1.to_owned()));
+            container.user = Some(owner);
         }
         if let Some(dir) = self.secrets_of(spec) {
             container
@@ -1748,7 +1890,7 @@ impl Runtime for ContainerRuntime {
         self.engine
             .ensure_network(self.network(), self.apart)
             .await?;
-        let container = self.describe(spec)?;
+        let container = self.describe(spec).await?;
         // A container left by a crash of HOSTRIX would hold the name.
         self.engine.remove(&container.name).await?;
         self.write_secrets(spec)?;
@@ -1851,7 +1993,7 @@ impl Runtime for ContainerRuntime {
     }
 
     async fn take_back(&self, spec: &InstanceSpec) -> HostrixResult<Option<InstanceStatus>> {
-        let made = self.describe(spec)?.made();
+        let made = self.describe(spec).await?.made();
         let found = self.engine.inspect(&container_name(spec.instance)).await?;
         if !found.running || found.restarting || found.labels.get(LABEL_MADE) != Some(&made) {
             return Ok(None);

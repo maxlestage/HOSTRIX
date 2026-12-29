@@ -13,6 +13,7 @@ use super::*;
 
 fn spec(image: &str, port: u16) -> InstanceSpec {
     InstanceSpec {
+        listens: None,
         placement: Default::default(),
         instance: InstanceId::new(),
         app: AppId::new(),
@@ -504,7 +505,10 @@ mod images {
             text.contains("FROM docker.io/library/node:22.12.0-slim\n"),
             "{text}"
         );
-        assert!(text.contains("RUN npm ci && npm run build\n"));
+        // The application owns its folder, and does not run as root.
+        assert!(text.contains("\nCOPY --chown=10001:10001 . .\n"), "{text}");
+        let build = text.find("EXIT; npm ci && npm run build\nUSER 10001:10001\n");
+        assert!(build > text.find("COPY --chown"), "{text}");
         assert!(
             text.contains("ENV PORT=8080 HOST=0.0.0.0 NODE_ENV=production AUTH_TRUST_HOST=true\n"),
             "after its build, that needs its development packages: {text}"
@@ -555,7 +559,7 @@ mod images {
             assert!(text.contains(expected), "{expected} in {text}");
         }
         let at = |what: &str| text.find(what).unwrap();
-        assert!(at("composer:2") < at("COPY . ."), "{text}");
+        assert!(at("composer:2") < at("COPY --chown="), "{text}");
 
         let dir = project(&[("pom.xml", "<project/>")]);
         let plan = plan_for(dir.path()).unwrap();
@@ -687,6 +691,9 @@ mod images {
         let builds = engine.builds();
         assert_eq!(builds[0].1, "Dockerfile");
         assert_eq!(builds[1].1, GENERATED);
+        // Its own image would run as root: it does not.
+        let user = engine.user_of("hostrix/a:1").await.unwrap();
+        assert_eq!(user.as_deref(), Some(crate::DEFAULT_USER));
         assert!(builds[1].2.contains(&"main.go".to_owned()));
         assert!(
             engine.has_image("hostrix/b:1").await.unwrap(),
@@ -828,7 +835,11 @@ async fn limits_volumes_and_a_non_root_user() {
         };
         let started = stored.start(&again, &NullLogs).await.unwrap();
         let expected = format!("{}:{}", of.uid(), of.gid());
-        assert_eq!(user(&started.handle.unwrap()), Some(expected));
+        let handle = started.handle.unwrap();
+        assert_eq!(user(&handle), Some(expected));
+        // What its image has written for the usual one is still its own.
+        let group = engine.spec_of(&handle).unwrap().group;
+        assert_eq!(group.as_deref(), Some("10001"));
     }
 
     // The image's own user, when asked.
@@ -841,6 +852,23 @@ async fn limits_volumes_and_a_non_root_user() {
     };
     let id = root.start(&other, &NullLogs).await.unwrap().handle.unwrap();
     assert_eq!(engine.spec_of(&id).unwrap().user, None);
+}
+
+/// Many images listen on their own port, as their own user.
+#[tokio::test]
+async fn an_image_keeps_its_port_and_its_user() {
+    let engine = MemoryEngine::new();
+    let runtime = ContainerRuntime::new(engine.clone(), Arc::new(ManualClock::default()));
+    engine.runs_as("app:3", "1000:1000");
+    let mut spec = spec("app:3", 41_066);
+    spec.listens = Some(80);
+    let started = runtime.start(&spec, &NullLogs).await.unwrap();
+    let created = engine.spec_of(&started.handle.unwrap()).unwrap();
+    assert_eq!((created.port, created.inside), (Some(41_066), Some(80)));
+    assert_eq!(created.env["PORT"], "80");
+    assert_eq!(created.user.as_deref(), Some("1000:1000"));
+    assert_eq!(created.group, None);
+    assert!(runtime.take_back(&spec).await.unwrap().is_some());
 }
 
 #[tokio::test]

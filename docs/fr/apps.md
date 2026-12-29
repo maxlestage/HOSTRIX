@@ -12,7 +12,7 @@
 3. **Poussez**. GitHub appelle `/v1/webhooks/github` (la livraison est vérifiée
    avec le secret du webhook, et jouée une seule fois) ; HOSTRIX récupère le
    commit et :
-   - **détecte** la pile (Rust, Node, Python, Go, PHP, Ruby, Java, .NET,
+   - **détecte** la pile (Rust, Node, Deno, Python, Go, PHP, Ruby, Java, .NET,
      Rythme, un site statique ou un Dockerfile), ou lit `hostrix.toml` ;
    - **vérifie** que le serveur peut l'accueillir : le disque libre (`deployments.min_free_disk_mib`), la mémoire des nouvelles instances (`run.memory_mib` × `run.instances`, 128 Mio chacune si rien n'est dit), les ports ; sinon, il s'arrête là et dit ce qui manque ;
    - la **construit**, isolée, dans les limites de `[builds]`, et lance les
@@ -73,18 +73,25 @@ mode revient si quoi que ce soit échoue.
 Une application native tourne avec les versions d'environnement qu'elle
 demande (`.nvmrc`, `.python-version`, `go.mod`, `.facile-version`,
 `.rythme-version`…). Celles du serveur servent quand elles conviennent ;
-sinon HOSTRIX installe lui-même Node.js, Python, Go, Java (Amazon Corretto),
-Bun, Rythme et Facile, depuis là où ils sont publiés, la somme de contrôle
+sinon HOSTRIX installe lui-même Node.js, Python, Go, Rust, Java (Amazon
+Corretto), .NET, Bun, Deno, Rythme et Facile, depuis là où ils sont publiés, la somme de contrôle
 vérifiée avant toute extraction (et, pour Node.js, sa liste de sommes signée par
 l'un de ses publieurs, dont HOSTRIX porte les clés), dans `data_dir/runtimes`,
 puis les réutilise. Une version les garde en tête de son `PATH` ; restaurée sur
 un serveur neuf, elle est reconstruite. Un autre environnement manque (PHP,
-Ruby, .NET) : un conteneur ([`[runtimes]`](configuration.md#runtimes)), depuis
+Ruby) : un conteneur ([`[runtimes]`](configuration.md#runtimes)), depuis
 l'image officielle du langage. Celle de PHP reçoit de quoi joindre MySQL et,
 avec un `composer.json`, PostgreSQL, `bcmath`, `intl`, `pcntl` et `zip` ; pour
 une autre extension, apportez un `Dockerfile`.
 
-Sans version demandée, Node.js et Java sont leur dernière version à long terme,
+Rust lie ses programmes avec le compilateur C du serveur : sans lui, un projet
+Rust va dans un conteneur, et sans moteur de conteneurs non plus, HOSTRIX dit
+quoi installer (`apt install gcc libc6-dev` sur Debian et Ubuntu, `dnf install
+gcc` sur Red Hat et Fedora). De même pour celui qui demande une version nightly.
+.NET écrit les dates et les nombres comme chaque langue le fait grâce à la
+bibliothèque ICU, et tous d'une seule façon sur un serveur qui ne l'a pas.
+
+Sans version demandée, Node.js, Java et .NET sont leur dernière version à long terme,
 et Python la dernière déjà corrigée plusieurs fois. Node.js a besoin de la
 bibliothèque `libatomic` à partir de sa version 25 : l'installateur l'ajoute, et
 un serveur sans elle reçoit la version d'avant.
@@ -118,7 +125,7 @@ fichiers gardés par le navigateur, et le statut est 404 pour les adresses
 internes d'une application.
 
 Une instance est prévenue qu'elle sert le public : `NODE_ENV=production` pour
-Node.js, `RAILS_ENV` et `RACK_ENV` pour Ruby, `APP_ENV=prod` pour Symfony, et
+Node.js, `RAILS_ENV` et `RACK_ENV` pour Ruby, `APP_ENV=prod` pour Symfony, `GIN_MODE=release` pour Gin, et
 `PHP_CLI_SERVER_WORKERS=4` pour le serveur de PHP (combien de visiteurs il sert
 à la fois). Une [variable](#variables) à vous l'emporte. En production, Rails ne
 démarre pas sans sa clé : mettez `RAILS_MASTER_KEY` (le contenu de
@@ -428,7 +435,13 @@ doit être sûre de qui vient vérifie la signature.
 
 ## Ce que reçoit une instance
 
-- `PORT` : le port d'écoute (sur `127.0.0.1`) ; le proxy amène le trafic.
+- `PORT` : le port d'écoute (sur `127.0.0.1`) ; le proxy amène le trafic. Dans un
+  conteneur, c'est celui que dit son Dockerfile (`EXPOSE`), ou `run.port` : une
+  image qui n'écoute que sur son port à elle (nginx sur 80) y est jointe. Elle
+  doit écouter sur `0.0.0.0`.
+- Dans un conteneur, un utilisateur qui n'est pas root : celui de son image
+  (`USER`), ou `10001`, à qui HOSTRIX donne le dossier de l'application. Ce
+  qu'elle écrit hors d'un [volume](#volumes) part avec le conteneur.
 - Les variables de `[env]`, puis les secrets de l'application donnés à ses
   instances (voir [Secrets](#secrets)).
 - `HOSTRIX_SERVICE_<NOM>` : où se trouve chaque autre application
@@ -498,6 +511,15 @@ données qu'il garde (SQLite, fichiers envoyés, les `VOLUME` d'un Dockerfile),
 les services qu'il utilise (PostgreSQL, MySQL, Redis, MongoDB, RabbitMQ, SMTP)
 et la mémoire et le processeur que prend d'ordinaire une instance. Ce que dit
 déjà `hostrix.toml` n'est pas proposé.
+
+Un `compose.yaml` (ou `docker-compose.yml`) est lu pour cela : les variables, les
+volumes nommés et le port du service construit depuis le projet, et les bases à
+côté de lui. Il n'est pas lancé : l'application est traitée comme toute autre, et
+sa base est de celles que HOSTRIX garde et sauvegarde
+([bases de données](storage.md#bases-de-données)). Ce qui désigne un autre service du fichier
+(`postgres://…@db/…`) est redemandé, sans cette valeur ; un dossier de la machine
+(`./src:/app`) est laissé de côté. De plusieurs services construits, chacun est
+une application, avec son dossier dans `app.root`.
 
 Rien ne s'applique avant une décision : `GET /v1/apps/:id/needs` montre la
 proposition ; `PUT /v1/apps/:id/needs/:key` avec `{"choice": "accepted"}`,

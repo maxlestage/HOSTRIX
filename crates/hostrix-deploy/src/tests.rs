@@ -471,7 +471,7 @@ mod modes {
     #[test]
     fn the_first_that_speaks_decides() {
         let (_d, plan, requests) = plan_of(&[APP]);
-        let none = |_| false;
+        let none = |_: &_| Err(None);
         let chosen = select(None, &plan, false, &requests, &server(true, true), none).unwrap();
         assert_eq!(
             (chosen.mode, chosen.decided_by),
@@ -2208,6 +2208,8 @@ async fn a_runtime_hostrix_installs_serves_the_build_and_the_instances() {
                 sha256: Some(sum),
                 checksums_url: None,
                 signature_url: None,
+                layout: Default::default(),
+                parts: Vec::new(),
             }])),
         );
     let world = world_with(|deployer, _| {

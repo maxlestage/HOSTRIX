@@ -261,6 +261,9 @@ impl Step for RuntimesStep {
                 installed.version.to_string(),
             );
             bins.push(installed.bin.display().to_string());
+            for (name, value) in installed.env {
+                ctx.env.entry(name).or_insert(value);
+            }
         }
         let path = ctx
             .env

@@ -228,7 +228,7 @@ fn data_that_must_outlive_a_release() {
         "FROM rust:1\nVOLUME [\"/var/lib/notes\", \"/\"]\nvolume /cache /etc/../x\n",
     );
     let detection = crate::rust::detect(dir.path()).unwrap().unwrap();
-    let needs = detect(dir.path(), &detection.detection, &detection.hints).unwrap();
+    let needs = detect(dir.path(), &detection.detection, &detection.hints, None).unwrap();
     let storage: Vec<(&str, &str)> = needs
         .storage
         .iter()
@@ -382,5 +382,80 @@ fn example_files_and_dockerfiles_are_read_as_they_are_written() {
             "VOLUME [\"/a\", \"/b\"]\nVOLUME /c\nVOLUME [broken\nRUN x\nVOLUME relative c:/x"
         ),
         ["/a", "/b", "/c"]
+    );
+}
+
+#[test]
+fn a_compose_file_completes_what_the_code_shows() {
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "package.json",
+        r#"{"scripts":{"start":"node a.js"},"dependencies":{"pg":"^8.16.0"}}"#,
+    );
+    write(dir.path(), "a.js", "process.env.STORE; process.env.MODE;");
+    write(
+        dir.path(),
+        "compose.yaml",
+        "services:\n  app:\n    build: .\n    environment:\n      \
+         STORE: postgres://a:b@db/shop\n      MODE: fast\n      PORT: 3000\n      \
+         MAIL_PASSWORD: secret\n      \
+         SEARCH: https://me:pw@search.example.com\n    volumes: ['files:/data']\n  \
+         db: { image: 'postgres:17' }\n  jobs: { image: rabbitmq }\n",
+    );
+    let needs = analyze(dir.path(), None).unwrap().needs;
+    let names: Vec<&str> = needs.env.iter().map(|e| e.name.as_str()).collect();
+    assert_eq!(
+        names,
+        ["MAIL_PASSWORD", "MODE", "SEARCH", "STORE"],
+        "not PORT"
+    );
+    assert_eq!(env(&needs, "MODE").example.as_deref(), Some("fast"));
+    assert_eq!(env(&needs, "MODE").found_in, ["a.js", "compose.yaml"]);
+    let password = env(&needs, "MAIL_PASSWORD");
+    assert!(password.secret && password.example.is_none());
+    let search = env(&needs, "SEARCH");
+    assert!(search.secret && search.example.is_none());
+    // Its address is not the one of the file: that of a database here.
+    let store = env(&needs, "STORE");
+    assert!(store.secret && store.required && store.example.is_none());
+    let services: Vec<_> = needs
+        .services
+        .iter()
+        .map(|s| (s.service, s.variable.as_str(), s.reason.as_str()))
+        .collect();
+    assert_eq!(
+        services,
+        [
+            (
+                Service::Postgresql,
+                "STORE",
+                "pg in package.json, db (postgres:17) in compose.yaml"
+            ),
+            (
+                Service::Rabbitmq,
+                "AMQP_URL",
+                "jobs (rabbitmq) in compose.yaml"
+            ),
+        ]
+    );
+    assert_eq!(needs.storage.len(), 1);
+    assert_eq!(needs.storage[0].path, "/data");
+}
+
+#[test]
+fn a_folder_is_found_in_the_compose_file_above() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "api/Dockerfile", "FROM scratch\nCMD [\"/a\"]\n");
+    write(
+        dir.path(),
+        "docker-compose.yml",
+        "services:\n  api: { build: ./api, environment: ['MODE=fast'] }\n  \
+         front: { build: ./front }\n",
+    );
+    let analysis = analyze(dir.path(), Some("api")).unwrap();
+    assert_eq!(
+        env(&analysis.needs, "MODE").found_in,
+        ["docker-compose.yml"]
     );
 }

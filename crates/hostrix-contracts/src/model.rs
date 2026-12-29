@@ -183,6 +183,10 @@ pub struct InstanceSpec {
     pub artifact: Artifact,
     /// The port it must listen on.
     pub port: u16,
+    /// In a container, the port it listens on inside, that `port` leads to.
+    /// `None`: the same.
+    #[serde(default)]
+    pub listens: Option<u16>,
     /// Its variables (secrets included, already decrypted).
     pub env: BTreeMap<String, String>,
     /// Its limits.
@@ -220,6 +224,7 @@ impl std::fmt::Debug for InstanceSpec {
             .field("release", &self.release)
             .field("artifact", &self.artifact)
             .field("port", &self.port)
+            .field("listens", &self.listens)
             .field("env", &env)
             .field("limits", &self.limits)
             .field("volumes", &self.volumes)
@@ -791,6 +796,7 @@ mod tests {
     #[test]
     fn an_instance_printed_never_shows_its_secrets() {
         let spec = InstanceSpec {
+            listens: None,
             placement: Default::default(),
             instance: InstanceId::new(),
             app: AppId::new(),

@@ -85,7 +85,7 @@ archivo vacío funciona. El ejemplo comentado es
 
 | Clave | Por defecto | Significado |
 | --- | --- | --- |
-| `install` | `true` | HOSTRIX instala las versiones de entorno de ejecución que le faltan al servidor (Node.js, Python, Go, Java, Bun, Rythme, Facile), con sumas de comprobación verificadas, en `data_dir/runtimes`; `false`: solo las del servidor |
+| `install` | `true` | HOSTRIX instala las versiones de entorno de ejecución que le faltan al servidor (Node.js, Python, Go, Rust, Java, .NET, Bun, Deno, Rythme, Facile), con sumas de comprobación verificadas, en `data_dir/runtimes`; `false`: solo las del servidor |
 | `rythme_facile_url` | `https://pub-557c67d3ac8344c8a14acaf22f106562.r2.dev` | Dónde se publican Rythme y Facile (`https://`) |
 
 ## `[domains]`
