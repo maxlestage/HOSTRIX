@@ -603,3 +603,4 @@ Objectif : prouver, puis publier.
 - [x] 48.44 Une clé, un volume, une instance de plus ou une mise en sommeil ne refont plus la construction : redéployer prend quelques secondes
 - [x] 48.45 La base de données d'une application créée en une touche dans ses réglages, donnée et suivie jusqu'au déploiement ; l'installateur permet les bases quand Docker est là ; essais avec Django, Prisma 7 et Prisma 8 sur un vrai PostgreSQL
 - [x] 48.46 Une version qui ouvre son port puis s'arrête n'est plus mise en ligne : la précédente continue
+- [x] 48.47 Les bases de données et les buckets du serveur se permettent depuis leur page, sans terminal : HOSTRIX redémarre de lui-même, et retire le choix s'il ne démarre pas avec

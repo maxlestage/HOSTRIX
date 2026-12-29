@@ -10799,6 +10799,88 @@ mod machines {
         documented::conforms(&doc, "GET", "/v1/plugin-offers", 200, &offers);
     }
 
+    /// A server that decides of its services, and what it was told.
+    #[derive(Default)]
+    struct Deciding(std::sync::Mutex<Vec<(String, crate::services::Wanted)>>);
+
+    #[async_trait::async_trait]
+    impl crate::services::Services for Deciding {
+        async fn all(&self) -> Vec<crate::services::Service> {
+            let room = crate::services::Room {
+                memory_mib: 2048,
+                disk_mib: 20_480,
+                server_memory_mib: 8192,
+                free_disk_mib: 90_000,
+            };
+            let one = |name, enabled, room| crate::services::Service {
+                name,
+                enabled,
+                why_not: None,
+                room,
+            };
+            let databases = one("databases", false, Some(room));
+            vec![databases, one("objects", true, None)]
+        }
+
+        async fn choose(&self, name: &str, wanted: crate::services::Wanted) -> HostrixResult<bool> {
+            self.0.lock().unwrap().push((name.to_owned(), wanted));
+            Ok(true)
+        }
+    }
+
+    #[tokio::test]
+    async fn the_services_of_the_server_are_turned_on_by_who_manages_it() {
+        use serde_json::json;
+        let told = Arc::new(Deciding::default());
+        let mut stores = None;
+        let w = world_with(|state, _| {
+            state.services = Some(Arc::clone(&told) as _);
+            stores = Some(state.stores.clone());
+        })
+        .await;
+        let stores = stores.unwrap();
+        let doc: Value = w.client.get(openapi::PATH).await.json();
+        let (admin, developer) = (w.of(Role::Admin), w.of(Role::Developer));
+        let all = "/v1/server/services";
+        assert_eq!(w.status("GET", all, developer, Value::Null).await, 403);
+        let (_, services) = w.get(all, admin).await;
+        documented::conforms(&doc, "GET", all, 200, &services);
+        assert_eq!(services[0]["room"]["memory_mib"], 2048);
+
+        let databases = "/v1/server/services/databases";
+        let on = json!({ "enabled": true, "memory_mib": 1024 });
+        assert_eq!(w.status("PUT", databases, developer, on.clone()).await, 403);
+        let (status, kept) = w.call("PUT", databases, admin, on.clone()).await;
+        assert_eq!(status, 202, "{kept}");
+        documented::conforms(&doc, "PUT", "/v1/server/services/:service", 202, &kept);
+        let wrong = json!({ "enabled": true, "listen": "0.0.0.0" });
+        assert_eq!(w.status("PUT", databases, admin, wrong).await, 400);
+        let other = "/v1/server/services/compute";
+        assert_eq!(w.status("PUT", other, admin, on.clone()).await, 404);
+
+        // Not while something is deployed.
+        let new = json!({ "name": "desk" });
+        let (_, app) = w.call("POST", "/v1/apps", admin, new).await;
+        let app = app["id"].as_str().unwrap().parse().unwrap();
+        let environment = stores.environments().production(app).await.unwrap().id;
+        let deployment = stores.deployments();
+        let push = hostrix_database::models::Trigger::Push;
+        let commit = "a".repeat(40);
+        let asked = deployment.create(environment, &commit, push, None);
+        let running = asked.await.unwrap().id;
+        assert_eq!(w.status("PUT", databases, admin, on.clone()).await, 409);
+        let done = hostrix_database::models::RunStatus::Failed;
+        let over = deployment.finish(running, done, None, Some("stopped"));
+        over.await.unwrap();
+        assert_eq!(w.status("PUT", databases, admin, on).await, 202);
+        let told = told.0.lock().unwrap().clone();
+        assert_eq!(told.len(), 2, "{told:?}");
+        assert_eq!(
+            (told[0].0.as_str(), told[0].1.memory_mib),
+            ("databases", Some(1024))
+        );
+    }
+
     #[tokio::test]
     async fn an_application_is_made_the_database_it_asks_for() {
         use hostrix_databases::simulated::SimulatedServer;

@@ -1868,6 +1868,26 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ),
     )
     .schema(
+        "ServerService",
+        object(
+            &["name", "enabled", "why_not", "room"],
+            json!({
+                "name": { "type": "string", "enum": ["databases", "objects"] },
+                "enabled": { "type": "boolean" },
+                "why_not": { "type": ["string", "null"], "description": "Why it cannot be turned on, or decided here." },
+                "room": { "oneOf": [{ "type": "null" }, object(
+                    &["memory_mib", "disk_mib", "server_memory_mib", "free_disk_mib"],
+                    json!({
+                        "memory_mib": { "type": "integer", "description": "What it has; while it is off, what is proposed." },
+                        "disk_mib": { "type": "integer" },
+                        "server_memory_mib": { "type": "integer", "description": "What the server has." },
+                        "free_disk_mib": { "type": "integer" }
+                    }),
+                )] }
+            }),
+        ),
+    )
+    .schema(
         "Updates",
         object(
             &["version", "signed", "preparation"],
@@ -2115,6 +2135,7 @@ fn schemas(spec: OpenApi) -> OpenApi {
                     "engine": { "type": "string", "enum": ["postgresql", "mariadb", "mysql", "valkey", "redis"] },
                     "name": { "type": ["string", "null"], "description": "The one given to it; null while it can be made." },
                     "ready": { "type": "boolean", "description": "Whether the application has its address." },
+                    "off": { "type": "boolean", "description": "Whether this server runs no databases, until it is told to (`PUT /v1/server/services/databases`)." },
                     "organizations": { "type": "array", "items": { "type": "string" }, "description": "For an application of no organisation, those it may be put in to have one." }
                 })),
                 "own": { "type": "boolean", "description": "Whether it is a key that only the application uses, that HOSTRIX can make." },
@@ -6707,6 +6728,40 @@ fn describe(method: &str, path: &str) -> Operation {
                     .response_json(200, "Chosen", schema("DeployStrategy")),
             ),
         )),
+        ("GET", "/v1/server/services") => ok(
+            op.summary("What this server gives beside the applications")
+                .description(
+                    "The databases and the buckets: whether each is on, what it has, and why it \
+                     cannot be turned on.",
+                )
+                .tag("nodes")
+                .operation_id("listServerServices")
+                .response_json(503, "This server does not decide of them", schema("Problem")),
+            "Each of them",
+            list_of("ServerService"),
+        ),
+        ("PUT", "/v1/server/services/:service") => invalid(
+            op.summary("Turns a service of the server on or off")
+                .description(
+                    "`databases` or `objects`. hostrixd starts again with it, a few seconds: 409 \
+                     while something is deployed, when it is turned off with something in it, or \
+                     when this server cannot (Docker is missing, a variable decides of it). A \
+                     choice hostrixd does not start with is taken back. Audited.",
+                )
+                .tag("nodes")
+                .operation_id("chooseServerService")
+                .body(body(&["enabled"], json!({
+                    "enabled": { "type": "boolean" },
+                    "memory_mib": { "type": "integer", "description": "The memory of the databases, all together; as it is without it." },
+                    "disk_mib": { "type": "integer", "description": "Their disk, all together." }
+                })))
+                .response_json(202, "Kept", object(&["restarts"], json!({
+                    "restarts": { "type": "boolean", "description": "Whether hostrixd starts again with it now; else at its next start." }
+                })))
+                .response_json(404, "No such service", schema("Problem"))
+                .response_json(409, "Not now, or not on this server", schema("Problem"))
+                .response_json(503, "This server does not decide of them", schema("Problem")),
+        ),
         ("GET", "/v1/updates") => ok(
             op.summary("The updates of HOSTRIX itself")
                 .description(

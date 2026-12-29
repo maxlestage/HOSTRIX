@@ -205,6 +205,10 @@ it publishes it as a GitHub release of this repository only when
   Redis, its settings offer to make it, give it and follow it until it is ready, from the phone;
   an application of no organisation is put in one. `POST /v1/apps/:id/needs/database`. The
   installer turns the databases on when Docker is there.
+- **Databases and buckets turned on from the phone**: their pages do it, with the memory and the
+  disk databases have; HOSTRIX starts again by itself, and takes the choice back when it could not
+  start with it. `GET`, `PUT /v1/server/services`. Without Docker, a server that had databases
+  starts all the same, and says it.
 - **More databases recognised**: Prisma 7 and 8 (`prisma db migrate`), the addresses given in
   `.env.example`, `DB_CONNECTION` of Laravel, the usual libraries of each language, and the
   variable the code really reads. A Django project that starts is proposed `migrate` too.

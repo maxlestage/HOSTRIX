@@ -14,6 +14,8 @@
 //! assert_eq!(config.proxy.https_port, 443);
 //! ```
 
+mod chosen;
+
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -22,6 +24,10 @@ use hostrix_contracts::prelude::*;
 use hostrix_core::names::{is_dns_name, is_slug};
 use hostrix_core::secret::MIN_MASKED;
 use serde::{Deserialize, Serialize};
+
+pub use chosen::{
+    CHOSEN, CHOSEN_BACKUPS, Chosen, ChosenBackups, ChosenDatabases, ChosenObjects, fixed,
+};
 
 /// The prefix of the environment variables read.
 pub const ENV_PREFIX: &str = "HOSTRIX_";
@@ -1878,6 +1884,30 @@ impl GitHub {
     }
 }
 
+/// The settings of the file in `.env` beside `path`, when there is one.
+fn beside(path: Option<&Path>) -> HostrixResult<Option<(PathBuf, BTreeMap<String, String>)>> {
+    let Some(file) = path.map(|p| p.with_extension("env")) else {
+        return Ok(None);
+    };
+    let reading = || format!("reading {}", file.display());
+    match std::fs::read_to_string(&file) {
+        Ok(text) => {
+            let given = parse_env(&text).with_context(reading)?;
+            Ok(Some((file, given)))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e).with_context(reading),
+    }
+}
+
+/// The settings given as variables to a server configured by `path`: those of
+/// the file in `.env` beside it, and those of the process.
+pub fn variables(path: Option<&Path>) -> HostrixResult<BTreeMap<String, String>> {
+    let mut all = beside(path)?.map(|(_, given)| given).unwrap_or_default();
+    all.extend(settings_vars(std::env::vars()));
+    Ok(all)
+}
+
 impl HostrixConfig {
     /// Reads `path`, then the file of the same name in `.env` beside it when
     /// there is one, then the `HOSTRIX_*` variables of the process, then
@@ -1902,16 +1932,9 @@ impl HostrixConfig {
             }
             None => toml::Table::new(),
         };
-        if let Some(beside) = path.map(|p| p.with_extension("env")) {
-            match std::fs::read_to_string(&beside) {
-                Ok(text) => parse_env(&text)
-                    .and_then(|given| apply_env(&mut table, &given))
-                    .with_context(|| format!("reading {}", beside.display()))?,
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => {
-                    return Err(e).with_context(|| format!("reading {}", beside.display()));
-                }
-            }
+        if let Some((beside, given)) = beside(path)? {
+            apply_env(&mut table, &given)
+                .with_context(|| format!("reading {}", beside.display()))?;
         }
         apply_env(&mut table, vars)?;
         let config = from_table(table)?;

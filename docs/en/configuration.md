@@ -11,6 +11,11 @@ file works. The commented example is
   two underscores between section and key (`HOSTRIX_API__LISTEN=127.0.0.1:9000`,
   `HOSTRIX_BACKUPS__S3__SECRET_ACCESS_KEY=…`). Secrets are better given
   this way.
+- **What is chosen from the dashboard**: the databases and the buckets of this server
+  (`PUT /v1/server/services/:service`). The choice is kept in `/var/lib/hostrix/chosen.toml`, goes
+  before `hostrix.toml` and follows the server in its backups. The variable
+  `HOSTRIX_DATABASES__ENABLED` (or `HOSTRIX_OBJECTS__ENABLED`) keeps it for who administers the
+  system.
 - `hostrix.env`, beside `hostrix.toml`, takes the same settings, one a line: it
   is the place of the secrets. The variables of the process win over it. To
   make it: `sudo install -m 0640 -g hostrix /dev/null /etc/hostrix/hostrix.env`.

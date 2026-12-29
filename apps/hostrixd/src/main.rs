@@ -33,6 +33,7 @@ mod objects;
 mod plugins;
 mod quorum;
 mod repair;
+mod services;
 
 use clap::Parser;
 use hostrix_api::ApiState;
@@ -51,6 +52,8 @@ use hostrix_tasks::{MemoryTaskStore, TaskQueue};
 use tokio::sync::watch;
 
 /// The default place of the configuration.
+/// Why hostrixd stops, for a choice made from the dashboard.
+const AGAIN: &str = "another choice of services";
 const DEFAULT_CONFIG: &str = "/etc/hostrix/hostrix.toml";
 /// The folder of the configuration, hidden from builds.
 const DEFAULT_CONFIG_DIR: &str = "/etc/hostrix";
@@ -183,8 +186,23 @@ fn main() -> ExitCode {
         let default = PathBuf::from(DEFAULT_CONFIG);
         default.exists().then_some(default)
     });
-    let config = match HostrixConfig::load(path.as_deref()) {
-        Ok(config) => config,
+    let chosen = |file: &HostrixConfig| -> HostrixResult<HostrixConfig> {
+        let vars = hostrix_config::variables(path.as_deref())?;
+        let chosen = hostrix_config::Chosen::read(&file.paths.data_dir)?;
+        let config = file.with(&chosen, &vars);
+        config.validate().with_context(|| {
+            let file = file.chosen_file();
+            format!(
+                "with what was chosen from the dashboard ({})",
+                file.display()
+            )
+        })?;
+        Ok(config)
+    };
+    let loaded =
+        HostrixConfig::load(path.as_deref()).and_then(|written| Ok((chosen(&written)?, written)));
+    let (mut config, written) = match loaded {
+        Ok(loaded) => loaded,
         Err(e) => {
             eprintln!("hostrixd: {e}");
             return ExitCode::from(2);
@@ -275,6 +293,20 @@ fn main() -> ExitCode {
     }
     if cli.suspend_access_rules {
         return suspend_access_rules(&config);
+    }
+    // The last choice made from the dashboard, when hostrixd did not start
+    // with it.
+    match hostrix_config::Chosen::taken_back(&config.paths.data_dir) {
+        Ok(true) => {
+            tracing::error!(
+                "hostrixd did not start with what was last chosen from the dashboard: taken back"
+            );
+            if let Ok(before) = chosen(&written) {
+                config = before;
+            }
+        }
+        Ok(false) => {}
+        Err(error) => tracing::warn!(%error, "what was last chosen is not followed"),
     }
     // Allowed by an owner before hostrixd stopped for it. It is not tried
     // twice: refused, hostrixd starts on the database as it is.
@@ -3379,6 +3411,19 @@ async fn run(
         deciding: tokio::sync::Mutex::default(),
     });
     api_state.advisor = Some(Arc::clone(&advisor));
+    // The databases and the buckets, turned on from the dashboard. systemd
+    // starts hostrixd again; without it, a person does.
+    let again = Arc::new(tokio::sync::Notify::new());
+    api_state.services = Some(Arc::new(services::Decided {
+        config: config.clone(),
+        vars: hostrix_config::variables(config_file.as_deref())?,
+        again: std::env::var_os("INVOCATION_ID").map(|_| Arc::clone(&again)),
+        probe: std::sync::Mutex::new(hostrix_metrics::SystemProbe::new()),
+        docker: || {
+            let docker = hostrix_container::DockerEngine::connect(hostrix_container::DOCKER_SOCKET);
+            Some(Arc::new(docker.ok()?) as Arc<dyn hostrix_container::ContainerEngine>)
+        },
+    }));
     api_state.first_account = Some(Arc::new(first_account(&config)));
     tokio::spawn(advising(advisor, config.healing.advice, stopped.clone()));
     // And what went wrong is kept, with what was measured and said then.
@@ -3665,10 +3710,12 @@ async fn run(
         resumed_tasks = resumed,
         "hostrixd is ready"
     );
+    hostrix_config::Chosen::works(&paths.data_dir)?;
 
     let (signal, restoring) = tokio::select! {
         signal = shutdown.asked() => (signal?, false),
         () = restarting.notified() => ("restore of the database", true),
+        () = again.notified() => (AGAIN, false),
     };
     tracing::info!(signal, "stopping: the running tasks finish first");
     stop.send_replace(true);
@@ -3741,6 +3788,11 @@ async fn run(
         // An error for systemd, which starts hostrixd again.
         return Err(HostrixError::Unavailable(
             "stopped to put the database back from its snapshot, at the next start".into(),
+        ));
+    }
+    if signal == AGAIN {
+        return Err(HostrixError::Unavailable(
+            "stopped to start again with the services chosen from the dashboard".into(),
         ));
     }
     tracing::info!("hostrixd stopped");

@@ -404,6 +404,7 @@ impl Dashboard {
             Key::Cluster(name) => self.cluster_data(&name, &answer),
             Key::Settings(name, part) => self.settings_data(&name, part, &answer),
             Key::AppDeleted => self.app_deleted(&answer),
+            key @ (Key::Supply | Key::SupplyChosen) => self.supply_data(&key, &answer),
             key @ (Key::Copies(_) | Key::CopyAsked) => self.copies_data(&key, &answer),
             key @ (Key::Recommendations | Key::RecommendationAnswered) => {
                 self.advice_data(&key, &answer);

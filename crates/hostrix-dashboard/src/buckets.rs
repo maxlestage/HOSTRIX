@@ -4,12 +4,12 @@
 use egui::RichText;
 use serde::Deserialize;
 
-use crate::copies;
 use crate::i18n::{fill, t};
 use crate::machines::{Organization, gib, mib};
 use crate::ui::{accent, amber, loading, muted, red, said};
 use crate::ui_pages::title;
 use crate::{Answer, Dashboard, Failure, Key, Load, Screen, model, parse, problem};
+use crate::{copies, supply};
 
 /// What a bucket does with what it is given.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -472,10 +472,10 @@ pub(crate) fn page(d: &mut Dashboard, ui: &mut egui::Ui) {
         return;
     }
     said(d, ui);
-    if d.buckets.off {
+    if d.buckets.off || d.goes_without("objects") {
         ui.label(t("This server has no buckets."));
         let how = t("Set enabled = true in [objects] of hostrix.toml, then restart hostrixd.");
-        ui.label(RichText::new(how).color(muted()));
+        supply::part(d, ui, "objects", how);
         return;
     }
     if loading(ui, &d.buckets.organizations) {
@@ -522,6 +522,10 @@ pub(crate) fn page(d: &mut Dashboard, ui: &mut egui::Ui) {
         ui.add_space(12.0);
         keys(d, ui, &buckets);
     }
+    ui.add_space(12.0);
+    ui.collapsing(t("What this server gives them"), |ui| {
+        supply::part(d, ui, "objects", "");
+    });
 }
 
 fn one(d: &mut Dashboard, ui: &mut egui::Ui, bucket: &Bucket) {

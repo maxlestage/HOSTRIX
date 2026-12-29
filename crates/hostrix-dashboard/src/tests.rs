@@ -1543,6 +1543,7 @@ fn every_text_has_its_french_and_its_spanish() {
         include_str!("github.rs"),
         include_str!("machines.rs"),
         include_str!("copies.rs"),
+        include_str!("supply.rs"),
         include_str!("advice.rs"),
         include_str!("bills.rs"),
         include_str!("disks.rs"),

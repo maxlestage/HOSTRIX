@@ -95,6 +95,9 @@ pub struct NeedDatabase {
     pub name: Option<String>,
     /// Whether the application has its address.
     pub ready: bool,
+    /// Whether the server runs no databases yet.
+    #[serde(default)]
+    pub off: bool,
     /// For an application of no organisation, those it may be put in.
     #[serde(default)]
     pub organizations: Vec<String>,
@@ -392,6 +395,14 @@ fn need_database(d: &mut Dashboard, ui: &mut egui::Ui, app: &str, need: &Need) {
             .decision
             .as_ref()
             .is_some_and(|d| d.choice == "refused") => {}
+        None if own.off => {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(t("This server runs no databases yet."));
+                if ui.button(t("Run databases here")).clicked() {
+                    d.open(crate::Screen::Databases);
+                }
+            });
+        }
         None => {
             let engine = own.title();
             let ready = !d.managing.sending;
@@ -457,7 +468,11 @@ fn needs(d: &mut Dashboard, ui: &mut egui::Ui, app: &str) {
         });
         ui.label(RichText::new(&need.reason).small().color(muted()));
         need_database(d, ui, app, need);
-        need_choices(d, ui, app, need);
+        let made = needs.items.iter().any(|other| {
+            let own = other.database.as_ref();
+            own.is_some_and(|own| !own.off) && need.key == format!("env.{}", other.value)
+        });
+        need_choices(d, ui, app, need, made);
     }
     let made = needs.items.iter().filter_map(|need| need.database.as_ref());
     if made.clone().any(|own| own.name.is_some() && !own.ready) {
@@ -487,7 +502,8 @@ fn needs(d: &mut Dashboard, ui: &mut egui::Ui, app: &str) {
 }
 
 /// What can be decided of `need`: as it is, otherwise, not at all, or again.
-fn need_choices(d: &mut Dashboard, ui: &mut egui::Ui, app: &str, need: &Need) {
+/// `given`: its database gives it, once it is made.
+fn need_choices(d: &mut Dashboard, ui: &mut egui::Ui, app: &str, need: &Need, given: bool) {
     let ready = !d.managing.sending;
     if let Some(decision) = &need.decision {
         ui.horizontal_wrapped(|ui| {
@@ -542,6 +558,8 @@ fn need_choices(d: &mut Dashboard, ui: &mut egui::Ui, app: &str, need: &Need) {
     let secret = need.area == "secret";
     if secret {
         let text = t("Set its value in the secrets, then accept it.");
+        let made = t("Its database, made just below, gives it.");
+        let text = if given { made } else { text };
         ui.label(RichText::new(text).small());
     }
     ui.horizontal_wrapped(|ui| {

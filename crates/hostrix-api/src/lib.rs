@@ -118,6 +118,7 @@ pub mod reports;
 pub mod rules;
 pub mod secrets;
 pub mod security;
+pub mod services;
 pub mod setup;
 pub mod status;
 pub mod templates;
@@ -1472,6 +1473,16 @@ pub const ROUTES: &[RouteSpec] = &[
     ),
     route(
         "GET",
+        "/v1/server/services",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
+        "PUT",
+        "/v1/server/services/:service",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
+        "GET",
         "/v1/updates",
         Access::Needs(Permission::ManageSettings),
     ),
@@ -1752,6 +1763,8 @@ pub struct ApiState {
     pub copies: Option<hostrix_backup::Copies>,
     /// What prepares the updates of HOSTRIX itself.
     pub updates: Option<updates::Updates>,
+    /// What decides of the services of this server.
+    pub services: Option<Arc<dyn services::Services>>,
     /// The external plugins, when the server holds some or may.
     pub plugins: Option<Arc<hostrix_plugins::Plugins>>,
     /// The logs of the applications.
@@ -1844,6 +1857,7 @@ impl ApiState {
             buckets: None,
             copies: None,
             updates: None,
+            services: None,
             plugins: None,
             logs: None,
             metrics: None,
@@ -2258,6 +2272,7 @@ pub fn app(state: ApiState) -> App {
     quorum::routes(&mut app);
     regions::routes(&mut app);
     updates::routes(&mut app);
+    services::routes(&mut app);
     plugins::routes(&mut app);
     network::routes(&mut app);
     logs::routes(&mut app);

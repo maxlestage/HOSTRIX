@@ -10,7 +10,11 @@ PostgreSQL, MariaDB, MySQL, Valkey and Redis, as their publishers make them, on 
 HOSTRIX makes them, gives them to your applications, starts them again and watches them.
 
 The installer turns them on in a new configuration when [Docker](install.md) is
-there. Otherwise, in `/etc/hostrix/hostrix.toml`:
+there. Otherwise, the **Databases** page offers it to an administrator: *Run databases here*,
+with the memory and the disk they have all together. HOSTRIX starts again with it, a few seconds;
+when it does not start with that choice, it takes it back at the next start. They are turned off at
+the same place, once the last one is deleted. This choice goes before the file. Or, in
+`/etc/hostrix/hostrix.toml`:
 
 ```toml
 [databases]
@@ -145,7 +149,9 @@ A bucket is a store of files (*objects*), each with its key: `photos/2026/cat.jp
 programs that write to Amazon S3 write to it the same way, with another address: nothing
 leaves your server.
 
-In `/etc/hostrix/hostrix.toml`:
+From the **Buckets** page, an administrator chooses *Have buckets here*, as for the
+[databases](#databases): they then answer on this server. To publish them at a name of their own
+too, in `/etc/hostrix/hostrix.toml`:
 
 ```toml
 [objects]

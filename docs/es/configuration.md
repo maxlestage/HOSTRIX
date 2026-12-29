@@ -12,6 +12,11 @@ archivo vacío funciona. El ejemplo comentado es
   (`HOSTRIX_API__LISTEN=127.0.0.1:9000`,
   `HOSTRIX_BACKUPS__S3__SECRET_ACCESS_KEY=…`). Los secretos se dan mejor
   así.
+- **Lo que se elige desde el panel**: las bases de datos y los buckets de este servidor
+  (`PUT /v1/server/services/:service`). La elección se guarda en `/var/lib/hostrix/chosen.toml`, va
+  antes que `hostrix.toml` y sigue al servidor en sus copias. La variable
+  `HOSTRIX_DATABASES__ENABLED` (o `HOSTRIX_OBJECTS__ENABLED`) la reserva a quien administra el
+  sistema.
 - `hostrix.env`, junto a `hostrix.toml`, admite los mismos ajustes, uno por
   línea: es el lugar de los secretos. Las variables del proceso tienen prioridad
   sobre él. Para crearlo:

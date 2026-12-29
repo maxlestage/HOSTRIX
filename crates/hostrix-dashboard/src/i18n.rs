@@ -425,6 +425,71 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
         "Su base {} se está creando: uno o dos minutos.",
     ),
     (
+        "Run databases here",
+        "Faire tourner des bases ici",
+        "Hacer funcionar bases aquí",
+    ),
+    (
+        "No longer run databases here",
+        "Ne plus faire tourner de bases ici",
+        "Dejar de hacer funcionar bases aquí",
+    ),
+    (
+        "Have buckets here",
+        "Avoir des buckets ici",
+        "Tener buckets aquí",
+    ),
+    (
+        "No longer have buckets here",
+        "Ne plus avoir de buckets ici",
+        "Dejar de tener buckets aquí",
+    ),
+    (
+        "What they have, all together:",
+        "Ce qu'elles ont, toutes ensemble :",
+        "Lo que tienen, todas juntas:",
+    ),
+    (
+        "What this server gives them",
+        "Ce que ce serveur leur donne",
+        "Lo que este servidor les da",
+    ),
+    (
+        "The server has {} GiB of memory, and {} GiB free on its disk.",
+        "Le serveur a {} Gio de mémoire, et {} Gio libres sur son disque.",
+        "El servidor tiene {} GiB de memoria y {} GiB libres en su disco.",
+    ),
+    (
+        "HOSTRIX starts again for it, a few seconds; so do the native applications that are not services of systemd.",
+        "HOSTRIX redémarre pour cela, quelques secondes ; les applications natives qui ne sont pas des services de systemd aussi.",
+        "HOSTRIX se reinicia para ello, unos segundos; también las aplicaciones nativas que no son servicios de systemd.",
+    ),
+    (
+        "HOSTRIX starts again with it: a few seconds.",
+        "HOSTRIX redémarre avec : quelques secondes.",
+        "HOSTRIX se reinicia con ello: unos segundos.",
+    ),
+    (
+        "HOSTRIX did not come back with it: it goes on as it was.",
+        "HOSTRIX n'est pas revenu avec : il continue comme avant.",
+        "HOSTRIX no volvió con ello: sigue como antes.",
+    ),
+    (
+        "Kept: it counts once hostrixd is started again.",
+        "Gardé : cela compte une fois hostrixd redémarré.",
+        "Guardado: cuenta cuando se reinicie hostrixd.",
+    ),
+    (
+        "Its database, made just below, gives it.",
+        "Sa base, créée juste en dessous, la donne.",
+        "Su base, creada justo debajo, lo da.",
+    ),
+    (
+        "This server runs no databases yet.",
+        "Ce serveur ne fait pas encore tourner de bases.",
+        "Este servidor aún no hace funcionar bases.",
+    ),
+    (
         "Make its {} database",
         "Créer sa base {}",
         "Crear su base {}",
@@ -1276,9 +1341,9 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
         "Ponga enabled = true en [databases] de hostrix.toml y reinicie hostrixd.",
     ),
     (
-        "Databases belong to an organisation. Make the first one from the page Machines.",
-        "Les bases de données appartiennent à une organisation. Créez la première depuis la page Machines.",
-        "Las bases de datos pertenecen a una organización. Cree la primera desde la página Máquinas.",
+        "Databases belong to an organisation. An application that asks for one makes both from its settings; or make the organisation from the page Machines.",
+        "Les bases de données appartiennent à une organisation. Une application qui en demande une crée les deux depuis ses réglages ; ou créez l'organisation depuis la page Machines.",
+        "Las bases de datos pertenecen a una organización. Una aplicación que pide una crea las dos desde sus ajustes; o cree la organización desde la página Máquinas.",
     ),
     (
         "No database yet.",

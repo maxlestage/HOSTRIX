@@ -119,7 +119,14 @@ pub fn databases(
     if !wanted.enabled {
         return Ok(None);
     }
-    let server: Arc<dyn DatabaseHost> = Arc::new(server(config)?);
+    // Without Docker, everything else goes on.
+    let server: Arc<dyn DatabaseHost> = match server(config) {
+        Ok(server) => Arc::new(server),
+        Err(error) => {
+            tracing::error!(%error, "this server runs no databases");
+            return Ok(None);
+        }
+    };
     let host = hostrix_contracts::cloud::LOCAL_ZONE.to_owned();
     Ok(Some(Databases::new(Parts {
         store: Arc::new(stores.resources()),

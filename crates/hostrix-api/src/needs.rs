@@ -76,6 +76,9 @@ struct OwnDatabase {
     name: Option<String>,
     /// Whether the application has its address.
     ready: bool,
+    /// Whether this server runs no databases, until it is told to.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    off: bool,
     /// For an application of no organisation, those it may be put in, one of
     /// which is to say.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -164,7 +167,9 @@ async fn list_needs(req: Request) -> Result<Json<Needs>, ApiError> {
         proposal
     };
     let given = given_to(&req, app.id).await?;
-    let runs = state(&req).databases.is_some();
+    // Not yet, on a server that can be told to.
+    let off = state(&req).databases.is_none();
+    let runs = !off || state(&req).services.is_some();
     let organizations = homes_for(&req, &caller, app.id).await?;
     let items = proposal
         .items
@@ -185,6 +190,7 @@ async fn list_needs(req: Request) -> Result<Json<Needs>, ApiError> {
                     engine,
                     name: own.map(|(_, name, _)| name.clone()),
                     ready: own.is_some_and(|(.., ready)| *ready),
+                    off,
                     organizations: organizations.clone(),
                 }
             });

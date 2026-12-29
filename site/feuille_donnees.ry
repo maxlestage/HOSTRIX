@@ -524,6 +524,7 @@ versions = [
       ["48.44" true false "Une clé, un volume, une instance de plus ou une mise en sommeil ne refont plus la construction : redéployer prend quelques secondes"]
       ["48.45" true false "La base de données d'une application créée en une touche dans ses réglages, donnée et suivie jusqu'au déploiement ; l'installateur permet les bases quand Docker est là ; essais avec Django, Prisma 7 et Prisma 8 sur un vrai PostgreSQL"]
       ["48.46" true false "Une version qui ouvre son port puis s'arrête n'est plus mise en ligne : la précédente continue"]
+      ["48.47" true false "Les bases de données et les buckets du serveur se permettent depuis leur page, sans terminal : HOSTRIX redémarre de lui-même, et retire le choix s'il ne démarre pas avec"]
     ]]
   ]]
 ]

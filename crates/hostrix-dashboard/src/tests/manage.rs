@@ -938,3 +938,83 @@ fn the_copies_open_without_a_session_until_the_server_answers() {
     frame(&ctx, &mut d);
     assert!(!fake.kept(COPIES).unwrap().contains("Max"));
 }
+
+#[test]
+fn the_databases_of_a_server_are_turned_on_from_its_page() {
+    let fake = server();
+    let (mut d, ctx) = with_apps(&fake);
+    let all = "/v1/server/services";
+    let services = |on: bool, why: Option<&str>| {
+        serde_json::json!([
+            { "name": "databases", "enabled": on, "why_not": why, "room": {
+                "memory_mib": 2048, "disk_mib": 5731,
+                "server_memory_mib": 3900, "free_disk_mib": 11462 } },
+            { "name": "objects", "enabled": false, "why_not": null, "room": null }
+        ])
+    };
+    let off = Failure {
+        status: 503,
+        message: "this server runs no databases".into(),
+    };
+    let databases = "/v1/organizations/acme/databases";
+    fake.ok(
+        "/v1/organizations",
+        serde_json::json!([{ "id": "org_1", "name": "acme", "title": "Acme",
+            "created_at": "2026-12-23T18:00:00Z", "quotas": {} }]),
+    );
+    fake.answer(databases, Err(off.clone()));
+    fake.answer("/v1/database-engines", Err(off));
+    fake.ok(all, services(false, Some("Docker does not answer")));
+    d.open(Screen::Databases);
+    for _ in 0..8 {
+        narrow(&mut d, &ctx);
+    }
+    assert!(d.databases.off, "{:?}", d.databases.all);
+    assert!(d.goes_without("databases") && d.goes_without("objects"));
+    assert!(d.supply.typed.is_none(), "it cannot: nothing to type");
+
+    fake.ok(all, services(false, None));
+    d.supply = crate::supply::Supply::default();
+    for _ in 0..8 {
+        narrow(&mut d, &ctx);
+    }
+    let typed = d.supply.typed.clone().unwrap();
+    assert_eq!(typed, ("2".to_owned(), "5.5".to_owned()));
+
+    // Refused: said, and asked again.
+    let one = "/v1/server/services/databases";
+    let busy = Failure {
+        status: 409,
+        message: "something is being deployed".into(),
+    };
+    fake.answer(one, Err(busy));
+    d.turn_service("databases", true);
+    narrow(&mut d, &ctx);
+    assert!(d.supply.coming.is_none() && matches!(d.said, Some((false, _))));
+
+    // Taken: hostrixd starts again, then is there with them.
+    fake.ok(one, serde_json::json!({ "restarts": true }));
+    d.turn_service("databases", true);
+    let body = serde_json::json!({ "enabled": true, "memory_mib": 2048, "disk_mib": 5632 });
+    assert_eq!(sent(&fake, "PUT", one), body);
+    let away = Failure {
+        status: 0,
+        message: "nothing answers".into(),
+    };
+    fake.answer(all, Err(away));
+    for _ in 0..8 {
+        narrow(&mut d, &ctx);
+    }
+    assert!(d.supply.coming.is_some(), "waited for");
+    fake.ok(all, services(true, None));
+    fake.ok(databases, serde_json::json!([]));
+    fake.ok("/v1/database-engines", serde_json::json!([]));
+    for _ in 0..200 {
+        narrow(&mut d, &ctx);
+        if d.supply.coming.is_none() {
+            break;
+        }
+    }
+    assert!(d.supply.coming.is_none() && !d.goes_without("databases"));
+    assert!(matches!(d.said, Some((true, _))), "{:?}", d.said);
+}

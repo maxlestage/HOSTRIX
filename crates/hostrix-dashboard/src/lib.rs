@@ -58,6 +58,7 @@ pub mod regions;
 pub mod security;
 pub mod services;
 pub mod settings;
+pub mod supply;
 mod ui;
 mod ui_more;
 mod ui_pages;
@@ -442,6 +443,9 @@ pub(crate) enum Key {
     /// Of the disks and buckets of an organisation, elsewhere.
     Copies(String),
     CopyAsked,
+    /// What the server gives beside the applications.
+    Supply,
+    SupplyChosen,
     DatabaseOrganizations,
     DatabaseEngines,
     /// Those of an organisation.
@@ -749,6 +753,8 @@ pub struct Dashboard {
     pub buckets: buckets::Buckets,
     /// What is copied elsewhere.
     pub copies: copies::Copies,
+    /// What the server gives beside the applications.
+    pub supply: supply::Supply,
     /// The incidents, the newest first.
     pub incidents: Load<Vec<model::Incident>>,
     /// The one shown whole.
@@ -854,6 +860,7 @@ impl Dashboard {
             advice: advice::Advice::default(),
             buckets: buckets::Buckets::default(),
             copies: copies::Copies::default(),
+            supply: supply::Supply::default(),
             incidents: Load::NotAsked,
             incident: incident::Shown::default(),
             approvals: approvals::Approvals::default(),
@@ -1174,6 +1181,7 @@ impl Dashboard {
         self.advice = advice::Advice::default();
         self.buckets = buckets::Buckets::default();
         self.copies = copies::Copies::default();
+        self.supply = supply::Supply::default();
         self.incidents = Load::NotAsked;
         self.incident = incident::Shown::default();
         self.approvals = approvals::Approvals::default();
@@ -1632,6 +1640,7 @@ impl Dashboard {
             || self.advice.waiting()
             || self.buckets.waiting()
             || self.copies.sending
+            || self.supply.sending
             || self.approvals.sending
             || matches!(self.approvals.waiting, Load::Loading)
             || self.acting.sending

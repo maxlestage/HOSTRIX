@@ -4,13 +4,13 @@
 use egui::RichText;
 use serde::Deserialize;
 
-use crate::copies;
 use crate::i18n::{fill, t, tw};
 use crate::machines::{Organization, gib, mib};
 use crate::model::{bytes, day_time};
 use crate::ui::{accent, amber, loading, muted, red, said};
 use crate::ui_pages::title;
 use crate::{Answer, Dashboard, Failure, Key, Load, Screen, model, parse, problem};
+use crate::{copies, supply};
 
 /// Between two looks at what is on its way, in seconds.
 const AGAIN: f64 = 3.0;
@@ -533,10 +533,10 @@ pub(crate) fn page(d: &mut Dashboard, ui: &mut egui::Ui) {
         return;
     }
     said(d, ui);
-    if d.databases.off {
+    if d.databases.off || d.goes_without("databases") {
         ui.label(t("This server runs no databases."));
         let how = t("Set enabled = true in [databases] of hostrix.toml, then restart hostrixd.");
-        ui.label(RichText::new(how).color(muted()));
+        supply::part(d, ui, "databases", how);
         return;
     }
     if loading(ui, &d.databases.organizations) {
@@ -547,7 +547,7 @@ pub(crate) fn page(d: &mut Dashboard, ui: &mut egui::Ui) {
     };
     if organizations.is_empty() {
         ui.label(t(
-            "Databases belong to an organisation. Make the first one from the page Machines.",
+            "Databases belong to an organisation. An application that asks for one makes both from its settings; or make the organisation from the page Machines.",
         ));
         return;
     }
@@ -588,6 +588,10 @@ pub(crate) fn page(d: &mut Dashboard, ui: &mut egui::Ui) {
     ui.add_space(12.0);
     new_database(d, ui);
     copies::part(d, ui, &["database"]);
+    ui.add_space(12.0);
+    ui.collapsing(t("What this server gives them"), |ui| {
+        supply::part(d, ui, "databases", "");
+    });
 }
 
 /// Where one says when a database goes back to.

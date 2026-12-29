@@ -6740,6 +6740,10 @@
                   "null"
                 ]
               },
+              "off": {
+                "description": "Whether this server runs no databases, until it is told to (`PUT /v1/server/services/databases`).",
+                "type": "boolean"
+              },
               "organizations": {
                 "description": "For an application of no organisation, those it may be put in to have one.",
                 "items": {
@@ -10193,6 +10197,66 @@
           "rotates",
           "ends",
           "awaited"
+        ],
+        "type": "object"
+      },
+      "ServerService": {
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "name": {
+            "enum": [
+              "databases",
+              "objects"
+            ],
+            "type": "string"
+          },
+          "room": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "properties": {
+                  "disk_mib": {
+                    "type": "integer"
+                  },
+                  "free_disk_mib": {
+                    "type": "integer"
+                  },
+                  "memory_mib": {
+                    "description": "What it has; while it is off, what is proposed.",
+                    "type": "integer"
+                  },
+                  "server_memory_mib": {
+                    "description": "What the server has.",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "memory_mib",
+                  "disk_mib",
+                  "server_memory_mib",
+                  "free_disk_mib"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "why_not": {
+            "description": "Why it cannot be turned on, or decided here.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "enabled",
+          "why_not",
+          "room"
         ],
         "type": "object"
       },
@@ -50084,6 +50148,244 @@
         "x-hostrix-reach": "installation",
         "x-hostrix-roles": [
           "security",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/server/services": {
+      "get": {
+        "description": "The databases and the buckets: whether each is on, what it has, and why it cannot be turned on.",
+        "operationId": "listServerServices",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ServerService"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Each of them"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server does not decide of them"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "What this server gives beside the applications",
+        "tags": [
+          "nodes"
+        ],
+        "x-hostrix-permission": "manage_settings",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "operator",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/server/services/{service}": {
+      "put": {
+        "description": "`databases` or `objects`. hostrixd starts again with it, a few seconds: 409 while something is deployed, when it is turned off with something in it, or when this server cannot (Docker is missing, a variable decides of it). A choice hostrixd does not start with is taken back. Audited.",
+        "operationId": "chooseServerService",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "service",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "disk_mib": {
+                    "description": "Their disk, all together.",
+                    "type": "integer"
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "memory_mib": {
+                    "description": "The memory of the databases, all together; as it is without it.",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "enabled"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "restarts": {
+                      "description": "Whether hostrixd starts again with it now; else at its next start.",
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "restarts"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Kept"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No such service"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not now, or not on this server"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server does not decide of them"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Turns a service of the server on or off",
+        "tags": [
+          "nodes"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_settings",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "operator",
           "admin",
           "owner"
         ]
