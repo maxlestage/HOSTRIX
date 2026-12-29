@@ -9,7 +9,7 @@ use std::path::Path;
 
 use crate::{Runtime, Version};
 
-/// What Node.js asks for, from [`NEEDS_ATOMIC`].
+/// What Node.js asks for, from its version 25.
 pub const ATOMIC: &str = "libatomic.so.1";
 
 /// The first version of Node.js that asks for it.
