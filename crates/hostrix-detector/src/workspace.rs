@@ -116,14 +116,14 @@ pub fn read(dir: &Path) -> HostrixResult<Option<Workspace>> {
     }))
 }
 
-fn json(dir: &Path, file: &str) -> HostrixResult<Option<Value>> {
+pub(crate) fn json(dir: &Path, file: &str) -> HostrixResult<Option<Value>> {
     Ok(read_text(dir, file)?
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())
         .filter(Value::is_object))
 }
 
 /// The folders of `dir` that can hold a package, sorted.
-fn folders(dir: &Path) -> Vec<String> {
+pub(crate) fn folders(dir: &Path) -> Vec<String> {
     let mut found: Vec<String> = std::fs::read_dir(dir)
         .into_iter()
         .flatten()
@@ -137,7 +137,7 @@ fn folders(dir: &Path) -> Vec<String> {
 }
 
 /// Whether `text` can be written in a command as it is.
-fn plain(text: &str) -> bool {
+pub(crate) fn plain(text: &str) -> bool {
     !text.is_empty()
         && !text.starts_with('-')
         && text
@@ -202,8 +202,9 @@ fn matches(pattern: &[&str], path: &[&str]) -> bool {
 
 /// The folder `output` of the member in `path`, from the root: some make it
 /// beside theirs (`../build/web`).
-fn from_root(path: &str, output: &str) -> String {
+pub(crate) fn from_root(path: &str, output: &str) -> String {
     let mut parts: Vec<&str> = path.split('/').collect();
+    parts.retain(|part| !part.is_empty() && *part != ".");
     for part in output.split('/') {
         match part {
             "" | "." => {}
@@ -223,6 +224,21 @@ pub fn start_in(path: &str, command: &str) -> String {
     let set = (command.split_whitespace().next()).is_some_and(|word| word.contains('='));
     let env = if set { "env " } else { "" };
     format!("cd {path} && exec {env}{command}")
+}
+
+/// Next.js does not go up to what its workspace has installed when that is the
+/// home of who builds, as the folder of the project is on a server. What is
+/// downloaded with the dependencies stays there, for the application to find.
+pub(crate) const ANOTHER_HOME: &str = r#"{ [ "$HOME" != "$PWD" ] || export HOME="$(mktemp -d)"; }"#;
+
+/// What runs a program that the project has installed, for the package manager
+/// `called` so.
+pub(crate) fn within_shell(called: &str) -> String {
+    match called {
+        "npm" => "npx".to_owned(),
+        "bun" => "bun x".to_owned(),
+        called => format!("{called} exec"),
+    }
 }
 
 impl Workspace {
@@ -308,19 +324,14 @@ impl Workspace {
         let mut hints = finding.hints;
         let (called, install) = node::installed(dir, &self.package);
         let mut commands = vec![install];
+        if finding.detection.framework.as_deref() == Some("next") {
+            commands.push(ANOTHER_HOME.to_owned());
+        }
         let within = |path: &str, command: &str| format!("(cd {path} && {command})");
         if self.turbo && member.builds && plain(&member.name) {
             // It builds what the member uses first, and what they say must be
             // made before; what is set for the application is seen by all.
-            let run = match called.as_str() {
-                "npm" => "npx".to_owned(),
-                called => format!("{called} exec"),
-            };
-            let run = if called == "bun" {
-                "bun x".to_owned()
-            } else {
-                run
-            };
+            let run = within_shell(&called);
             let told = if hints
                 .build
                 .as_deref()

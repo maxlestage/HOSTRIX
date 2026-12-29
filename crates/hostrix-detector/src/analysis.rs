@@ -246,6 +246,9 @@ fn in_workspace(
 ) -> HostrixResult<()> {
     for candidate in candidates.iter_mut() {
         if candidate.finding.detection.stack == Stack::Node {
+            if candidate.workspace.is_some() {
+                continue;
+            }
             candidate.workspace = space.hints(dir, &candidate.root)?;
             if candidate.workspace.is_some() {
                 let reason = "a member of the workspace: built from its root";
@@ -303,6 +306,22 @@ fn in_workspace(
     Ok(())
 }
 
+/// Puts `built`, an application that Nx builds, in the place of what was read
+/// in its folder; its Dockerfile stays, unless it only copies what Nx makes.
+fn as_nx_says(dir: &Path, all: &mut Vec<Candidate>, built: Candidate) -> HostrixResult<()> {
+    let dockerfile = crate::read_text(&dir.join(&built.root), "Dockerfile")?.unwrap_or_default();
+    let copies = dockerfile.lines().any(|line| {
+        let mut words = line.split_whitespace();
+        words.next() == Some("COPY") && words.next().is_some_and(|from| from.starts_with("dist"))
+    });
+    all.retain(|other| {
+        let docker = other.finding.detection.stack == Stack::Docker;
+        other.root != built.root || (docker && !copies)
+    });
+    all.push(built);
+    Ok(())
+}
+
 /// Analyzes the repository checked out in `dir`; `root` (from `app.root`)
 /// says where the project is when the repository holds several.
 pub fn analyze(dir: &Path, root: Option<&str>) -> HostrixResult<Analysis> {
@@ -327,6 +346,9 @@ pub fn analyze(dir: &Path, root: Option<&str>) -> HostrixResult<Analysis> {
                     candidate.workspace = space.hints(dir, root)?;
                 }
             }
+        }
+        if let Some(built) = crate::nx::candidate(dir, root)? {
+            as_nx_says(dir, &mut candidates, built)?;
         }
         candidates.sort_by(order);
         return with_needs(dir, root, conclude(candidates, false));
@@ -369,6 +391,18 @@ pub fn analyze(dir: &Path, root: Option<&str>) -> HostrixResult<Analysis> {
                     nested.extend(at(dir, path)?);
                 }
             }
+        }
+        let built = crate::nx::candidates(dir)?;
+        if !built.is_empty() {
+            // Its root has what they all use: it is none of them.
+            candidates.retain(|c| c.finding.detection.stack != Stack::Node);
+        }
+        for built in built.into_iter().take(MAX_MEMBERS) {
+            let all = match built.root.as_str() {
+                "." => &mut candidates,
+                _ => &mut nested,
+            };
+            as_nx_says(dir, all, built)?;
         }
         let projects: std::collections::BTreeSet<&str> =
             nested.iter().map(|c| c.root.as_str()).collect();

@@ -1,8 +1,9 @@
 # The crates of HOSTRIX
 
-The workspace holds 68 crates (`crates/`) and four programs (`apps/`):
+The workspace holds 68 crates (`crates/`) and five programs (`apps/`):
 `hostrixd`, the daemon, `hostrix-agent`, the root agent, `hostrix-node`,
-a remote node, and `hostrix-cli`, the command line `hostrix`. This page is the
+a remote node, `hostrix-cli`, the command line `hostrix`, and `hostrix-app`,
+the dashboard in a window of its own. This page is the
 review of roadmap 21.1: what each one is for, what it depends on, who uses it,
 and what should change. `apps/hostrixd/tests/crates.rs` checks it against the
 `Cargo.toml` files on every run; after a change, the table is written again
@@ -28,7 +29,7 @@ on every run, in the CI too.
 | Observability | `hostrix-logs`, `hostrix-metrics`, `hostrix-monitor`, `hostrix-healing`, `hostrix-alerts`, `hostrix-traces`, `hostrix-plugins` |
 | Interfaces | `hostrix-oidc`, `hostrix-auth`, `hostrix-permissions`, `hostrix-api`, `hostrix-dashboard`, `hostrix-sdk`, `hostrix-mobile-core` |
 | Quality | `hostrix-fuzz` |
-| Programs | `hostrixd`, `hostrix-agent`, `hostrix-node`, `hostrix-cli` |
+| Programs | `hostrixd`, `hostrix-agent`, `hostrix-node`, `hostrix-cli`, `hostrix-app` |
 
 Every dependency of the workspace follows this order today. Two of them set it:
 `hostrix-repository` reads the manifest of a checkout (so Sources come after
@@ -89,7 +90,7 @@ resources and the quotas of phase 34 are in `hostrix-contracts` (the rules),
 | `hostrix-container` | the Docker Engine API on its socket (no CLI), images, containers, networks, and the container runtime | `build-isolation`, `contracts`, `core`, `dependency`, `manifest`, `storage` | `databases`, `deploy`, `metrics`, `node`, `recovery`, `snapshot`, `hostrixd` |
 | `hostrix-contracts` | what the domains exchange (the model, the events) and the interfaces between the layers | `core` | `agent`, `agent-protocol`, `alerts`, `api`, `artifacts`, `auth`, `backup`, `billing`, `build`, `build-isolation`, `buildpacks`, `compute`, `config`, `container`, `database`, `databases`, `dependency`, `deploy`, `detector`, `domains`, `events`, `executions`, `firewall`, `functions`, `git`, `github`, `healing`, `health`, `logs`, `manifest`, `marketplace`, `metrics`, `monitor`, `native`, `network`, `node`, `nodes`, `objects`, `oidc`, `permissions`, `plugins`, `process`, `proxy`, `proxy-ha`, `quorum`, `recovery`, `release`, `repository`, `rollback`, `runtime`, `scheduler`, `secrets`, `security`, `snapshot`, `ssl`, `storage`, `supervisor`, `tasks`, `templates`, `testkit`, `traces`, `update`, `webhooks`, `hostrixd` |
 | `hostrix-core` | the fundamentals, the error type, the identifiers, the clock and secrets kept out of logs | — | `agent`, `agent-protocol`, `alerts`, `api`, `artifacts`, `auth`, `backup`, `billing`, `build`, `build-isolation`, `buildpacks`, `cli`, `config`, `container`, `contracts`, `database`, `databases`, `dependency`, `deploy`, `detector`, `domains`, `events`, `executions`, `firewall`, `fuzz`, `git`, `github`, `healing`, `health`, `logs`, `manifest`, `marketplace`, `metrics`, `monitor`, `native`, `network`, `node`, `nodes`, `objects`, `oidc`, `permissions`, `plugin-protocol`, `plugins`, `process`, `proxy`, `proxy-ha`, `quorum`, `recovery`, `release`, `repository`, `rollback`, `runtime`, `scheduler`, `secrets`, `security`, `snapshot`, `ssl`, `storage`, `supervisor`, `tasks`, `testkit`, `traces`, `webhooks`, `hostrixd` |
-| `hostrix-dashboard` | an Egui application compiled to WebAssembly, served by hostrixd | — | — |
+| `hostrix-dashboard` | an Egui application compiled to WebAssembly, served by hostrixd | — | `app` |
 | `hostrix-database` | nuage embedded and encrypted, its models and migrations | `contracts`, `core` | `alerts`, `api`, `auth`, `backup`, `billing`, `deploy`, `domains`, `executions`, `fuzz`, `healing`, `marketplace`, `metrics`, `monitor`, `nodes`, `objects`, `permissions`, `plugins`, `quorum`, `recovery`, `release`, `rollback`, `secrets`, `security`, `snapshot`, `hostrixd` |
 | `hostrix-databases` | PostgreSQL, MariaDB, MySQL, Valkey and Redis made, given to the applications of one organisation, looked after | `container`, `contracts`, `core`, `network`, `secrets` | `api`, `marketplace`, `node`, `hostrixd` |
 | `hostrix-dependency` | the runtimes a project needs and the versions it asks for | `contracts`, `core` | `api`, `buildpacks`, `compute`, `container`, `deploy`, `node`, `nodes`, `hostrixd` |
@@ -143,6 +144,7 @@ resources and the quotas of phase 34 are in `hostrix-contracts` (the rules),
 | `hostrix-update` | what one holds, its signature (Ed25519), what it goes with, where it is fetched from | `contracts` | `agent`, `api`, `cli`, `fuzz`, `marketplace`, `node`, `nodes`, `plugin-protocol`, `plugins`, `templates`, `hostrixd` |
 | `hostrix-webhooks` | GitHub deliveries, their HMAC signature and their identity | `contracts`, `core` | `api`, `fuzz` |
 | `hostrix-agent` | the firewall of the server and the updates of HOSTRIX itself | `agent-protocol`, `config`, `contracts`, `core`, `firewall`, `native`, `update` | — |
+| `hostrix-app` | the dashboard, without a browser | `dashboard` | — |
 | `hostrix-cli` | signs in to one or several servers, deploys, rolls back, reads logs and status, from a terminal or a script | `core`, `plugin-protocol`, `sdk`, `templates`, `update` | — |
 | `hostrix-node` | it dials out to the Control Plane over mutual TLS and runs instances with the same runtime as hostrixd | `agent-protocol`, `artifacts`, `container`, `contracts`, `core`, `databases`, `dependency`, `deploy`, `functions`, `metrics`, `nodes`, `proxy`, `ssl`, `storage`, `update` | — |
 | `hostrixd` | deploys, runs and manages the applications of a VPS | `agent-protocol`, `alerts`, `api`, `artifacts`, `auth`, `backup`, `billing`, `build`, `build-isolation`, `buildpacks`, `compute`, `config`, `container`, `contracts`, `core`, `database`, `databases`, `dependency`, `deploy`, `domains`, `events`, `executions`, `functions`, `github`, `healing`, `logs`, `marketplace`, `metrics`, `monitor`, `native`, `network`, `nodes`, `objects`, `oidc`, `plugins`, `process`, `proxy`, `proxy-ha`, `quorum`, `recovery`, `repository`, `runtime`, `scheduler`, `secrets`, `security`, `snapshot`, `ssl`, `storage`, `supervisor`, `tasks`, `templates`, `traces`, `update` | — |
@@ -210,4 +212,4 @@ today.
 **Exceptions to the rule "every crate depends on `hostrix-core`"**
 
 `hostrix-dashboard` depends on no HOSTRIX crate: compiled to WebAssembly, it
-only speaks to the API over HTTP. `hostrix-core` itself depends on nothing.
+only speaks to the API over HTTP. `hostrix-app` is around it, and speaks as it does. `hostrix-core` itself depends on nothing.

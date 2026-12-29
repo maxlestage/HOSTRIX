@@ -158,6 +158,20 @@ What it shows and does:
   as soon as it answers. Signing out erases it. Whoever holds the device can read
   it: leave it off on one you share.
 
+### In a window of its own
+
+`hostrix-app` is the same dashboard, without a browser. It is built from the sources for now
+(`cargo build --release -p hostrix-app`), and was only tried on Linux:
+
+- it first asks for the address of the server, and checks that a HOSTRIX answers there; without
+  HTTPS it refuses, but to this machine or the private network;
+- the address, the session and the preferences are in one file that you alone read
+  (`~/.config/hostrix-app/kept.json`, or the folder `HOSTRIX_APP_DIR`); signing out erases the
+  session, *Another server* erases all that came from the first;
+- the files given (recovery codes, bills…) go to *Downloads*, without replacing another;
+- signing in with Google or another provider, and connecting GitHub, are done in the browser;
+  notifications stay those of the installed dashboard.
+
 ## Connecting GitHub
 
 From a phone, once HOSTRIX is published at its name: the **GitHub** page of the

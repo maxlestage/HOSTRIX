@@ -414,6 +414,44 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
         "À heure fixe (UTC) : {}",
         "A horas fijas (UTC): {}",
     ),
+    (
+        "This is not the address of a server.",
+        "Ce n'est pas l'adresse d'un serveur.",
+        "No es la dirección de un servidor.",
+    ),
+    (
+        "Without HTTPS, anyone on the way would read your password: type an https:// address.",
+        "Sans HTTPS, n'importe qui en chemin lirait votre mot de passe : tapez une adresse en https://.",
+        "Sin HTTPS, cualquiera en el camino leería su contraseña: escriba una dirección https://.",
+    ),
+    (
+        "The address of your server",
+        "L'adresse de votre serveur",
+        "La dirección de su servidor",
+    ),
+    ("Connect", "Se connecter", "Conectar"),
+    (
+        "It is the one its dashboard opens at. Your password goes to it alone.",
+        "C'est celle où s'ouvre son tableau de bord. Votre mot de passe ne va qu'à lui.",
+        "Es la que abre su panel. Su contraseña solo va a él.",
+    ),
+    (
+        "No HOSTRIX answers there: {}",
+        "Aucun HOSTRIX ne répond là : {}",
+        "Ningún HOSTRIX responde ahí: {}",
+    ),
+    ("Another server", "Un autre serveur", "Otro servidor"),
+    ("Saved in {}", "Enregistré dans {}", "Guardado en {}"),
+    (
+        "Copied: paste it where you keep it.",
+        "Copié : collez-le là où vous le gardez.",
+        "Copiado: péguelo donde lo guarde.",
+    ),
+    (
+        "This is done in the browser: the dashboard opens there.",
+        "Cela se fait dans le navigateur : le tableau de bord s'y ouvre.",
+        "Esto se hace en el navegador: el panel se abre allí.",
+    ),
     ("Decide again", "Revenir dessus", "Decidir de nuevo"),
     (
         "Set its value in the secrets, then accept it.",

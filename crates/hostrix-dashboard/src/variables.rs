@@ -180,7 +180,7 @@ fn shown(value: &str) -> String {
     if line.len() < value.len() {
         line.push('…');
     }
-    line.replace('\n', "⏎")
+    line.replace('\n', "↵")
 }
 
 pub(crate) fn page(d: &mut Dashboard, ui: &mut egui::Ui) {

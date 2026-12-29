@@ -170,6 +170,9 @@ it publishes it as a GitHub release of this repository only when
   proposed: migrations, background processes, tasks at an hour, variables, disks, databases.
 - **What a project asks for** can be changed or decided again from the dashboard, not only accepted
   or refused, and deployed from there.
+- **A dashboard without a browser**, `hostrix-app`: the same screens in a window, on a computer. It
+  asks for the address of the server, keeps the session for the person alone, and is built from the
+  sources for now.
 - **Scaling by itself** counts the web instances of an application alone. An instance of another
   environment that waits to start again is no longer forgotten by a deployment.
 - **A native application that writes in its own folder** (a cache, a log, a small database) could
@@ -198,6 +201,11 @@ it publishes it as a GitHub release of this repository only when
 - Java is read in `jvmToolchain(17)` and `JavaVersion.VERSION_1_8`.
 - **A Java project that does not say its version** is built in a container: the image asked for
   did not exist; nor did that of an exact version of Java (`21.0.5`), of Deno `2.5` or of .NET `10`.
+- **Nx repositories**: an application described by its `project.json`, or by the `nx` of its
+  `package.json`, is built by Nx from the root and started from what it makes, though it has no
+  script: Angular with or without a server, Next.js, Vite, NestJS, Express, Fastify.
+- **A recent Next.js in a workspace** (npm, pnpm, Turborepo, Nx) is built natively again: it took
+  the root of the project for the home folder of the server, and did not find itself there.
 - **Workspaces of Node.js** (npm, pnpm, Yarn, Bun, Turborepo): an application of the repository is
   built from the root, after the packages it uses, and starts in its folder. The packages used by
   others, the documentation and the tests are no longer taken for the application, which the

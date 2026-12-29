@@ -31,6 +31,7 @@ pub mod backups;
 pub mod bills;
 pub mod buckets;
 pub mod cluster;
+pub mod connect;
 pub mod copies;
 pub mod databases;
 pub mod deploy;
@@ -67,7 +68,7 @@ pub mod welcome;
 
 pub use i18n::Lang;
 pub use model::{Info, LiveDeployments};
-pub use more::Found;
+pub use more::{Found, LOOKS};
 
 /// The least height of what a finger touches, in points.
 pub const TOUCH: f32 = 36.0;

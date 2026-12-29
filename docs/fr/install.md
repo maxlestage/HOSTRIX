@@ -161,6 +161,21 @@ Ce qu'il montre et ce qu'il fait :
   serveur est interrogé de nouveau dès qu'il répond. Se déconnecter l'efface. Qui
   tient l'appareil peut le lire : ne l'activez pas sur un appareil partagé.
 
+### Dans une fenêtre à lui
+
+`hostrix-app` est le même tableau de bord, sans navigateur. Il se construit pour l'instant depuis
+les sources (`cargo build --release -p hostrix-app`) et n'a été essayé que sous Linux :
+
+- il demande d'abord l'adresse du serveur, et vérifie qu'un HOSTRIX y répond ; sans HTTPS, il
+  refuse, sauf vers cette machine ou le réseau privé ;
+- l'adresse, la session et les préférences tiennent dans un fichier que vous seul lisez
+  (`~/.config/hostrix-app/kept.json`, ou le dossier `HOSTRIX_APP_DIR`) ; se déconnecter efface la
+  session, *Un autre serveur* efface tout ce qui vient du premier ;
+- les fichiers donnés (codes de secours, factures…) vont dans *Downloads* (ou *Téléchargements*),
+  sans remplacer un autre ;
+- se connecter avec Google ou un autre fournisseur, et relier GitHub, se font dans le navigateur ;
+  les notifications restent celles du tableau de bord installé.
+
 ## Relier GitHub
 
 Depuis un téléphone, une fois HOSTRIX publié à son nom : page **GitHub** du

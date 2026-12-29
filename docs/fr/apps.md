@@ -186,6 +186,11 @@ racine, sinon celle que les autres n'utilisent pas ; quand il y en a plusieurs,
 `app.root` dit laquelle. Un `build.command` à vous est lancé dans ce dossier, et
 décide alors de tout.
 
+Un dépôt Nx est lu de même : ses applications sont celles de `project.json` (ou du
+`nx` de leur `package.json`), Nx les construit depuis la racine, et ce qu'elles
+font (`dist/apps/boutique`…) est lu dans leur configuration : Angular avec ou sans
+serveur, Next.js, Vite, NestJS, Express, Fastify.
+
 Un projet de simples fichiers, écrits tels quels ou produits par une
 construction (Vite, Astro, Hugo…), est servi par HOSTRIX lui-même, nativement :
 

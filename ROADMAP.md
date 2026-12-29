@@ -543,7 +543,7 @@ Objectif : tout administrer depuis un téléphone ou une tablette.
 
 - [ ] 47.1 ⏸ Application iOS
 - [ ] 47.2 ⏸ Application iPadOS
-- [ ] 47.3 ⏸ Application Android : faisable sans compte à partir du tableau de bord ; attend l'accord pour une exception d'une ligne à `unsafe_code = forbid` (le point d'entrée qu'Android appelle)
+- [ ] 47.3 ⏸ Application Android : les écrans et les échanges sont prêts (48.39) ; reste le paquet Android, qui attend l'accord pour une exception d'une ligne à `unsafe_code = forbid` (le point d'entrée qu'Android appelle)
 - [ ] 47.4 ⏸ Application Android tablette
 - [x] 47.5 Authentification sécurisée ; premier compte créé dans le navigateur avec un lien à usage unique
 - [x] 47.6 Notifications push, sans compte Apple ni Google (Web Push) : sur Android et sur ordinateur dans le navigateur, sur iPhone une fois le tableau de bord sur l'écran d'accueil ; chacun choisit, par appareil, et n'est prévenu que de ce qu'il peut voir ; messages chiffrés pour l'appareil
@@ -595,3 +595,5 @@ Objectif : prouver, puis publier.
 - [x] 48.36 Commandes à heure fixe ou à un événement : `[[triggers]]` avec `command`, dans une instance à elle avec la version en production ; jamais deux à la fois, un essai, une alerte si elle échoue
 - [x] 48.37 Projets venus d'un autre hébergeur : `render.yaml`, `railway.toml`, `fly.toml` et `app.json` lus ; démarrage et chemin de santé suivis ; migrations, processus de fond, tâches à heure fixe, variables, disques et bases proposés ; planificateur de Laravel repéré
 - [x] 48.38 Ce qu'un projet demande, depuis le téléphone : chaque proposition nommée en clair, modifiable, reprise si l'on change d'avis, puis déployée du même écran ; essayé au doigt sur un vrai HOSTRIX
+- [x] 48.39 `hostrix-app` : le tableau de bord sans navigateur, dans une fenêtre sur ordinateur (adresse du serveur, session gardée pour soi, direct, fichiers) ; la base de l'application Android
+- [x] 48.40 Les dépôts Nx : leurs applications sans script (`project.json`, ou `nx` dans `package.json`) sont construites par Nx depuis la racine et démarrées depuis ce qu'il produit (Angular avec ou sans serveur, Next.js, Vite, NestJS, Express, Fastify) ; un Next.js récent dans un dépôt de plusieurs paquets se construit à nouveau en natif

@@ -11,6 +11,8 @@ use crate::{Answer, Dashboard, Failure, Key, Load, Platform, Screen, parse, prob
 
 const LANG_KEY: &str = "hostrix.lang";
 const THEME_KEY: &str = "hostrix.theme";
+/// The preferences that say nothing of a server: the language, the colors.
+pub const LOOKS: [&str; 2] = [LANG_KEY, THEME_KEY];
 const FAVORITES_KEY: &str = "hostrix.favorites";
 
 /// What the browser kept: the language (or the one it asks for), whether

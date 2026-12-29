@@ -174,6 +174,11 @@ application is the one that the `start` script of the root starts, else the one
 that the others do not use; when there are several, `app.root` says which. A
 `build.command` of yours runs in that folder, and then decides everything.
 
+An Nx repository is read likewise: its applications are those of `project.json`
+(or of the `nx` of their `package.json`), Nx builds them from the root, and what
+they make (`dist/apps/shop`…) is read in their configuration: Angular with or
+without a server, Next.js, Vite, NestJS, Express, Fastify.
+
 A project of plain files, written so or made by a build (Vite, Astro, Hugo…),
 is served by HOSTRIX itself, natively:
 

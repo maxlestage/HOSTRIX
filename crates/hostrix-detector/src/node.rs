@@ -377,7 +377,7 @@ fn server_beside(package: &Value) -> Option<&'static Framework> {
 
 /// The folder of plain files Next.js makes when its configuration asks for
 /// an export: it has no server then.
-fn next_export(dir: &Path) -> HostrixResult<bool> {
+pub(crate) fn next_export(dir: &Path) -> HostrixResult<bool> {
     for file in ["next.config.ts", "next.config.mjs", "next.config.js"] {
         if let Some(text) = read_text(dir, file)? {
             return Ok(set_to(&text, "output", &["\"export\"", "'export'"]));
@@ -425,20 +425,27 @@ fn angular(dir: &Path) -> HostrixResult<Option<(String, Option<String>)>> {
     else {
         return Ok(None);
     };
+    Ok(angular_build(&build, &format!("dist/{name}")))
+}
+
+/// The folder of the site that `build`, a target of Angular, makes, in `usual`
+/// when it does not say, and what starts its server, when it has one.
+pub(crate) fn angular_build(build: &Value, usual: &str) -> Option<(String, Option<String>)> {
     let path = build.pointer("/options/outputPath");
     let base = path
         .and_then(|path| path.as_str().or_else(|| path.get("base")?.as_str()))
         .map_or_else(
-            || format!("dist/{name}"),
+            || usual.to_owned(),
             |base| base.trim_end_matches('/').to_owned(),
         );
     // The older builders put the site there, the newer beside its server.
     let newer = build
         .get("builder")
+        .or_else(|| build.get("executor"))
         .and_then(Value::as_str)
         .is_some_and(|builder| builder.ends_with(":application"));
     if !newer {
-        return Ok(Some((base, None)));
+        return Some((base, None));
     }
     let browser = path
         .and_then(|path| path.get("browser")?.as_str())
@@ -448,10 +455,10 @@ fn angular(dir: &Path) -> HostrixResult<Option<(String, Option<String>)>> {
         .pointer("/options/ssr")
         .is_some_and(|ssr| !matches!(ssr, Value::Bool(false) | Value::Null))
         && build.pointer("/options/outputMode").and_then(Value::as_str) != Some("static");
-    Ok(Some((
+    Some((
         site,
         server.then(|| format!("node {base}/server/server.mjs")),
-    )))
+    ))
 }
 
 /// Usual entry files of a plain Node.js server.
