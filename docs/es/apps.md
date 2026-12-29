@@ -85,6 +85,15 @@ oficial del lenguaje. La de PHP recibe lo necesario para llegar a MySQL y, con
 un `composer.json`, a PostgreSQL, `bcmath`, `intl`, `pcntl` y `zip`, además de
 las extensiones que él o sus paquetes piden (`"ext-redis": "*"`).
 
+Un proyecto de JavaScript más antiguo no suele pedir ninguna versión, y sus
+herramientas no funcionan con el Node.js más reciente: webpack antes de 4.47 (y 5
+antes de 5.61), node-sass y Next.js antes de 13. El archivo de bloqueo dice cuáles
+tiene: HOSTRIX toma entonces el último Node.js con el que funcionan, y dice por
+qué en el registro de la construcción. Esas versiones (16, 14…) ya no reciben
+correcciones: actualice el proyecto cuando pueda. Una versión que el proyecto pide
+prevalece (`.nvmrc`, `engines`). Del mismo modo, pnpm es el que lee el archivo de
+bloqueo del proyecto.
+
 En un contenedor, PHP 8.2 o posterior lo sirve
 [FrankenPHP](https://frankenphp.dev), a varios visitantes a la vez, y Laravel
 Octane lo usa; los errores van al registro, no a los visitantes; los archivos

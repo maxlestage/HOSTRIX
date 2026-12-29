@@ -43,6 +43,7 @@ use hostrix_contracts::prelude::HostrixResult;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+mod aged;
 pub mod cache;
 pub mod choice;
 pub mod install;
@@ -540,6 +541,24 @@ fn mix(text: &str) -> Option<String> {
     said.parse::<Requirement>().ok().map(|_| said)
 }
 
+/// The last Node.js that the tools of the project in `dir` run on, or those of
+/// its assets.
+fn aged(dir: &Path) -> HostrixResult<Option<(u64, String)>> {
+    if dir.join("package.json").is_file() {
+        return aged::last_node(dir);
+    }
+    let mut last = aged::last_node(&dir.join("assets"))?;
+    // An umbrella of Elixir.
+    for app in std::fs::read_dir(dir.join("apps")).into_iter().flatten() {
+        let found = aged::last_node(&app?.path().join("assets"))?;
+        last = match (last, found) {
+            (Some(one), Some(other)) => Some(if other.0 < one.0 { other } else { one }),
+            (one, other) => one.or(other),
+        };
+    }
+    Ok(last)
+}
+
 /// Whether the Elixir project in `dir`, or an application of its umbrella,
 /// has its assets made by npm.
 fn elixir_assets(dir: &Path) -> HostrixResult<bool> {
@@ -672,11 +691,22 @@ pub fn requests(dir: &Path, stack: Stack) -> HostrixResult<Vec<RuntimeRequest>> 
             Some(rest) if runtime == Runtime::Java => rest.to_owned(),
             _ => text,
         };
-        let requirement = text
-            .parse()
-            .map_err(|e: hostrix_contracts::prelude::HostrixError| {
-                e.context(format!("the {runtime} version in {source}"))
-            })?;
+        let mut requirement: Requirement =
+            text.parse()
+                .map_err(|e: hostrix_contracts::prelude::HostrixError| {
+                    e.context(format!("the {runtime} version in {source}"))
+                })?;
+        let mut source = source;
+        // Any version is accepted (`>=12`), and the newest would not do.
+        if runtime == Runtime::Node
+            && (source == "default" || requirement.line().is_none())
+            && requirement.channel().is_none()
+            && let Some((last, why)) = aged(dir)?
+            && (source == "default" || requirement.matches(&Version::new(last, 99, 0)))
+        {
+            requirement = last.to_string().parse()?;
+            source = why;
+        }
         found.push(RuntimeRequest {
             runtime,
             requirement,

@@ -329,6 +329,27 @@ fn each_ecosystem_pins_its_version() {
             "3.4.1",
             "Gemfile",
         ),
+        // Any is accepted: not one that its tools do not run on.
+        (
+            Stack::Node,
+            vec![(
+                "package.json",
+                r#"{"engines":{"node":">=12"},"devDependencies":{"node-sass":"4"}}"#,
+            )],
+            Runtime::Node,
+            "14",
+            "node-sass in package.json",
+        ),
+        (
+            Stack::Node,
+            vec![(
+                "package.json",
+                r#"{"engines":{"node":"18"},"devDependencies":{"node-sass":"4"}}"#,
+            )],
+            Runtime::Node,
+            "18",
+            "package.json engines.node",
+        ),
         (
             Stack::Elixir,
             vec![("mix.exs", "[app: :shop, elixir: \"~> 1.17\"]\n")],

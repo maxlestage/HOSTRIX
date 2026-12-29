@@ -86,6 +86,15 @@ l'image officielle du langage. Celle de PHP reçoit de quoi joindre MySQL et,
 avec un `composer.json`, PostgreSQL, `bcmath`, `intl`, `pcntl` et `zip`, ainsi
 que les extensions que lui ou ses paquets demandent (`"ext-redis": "*"`).
 
+Un projet JavaScript plus ancien ne demande souvent aucune version, et ses outils
+ne marchent pas avec le Node.js le plus récent : webpack avant 4.47 (et 5 avant
+5.61), node-sass, et Next.js avant 13. Le fichier de verrou dit lesquels il a :
+HOSTRIX prend alors le dernier Node.js avec lequel ils marchent, et dit pourquoi
+dans le journal de la construction. Ces versions (16, 14…) ne reçoivent plus de
+corrections : mettez le projet à jour quand vous le pouvez. Une version que le
+projet demande l'emporte (`.nvmrc`, `engines`). De même, pnpm est celui qui lit le
+fichier de verrou du projet.
+
 Dans un conteneur, PHP 8.2 ou plus récent est servi par
 [FrankenPHP](https://frankenphp.dev), à plusieurs visiteurs à la fois, et
 Laravel Octane l'utilise ; les erreurs vont dans le journal, pas aux visiteurs ;

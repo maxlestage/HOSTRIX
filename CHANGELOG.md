@@ -142,6 +142,9 @@ it publishes it as a GitHub release of this repository only when
 - **Elixir and Phoenix** are recognized, umbrellas too, and deployed in a container: the assets
   made, the domain given to Phoenix (without it, it sends its visitors to `example.com`), its
   variables and its database proposed, and its migrations read before going back.
+- **Older JavaScript projects are built**: those with webpack 4, node-sass or Next.js 9 to 12, and
+  that ask for no version, get the last Node.js that these run on, and the pnpm that reads their
+  lock file. So do the assets of Phoenix before 1.6.
 - **A Java project that does not say its version** is built in a container: the image asked for
   did not exist; nor did that of an exact version of Java (`21.0.5`), of Deno `2.5` or of .NET `10`.
 - **Workspaces of Node.js** (npm, pnpm, Yarn, Bun, Turborepo): an application of the repository is

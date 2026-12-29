@@ -368,6 +368,26 @@ mod node {
     }
 
     #[test]
+    fn pnpm_is_the_one_that_reads_the_lock_file() {
+        for (lock, pnpm) in [
+            ("lockfileVersion: 5.4\n", "pnpm@7 "),
+            ("lockfileVersion: '6.0'\n", "pnpm@8 "),
+            ("lockfileVersion: '9.0'\n", "pnpm@latest "),
+            ("", "pnpm@latest "),
+        ] {
+            let (_tmp, dir) = project(
+                "web",
+                &[
+                    ("package.json", r#"{"scripts":{"start":"node a.js"}}"#),
+                    ("pnpm-lock.yaml", lock),
+                ],
+            );
+            let build = node(&dir).hints.build.unwrap();
+            assert!(build.contains(pnpm), "{lock}: {build}");
+        }
+    }
+
+    #[test]
     fn a_next_application_with_pnpm() {
         let (_tmp, dir) = project(
             "web",
@@ -1322,6 +1342,34 @@ end
         );
     }
 
+    /// Before Phoenix 1.6, the build stops without its secrets.
+    #[test]
+    fn what_is_read_while_it_is_built_has_a_value() {
+        let (_tmp, dir) = project(
+            "shop",
+            &[
+                ("mix.exs", PHOENIX),
+                (
+                    "config/prod.secret.exs",
+                    "url = System.get_env(\"DATABASE_URL\") ||\n  raise \"missing\"\n\
+                     key = System.fetch_env!(\"SECRET_KEY_BASE\")\n\
+                     size = System.get_env(\"POOL_SIZE\") || \"10\"\n",
+                ),
+                (
+                    "config/runtime.exs",
+                    "System.fetch_env!(\"READ_AT_ITS_START\")\n",
+                ),
+            ],
+        );
+        let build = elixir(&dir).hints.build.unwrap();
+        let key = "0".repeat(64);
+        let early = format!(
+            "export DATABASE_URL=\"${{DATABASE_URL:-ecto://build:build@localhost/build}}\" \
+             SECRET_KEY_BASE=\"${{SECRET_KEY_BASE:-{key}}}\" && mix local.hex"
+        );
+        assert!(build.starts_with(&early), "{build}");
+    }
+
     #[test]
     fn an_umbrella_is_built_from_its_root() {
         let (_tmp, dir) = project(
@@ -2026,6 +2074,12 @@ fn what_a_site_is_made_with_is_known() {
     // Their `start` serves the developer alone.
     let vuepress = r#"{"scripts":{"start":"vuepress dev docs","build":"vuepress build docs"},"devDependencies":{"vuepress":"1"}}"#;
     assert_eq!(made(&[("package.json", vuepress)]).1, "docs/.vuepress/dist");
+    // By another name.
+    let named = r#"{"scripts":{"dev":"webpack serve","build":"webpack"},"devDependencies":{"webpack":"5"}}"#;
+    let (_tmp, dir) = project("web", &[("package.json", named)]);
+    let found = crate::node::detect(&dir).unwrap().unwrap();
+    assert_eq!(found.hints.output.as_deref(), Some("dist"));
+    assert_eq!(found.hints.run, None);
     let webpack = r#"{"scripts":{"start":"webpack-dev-server","build":"webpack"},"devDependencies":{"webpack":"5"}}"#;
     assert_eq!(made(&[("package.json", webpack)]).1, "dist");
     let config =

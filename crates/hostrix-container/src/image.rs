@@ -495,6 +495,14 @@ pub fn generate(plan: &Plan, requests: &[RuntimeRequest]) -> HostrixResult<Strin
          chown {DEFAULT_USER} /app {HOME}\nWORKDIR /app\nENV HOME={HOME}"
     );
     let _ = writeln!(text, "COPY --chown={DEFAULT_USER} . .");
+    // Called by root, the npm of before Node.js 15 runs what the packages
+    // bring as the owner of the folder, who may not write there yet.
+    let old = |r: &RuntimeRequest| {
+        r.runtime == Runtime::Node && r.requirement.line().is_some_and(|v| v.major < 15)
+    };
+    if requests.iter().any(old) {
+        text.push_str("ENV npm_config_unsafe_perm=true\n");
+    }
     if request.runtime == Runtime::Elixir {
         let _ = writeln!(text, "ENV MIX_HOME=/app/{MIX}");
     }

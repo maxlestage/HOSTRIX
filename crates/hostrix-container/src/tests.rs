@@ -581,13 +581,17 @@ mod images {
                 "mix.exs",
                 "[elixir: \"~> 1.17.2\", deps: [{:phoenix, \"~> 1.8\"}]]\n",
             ),
-            ("assets/package.json", r#"{"scripts":{"deploy":"webpack"}}"#),
+            (
+                "assets/package.json",
+                r#"{"scripts":{"deploy":"webpack"},"devDependencies":{"node-sass":"^4.13.1"}}"#,
+            ),
         ]);
         let plan = plan_for(dir.path()).unwrap();
         let text = generate(&plan, &requests(dir.path(), plan.stack)).unwrap();
         for expected in [
             "FROM docker.io/library/elixir:1.17\n",
-            "COPY --from=docker.io/library/node:",
+            "COPY --from=docker.io/library/node:14-slim ",
+            "ENV npm_config_unsafe_perm=true\n",
             "ENV MIX_HOME=/app/.mix\n",
             "ENV MIX_ENV=prod\nRUN ",
             "mix compile && npm install --prefix assets && ",

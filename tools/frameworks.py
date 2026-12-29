@@ -134,6 +134,29 @@ PROJECTS = {
                                           '  plugins: [{ name: "words", transformIndexHtml: (page) => page.replace("page", words) }],\n};\n'},
         says="Hello Turborepo"),
     # Sites made from other files.
+    # As they were made a few years ago.
+    "webpack-4": Project(
+        files={"package.json": '{"scripts": {"dev": "webpack-dev-server", "build": "webpack --mode production && cp page.html dist/index.html"}, '
+                               '"devDependencies": {"webpack": "4.41.5", "webpack-cli": "3.3.12"}}',
+               "webpack.config.js": "module.exports = {};\n", "src/index.js": 'document.title = "x";\n',
+               "page.html": "Hello webpack 4\n"},
+        make="npm install --package-lock-only --lockfile-version 1", says="Hello webpack 4"),
+    "node-sass": Project(
+        files={"package.json": '{"scripts": {"build": "node-sass a.scss a.css", "start": "node index.js"}, '
+                               '"devDependencies": {"node-sass": "4.14.1"}}',
+               "a.scss": 'a { b { content: "Hello node-sass"; } }\n',
+               "index.js": 'const css = require("fs").readFileSync("a.css");\n'
+                           'require("http").createServer((_, r) => r.end(css)).listen(process.env.PORT);\n'},
+        make="npm install --package-lock-only --lockfile-version 1", says="Hello node-sass"),
+    "next-11": Project(
+        files={"package.json": '{"scripts": {"build": "next build", "start": "next start"}, '
+                               '"dependencies": {"next": "11.1.4", "react": "17", "react-dom": "17"}}',
+               "pages/index.js": 'export default function Home() {\n  return "Hello Next.js 11";\n}\n'},
+        make="npm install --package-lock-only", says="Hello Next.js 11"),
+    "pnpm-7": Project(
+        files={"package.json": '{"scripts": {"start": "node index.js"}, "dependencies": {"express": "4"}}',
+               "index.js": 'require("express")().get("/", (_, r) => r.send("Hello pnpm 7")).listen(process.env.PORT)\n'},
+        make="npx --yes pnpm@7 install --lockfile-only", says="Hello pnpm 7"),
     "webpack": Project(
         files={"package.json": '{"scripts":{"start":"webpack-dev-server","build":"webpack --mode production"},'
                                '"devDependencies":{"webpack":"*","webpack-cli":"*","html-webpack-plugin":"*"}}',

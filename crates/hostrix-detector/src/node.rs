@@ -73,7 +73,9 @@ fn called(dir: &Path, package: &Value, pm: PackageManager) -> String {
         });
     match pm {
         PackageManager::Npm | PackageManager::Bun => pm.command().to_owned(),
-        PackageManager::Pnpm => format!("npx --yes pnpm@{}", asked.unwrap_or("latest")),
+        PackageManager::Pnpm => {
+            format!("npx --yes pnpm@{}", asked.unwrap_or_else(|| pnpm_of(dir)))
+        }
         PackageManager::Yarn => match asked {
             // Berry is another package; it is not there for the first ones.
             Some(version) if !version.starts_with("1.") => {
@@ -86,6 +88,26 @@ fn called(dir: &Path, package: &Value, pm: PackageManager) -> String {
             // The first one runs the one the project brings.
             None => "npx --yes yarn@1".to_owned(),
         },
+    }
+}
+
+/// The pnpm that reads the lock file of the project in `dir`: the newest
+/// refuses those of the ones before.
+fn pnpm_of(dir: &Path) -> &'static str {
+    use std::io::Read as _;
+    // Its first line, or nearly: the file may be larger than is read.
+    let mut start = String::new();
+    if let Ok(file) = std::fs::File::open(dir.join("pnpm-lock.yaml")) {
+        let _ = file.take(1024).read_to_string(&mut start);
+    }
+    let version = start
+        .lines()
+        .find_map(|line| line.strip_prefix("lockfileVersion:"))
+        .map(|version| version.trim().trim_matches(['\'', '"']));
+    match version.and_then(|version| version.split('.').next()) {
+        Some("5") => "7",
+        Some("6") => "8",
+        _ => "latest",
     }
 }
 
@@ -707,7 +729,10 @@ pub(crate) fn detect_in(dir: &Path, whole: Option<&Path>) -> HostrixResult<Optio
     }
 
     if framework.is_none()
-        && script(&package, "start").is_some_and(for_developers)
+        && ["start", "serve", "dev"]
+            .iter()
+            .find_map(|name| script(&package, name))
+            .is_some_and(for_developers)
         && script(&package, "build").is_some()
     {
         start = Some(Start::Static);

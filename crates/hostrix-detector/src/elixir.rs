@@ -140,9 +140,10 @@ pub fn detect(dir: &Path) -> HostrixResult<Option<Finding>> {
     });
 
     // The tools of Mix are its own, and are in no image.
-    let mut build =
-        "mix local.hex --force && mix local.rebar --force && mix deps.get --only prod && mix compile"
-            .to_owned();
+    let mut build = asked_early(dir)?;
+    build.push_str(
+        "mix local.hex --force && mix local.rebar --force && mix deps.get --only prod && mix compile",
+    );
     if let Some((member, mix)) = phoenix {
         reasons.push(match member.as_str() {
             "" => "the dependency phoenix".to_owned(),
@@ -193,6 +194,38 @@ pub fn detect(dir: &Path) -> HostrixResult<Option<Finding>> {
             ..Hints::default()
         },
     }))
+}
+
+/// What the settings read while it is built, before `config/runtime.exs`, stop
+/// it for: they are read again at each start, with their true values. What the
+/// build is given wins.
+fn asked_early(dir: &Path) -> HostrixResult<String> {
+    let mut names = Vec::new();
+    for file in ["config.exs", "prod.exs", "prod.secret.exs"] {
+        let Some(text) = read_text(dir, &format!("config/{file}"))? else {
+            continue;
+        };
+        let (read, _) = crate::needs::read_file(file, &text);
+        names.extend(read.into_iter().filter(|(_, needed)| *needed));
+    }
+    names.sort();
+    names.dedup();
+    let said: Vec<String> = names
+        .iter()
+        .map(|(name, _)| {
+            let meanwhile = if name.ends_with("_URL") {
+                "ecto://build:build@localhost/build".to_owned()
+            } else {
+                "0".repeat(64)
+            };
+            format!("{name}=\"${{{name}:-{meanwhile}}}\"")
+        })
+        .collect();
+    Ok(if said.is_empty() {
+        String::new()
+    } else {
+        format!("export {} && ", said.join(" "))
+    })
 }
 
 /// The versions of Elixir that `mix` accepts.

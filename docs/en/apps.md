@@ -82,6 +82,14 @@ language. That of PHP is given what reaches MySQL and, with a `composer.json`,
 PostgreSQL, `bcmath`, `intl`, `pcntl` and `zip`, and the extensions that it or
 its packages ask for (`"ext-redis": "*"`).
 
+An older JavaScript project often asks for no version, and its tools do not run
+on the newest Node.js: webpack before 4.47 (and 5 before 5.61), node-sass, and
+Next.js before 13. The lock file says which ones it has: HOSTRIX then takes the
+last Node.js they run on, and says why in the log of the build. These versions
+(16, 14…) get no more corrections: update the project when you can. A version
+that the project asks for wins (`.nvmrc`, `engines`). In the same way, pnpm is
+the one that reads the lock file of the project.
+
 In a container, PHP 8.2 or later is served by [FrankenPHP](https://frankenphp.dev),
 several visitors at a time, and Laravel Octane uses it; errors go to the log,
 not to the visitors; hidden files (`.env`), `composer.json` and `hostrix.toml`
