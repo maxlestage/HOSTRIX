@@ -4,6 +4,7 @@
 use egui::RichText;
 use serde::Deserialize;
 
+use crate::destination::Sent;
 use crate::i18n::{fill, t};
 use crate::machines::{gib, mib};
 use crate::manage::sure;
@@ -12,6 +13,8 @@ use crate::ui::{amber, muted};
 use crate::{Answer, Dashboard, Key, Load, parse, problem};
 
 const PATH: &str = "/v1/server/services";
+/// The backups of the server, among what it starts again for.
+pub(crate) const BACKUPS: &str = "backups";
 /// How long between two looks at a server that starts again, in seconds.
 const AGAIN: f64 = 2.0;
 /// How long it is waited for.
@@ -66,24 +69,39 @@ struct Kept {
 
 impl Dashboard {
     fn ask_supply(&mut self) {
-        self.ask(Key::Supply, "GET", PATH.into(), None);
+        let backups = matches!(&self.supply.coming, Some((name, _)) if name == BACKUPS);
+        let path = if backups { "/v1/server/backups" } else { PATH };
+        self.ask(Key::Supply, "GET", path.into(), None);
     }
 
-    /// Turns the service `name` on or off, with what was typed for it.
-    pub fn turn_service(&mut self, name: &str, enabled: bool) {
+    /// Asks the server for `name`, on or off: it starts again with it.
+    pub(crate) fn supply_asked(
+        &mut self,
+        name: &str,
+        enabled: bool,
+        method: &'static str,
+        path: String,
+        body: Option<String>,
+    ) {
         if std::mem::replace(&mut self.supply.sending, true) {
             return;
         }
         self.said = None;
         self.managing.armed = None;
+        self.supply.since = None;
+        self.supply.coming = Some((name.to_owned(), enabled));
+        self.ask(Key::SupplyChosen, method, path, body);
+    }
+
+    /// Turns the service `name` on or off, with what was typed for it.
+    pub fn turn_service(&mut self, name: &str, enabled: bool) {
         let mut body = serde_json::json!({ "enabled": enabled });
         if let (true, Some((memory, disk))) = (enabled, &self.supply.typed) {
             body["memory_mib"] = mib(memory).into();
             body["disk_mib"] = mib(disk).into();
         }
-        self.supply.coming = Some((name.to_owned(), enabled));
         let path = format!("{PATH}/{}", encode(name));
-        self.ask(Key::SupplyChosen, "PUT", path, Some(body.to_string()));
+        self.supply_asked(name, enabled, "PUT", path, Some(body.to_string()));
     }
 
     /// Whether the server said it goes without the service `name`.
@@ -101,13 +119,21 @@ impl Dashboard {
                     return;
                 };
                 // While it starts again, nothing answers.
-                let Load::Loaded(all) = parse::<Vec<Service>>(answer) else {
-                    return;
+                let (come, all) = if name == BACKUPS {
+                    let Load::Loaded(sent) = parse::<Sent>(answer) else {
+                        return;
+                    };
+                    (sent.places.is_empty() != wanted, Load::NotAsked)
+                } else {
+                    let Load::Loaded(all) = parse::<Vec<Service>>(answer) else {
+                        return;
+                    };
+                    let come = all.iter().any(|o| o.name == name && o.enabled == wanted);
+                    (come, Load::Loaded(all))
                 };
-                let come = all.iter().any(|o| o.name == name && o.enabled == wanted);
                 if come && self.supply.since.is_some() {
                     self.supply = Supply {
-                        all: Load::Loaded(all),
+                        all,
                         ..Supply::default()
                     };
                     self.open(self.screen.clone());
@@ -118,6 +144,9 @@ impl Dashboard {
                 self.supply.sending = false;
                 match answer {
                     Ok(body) => {
+                        if matches!(&self.supply.coming, Some((name, _)) if name == BACKUPS) {
+                            self.destination_kept(body);
+                        }
                         let kept = serde_json::from_str::<Kept>(body);
                         if kept.is_ok_and(|kept| kept.restarts) {
                             return;
@@ -138,12 +167,16 @@ impl Dashboard {
 }
 
 /// Follows the server while it starts again. `true`: it does.
-fn coming(d: &mut Dashboard, ui: &mut egui::Ui) -> bool {
+pub(crate) fn coming(d: &mut Dashboard, ui: &mut egui::Ui) -> bool {
     if d.supply.coming.is_none() || d.supply.sending {
         return d.supply.sending;
     }
     let now = ui.input(|i| i.time);
-    let since = *d.supply.since.get_or_insert(now);
+    let since = *d.supply.since.get_or_insert_with(|| {
+        // The one that answers at once is the one that stops.
+        d.supply.asked_at = now;
+        now
+    });
     if now - since > PATIENCE {
         d.supply = Supply::default();
         let text = t("HOSTRIX did not come back with it: it goes on as it was.");

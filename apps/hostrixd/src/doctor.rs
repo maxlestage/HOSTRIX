@@ -910,7 +910,8 @@ fn backups(notes: &mut Notes, config: &HostrixConfig, host: &dyn Host, now: Date
             "destination",
             Verdict::Warning,
             "none: the server is not backed up".into(),
-            "set [backups] dir (another disk), [backups.s3] (a bucket) or [[backups.destinations]]",
+            "choose a bucket on the page Backups of the dashboard, or set [backups] dir (another \
+             disk), [backups.s3] (a bucket) or [[backups.destinations]]",
         );
         return;
     }

@@ -1018,3 +1018,79 @@ fn the_databases_of_a_server_are_turned_on_from_its_page() {
     assert!(d.supply.coming.is_none() && !d.goes_without("databases"));
     assert!(matches!(d.said, Some((true, _))), "{:?}", d.said);
 }
+
+#[test]
+fn the_backups_of_the_server_are_sent_to_a_bucket_from_their_page() {
+    let fake = server();
+    let (mut d, ctx) = with_apps(&fake);
+    let path = "/v1/server/backups";
+    let sent_to = |bucket: bool, running: bool| {
+        let place = serde_json::json!({ "name": "bucket", "at": "bucket kept at s3.example.com",
+            "kept": 2, "newest_at": "2026-12-29T03:00:00Z", "error": null });
+        let chosen = serde_json::json!({ "endpoint": "https://s3.example.com", "bucket": "kept",
+            "prefix": "", "region": "auto", "access_key_id": "AKIA" });
+        serde_json::json!({
+            "why_not": null, "every_hours": 24, "sealed": bucket, "running": running,
+            "last_error": null,
+            "bucket": if bucket { chosen } else { serde_json::Value::Null },
+            "places": if bucket { vec![place] } else { vec![] },
+        })
+    };
+    // An application says there is nowhere for them.
+    let none = Failure {
+        status: 503,
+        message: "no backup destination is configured".into(),
+    };
+    fake.answer("/v1/apps/shop/backups", Err(none));
+    d.open(Screen::App("shop".into()));
+    d.open_tab(AppTab::Backups);
+    narrow(&mut d, &ctx);
+    assert!(d.backups_off);
+
+    fake.ok(path, sent_to(false, false));
+    d.open(Screen::Backups);
+    for _ in 0..4 {
+        narrow(&mut d, &ctx);
+    }
+    d.destination.form = crate::destination::Form {
+        endpoint: " s3.example.com ".into(),
+        bucket: "kept".into(),
+        id: "AKIA".into(),
+        key: "s3cr3t-key".into(),
+        ..Default::default()
+    };
+    fake.ok(
+        path,
+        serde_json::json!({ "restarts": true, "passphrase": "abcdef-ghjkmn-pqrstu-vwxyz2" }),
+    );
+    d.send_backups();
+    let body = sent(&fake, "PUT", path);
+    assert_eq!(body["endpoint"], "s3.example.com");
+    assert!(body.get("passphrase").is_none());
+    narrow(&mut d, &ctx);
+    assert_eq!(d.destination.form, Default::default(), "no key stays here");
+    for _ in 0..200 {
+        fake.ok(path, sent_to(true, true));
+        narrow(&mut d, &ctx);
+        if d.supply.coming.is_none() {
+            break;
+        }
+    }
+    assert!(d.supply.coming.is_none(), "{:?}", d.supply);
+    assert!(matches!(d.said, Some((true, _))), "{:?}", d.said);
+    // Until it is put away, whatever starts again.
+    assert!(d.destination.passphrase.is_some());
+    for _ in 0..4 {
+        fake.ok(path, sent_to(true, true));
+        narrow(&mut d, &ctx);
+    }
+    let seen = &d.destination.seen;
+    assert!(
+        matches!(seen, Load::Loaded(seen) if seen.places.len() == 1),
+        "{seen:?}"
+    );
+    d.back_server_up();
+    narrow(&mut d, &ctx);
+    d.stop_backups();
+    assert_eq!(sent(&fake, "DELETE", path), serde_json::Value::Null);
+}

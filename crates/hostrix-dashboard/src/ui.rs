@@ -127,6 +127,7 @@ pub(crate) fn draw(d: &mut Dashboard, ui: &mut egui::Ui) {
                                     Screen::Bills => crate::bills::page(d, ui),
                                     Screen::Advice => crate::advice::page(d, ui),
                                     Screen::Buckets => crate::buckets::page(d, ui),
+                                    Screen::Backups => crate::destination::page(d, ui),
                                     Screen::Regions => crate::regions::page(d, ui),
                                     Screen::Github => crate::github::page(d, ui),
                                     Screen::Approvals => crate::approvals::page(d, ui),

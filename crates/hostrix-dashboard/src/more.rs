@@ -62,7 +62,7 @@ pub(crate) struct Grouped {
 }
 
 /// The pages, with the title each has in the menu.
-pub(crate) const PAGES: [(Screen, &str); 21] = [
+pub(crate) const PAGES: [(Screen, &str); 22] = [
     (Screen::Overview, n("Overview")),
     (Screen::Apps, n("Applications")),
     (Screen::Approvals, n("To approve")),
@@ -78,6 +78,7 @@ pub(crate) const PAGES: [(Screen, &str); 21] = [
     (Screen::Alerts, n("Alerts")),
     (Screen::Advice, n("Recommendations")),
     (Screen::Server, n("Server")),
+    (Screen::Backups, n("Backups")),
     (Screen::Runtimes, n("Runtimes")),
     // A name: the same in every language.
     (Screen::Database, "NUAGE"),
@@ -405,6 +406,9 @@ impl Dashboard {
             Key::Settings(name, part) => self.settings_data(&name, part, &answer),
             Key::AppDeleted => self.app_deleted(&answer),
             key @ (Key::Supply | Key::SupplyChosen) => self.supply_data(&key, &answer),
+            key @ (Key::Destination | Key::DestinationAsked) => {
+                self.destination_data(&key, &answer);
+            }
             key @ (Key::Copies(_) | Key::CopyAsked) => self.copies_data(&key, &answer),
             key @ (Key::Recommendations | Key::RecommendationAnswered) => {
                 self.advice_data(&key, &answer);

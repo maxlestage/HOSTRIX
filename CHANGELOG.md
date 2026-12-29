@@ -205,6 +205,11 @@ it publishes it as a GitHub release of this repository only when
   Redis, its settings offer to make it, give it and follow it until it is ready, from the phone;
   an application of no organisation is put in one. `POST /v1/apps/:id/needs/database`. The
   installer turns the databases on when Docker is there.
+- **Backups sent to a bucket from the phone**: the new page Backups takes a bucket of any S3
+  provider, tries it, gives the passphrase that brings the server back, shows what is kept there and
+  makes one now. `GET`, `PUT`, `DELETE`, `POST /v1/server/backups`. A backup is due from the last one
+  kept, no longer from the last start: a server started again every day was never backed up; one
+  that failed is tried again within the hour.
 - **Databases and buckets turned on from the phone**: their pages do it, with the memory and the
   disk databases have; HOSTRIX starts again by itself, and takes the choice back when it could not
   start with it. `GET`, `PUT /v1/server/services`. Without Docker, a server that had databases

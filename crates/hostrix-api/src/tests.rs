@@ -10826,6 +10826,77 @@ mod machines {
             self.0.lock().unwrap().push((name.to_owned(), wanted));
             Ok(true)
         }
+
+        async fn backups(&self) -> crate::destination::ServerBackups {
+            let bucket = crate::destination::Bucket {
+                endpoint: "https://s3.example.com".into(),
+                bucket: "kept".into(),
+                prefix: String::new(),
+                region: "auto".into(),
+                access_key_id: "AKIA".into(),
+            };
+            let place = crate::destination::Place {
+                name: "bucket".into(),
+                at: "bucket kept at s3.example.com".into(),
+                kept: 3,
+                newest_at: Some(chrono::Utc::now()),
+                error: None,
+            };
+            crate::destination::ServerBackups {
+                bucket: Some(bucket),
+                places: vec![place],
+                every_hours: 24,
+                sealed: true,
+                ..Default::default()
+            }
+        }
+
+        async fn send_backups(
+            &self,
+            to: Option<crate::destination::NewBucket>,
+        ) -> HostrixResult<crate::destination::Kept> {
+            Ok(crate::destination::Kept {
+                restarts: true,
+                passphrase: to.map(|_| "said once".into()),
+            })
+        }
+
+        async fn back_up(&self) -> HostrixResult<()> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn only_an_owner_says_where_the_backups_of_the_server_go() {
+        use serde_json::json;
+        let told: Arc<dyn crate::services::Services> = Arc::new(Deciding::default());
+        let w = world_with(|state, _| state.services = Some(Arc::clone(&told))).await;
+        let doc: Value = w.client.get(openapi::PATH).await.json();
+        let (owner, admin) = (w.of(Role::Owner), w.of(Role::Admin));
+        let path = "/v1/server/backups";
+        let (status, seen) = w.get(path, admin).await;
+        assert_eq!(status, 200, "{seen}");
+        documented::conforms(&doc, "GET", path, 200, &seen);
+        let none = Value::Null;
+        assert_eq!(
+            w.status("GET", path, w.of(Role::Developer), none.clone())
+                .await,
+            403
+        );
+        assert_eq!(w.status("POST", path, admin, none.clone()).await, 202);
+        let bucket = json!({
+            "endpoint": "https://s3.example.com", "bucket": "kept",
+            "access_key_id": "AKIA", "secret_access_key": "s3cr3t-key",
+        });
+        assert_eq!(w.status("PUT", path, admin, bucket.clone()).await, 403);
+        assert_eq!(w.status("DELETE", path, admin, none.clone()).await, 403);
+        let (status, kept) = w.call("PUT", path, owner, bucket).await;
+        assert_eq!(status, 202, "{kept}");
+        documented::conforms(&doc, "PUT", path, 202, &kept);
+        let (status, kept) = w.call("DELETE", path, owner, none).await;
+        assert_eq!((status, kept), (202, json!({ "restarts": true })));
+        let entries = w.get("/v1/audit?limit=100", owner).await.1.to_string();
+        assert!(entries.contains("server.backups_sent") && !entries.contains("s3cr3t"));
     }
 
     #[tokio::test]

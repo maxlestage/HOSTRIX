@@ -6,12 +6,15 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
+use hostrix_api::destination::{Kept, NewBucket, ServerBackups};
 use hostrix_api::services::{Room, Service, Services, Wanted};
-use hostrix_config::{Chosen, ChosenDatabases, ChosenObjects, HostrixConfig, fixed};
+use hostrix_config::{Chosen, ChosenBackups, ChosenDatabases, ChosenObjects, HostrixConfig, fixed};
 use hostrix_container::ContainerEngine;
 use hostrix_contracts::prelude::*;
 use hostrix_metrics::{Probe, SystemProbe};
 use tokio::sync::Notify;
+
+use crate::destination::{self, Sent};
 
 /// The most proposed to the databases of a server, and the least they are
 /// given, in MiB: memory, disk.
@@ -22,6 +25,10 @@ const LEAST: (u64, u64) = (256, 1024);
 pub struct Decided {
     /// The configuration this hostrixd runs with.
     pub config: HostrixConfig,
+    /// The same, without what was chosen from the dashboard.
+    pub file: HostrixConfig,
+    /// The backups of the server.
+    pub sent: Sent,
     /// The variables it was started with.
     pub vars: BTreeMap<String, String>,
     /// Told to stop hostrixd, which systemd starts again; `None`: nobody would.
@@ -95,8 +102,21 @@ impl Decided {
                 enabled: wanted.enabled,
             });
         }
-        self.config.with(&chosen, &self.vars).validate()?;
+        self.file.with(&chosen, &self.vars).validate()?;
         Ok(chosen)
+    }
+
+    /// Has hostrixd start again, once the answer has left. `false`: nobody
+    /// would start it.
+    fn start_again(&self) -> bool {
+        let Some(again) = self.again.clone() else {
+            return false;
+        };
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            again.notify_one();
+        });
+        true
     }
 
     async fn why_not(&self, name: &str) -> Option<String> {
@@ -164,15 +184,48 @@ impl Services for Decided {
             return Err(HostrixError::Conflict(why));
         }
         self.with(name, wanted)?.keep(&self.config.paths.data_dir)?;
-        let Some(again) = &self.again else {
-            return Ok(false);
+        Ok(self.start_again())
+    }
+
+    async fn backups(&self) -> ServerBackups {
+        let chosen = Chosen::read(&self.config.paths.data_dir).unwrap_or_default();
+        self.sent
+            .seen(&self.file, &self.config, chosen.backups.as_ref())
+            .await
+    }
+
+    async fn send_backups(&self, to: Option<NewBucket>) -> HostrixResult<Kept> {
+        if self.file.backups.is_configured() {
+            return Err(HostrixError::Conflict(
+                "decided in the configuration file of this server, in [backups]".into(),
+            ));
+        }
+        let data = &self.config.paths.data_dir;
+        let mut chosen = Chosen::read(data)?;
+        let mut kept = Kept::default();
+        chosen.backups = match to {
+            None => None,
+            Some(new) => {
+                let s3 = destination::in_order(&new)?;
+                let was = chosen.backups.as_ref();
+                let same = was.is_some_and(|was| {
+                    (&was.s3.endpoint, &was.s3.bucket, &was.s3.prefix)
+                        == (&s3.endpoint, &s3.bucket, &s3.prefix)
+                });
+                let (passphrase, said) = destination::passphrase(&new, was)?;
+                destination::tried(&s3, new.mine || same, data).await?;
+                // The one of the configuration goes before.
+                kept.passphrase = said.filter(|_| self.file.backups.passphrase.is_none());
+                Some(ChosenBackups { s3, passphrase })
+            }
         };
-        // The answer leaves first.
-        let again = Arc::clone(again);
-        tokio::spawn(async move {
-            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-            again.notify_one();
-        });
-        Ok(true)
+        self.file.with(&chosen, &self.vars).validate()?;
+        chosen.keep(data)?;
+        kept.restarts = self.start_again();
+        Ok(kept)
+    }
+
+    async fn back_up(&self) -> HostrixResult<()> {
+        self.sent.back_up()
     }
 }

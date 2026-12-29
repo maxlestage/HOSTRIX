@@ -15,7 +15,8 @@ défaut : un fichier vide fonctionne. L'exemple commenté est
   serveur (`PUT /v1/server/services/:service`). Le choix est gardé dans
   `/var/lib/hostrix/chosen.toml`, passe avant `hostrix.toml` et suit le serveur dans ses
   sauvegardes. La variable `HOSTRIX_DATABASES__ENABLED` (ou `HOSTRIX_OBJECTS__ENABLED`) le réserve
-  à qui administre le système.
+  à qui administre le système. De même la destination des sauvegardes (`PUT /v1/server/backups`),
+  quand `[backups]` n'en a pas : elle est gardée avec ses clés dans `secrets/backups.toml`.
 - `hostrix.env`, à côté de `hostrix.toml`, prend les mêmes réglages, un par
   ligne : c'est la place des secrets. Les variables du processus passent avant
   lui. Pour le créer :

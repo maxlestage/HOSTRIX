@@ -1888,6 +1888,39 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ),
     )
     .schema(
+        "ServerBackups",
+        object(
+            &["why_not", "bucket", "places", "every_hours", "sealed", "running", "last_error"],
+            json!({
+                "why_not": { "type": ["string", "null"], "description": "Why where they go is not decided here." },
+                "bucket": { "oneOf": [{ "type": "null" }, object(
+                    &["endpoint", "bucket", "prefix", "region", "access_key_id"],
+                    json!({
+                        "endpoint": { "type": "string" },
+                        "bucket": { "type": "string" },
+                        "prefix": { "type": "string", "description": "The folder in it; empty: none." },
+                        "region": { "type": "string" },
+                        "access_key_id": { "type": "string" }
+                    }),
+                )], "description": "The bucket chosen from the dashboard. Its key is never answered." },
+                "places": { "type": "array", "items": object(
+                    &["name", "at", "kept", "newest_at", "error"],
+                    json!({
+                        "name": { "type": "string" },
+                        "at": { "type": "string" },
+                        "kept": { "type": "integer", "description": "How many backups it holds." },
+                        "newest_at": { "type": ["string", "null"], "format": "date-time" },
+                        "error": { "type": ["string", "null"], "description": "Why it does not answer." }
+                    }),
+                ) },
+                "every_hours": { "type": "integer" },
+                "sealed": { "type": "boolean", "description": "Whether the keys of the server go with them, sealed under the passphrase: a new server restores nothing without." },
+                "running": { "type": "boolean" },
+                "last_error": { "type": ["string", "null"] }
+            }),
+        ),
+    )
+    .schema(
         "Updates",
         object(
             &["version", "signed", "preparation"],
@@ -6728,6 +6761,64 @@ fn describe(method: &str, path: &str) -> Operation {
                     .response_json(200, "Chosen", schema("DeployStrategy")),
             ),
         )),
+        ("GET", "/v1/server/backups") => ok(
+            op.summary("The backups of the whole server")
+                .description(
+                    "Where they go and what each place holds, asked of it now; the bucket \
+                     chosen from the dashboard, when it is.",
+                )
+                .tag("nodes")
+                .operation_id("getServerBackups")
+                .response_json(503, "This server does not decide of them", schema("Problem")),
+            "The backups",
+            schema("ServerBackups"),
+        ),
+        ("PUT", "/v1/server/backups") => invalid(
+            op.summary("Sends the backups of the server to a bucket")
+                .description(
+                    "A small file is written there, read back, listed and deleted first. The \
+                     databases, the buckets and the disks of the machines are copied there too, \
+                     unless `[copies]` says where. hostrixd starts again with it: 409 while \
+                     something is deployed, when the configuration file says where they go, or \
+                     when backups are there already and `mine` is not said. Audited.",
+                )
+                .tag("nodes")
+                .operation_id("sendServerBackups")
+                .body(body(&["endpoint", "access_key_id", "secret_access_key"], json!({
+                    "endpoint": { "type": "string", "description": "Its address, the bucket in its path or not." },
+                    "bucket": { "type": "string" },
+                    "prefix": { "type": "string", "description": "A folder in it: one a server." },
+                    "region": { "type": "string", "description": "Without it, the one its address says, or `auto`." },
+                    "access_key_id": { "type": "string" },
+                    "secret_access_key": { "type": "string" },
+                    "passphrase": { "type": ["string", "null"], "description": "What seals the keys of the server with each backup, 12 characters or more; without it, the one there is, or a new one." },
+                    "mine": { "type": "boolean", "description": "The backups found there are those of this server." }
+                })))
+                .response_json(202, "Kept", object(&["restarts"], json!({
+                    "restarts": { "type": "boolean", "description": "Whether hostrixd starts again with it now; else at its next start." },
+                    "passphrase": { "type": "string", "description": "The passphrase made for it, said once: a new server needs it." }
+                })))
+                .response_json(409, "Not now, or not here", schema("Problem"))
+                .response_json(503, "This server does not decide of them", schema("Problem")),
+        ),
+        ("DELETE", "/v1/server/backups") => op
+            .summary("No longer sends the backups to the bucket chosen")
+            .description("What is there stays there. hostrixd starts again. Audited.")
+            .tag("nodes")
+            .operation_id("stopServerBackups")
+            .response_json(202, "Kept", object(&["restarts"], json!({
+                "restarts": { "type": "boolean" }
+            })))
+            .response_json(409, "Not now, or not here", schema("Problem"))
+            .response_json(503, "This server does not decide of them", schema("Problem")),
+        ("POST", "/v1/server/backups") => op
+            .summary("Backs the whole server up now")
+            .description("In the background: `running`, then what each place holds, say how it goes. Audited.")
+            .tag("nodes")
+            .operation_id("backServerUp")
+            .response_json(202, "It is being made", object(&[], json!({})))
+            .response_json(409, "One is being made, or they go nowhere", schema("Problem"))
+            .response_json(503, "This server does not decide of them", schema("Problem")),
         ("GET", "/v1/server/services") => ok(
             op.summary("What this server gives beside the applications")
                 .description(

@@ -68,6 +68,7 @@ hostrix-supervisor = { workspace = true }
 hostrix-templates = { workspace = true }
 hostrix-tasks = { workspace = true }
 hostrix-traces = { workspace = true }
+futures-util = { workspace = true }
 getrandom = { workspace = true }
 
 clap = { workspace = true }

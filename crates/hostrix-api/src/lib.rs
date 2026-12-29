@@ -83,6 +83,7 @@ pub mod clusters;
 pub mod copies;
 pub mod dashboard;
 pub mod databases;
+pub mod destination;
 pub mod disks;
 pub mod domains;
 pub mod doors;
@@ -1473,6 +1474,26 @@ pub const ROUTES: &[RouteSpec] = &[
     ),
     route(
         "GET",
+        "/v1/server/backups",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
+        "PUT",
+        "/v1/server/backups",
+        Access::Needs(Permission::ManageOwners),
+    ),
+    route(
+        "DELETE",
+        "/v1/server/backups",
+        Access::Needs(Permission::ManageOwners),
+    ),
+    route(
+        "POST",
+        "/v1/server/backups",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
+        "GET",
         "/v1/server/services",
         Access::Needs(Permission::ManageSettings),
     ),
@@ -2273,6 +2294,7 @@ pub fn app(state: ApiState) -> App {
     regions::routes(&mut app);
     updates::routes(&mut app);
     services::routes(&mut app);
+    destination::routes(&mut app);
     plugins::routes(&mut app);
     network::routes(&mut app);
     logs::routes(&mut app);

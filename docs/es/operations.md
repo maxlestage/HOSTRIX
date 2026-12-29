@@ -4,10 +4,19 @@
 
 ## Copias de seguridad
 
+La página **Copias de seguridad** dice adónde van, qué guarda cada sitio y de cuándo es la más
+reciente. Sin destino en `[backups]`, un propietario elige uno ahí, sin terminal: un bucket en
+cualquier proveedor S3 (Cloudflare R2, OVHcloud, Scaleway, Backblaze, AWS), su dirección, el
+identificador de su clave y la clave. HOSTRIX escribe primero allí un pequeño archivo, lo lee y lo
+borra, y luego se reinicia con ello, unos segundos. Entonces se muestra una frase secreta, una sola
+vez: **guárdela fuera de este servidor**; con el bucket, basta para traerlo todo de vuelta en uno
+nuevo. Las bases, los buckets y los discos de las máquinas también se copian allí. Un bucket puede
+recibir varios servidores, cada uno en su carpeta. *Copiar ahora* hace una enseguida.
+
 Una copia contiene la base de datos y todos los volúmenes, cifrados con la clave
 de `data_dir/secrets/backup.key` (**guarde una copia de ella en otro sitio**:
 sin ella, una copia no se puede leer). Se envía a cada destino de `[backups]`
-(una carpeta, un bucket compatible con S3), cada `every_hours`; se conservan las
+(una carpeta, un bucket compatible con S3), cada `every_hours` desde la última, aunque HOSTRIX se haya reiniciado entretanto; se conservan las
 `keep` más recientes, y la última de cada uno de los `keep_daily` días,
 `keep_weekly` semanas y `keep_monthly` meses. Cada copia programada se restaura aparte justo después de
 hacerse, para probar que puede restaurarse (un simulacro).

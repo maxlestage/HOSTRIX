@@ -4,10 +4,19 @@
 
 ## Backups
 
+The **Backups** page says where they go, what each place keeps and how old the newest is. Without a
+destination in `[backups]`, an owner chooses one there, without a terminal: a bucket at any S3
+provider (Cloudflare R2, OVHcloud, Scaleway, Backblaze, AWS), its address, the id of its key and
+the key. HOSTRIX first writes a small file there, reads it back and deletes it, then starts again
+with it, a few seconds. A passphrase is then shown, once: **keep it away from this server**; with
+the bucket, it is enough to bring everything back on a new one. The databases, the buckets and the
+disks of the machines are copied there too. A bucket may take several servers, each in its folder.
+*Back up now* makes one at once.
+
 A backup holds the database and every volume, encrypted with the key in
 `data_dir/secrets/backup.key` (**keep a copy of it elsewhere**: without it, a
 backup cannot be read). It is sent to every destination of `[backups]` (a
-directory, an S3-compatible bucket), every `every_hours`; the newest `keep` are
+directory, an S3-compatible bucket), every `every_hours` since the last one, even when HOSTRIX started again meanwhile; the newest `keep` are
 kept, and the last one of each of the `keep_daily` days, `keep_weekly` weeks and
 `keep_monthly` months. Each scheduled backup is restored on the side right after it is made, to
 prove it can be (a drill).

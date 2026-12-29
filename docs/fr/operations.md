@@ -4,10 +4,20 @@
 
 ## Sauvegardes
 
+La page **Sauvegardes** dit où elles vont, ce que chaque endroit en garde et de quand est la plus
+récente. Sans destination dans `[backups]`, un propriétaire en choisit une là, sans terminal : un
+bucket chez n'importe quel fournisseur S3 (Cloudflare R2, OVHcloud, Scaleway, Backblaze, AWS), son
+adresse, l'identifiant de sa clé et la clé. HOSTRIX y écrit d'abord un petit fichier, le relit et
+l'efface, puis redémarre avec, quelques secondes. Une phrase secrète est alors affichée, une seule
+fois : **gardez-la ailleurs que sur ce serveur** ; avec le bucket, elle suffit à tout ramener sur un
+serveur neuf. Les bases, les buckets et les disques des machines y sont copiés aussi. Un bucket
+peut recevoir plusieurs serveurs, chacun dans son dossier. *Sauvegarder maintenant* en fait une tout
+de suite.
+
 Une sauvegarde contient la base et tous les volumes, chiffrés avec la clé de
 `data_dir/secrets/backup.key` (**gardez-en une copie ailleurs** : sans elle, une
 sauvegarde est illisible). Elle est envoyée à chaque destination de
-`[backups]` (un dossier, un bucket compatible S3), toutes les `every_hours` ;
+`[backups]` (un dossier, un bucket compatible S3), toutes les `every_hours` depuis la dernière, même si HOSTRIX a redémarré entre-temps ;
 les `keep` plus récentes sont gardées, ainsi que la dernière de chacun des
 `keep_daily` jours, `keep_weekly` semaines et `keep_monthly` mois. Chaque sauvegarde programmée est
 restaurée à part juste après sa création, pour prouver qu'elle peut l'être (un

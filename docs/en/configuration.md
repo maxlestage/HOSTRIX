@@ -15,7 +15,8 @@ file works. The commented example is
   (`PUT /v1/server/services/:service`). The choice is kept in `/var/lib/hostrix/chosen.toml`, goes
   before `hostrix.toml` and follows the server in its backups. The variable
   `HOSTRIX_DATABASES__ENABLED` (or `HOSTRIX_OBJECTS__ENABLED`) keeps it for who administers the
-  system.
+  system. So is the destination of the backups (`PUT /v1/server/backups`), when `[backups]` has
+  none: it is kept with its keys in `secrets/backups.toml`.
 - `hostrix.env`, beside `hostrix.toml`, takes the same settings, one a line: it
   is the place of the secrets. The variables of the process win over it. To
   make it: `sudo install -m 0640 -g hostrix /dev/null /etc/hostrix/hostrix.env`.

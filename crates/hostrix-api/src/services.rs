@@ -17,6 +17,7 @@ use paquets::vitesse::{App, IntoResponse as _, Json, Request, Response};
 use serde::{Deserialize, Serialize};
 
 use crate::auth::{body, require};
+use crate::destination::{Kept, NewBucket, ServerBackups};
 use crate::{ApiError, record, state};
 
 /// A service of this server.
@@ -67,6 +68,12 @@ pub trait Services: Send + Sync {
     /// Keeps what is wanted of the one called so. `true`: hostrixd starts
     /// again with it at once; `false`: at its next start.
     async fn choose(&self, name: &str, wanted: Wanted) -> HostrixResult<bool>;
+    /// The backups of the server, each place asked what it holds.
+    async fn backups(&self) -> ServerBackups;
+    /// Sends them to a bucket, once it is known to work; `None`: no longer.
+    async fn send_backups(&self, to: Option<NewBucket>) -> HostrixResult<Kept>;
+    /// Makes one now, in the background.
+    async fn back_up(&self) -> HostrixResult<()>;
 }
 
 impl std::fmt::Debug for dyn Services {
@@ -75,10 +82,27 @@ impl std::fmt::Debug for dyn Services {
     }
 }
 
-fn services(req: &Request) -> Result<std::sync::Arc<dyn Services>, ApiError> {
+pub(crate) fn services(req: &Request) -> Result<std::sync::Arc<dyn Services>, ApiError> {
     Ok(state(req).services.clone().ok_or_else(|| {
         HostrixError::Unavailable("this server does not decide of its services".into())
     })?)
+}
+
+/// Refused while something is deployed: hostrixd is about to start again.
+pub(crate) async fn settled(req: &Request) -> Result<(), ApiError> {
+    if state(req)
+        .stores
+        .deployments()
+        .unfinished()
+        .await?
+        .is_empty()
+    {
+        return Ok(());
+    }
+    Err(HostrixError::Conflict(
+        "HOSTRIX starts again for it, and something is being deployed: once it is over".into(),
+    )
+    .into())
 }
 
 async fn list(req: Request) -> Result<Json<Vec<Service>>, ApiError> {
@@ -116,12 +140,7 @@ async fn choose(req: Request) -> Result<Response, ApiError> {
             .into());
         }
     }
-    if !stores.deployments().unfinished().await?.is_empty() {
-        return Err(HostrixError::Conflict(
-            "HOSTRIX starts again for it, and something is being deployed: once it is over".into(),
-        )
-        .into());
-    }
+    settled(&req).await?;
     let restarts = services.choose(&name, wanted).await?;
     record(
         &req,

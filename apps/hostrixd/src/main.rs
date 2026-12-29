@@ -23,6 +23,7 @@ use std::sync::Arc;
 mod certify;
 mod copies;
 mod databases;
+mod destination;
 mod doctor;
 mod home;
 #[cfg(all(test, unix))]
@@ -2182,7 +2183,11 @@ async fn take_keys(
         .collect();
     let mut missing = false;
     let mut others = false;
-    for (file, content) in &keys {
+    // Where the backups go is no key: it may have changed since.
+    let compared = keys
+        .iter()
+        .filter(|(file, _)| *file != hostrix_backup::WHERE_FILE);
+    for (file, content) in compared {
         match std::fs::read(secrets.join(file)) {
             Ok(kept) => others |= kept != **content,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => missing = true,
@@ -3081,6 +3086,7 @@ async fn run(
         },
     )?;
     // The backups of the whole server, when a destination is configured.
+    let mut server_backups = None;
     let mut backed_up: Option<Arc<dyn hostrix_monitor::BackupSource>> = None;
     let mut app_backups: Option<hostrix_backup::AppBackups> = None;
     let mut audit_copy = hostrix_backup::AuditCopy::new(
@@ -3111,6 +3117,7 @@ async fn run(
         )?
         .with_every(every);
         backed_up = Some(Arc::new(backups.clone()));
+        server_backups = Some((backups.clone(), Arc::clone(&database)));
         // The applications that have a policy of their own.
         let own = hostrix_backup::AppBackups::new(
             &backups,
@@ -3416,6 +3423,11 @@ async fn run(
     let again = Arc::new(tokio::sync::Notify::new());
     api_state.services = Some(Arc::new(services::Decided {
         config: config.clone(),
+        file: HostrixConfig::load(config_file.as_deref())?,
+        sent: destination::Sent {
+            by: server_backups,
+            running: Arc::default(),
+        },
         vars: hostrix_config::variables(config_file.as_deref())?,
         again: std::env::var_os("INVOCATION_ID").map(|_| Arc::clone(&again)),
         probe: std::sync::Mutex::new(hostrix_metrics::SystemProbe::new()),

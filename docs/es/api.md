@@ -464,6 +464,10 @@ Sin él, la respuesta es 403, exista o no la aplicación.
 | `POST /v1/quorum/servers` | manage_settings |
 | `DELETE /v1/quorum/servers/:server` | manage_settings |
 | `POST /v1/quorum/servers/:server/lead` | manage_settings |
+| `GET /v1/server/backups` | manage_settings |
+| `PUT /v1/server/backups` | manage_owners |
+| `DELETE /v1/server/backups` | manage_owners |
+| `POST /v1/server/backups` | manage_settings |
 | `GET /v1/server/services` | manage_settings |
 | `PUT /v1/server/services/:service` | manage_settings |
 | `GET /v1/updates` | manage_settings |

@@ -10127,6 +10127,118 @@
         "required": [],
         "type": "object"
       },
+      "ServerBackups": {
+        "properties": {
+          "bucket": {
+            "description": "The bucket chosen from the dashboard. Its key is never answered.",
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "properties": {
+                  "access_key_id": {
+                    "type": "string"
+                  },
+                  "bucket": {
+                    "type": "string"
+                  },
+                  "endpoint": {
+                    "type": "string"
+                  },
+                  "prefix": {
+                    "description": "The folder in it; empty: none.",
+                    "type": "string"
+                  },
+                  "region": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "endpoint",
+                  "bucket",
+                  "prefix",
+                  "region",
+                  "access_key_id"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "every_hours": {
+            "type": "integer"
+          },
+          "last_error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "places": {
+            "items": {
+              "properties": {
+                "at": {
+                  "type": "string"
+                },
+                "error": {
+                  "description": "Why it does not answer.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "kept": {
+                  "description": "How many backups it holds.",
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "newest_at": {
+                  "format": "date-time",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "name",
+                "at",
+                "kept",
+                "newest_at",
+                "error"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "running": {
+            "type": "boolean"
+          },
+          "sealed": {
+            "description": "Whether the keys of the server go with them, sealed under the passphrase: a new server restores nothing without.",
+            "type": "boolean"
+          },
+          "why_not": {
+            "description": "Why where they go is not decided here.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "why_not",
+          "bucket",
+          "places",
+          "every_hours",
+          "sealed",
+          "running",
+          "last_error"
+        ],
+        "type": "object"
+      },
       "ServerKey": {
         "properties": {
           "awaited": {
@@ -50149,6 +50261,428 @@
         "x-hostrix-roles": [
           "security",
           "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/server/backups": {
+      "delete": {
+        "description": "What is there stays there. hostrixd starts again. Audited.",
+        "operationId": "stopServerBackups",
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "restarts": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "restarts"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Kept"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not now, or not here"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server does not decide of them"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "No longer sends the backups to the bucket chosen",
+        "tags": [
+          "nodes"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_owners",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "owner"
+        ]
+      },
+      "get": {
+        "description": "Where they go and what each place holds, asked of it now; the bucket chosen from the dashboard, when it is.",
+        "operationId": "getServerBackups",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerBackups"
+                }
+              }
+            },
+            "description": "The backups"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server does not decide of them"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "The backups of the whole server",
+        "tags": [
+          "nodes"
+        ],
+        "x-hostrix-permission": "manage_settings",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "operator",
+          "admin",
+          "owner"
+        ]
+      },
+      "post": {
+        "description": "In the background: `running`, then what each place holds, say how it goes. Audited.",
+        "operationId": "backServerUp",
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {},
+                  "required": [],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "It is being made"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "One is being made, or they go nowhere"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server does not decide of them"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Backs the whole server up now",
+        "tags": [
+          "nodes"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_settings",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "operator",
+          "admin",
+          "owner"
+        ]
+      },
+      "put": {
+        "description": "A small file is written there, read back, listed and deleted first. The databases, the buckets and the disks of the machines are copied there too, unless `[copies]` says where. hostrixd starts again with it: 409 while something is deployed, when the configuration file says where they go, or when backups are there already and `mine` is not said. Audited.",
+        "operationId": "sendServerBackups",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "access_key_id": {
+                    "type": "string"
+                  },
+                  "bucket": {
+                    "type": "string"
+                  },
+                  "endpoint": {
+                    "description": "Its address, the bucket in its path or not.",
+                    "type": "string"
+                  },
+                  "mine": {
+                    "description": "The backups found there are those of this server.",
+                    "type": "boolean"
+                  },
+                  "passphrase": {
+                    "description": "What seals the keys of the server with each backup, 12 characters or more; without it, the one there is, or a new one.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "prefix": {
+                    "description": "A folder in it: one a server.",
+                    "type": "string"
+                  },
+                  "region": {
+                    "description": "Without it, the one its address says, or `auto`.",
+                    "type": "string"
+                  },
+                  "secret_access_key": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "endpoint",
+                  "access_key_id",
+                  "secret_access_key"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "passphrase": {
+                      "description": "The passphrase made for it, said once: a new server needs it.",
+                      "type": "string"
+                    },
+                    "restarts": {
+                      "description": "Whether hostrixd starts again with it now; else at its next start.",
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "restarts"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Kept"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not now, or not here"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server does not decide of them"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Sends the backups of the server to a bucket",
+        "tags": [
+          "nodes"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_owners",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
           "owner"
         ]
       }

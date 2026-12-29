@@ -23,6 +23,7 @@ pub const CHOSEN: &str = "chosen.toml";
 pub const CHOSEN_BACKUPS: &str = "secrets/backups.toml";
 /// The destination chosen, as the policies of the applications call it.
 const BUCKET: &str = "bucket";
+const BACKUPS_BEFORE: &str = "secrets/backups.before.toml";
 /// The one before, until hostrixd started with the new one.
 const BEFORE: &str = "chosen.before.toml";
 /// Says that a start with the new one began.
@@ -172,20 +173,25 @@ impl Chosen {
     /// hostrixd does not start with it.
     pub fn keep(&self, data: &Path) -> HostrixResult<()> {
         let text = toml::to_string(self).map_err(|e| HostrixError::other(e.to_string()))?;
-        match &self.backups {
-            Some(backups) => backups.keep(data)?,
-            None => forget(&data.join(CHOSEN_BACKUPS))?,
-        }
         let (file, before) = (data.join(CHOSEN), data.join(BEFORE));
+        let (backups, backups_before) = (data.join(CHOSEN_BACKUPS), data.join(BACKUPS_BEFORE));
         let next = data.join("chosen.toml.new");
         std::fs::write(&next, text).with_context(|| format!("writing {}", next.display()))?;
         forget(&data.join(TRIED))?;
         // Chosen again before a start: the one that worked stays the one before.
         if !before.exists() {
+            match std::fs::copy(&backups, &backups_before) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => forget(&backups_before)?,
+                done => drop(done?),
+            }
             match std::fs::copy(&file, &before) {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => std::fs::write(&before, "")?,
                 done => drop(done?),
             }
+        }
+        match &self.backups {
+            Some(chosen) => chosen.keep(data)?,
+            None => forget(&backups)?,
         }
         std::fs::rename(&next, &file)?;
         Ok(())
@@ -202,6 +208,11 @@ impl Chosen {
             std::fs::write(&tried, "")?;
             return Ok(false);
         }
+        let backups = data.join(CHOSEN_BACKUPS);
+        match std::fs::rename(data.join(BACKUPS_BEFORE), &backups) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => forget(&backups)?,
+            done => done?,
+        }
         std::fs::rename(&before, data.join(CHOSEN))?;
         forget(&tried)?;
         Ok(true)
@@ -211,7 +222,8 @@ impl Chosen {
     pub fn works(data: &Path) -> HostrixResult<()> {
         // In this order: cut between the two, nothing is taken back.
         forget(&data.join(BEFORE))?;
-        forget(&data.join(TRIED))
+        forget(&data.join(TRIED))?;
+        forget(&data.join(BACKUPS_BEFORE))
     }
 }
 
@@ -305,10 +317,15 @@ mod tests {
         let own = HostrixConfig::from_toml_str("[backups]\ndir = \"/mnt/disk\"").unwrap();
         assert_eq!(own.with(&chosen, &none).backups, own.backups);
 
-        // No longer: the file goes too.
-        chosen.backups = None;
-        chosen.keep(data).unwrap();
+        // No longer: the file goes too; and comes back with the choice before.
+        Chosen::works(data).unwrap();
+        let mut none_now = chosen.clone();
+        none_now.backups = None;
+        none_now.keep(data).unwrap();
         assert!(!file.exists());
+        assert_eq!(Chosen::read(data).unwrap(), none_now);
+        assert!(!Chosen::taken_back(data).unwrap());
+        assert!(Chosen::taken_back(data).unwrap());
         assert_eq!(Chosen::read(data).unwrap(), chosen);
     }
 

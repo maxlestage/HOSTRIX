@@ -35,6 +35,7 @@ pub mod connect;
 pub mod copies;
 pub mod databases;
 pub mod deploy;
+pub mod destination;
 pub mod disks;
 pub mod edge;
 pub mod executions;
@@ -328,6 +329,8 @@ pub enum Screen {
     Advice,
     /// The buckets.
     Buckets,
+    /// The backups of the whole server.
+    Backups,
     /// What waits for the answer of the person.
     Approvals,
     /// One incident, by number.
@@ -446,6 +449,9 @@ pub(crate) enum Key {
     /// What the server gives beside the applications.
     Supply,
     SupplyChosen,
+    /// The backups of the server, and one asked now.
+    Destination,
+    DestinationAsked,
     DatabaseOrganizations,
     DatabaseEngines,
     /// Those of an organisation.
@@ -670,6 +676,8 @@ pub struct Dashboard {
     pub app_usage: Load<model::Usage>,
     /// The backups of the application shown.
     pub backups: Load<backups::Backups>,
+    /// Whether those of the server go nowhere.
+    pub backups_off: bool,
     /// What would be lost of it, and how long it would take to be back.
     pub recovery: Load<backups::Recovery>,
     /// What answers before the instances of the application shown.
@@ -755,6 +763,8 @@ pub struct Dashboard {
     pub copies: copies::Copies,
     /// What the server gives beside the applications.
     pub supply: supply::Supply,
+    /// The backups of the server.
+    pub destination: destination::Destination,
     /// The incidents, the newest first.
     pub incidents: Load<Vec<model::Incident>>,
     /// The one shown whole.
@@ -861,6 +871,7 @@ impl Dashboard {
             buckets: buckets::Buckets::default(),
             copies: copies::Copies::default(),
             supply: supply::Supply::default(),
+            destination: destination::Destination::default(),
             incidents: Load::NotAsked,
             incident: incident::Shown::default(),
             approvals: approvals::Approvals::default(),
@@ -910,6 +921,7 @@ impl Dashboard {
             app_traffic: Load::NotAsked,
             app_usage: Load::NotAsked,
             backups: Load::NotAsked,
+            backups_off: false,
             recovery: Load::NotAsked,
             app_edge: Load::NotAsked,
             vulnerabilities: Load::NotAsked,
@@ -1182,6 +1194,7 @@ impl Dashboard {
         self.buckets = buckets::Buckets::default();
         self.copies = copies::Copies::default();
         self.supply = supply::Supply::default();
+        self.destination = destination::Destination::default();
         self.incidents = Load::NotAsked;
         self.incident = incident::Shown::default();
         self.approvals = approvals::Approvals::default();
@@ -1303,6 +1316,10 @@ impl Dashboard {
             Screen::Cluster(name) => {
                 self.said = None;
                 self.ask_cluster(name);
+            }
+            Screen::Backups => {
+                self.said = None;
+                self.ask_destination();
             }
             Screen::Buckets => {
                 self.said = None;
@@ -1641,6 +1658,7 @@ impl Dashboard {
             || self.buckets.waiting()
             || self.copies.sending
             || self.supply.sending
+            || matches!(self.destination.seen, Load::Loading)
             || self.approvals.sending
             || matches!(self.approvals.waiting, Load::Loading)
             || self.acting.sending
