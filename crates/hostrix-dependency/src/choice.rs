@@ -300,9 +300,10 @@ impl Probe for SystemProbe {
                 break;
             }
         }
-        let tools: [(Runtime, &str, &[&str]); 11] = [
+        let tools: [(Runtime, &str, &[&str]); 12] = [
             (Runtime::Node, "node", &["--version"]),
             (Runtime::Bun, "bun", &["--version"]),
+            (Runtime::Deno, "deno", &["--version"]),
             // Debian and others split it: without these, nothing installs.
             (
                 Runtime::Python,

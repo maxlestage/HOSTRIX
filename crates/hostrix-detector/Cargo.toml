@@ -13,6 +13,7 @@ hostrix-contracts = { workspace = true }
 hostrix-core = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+serde-saphyr = { workspace = true }
 toml = { workspace = true }
 
 [dev-dependencies]

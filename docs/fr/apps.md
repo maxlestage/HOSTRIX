@@ -12,7 +12,7 @@
 3. **Poussez**. GitHub appelle `/v1/webhooks/github` (la livraison est vérifiée
    avec le secret du webhook, et jouée une seule fois) ; HOSTRIX récupère le
    commit et :
-   - **détecte** la pile (Rust, Node, Python, Go, PHP, Ruby, Java, .NET,
+   - **détecte** la pile (Rust, Node, Deno, Python, Go, PHP, Ruby, Java, .NET,
      Rythme, un site statique ou un Dockerfile), ou lit `hostrix.toml` ;
    - **vérifie** que le serveur peut l'accueillir : le disque libre (`deployments.min_free_disk_mib`), la mémoire des nouvelles instances (`run.memory_mib` × `run.instances`, 128 Mio chacune si rien n'est dit), les ports ; sinon, il s'arrête là et dit ce qui manque ;
    - la **construit**, isolée, dans les limites de `[builds]`, et lance les
@@ -74,7 +74,7 @@ Une application native tourne avec les versions d'environnement qu'elle
 demande (`.nvmrc`, `.python-version`, `go.mod`, `.facile-version`,
 `.rythme-version`…). Celles du serveur servent quand elles conviennent ;
 sinon HOSTRIX installe lui-même Node.js, Python, Go, Rust, Java (Amazon
-Corretto), .NET, Bun, Rythme et Facile, depuis là où ils sont publiés, la somme de contrôle
+Corretto), .NET, Bun, Deno, Rythme et Facile, depuis là où ils sont publiés, la somme de contrôle
 vérifiée avant toute extraction (et, pour Node.js, sa liste de sommes signée par
 l'un de ses publieurs, dont HOSTRIX porte les clés), dans `data_dir/runtimes`,
 puis les réutilise. Une version les garde en tête de son `PATH` ; restaurée sur
@@ -511,6 +511,15 @@ données qu'il garde (SQLite, fichiers envoyés, les `VOLUME` d'un Dockerfile),
 les services qu'il utilise (PostgreSQL, MySQL, Redis, MongoDB, RabbitMQ, SMTP)
 et la mémoire et le processeur que prend d'ordinaire une instance. Ce que dit
 déjà `hostrix.toml` n'est pas proposé.
+
+Un `compose.yaml` (ou `docker-compose.yml`) est lu pour cela : les variables, les
+volumes nommés et le port du service construit depuis le projet, et les bases à
+côté de lui. Il n'est pas lancé : l'application est traitée comme toute autre, et
+sa base est de celles que HOSTRIX garde et sauvegarde
+([bases de données](storage.md#bases-de-données)). Ce qui désigne un autre service du fichier
+(`postgres://…@db/…`) est redemandé, sans cette valeur ; un dossier de la machine
+(`./src:/app`) est laissé de côté. De plusieurs services construits, chacun est
+une application, avec son dossier dans `app.root`.
 
 Rien ne s'applique avant une décision : `GET /v1/apps/:id/needs` montre la
 proposition ; `PUT /v1/apps/:id/needs/:key` avec `{"choice": "accepted"}`,

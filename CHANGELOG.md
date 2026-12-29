@@ -127,6 +127,10 @@ it publishes it as a GitHub release of this repository only when
   checked: their projects, and the functions in Rust, need no container engine any more (Rust
   needs the C compiler of the server: `apt install gcc libc6-dev`). What one user of the server
   installed for themself alone (rustup, nvm) is no longer taken for a runtime of the server.
+- **A `compose.yaml` is read**: the variables, the volumes and the port of the project, and the
+  databases beside it, are proposed as what it needs. It is not run itself.
+- **Deno** is recognized: its `start` task, or the file it starts from, on the port HOSTRIX
+  gives, with its packages kept in the release; Fresh too. HOSTRIX installs it.
 - **A program compiled from Rust or Go runs without its compiler**: a node no longer downloads
   it to start one.
 - A secret read at the very moment the master key is replaced no longer fails.

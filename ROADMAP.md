@@ -572,3 +572,5 @@ Objectif : prouver, puis publier.
 - [x] 48.13 Les projets des frameworks courants se déploient tels que leurs outils les écrivent (vingt essayés, en natif et en conteneur) ; une image Docker garde son port et son utilisateur, et n'est en ligne que si elle écoute
 - [x] 48.14 Chaque nuit, des projets neufs de ces frameworks, écrits par la dernière version de leurs outils, sont déployés tels quels sur un vrai hostrixd (`tools/frameworks.py`)
 - [x] 48.15 Rust et .NET installés par HOSTRIX lui-même, comme Node.js, Python, Go et Java : leurs projets n'ont plus besoin de Docker
+- [x] 48.16 Un projet fait pour Docker Compose dit de quoi il a besoin : variables, volumes, port et bases lus dans son `compose.yaml`, et proposés
+- [x] 48.17 Deno et Fresh reconnus, installés et déployés, en natif et en conteneur

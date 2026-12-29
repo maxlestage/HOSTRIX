@@ -2,7 +2,7 @@
 //! `Containerfile`) at the root.
 //!
 //! The image is built as it is; the detector reads the port it `EXPOSE`s
-//! and the `HEALTHCHECK` path when it is an HTTP check, and names the base
+//! (else the one its `compose.yaml` publishes) and the `HEALTHCHECK` path when it is an HTTP check, and names the base
 //! image of the last stage in the reasons.
 
 use std::path::Path;
@@ -111,7 +111,11 @@ pub fn detect(dir: &Path) -> HostrixResult<Option<Finding>> {
             reasons.push(format!("ENV PORT={port}"));
             Some(port)
         }
-        (None, []) => None,
+        (None, []) => crate::compose::read(dir, ".")?.and_then(|compose| {
+            let port = compose.port?;
+            reasons.push(format!("{}: the port {port}", compose.file));
+            Some(port)
+        }),
         (None, [first, ..]) => {
             // Of several (a database, metrics…), that of the web.
             let port = WEB_PORTS.iter().find(|port| exposed.contains(port));

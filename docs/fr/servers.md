@@ -234,7 +234,7 @@ volumes), dont l'image n'est que là.
 base ou une autre application du serveur n'y est pas ; les adresses internes des
 applications (`HOSTRIX_SERVICE_…`) sont celles du serveur. Donnez-lui une adresse que le
 nœud peut joindre. HOSTRIX installe seul Node.js, Python, Go, Rust, Java, .NET,
-Bun, Rythme et Facile sur un nœud ; Ruby et PHP doivent y être installés, comme sur le
+Bun, Deno, Rythme et Facile sur un nœud ; Ruby et PHP doivent y être installés, comme sur le
 serveur. Ses instances tournent sous l'utilisateur du nœud, sans service systemd
 pour chacune.
 

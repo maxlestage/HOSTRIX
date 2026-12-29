@@ -13,7 +13,7 @@
 3. **Haga push**. GitHub llama a `/v1/webhooks/github` (la entrega se comprueba
    con el secreto del webhook, y se procesa una sola vez); HOSTRIX obtiene el
    commit y:
-   - **detecta** la tecnología (Rust, Node, Python, Go, PHP, Ruby, Java, .NET,
+   - **detecta** la tecnología (Rust, Node, Deno, Python, Go, PHP, Ruby, Java, .NET,
      Rythme, un sitio estático o un Dockerfile), o lee `hostrix.toml`;
    - **comprueba** que el servidor puede acogerla: el disco libre (`deployments.min_free_disk_mib`), la memoria de las nuevas instancias (`run.memory_mib` × `run.instances`, 128 MiB cada una si no se indica), los puertos; si no, se detiene ahí y dice lo que falta;
    - la **construye**, aislada, dentro de los límites de `[builds]`, y ejecuta
@@ -72,7 +72,7 @@ anterior funciona hasta que la nueva está sana, y el modo vuelve si algo falla.
 Una aplicación nativa se ejecuta con las versiones de entorno que pide
 (`.nvmrc`, `.python-version`, `go.mod`, `.facile-version`,
 `.rythme-version`…). Se usan las del servidor cuando sirven; si no, HOSTRIX
-instala él mismo Node.js, Python, Go, Rust, Java (Amazon Corretto), .NET, Bun,
+instala él mismo Node.js, Python, Go, Rust, Java (Amazon Corretto), .NET, Bun, Deno,
 Rythme y Facile, desde donde se publican, con la suma de comprobación verificada antes de
 extraer nada (y, para Node.js, su lista de sumas firmada por uno de sus
 publicadores, cuyas claves lleva HOSTRIX), en `data_dir/runtimes`, y luego los
@@ -499,6 +499,15 @@ los datos que guarda (SQLite, archivos subidos, los `VOLUME` de un
 Dockerfile), los servicios que usa (PostgreSQL, MySQL, Redis, MongoDB,
 RabbitMQ, SMTP) y la memoria y la CPU que suele tomar una instancia. Lo que ya
 dice `hostrix.toml` no se propone.
+
+Un `compose.yaml` (o `docker-compose.yml`) se lee para ello: las variables, los
+volúmenes con nombre y el puerto del servicio construido desde el proyecto, y las
+bases que tiene al lado. No se ejecuta: la aplicación se trata como cualquier
+otra, y su base es de las que HOSTRIX guarda y copia
+([bases de datos](storage.md#bases-de-datos)). Lo que señala a otro servicio del archivo
+(`postgres://…@db/…`) se vuelve a pedir, sin ese valor; una carpeta de la máquina
+(`./src:/app`) se deja de lado. De varios servicios construidos, cada uno es una
+aplicación, con su carpeta en `app.root`.
 
 Nada se aplica antes de una decisión: `GET /v1/apps/:id/needs` muestra la
 propuesta; `PUT /v1/apps/:id/needs/:key` con `{"choice": "accepted"}`,

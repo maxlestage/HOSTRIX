@@ -78,6 +78,13 @@ PROJECTS = {
         make=f"{NPX} @angular/cli@latest new app --directory . --defaults --skip-git --skip-install --ssr",
         says="ng-version"),
     "nest": Project(make=f"{NPX} @nestjs/cli@latest new . --skip-git --skip-install --package-manager npm", says="Hello World!"),
+    # Deno.
+    "deno": Project(
+        files={"deno.json": '{"imports": {"hono": "npm:hono@4"}}',
+               "main.ts": 'import { Hono } from "hono";\n\nconst app = new Hono();\n'
+                          'app.get("/", (c) => c.text("Hello Deno"));\nDeno.serve(app.fetch);\n'},
+        says="Hello Deno"),
+    "fresh": Project(make=f"{NPX} deno run -Ar jsr:@fresh/init --force .", says="<html"),
     # Python.
     "flask": Project(
         files={"requirements.txt": "flask\n",

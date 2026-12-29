@@ -15,6 +15,8 @@
 //!   `uploads/` folder, the `VOLUME`s of a Dockerfile.
 //! - **Services**: PostgreSQL, MySQL, Redis, MongoDB, RabbitMQ and SMTP,
 //!   from the dependencies, each with the variable that gives its address.
+//! - All three, from the `compose.yaml` of a project made for Docker Compose
+//!   ([`crate::compose`]).
 //! - **Resources**: the memory and CPU an instance of this stack and
 //!   framework usually takes.
 //!
@@ -28,6 +30,7 @@ use hostrix_contracts::model::{Detection, Stack};
 use hostrix_contracts::prelude::HostrixResult;
 use serde::{Deserialize, Serialize};
 
+use crate::compose::{Compose, Given};
 use crate::{Hints, read_text};
 
 /// At most this many source files are read.
@@ -275,8 +278,14 @@ pub struct ResourceNeed {
     pub reason: String,
 }
 
-/// What the project in `dir`, recognized as `detection`, needs.
-pub fn detect(dir: &Path, detection: &Detection, hints: &Hints) -> HostrixResult<Needs> {
+/// What the project in `dir`, recognized as `detection`, needs; `around` is
+/// what its `compose.yaml` says.
+pub fn detect(
+    dir: &Path,
+    detection: &Detection,
+    hints: &Hints,
+    around: Option<&Compose>,
+) -> HostrixResult<Needs> {
     let files = sources(dir);
     let deps = dependencies(dir)?;
     let mut needs = Needs {
@@ -285,6 +294,9 @@ pub fn detect(dir: &Path, detection: &Detection, hints: &Hints) -> HostrixResult
         services: services(&deps),
         resources: resources(detection, hints),
     };
+    if let Some(around) = around {
+        add(&mut needs, around);
+    }
     if let Some(key) = rails_key(dir, detection)
         && !needs.env.iter().any(|e| e.name == key.name && e.required)
     {
@@ -300,6 +312,63 @@ pub fn detect(dir: &Path, detection: &Detection, hints: &Hints) -> HostrixResult
     }
     needs.env.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(needs)
+}
+
+/// Adds what the `compose.yaml` of the project says.
+fn add(needs: &mut Needs, around: &Compose) {
+    for (name, given) in &around.env {
+        if !variable_name(name) {
+            continue;
+        }
+        let at = needs.env.iter().position(|e| e.name == *name);
+        let at = at.unwrap_or_else(|| {
+            needs.env.push(EnvNeed {
+                name: name.clone(),
+                // With a value there, it may have another in the code.
+                required: !matches!(given, Given::Value(_)),
+                secret: looks_secret(name),
+                example: None,
+                found_in: Vec::new(),
+            });
+            needs.env.len() - 1
+        });
+        let need = &mut needs.env[at];
+        // `https://user:password@…`
+        if matches!(given, Given::Value(v) if v.contains("://") && v.contains('@')) {
+            need.secret = true;
+            need.example = None;
+        }
+        if let Given::Value(value) = given
+            && need.example.is_none()
+            && !need.secret
+        {
+            need.example = Some(value.clone());
+        }
+        if need.found_in.len() < MAX_PLACES {
+            need.found_in.push(around.file.clone());
+        }
+    }
+    for found in &around.services {
+        match needs
+            .services
+            .iter_mut()
+            .find(|s| s.service == found.service)
+        {
+            // The file says by which variable.
+            Some(known) => {
+                known.variable.clone_from(&found.variable);
+                known.reason = format!("{}, {}", known.reason, found.reason);
+            }
+            None => needs.services.push(found.clone()),
+        }
+    }
+    needs.services.sort_by_key(|s| s.service);
+    for volume in &around.storage {
+        let known = |s: &StorageNeed| s.path == volume.path || s.name == volume.name;
+        if !needs.storage.iter().any(known) {
+            needs.storage.push(volume.clone());
+        }
+    }
 }
 
 /// What Rails does not start without in production: the key of its

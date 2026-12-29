@@ -100,6 +100,7 @@ boringtun = { version = "0.7.1", default-features = false }
 qrcode = { version = "0.15.0", default-features = false }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
+serde-saphyr = { version = "3.2.0", default-features = false, features = ["deserialize"] }
 hickory-resolver = { version = "0.26.4", default-features = false, features = ["system-config", "tokio"] }
 hyper = { version = "1.13.1", features = ["http1", "http2", "server", "client"] }
 hyper-util = { version = "0.1.22", features = ["tokio", "server", "server-auto", "server-graceful", "client-legacy", "http1", "http2"] }

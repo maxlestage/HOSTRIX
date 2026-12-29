@@ -787,7 +787,7 @@ mod install {
 
     #[tokio::test]
     async fn python_bun_and_java_are_installed_from_their_publishers() {
-        use sources::{BunReleases, JavaReleases, PythonReleases};
+        use sources::{JavaReleases, NpmReleases, PythonReleases};
 
         let net = Arc::new(FakeNet::default());
         let python = archive("python", &[("bin/python3", "3.14.5")], &[]);
@@ -848,6 +848,17 @@ mod install {
         net.serve("https://npm/bun.tgz", bun.clone());
         net.serve("https://npm/bad.tgz", bun);
 
+        // Deno has its program at the root of its package.
+        let deno = archive("package", &[("deno", "2.9.10")], &[]);
+        net.serve(
+            "https://registry.npmjs.org/@deno/linux-x64-glibc",
+            format!(
+                r#"{{"versions":{{"2.9.10":{{"dist":{{"tarball":"https://npm/deno.tgz","integrity":"sha512-{}"}}}}}}}}"#,
+                sha512(&deno)
+            ),
+        );
+        net.serve("https://npm/deno.tgz", deno);
+
         let java = archive("amazon-corretto", &[("bin/java", "21")], &[]);
         net.serve(
             "https://corretto.github.io/corretto-downloads/latest_links/indexmap_with_checksum.json",
@@ -868,12 +879,14 @@ mod install {
         let installer = Installer::new(dir.path(), net.clone())
             .for_platform(Platform::LINUX_X64)
             .with_source(Runtime::Python, Arc::new(PythonReleases::default()))
-            .with_source(Runtime::Bun, Arc::new(BunReleases::default()))
+            .with_source(Runtime::Bun, Arc::new(NpmReleases::bun()))
+            .with_source(Runtime::Deno, Arc::new(NpmReleases::deno()))
             .with_source(Runtime::Java, Arc::new(JavaReleases::default()));
         for (runtime, asked, version, program) in [
             (Runtime::Python, "lts", Version::new(3, 14, 5), "python3"),
             (Runtime::Python, ">=3.15", Version::new(3, 15, 1), "python3"),
             (Runtime::Bun, "stable", Version::new(1, 5, 0), "bun"),
+            (Runtime::Deno, "^2", Version::new(2, 9, 10), "deno"),
             (Runtime::Java, "lts", Version::new(21, 0, 13), "java"),
         ] {
             let got = installer.install(&request(runtime, asked)).await.unwrap();
@@ -1065,6 +1078,7 @@ mod install {
             (Runtime::Python, "lts", "python", "--version"),
             (Runtime::Python, "3.12.4", "python3", "--version"),
             (Runtime::Bun, "stable", "bun", "--version"),
+            (Runtime::Deno, "stable", "deno", "--version"),
             (Runtime::Java, "lts", "java", "-version"),
             (Runtime::Java, "17", "javac", "-version"),
             (Runtime::Rust, "stable", "cargo", "--version"),

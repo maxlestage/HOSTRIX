@@ -22,7 +22,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::needs::Needs;
 use crate::{
-    Finding, docker, dotnet, go, java, node, php, python, ruby, rust, rythme, static_site, wasm,
+    Finding, deno, docker, dotnet, go, java, node, php, python, ruby, rust, rythme, static_site,
+    wasm,
 };
 
 /// Folders never looked into.
@@ -104,9 +105,10 @@ type Detect = fn(&Path) -> HostrixResult<Option<Finding>>;
 
 /// Every detector, on `dir`.
 fn findings(dir: &Path) -> HostrixResult<Vec<Finding>> {
-    let detectors: [Detect; 12] = [
+    let detectors: [Detect; 13] = [
         rust::detect,
         node::detect,
+        deno::detect,
         python::detect,
         go::detect,
         php::detect,
@@ -290,8 +292,17 @@ fn with_needs(dir: &Path, mut analysis: Analysis) -> HostrixResult<Analysis> {
         } else {
             dir.join(&chosen.root)
         };
-        analysis.needs =
-            crate::needs::detect(&project, &chosen.finding.detection, &chosen.finding.hints)?;
+        // Beside the project, or at the root of a repository that has several.
+        let around = match crate::compose::read(&project, ".")? {
+            None if chosen.root != "." => crate::compose::read(dir, &chosen.root)?,
+            found => found,
+        };
+        analysis.needs = crate::needs::detect(
+            &project,
+            &chosen.finding.detection,
+            &chosen.finding.hints,
+            around.as_ref(),
+        )?;
     }
     Ok(analysis)
 }

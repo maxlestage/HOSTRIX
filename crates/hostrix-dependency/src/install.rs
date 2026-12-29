@@ -433,12 +433,15 @@ fn checked(
     Ok(sha256)
 }
 
-/// The programs of `runtime`, at the root of `home`, in its `bin/`.
+/// The programs of `runtime` that are at the root of `home` (.NET, Deno), in
+/// its `bin/`.
 fn link_programs(runtime: Runtime, home: &Path) -> HostrixResult<()> {
     let bin = home.join("bin");
     std::fs::create_dir_all(&bin)?;
     for tool in crate::provider::tools_of(runtime) {
-        std::os::unix::fs::symlink(Path::new("..").join(tool), bin.join(tool))?;
+        if home.join(tool).is_file() && !bin.join(tool).exists() {
+            std::os::unix::fs::symlink(Path::new("..").join(tool), bin.join(tool))?;
+        }
     }
     Ok(())
 }
@@ -460,7 +463,7 @@ impl Installer {
 
     /// Installs under `root` what HOSTRIX installs, each runtime from its
     /// publisher: Node.js (its checksums signed by its releasers), Go, those
-    /// of [`sources`] (Python, Bun, Java, Rust, .NET), and Rythme and Facile from `rythme_facile`.
+    /// of [`sources`] (Python, Bun, Deno, Java, Rust, .NET), and Rythme and Facile from `rythme_facile`.
     pub fn published(root: impl Into<PathBuf>, rythme_facile: &str) -> HostrixResult<Self> {
         Ok(Installer::new(root, Arc::new(HttpFetch::new()?))
             .with_source(Runtime::Node, Arc::new(NodeReleases::default()))
@@ -470,7 +473,8 @@ impl Installer {
                 Runtime::Python,
                 Arc::new(sources::PythonReleases::default()),
             )
-            .with_source(Runtime::Bun, Arc::new(sources::BunReleases::default()))
+            .with_source(Runtime::Bun, Arc::new(sources::NpmReleases::bun()))
+            .with_source(Runtime::Deno, Arc::new(sources::NpmReleases::deno()))
             .with_source(Runtime::Java, Arc::new(sources::JavaReleases::default()))
             .with_source(Runtime::Rust, Arc::new(sources::RustReleases::default()))
             .with_source(
@@ -774,7 +778,7 @@ impl Installer {
             }
             let staging = staging.clone();
             blocking(move || {
-                if layout == Layout::Root {
+                if layout != Layout::Programs {
                     link_programs(runtime, &staging)?;
                 }
                 // The list of its files, to check them when the source is out

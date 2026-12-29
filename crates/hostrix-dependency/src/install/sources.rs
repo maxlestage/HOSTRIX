@@ -1,9 +1,9 @@
-//! Where Python, Bun, Java, Rust and .NET are published for every Linux
+//! Where Python, Bun, Deno, Java, Rust and .NET are published for every Linux
 //! distribution, each version with its checksum.
 //!
 //! - **Python**: the builds of the python-build-standalone project (those uv
 //!   installs), that need nothing of the server but its libc;
-//! - **Bun**: its packages in the registry of npm;
+//! - **Bun** and **Deno**: their packages in the registry of npm;
 //! - **Java**: Amazon Corretto, an OpenJDK kept up to date for free: its
 //!   newest build of each major version;
 //! - **Rust**: the archives of its project: the compiler, Cargo, and the
@@ -121,18 +121,52 @@ impl ReleaseSource for PythonReleases {
     }
 }
 
-/// The releases of Bun, from its packages in the registry of npm.
+/// The releases of a runtime, from its packages in the registry of npm: one
+/// for each platform.
 #[derive(Debug, Clone)]
-pub struct BunReleases {
+pub struct NpmReleases {
     /// `https://registry.npmjs.org`.
     pub registry: String,
+    /// The runtime.
+    pub name: &'static str,
+    /// Its packages for Linux, then for macOS: `x64`, then `arm64`.
+    pub packages: [&'static str; 4],
 }
 
-impl Default for BunReleases {
-    fn default() -> Self {
-        BunReleases {
+impl NpmReleases {
+    fn of(name: &'static str, packages: [&'static str; 4]) -> Self {
+        NpmReleases {
             registry: "https://registry.npmjs.org".to_owned(),
+            name,
+            packages,
         }
+    }
+
+    /// Bun: for x64, the one that runs on every processor, those of the
+    /// smallest servers too.
+    pub fn bun() -> Self {
+        Self::of(
+            "Bun",
+            [
+                "@oven/bun-linux-x64-baseline",
+                "@oven/bun-linux-aarch64",
+                "@oven/bun-darwin-x64-baseline",
+                "@oven/bun-darwin-aarch64",
+            ],
+        )
+    }
+
+    /// Deno.
+    pub fn deno() -> Self {
+        Self::of(
+            "Deno",
+            [
+                "@deno/linux-x64-glibc",
+                "@deno/linux-arm64-glibc",
+                "@deno/darwin-x64",
+                "@deno/darwin-arm64",
+            ],
+        )
     }
 }
 
@@ -154,21 +188,18 @@ struct NpmDist {
 }
 
 #[async_trait]
-impl ReleaseSource for BunReleases {
+impl ReleaseSource for NpmReleases {
     async fn releases(&self, fetch: &dyn Fetch, platform: Platform) -> HostrixResult<Vec<Release>> {
-        let name = match (platform.os, platform.arch) {
-            // The one that runs on every processor, those of the smallest
-            // servers too.
-            ("linux", "x64") => "bun-linux-x64-baseline",
-            ("linux", _) => "bun-linux-aarch64",
-            (_, "x64") => "bun-darwin-x64-baseline",
-            _ => "bun-darwin-aarch64",
+        let [linux_x64, linux_arm, macos_x64, macos_arm] = self.packages;
+        let package = match (platform.os, platform.arch) {
+            ("linux", "x64") => linux_x64,
+            ("linux", _) => linux_arm,
+            (_, "x64") => macos_x64,
+            _ => macos_arm,
         };
-        let text = fetch
-            .text(&format!("{}/@oven/{name}", self.registry))
-            .await?;
+        let text = fetch.text(&format!("{}/{package}", self.registry)).await?;
         let package: NpmPackage = serde_json::from_str(&text).map_err(|e| {
-            HostrixError::Unavailable(format!("the index of Bun cannot be read: {e}"))
+            HostrixError::Unavailable(format!("the index of {} cannot be read: {e}", self.name))
         })?;
         Ok(package
             .versions

@@ -11,7 +11,7 @@
    page of the dashboard does both at once, and deploys.
 3. **Push**. GitHub calls `/v1/webhooks/github` (the delivery is checked with
    the webhook secret, and played only once); HOSTRIX fetches the commit and:
-   - **detects** the stack (Rust, Node, Python, Go, PHP, Ruby, Java, .NET,
+   - **detects** the stack (Rust, Node, Deno, Python, Go, PHP, Ruby, Java, .NET,
      Rythme, a static site or a Dockerfile), or reads `hostrix.toml`;
    - **checks** the server can take it: the free disk (`deployments.min_free_disk_mib`), the memory of the new instances (`run.memory_mib` × `run.instances`, 128 MiB each when not said), the ports; if not, it stops there and says what is missing;
    - **builds** it, isolated, within the limits of `[builds]`, and runs the
@@ -69,7 +69,7 @@ anything fails.
 A native application runs with the runtime versions it asks for
 (`.nvmrc`, `.python-version`, `go.mod`, `.facile-version`,
 `.rythme-version`…). The server's own are used when they fit; otherwise
-HOSTRIX installs Node.js, Python, Go, Rust, Java (Amazon Corretto), .NET, Bun,
+HOSTRIX installs Node.js, Python, Go, Rust, Java (Amazon Corretto), .NET, Bun, Deno,
 Rythme and Facile itself, from where they are published, the checksum checked before
 anything is unpacked (and, for Node.js, its list of checksums signed by one of
 its releasers, whose keys HOSTRIX carries), in `data_dir/runtimes`, then
@@ -482,6 +482,15 @@ without a fallback, a secret when the name says so), the data it keeps
 (SQLite, uploads, the `VOLUME`s of a Dockerfile), the services it talks to
 (PostgreSQL, MySQL, Redis, MongoDB, RabbitMQ, SMTP) and the memory and CPU an
 instance usually takes. What `hostrix.toml` already says is not proposed.
+
+A `compose.yaml` (or `docker-compose.yml`) is read for this: the variables, the
+named volumes and the port of the service that is built from the project, and
+the databases beside it. It is not run: the application goes as any other, and
+its database is one HOSTRIX keeps and backs up ([databases](storage.md#databases)). What
+points to another service of the file (`postgres://…@db/…`) is asked again,
+without that value; a folder of the machine (`./src:/app`) is left out. Of
+several services that are built, each is an application, with its folder in
+`app.root`.
 
 Nothing applies before a decision: `GET /v1/apps/:id/needs` shows the
 proposal; `PUT /v1/apps/:id/needs/:key` with `{"choice": "accepted"}`,
