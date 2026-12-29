@@ -17,6 +17,8 @@ const PATH: &str = "/v1/server/services";
 pub(crate) const BACKUPS: &str = "backups";
 /// The address of HOSTRIX, too.
 pub(crate) const ADDRESS: &str = "address";
+/// And the domain of the applications.
+pub(crate) const DOMAIN: &str = "domain";
 /// How long between two looks at a server that starts again, in seconds.
 const AGAIN: f64 = 2.0;
 /// How long it is waited for.
@@ -25,7 +27,7 @@ const PATIENCE: f64 = 120.0;
 /// `GET /v1/server/services`, one of them.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Service {
-    /// `databases`, `objects`, `cluster` or `vulnerabilities`.
+    /// `databases`, `objects`, `cluster`, `vulnerabilities` or `previews`.
     pub name: String,
     /// Whether it is on.
     pub enabled: bool,
@@ -73,7 +75,7 @@ impl Dashboard {
     fn ask_supply(&mut self) {
         let path = match &self.supply.coming {
             Some((name, _)) if name == BACKUPS => "/v1/server/backups",
-            Some((name, _)) if name == ADDRESS => "/v1/server/address",
+            Some((name, _)) if name == ADDRESS || name == DOMAIN => "/v1/server/address",
             _ => PATH,
         };
         self.ask(Key::Supply, "GET", path.into(), None);
@@ -140,6 +142,11 @@ impl Dashboard {
                         return;
                     };
                     (arrived, Load::NotAsked)
+                } else if name == DOMAIN {
+                    let Some(named) = self.named(answer) else {
+                        return;
+                    };
+                    (named, Load::NotAsked)
                 } else {
                     let Load::Loaded(all) = parse::<Vec<Service>>(answer) else {
                         return;
@@ -271,6 +278,7 @@ pub(crate) fn part(d: &mut Dashboard, ui: &mut egui::Ui, name: &str, how: &str) 
         "databases" => (t("Run databases here"), t("No longer run databases here")),
         "cluster" => (t("Have nodes"), t("No longer have nodes")),
         "vulnerabilities" => (t("Look them up"), t("No longer look them up")),
+        "previews" => (t("Make them"), t("No longer make them")),
         _ => (t("Have buckets here"), t("No longer have buckets here")),
     };
     let restarts = t(

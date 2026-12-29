@@ -2936,17 +2936,18 @@ async fn run(
         .iter()
         .filter_map(|a| a.parse().ok())
         .collect();
-    api_state.domains = Some(
-        hostrix_domains::Domains::new(
-            stores.clone(),
-            Arc::new(hostrix_domains::SystemResolver),
-            addresses,
-            config.domains.base.as_deref(),
-        )?
-        .with_home(config.home())
-        .with_home(file.home())
-        .with_home(config.objects_home()),
-    );
+    let domains = hostrix_domains::Domains::new(
+        stores.clone(),
+        Arc::new(hostrix_domains::SystemResolver),
+        addresses,
+        config.domains.base.as_deref(),
+    )?
+    .with_home(config.home())
+    .with_home(file.home())
+    .with_home(config.objects_home());
+    let base = config.domains.base.as_deref();
+    address::under_a_new_domain(&config.paths.data_dir, base, &domains).await?;
+    api_state.domains = Some(domains);
     // Certificates from Let's Encrypt, once an address is given for it; or
     // from the authority of the server (`certificates = "local"`).
     let ssl = config.paths.data_dir.join("ssl");

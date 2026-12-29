@@ -1610,6 +1610,28 @@ fn hostrix_goes_to_a_name_from_the_page_of_the_server() {
     d.leave_name();
     narrow(&mut d, &ctx);
     assert_eq!(count(&fake, "DELETE", path), 1);
+
+    // The domain of the applications, typed as its record is.
+    let domain = "/v1/server/domain";
+    d.address.domain = " *.Example.com ".into();
+    fake.ok(domain, serde_json::json!({ "restarts": true }));
+    d.take_domain();
+    let body = serde_json::json!({ "name": "example.com" });
+    assert_eq!(sent(&fake, "PUT", domain), body);
+    narrow(&mut d, &ctx);
+    narrow(&mut d, &ctx);
+    d.supply_data(&Key::Supply, &Ok(at(ip, None).to_string()));
+    assert!(d.supply.coming.is_some(), "the one before still answers");
+    let mut there = at(ip, None);
+    there["applications"] = "example.com".into();
+    fake.ok(path, there.clone());
+    d.supply_data(&Key::Supply, &Ok(there.to_string()));
+    assert!(d.supply.coming.is_none());
+    narrow(&mut d, &ctx);
+    narrow(&mut d, &ctx);
+    assert!(
+        matches!(&d.address.seen, Load::Loaded(seen) if seen.applications.as_deref() == Some("example.com"))
+    );
 }
 
 #[test]

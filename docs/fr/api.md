@@ -477,6 +477,8 @@ existe ou non.
 | `GET /v1/server/address` | manage_settings |
 | `PUT /v1/server/address` | manage_settings |
 | `DELETE /v1/server/address` | manage_settings |
+| `PUT /v1/server/domain` | manage_settings |
+| `DELETE /v1/server/domain` | manage_settings |
 | `GET /v1/server/backups` | manage_settings |
 | `PUT /v1/server/backups` | manage_owners |
 | `DELETE /v1/server/backups` | manage_owners |

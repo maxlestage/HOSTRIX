@@ -434,6 +434,27 @@ impl Domains {
             .map(Some)
     }
 
+    /// Gives each application, and each of its environments, its automatic
+    /// sub-domain, when it has none; how many have one. The previews get
+    /// theirs with their next push.
+    pub async fn name_all(&self) -> HostrixResult<usize> {
+        let mut named = 0;
+        for app in self.stores.apps().list().await? {
+            for environment in self.stores.environments().of_app(app.id).await? {
+                if environment.name.starts_with("preview-") {
+                    continue;
+                }
+                match self.add_automatic_to(app.id, &environment.name).await {
+                    Ok(given) => named += usize::from(given.is_some()),
+                    Err(error) => {
+                        tracing::warn!(app = %app.name, environment = %environment.name, %error, "no automatic sub-domain");
+                    }
+                }
+            }
+        }
+        Ok(named)
+    }
+
     async fn under_base(
         &self,
         app: AppId,

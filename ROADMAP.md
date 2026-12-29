@@ -619,3 +619,5 @@ Objectif : prouver, puis publier.
 - [x] 48.60 Qui d'autre travaille sur une application, lesquelles elle appelle et combien d'instances elle peut avoir se décident dans ses réglages ; un compte se délie du fournisseur dans la page Utilisateurs
 - [x] 48.61 Changer de téléphone : le second facteur s'enlève et ses codes se refont depuis la page du compte
 - [x] 48.62 Un autre environnement, une autre branche, un autre dépôt se choisissent dans les réglages d'une application ; un environnement a son adresse sous le domaine de base dès sa création
+- [x] 48.63 Le domaine des applications se choisit depuis la page Serveur : chacune a aussitôt son adresse, celles qui étaient déjà là aussi
+- [x] 48.64 Les aperçus des demandes de fusion s'activent depuis la page GitHub

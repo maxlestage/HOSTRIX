@@ -14,11 +14,16 @@ use crate::services::Decided;
 
 /// The variable that decides of it.
 const VARIABLE: &str = "HOSTRIX_API__PUBLIC_URL";
+const NO_CERTIFICATES: &str = "this server has no certificates yet: run the installer again on it, with HOSTRIX_DOMAIN=ip and HOSTRIX_EMAIL=you@example.com";
+/// The domain of the applications at the last start, in the folder of the data.
+const LAST_DOMAIN: &str = "applications.domain";
 
 /// Whether what `name` leads to, on its port `port`, is this server: it alone
-/// has the answer put in `challenges`. `own`: the addresses of this server.
+/// has the answer put in `challenges`. `shown`: what a person calls it; `own`:
+/// the addresses of this server.
 async fn leads_here(
     name: &str,
+    shown: &str,
     port: u16,
     challenges: &Challenges,
     own: &[IpAddr],
@@ -32,7 +37,7 @@ async fn leads_here(
     };
     if found.is_empty() {
         return Err(HostrixError::InvalidInput(format!(
-            "{name} leads nowhere yet: where you bought the domain, make it lead to {to}, then wait a few minutes"
+            "{shown} leads nowhere yet: where you bought the domain, make it lead to {to}, then wait a few minutes"
         )));
     }
     let token = format!("hostrix-{}", crate::home::proof()?.expose());
@@ -64,7 +69,7 @@ async fn leads_here(
         _ => {
             let found: Vec<String> = found.iter().map(ToString::to_string).collect();
             Err(HostrixError::InvalidInput(format!(
-                "{name} leads elsewhere ({}): make it lead to {to}, its port 80 open, then wait a few minutes",
+                "{shown} leads elsewhere ({}): make it lead to {to}, its port 80 open, then wait a few minutes",
                 found.join(", ")
             )))
         }
@@ -101,10 +106,7 @@ impl Decided {
         } else if self.config.api.trust_proxy {
             Some("another proxy publishes it: [api] trust_proxy is on".to_owned())
         } else if self.certificates.is_none() {
-            Some(
-                "this server has no certificates yet: run the installer again on it, with HOSTRIX_DOMAIN=ip and HOSTRIX_EMAIL=you@example.com"
-                    .to_owned(),
-            )
+            Some(NO_CERTIFICATES.to_owned())
         } else {
             None
         };
@@ -113,7 +115,42 @@ impl Decided {
             at,
             ip: self.own().first().map(ToString::to_string),
             why_not,
+            applications: self.config.domains.base.clone(),
+            applications_why_not: self.no_domain(),
         }
+    }
+
+    /// Why the domain of the applications is not decided here.
+    fn no_domain(&self) -> Option<String> {
+        if hostrix_config::fixed(&self.vars, "applications") {
+            let variable = hostrix_config::variable("applications");
+            return Some(format!("decided by the variable {variable} of this server"));
+        }
+        if self.file.domains.base.is_some() {
+            return Some("decided in the configuration file of this server, in [domains]".into());
+        }
+        self.certificates.is_none().then(|| NO_CERTIFICATES.into())
+    }
+
+    /// Gives the applications names under `domain`, all of them leading here;
+    /// `None`: no longer. `true`: hostrixd starts again with it.
+    pub(crate) async fn name_under(&self, domain: Option<String>) -> HostrixResult<bool> {
+        if let Some(why) = self.no_domain() {
+            return Err(HostrixError::Conflict(why));
+        }
+        let data = &self.config.paths.data_dir;
+        let mut chosen = Chosen::read(data)?;
+        chosen.applications.clone_from(&domain);
+        self.file.with(&chosen, &self.vars).validate()?;
+        if let (Some(domain), Some(certificates)) = (domain, &self.certificates)
+            && self.config.proxy.certificates != "local"
+        {
+            // Any name under it, as that of an application to come.
+            let (any, shown) = (format!("hostrix-check.{domain}"), format!("*.{domain}"));
+            leads_here(&any, &shown, 80, certificates.challenges(), &self.own()).await?;
+        }
+        chosen.keep(data)?;
+        Ok(self.start_again())
     }
 
     /// Puts HOSTRIX at `name`, its certificate there first; `None`: back to
@@ -135,13 +172,35 @@ impl Decided {
             }
             // The authority of this server certifies names of a private network.
             if self.config.proxy.certificates != "local" {
-                leads_here(&name, 80, certificates.challenges(), &self.own()).await?;
+                leads_here(&name, &name, 80, certificates.challenges(), &self.own()).await?;
             }
             certified(certificates, name).await?;
         }
         chosen.keep(data)?;
         Ok(self.start_again())
     }
+}
+
+/// At a start under another domain than the last one, gives the applications
+/// that are there their names under it. Not at each start: a name that was
+/// removed stays so.
+pub(crate) async fn under_a_new_domain(
+    data: &std::path::Path,
+    domain: Option<&str>,
+    domains: &hostrix_domains::Domains,
+) -> HostrixResult<()> {
+    let (file, now) = (data.join(LAST_DOMAIN), domain.unwrap_or_default());
+    let last = std::fs::read_to_string(&file).ok();
+    if last.as_deref() == Some(now) {
+        return Ok(());
+    }
+    // Never written: they were named as they were made.
+    if last.is_some() && !now.is_empty() {
+        let named = domains.name_all().await?;
+        tracing::info!(domain = now, named, "the applications have their names");
+    }
+    std::fs::write(&file, now)?;
+    Ok(())
 }
 
 /// Has the certificate of `name`, even when who asked did not wait.
@@ -186,13 +245,13 @@ mod tests {
         let ours = Challenges::default();
         let port = web(ours.clone()).await;
         let elsewhere: [IpAddr; 1] = ["198.51.100.4".parse().unwrap()];
-        leads_here("localhost", port, &ours, &elsewhere)
+        leads_here("localhost", "*.shown", port, &ours, &elsewhere)
             .await
             .unwrap();
 
         // Another server answers there.
         let other = web(Challenges::default()).await;
-        let error = leads_here("localhost", other, &ours, &elsewhere).await;
+        let error = leads_here("localhost", "*.shown", other, &ours, &elsewhere).await;
         let error = error.unwrap_err().to_string();
         assert!(
             error.contains("leads elsewhere (") && error.contains("198.51.100.4"),
@@ -204,14 +263,17 @@ mod tests {
         held.bind(([127, 0, 0, 1], 0).into()).unwrap();
         let silent = held.local_addr().unwrap().port();
         let here: [IpAddr; 1] = ["127.0.0.1".parse().unwrap()];
-        leads_here("localhost", silent, &ours, &here).await.unwrap();
+        leads_here("localhost", "*.shown", silent, &ours, &here)
+            .await
+            .unwrap();
         assert!(
-            leads_here("localhost", silent, &ours, &elsewhere)
+            leads_here("localhost", "*.shown", silent, &ours, &elsewhere)
                 .await
                 .is_err()
         );
 
-        let error = leads_here("nobody.invalid", port, &ours, &elsewhere).await;
-        assert!(error.unwrap_err().to_string().contains("leads nowhere yet"));
+        let error = leads_here("nobody.invalid", "*.invalid", port, &ours, &elsewhere).await;
+        let error = error.unwrap_err().to_string();
+        assert!(error.contains("*.invalid leads nowhere yet"), "{error}");
     }
 }

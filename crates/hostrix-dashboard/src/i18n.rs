@@ -1091,6 +1091,51 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
         "Désactiver le second facteur",
         "Desactivar el segundo factor",
     ),
+    (
+        "The addresses of the applications",
+        "Les adresses des applications",
+        "Las direcciones de las aplicaciones",
+    ),
+    (
+        "Each has its own at once, with its certificate:",
+        "Chacune a la sienne aussitôt, avec son certificat :",
+        "Cada una tiene la suya enseguida, con su certificado:",
+    ),
+    ("<application>.{}", "<application>.{}", "<aplicación>.{}"),
+    (
+        "None by themselves: each needs its domain.",
+        "Aucune d'elle-même : il faut un domaine à chacune.",
+        "Ninguna por sí sola: cada una necesita su dominio.",
+    ),
+    ("Give no more of them", "Ne plus en donner", "No dar más"),
+    ("Another domain", "Un autre domaine", "Otro dominio"),
+    (
+        "Give them a name each",
+        "Leur donner un nom à chacune",
+        "Dar un nombre a cada una",
+    ),
+    (
+        "Where you bought the domain, add a record of type A named *, that leads to {}: every name under it comes here. Then type the domain here. HOSTRIX checks it and starts again, a few seconds; the applications that are there get theirs too.",
+        "Là où vous avez acheté le domaine, ajoutez un enregistrement de type A nommé *, qui mène à {} : tous les noms sous ce domaine arrivent ici. Puis écrivez le domaine ici. HOSTRIX le vérifie et redémarre, quelques secondes ; les applications déjà là ont le leur aussi.",
+        "Donde compró el dominio, añada un registro de tipo A llamado *, que lleve a {}: todos los nombres bajo él llegan aquí. Luego escriba el dominio aquí. HOSTRIX lo comprueba y se reinicia, unos segundos; las aplicaciones que ya están reciben el suyo también.",
+    ),
+    ("Give these names", "Donner ces noms", "Dar estos nombres"),
+    ("Make them", "Les faire", "Hacerlas"),
+    (
+        "No longer make them",
+        "Ne plus les faire",
+        "No hacerlas más",
+    ),
+    (
+        "Previews of the pull requests",
+        "Aperçus des demandes de fusion",
+        "Vistas previas de las pull requests",
+    ),
+    (
+        "Each pull request has the application running with its changes, at an address of its own, until it is closed. Never one from a fork.",
+        "Chaque demande de fusion a l'application qui tourne avec ses changements, à une adresse à elle, jusqu'à ce qu'elle soit fermée. Jamais celle d'un dépôt dérivé.",
+        "Cada pull request tiene la aplicación en marcha con sus cambios, en una dirección propia, hasta que se cierra. Nunca una de un fork.",
+    ),
     ("{} is there.", "{} est là.", "{} ya está."),
     ("Add a machine", "Ajouter une machine", "Añadir una máquina"),
     (

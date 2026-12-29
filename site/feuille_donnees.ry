@@ -540,6 +540,8 @@ versions = [
       ["48.60" true false "Qui d'autre travaille sur une application, lesquelles elle appelle et combien d'instances elle peut avoir se décident dans ses réglages ; un compte se délie du fournisseur dans la page Utilisateurs"]
       ["48.61" true false "Changer de téléphone : le second facteur s'enlève et ses codes se refont depuis la page du compte"]
       ["48.62" true false "Un autre environnement, une autre branche, un autre dépôt se choisissent dans les réglages d'une application ; un environnement a son adresse sous le domaine de base dès sa création"]
+      ["48.63" true false "Le domaine des applications se choisit depuis la page Serveur : chacune a aussitôt son adresse, celles qui étaient déjà là aussi"]
+      ["48.64" true false "Les aperçus des demandes de fusion s'activent depuis la page GitHub"]
     ]]
   ]]
 ]

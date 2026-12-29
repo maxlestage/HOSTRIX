@@ -178,6 +178,10 @@ async fn applications_get_their_sub_domain() {
     back.name = "shop".into();
     domains.stores.apps().update(back).await.unwrap();
 
+    // Those that were there before the base domain get theirs too.
+    // shop, its two environments, blog.
+    assert_eq!(domains.name_all().await.unwrap(), 4);
+
     // The names under the base are the applications'.
     for taken in [
         "shop.apps.example.com",

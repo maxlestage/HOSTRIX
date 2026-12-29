@@ -331,6 +331,13 @@ pub(crate) fn page(d: &mut Dashboard, ui: &mut egui::Ui) {
         repositories(d, ui);
     }
     ui.add_space(12.0);
+    ui.label(RichText::new(t("Previews of the pull requests")).strong());
+    let text = t(
+        "Each pull request has the application running with its changes, at an address of its own, until it is closed. Never one from a fork.",
+    );
+    ui.label(RichText::new(text).small().color(muted()));
+    crate::supply::part(d, ui, "previews", "");
+    ui.add_space(12.0);
     if github.from.as_deref() == Some("dashboard") {
         let label = if d.github_form.forgetting {
             t("Forget it: pushes will no longer deploy")

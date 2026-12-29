@@ -1521,6 +1521,16 @@ pub const ROUTES: &[RouteSpec] = &[
         Access::Needs(Permission::ManageSettings),
     ),
     route(
+        "PUT",
+        "/v1/server/domain",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
+        "DELETE",
+        "/v1/server/domain",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
         "GET",
         "/v1/server/backups",
         Access::Needs(Permission::ManageSettings),

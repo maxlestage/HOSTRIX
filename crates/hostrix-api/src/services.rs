@@ -25,7 +25,8 @@ use crate::{ApiError, record, state};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Service {
     /// `databases`, `objects`, `cluster`: the section of the configuration;
-    /// or `vulnerabilities`: whether they are looked up.
+    /// `vulnerabilities`: whether they are looked up; or `previews`: whether
+    /// each pull request has its own.
     pub name: &'static str,
     /// Whether it is on.
     pub enabled: bool,
@@ -79,6 +80,10 @@ pub trait Services: Send + Sync {
     /// Puts it at a name that leads here; `None`: back to the address of its
     /// configuration. `true`: hostrixd starts again with it at once.
     async fn move_to(&self, name: Option<String>) -> HostrixResult<bool>;
+    /// Gives each application a name under this domain, that leads here with
+    /// all its sub-domains; `None`: back to the one of its configuration.
+    /// `true`: hostrixd starts again with it at once.
+    async fn name_applications(&self, domain: Option<String>) -> HostrixResult<bool>;
     /// Makes one now, in the background.
     async fn back_up(&self) -> HostrixResult<()>;
 }

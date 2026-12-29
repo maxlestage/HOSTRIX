@@ -37,6 +37,11 @@ it publishes it as a GitHub release of this repository only when
   other machine could have it.
 - **The vulnerabilities are looked up as soon as asked for** on the page of an application,
   without editing the configuration of the server.
+- **The domain of the applications** is chosen from the page Server: with a record `*` that leads to
+  the server, each application has `<application>.example.com` at once, those that were there too.
+  It took the configuration file, and an application made before it got nothing. `PUT` and
+  `DELETE /v1/server/domain`.
+- **The previews of the pull requests** are turned on from the page GitHub.
 - **Another environment, another branch, another repository** are chosen in the settings of an
   application, and a domain says which environment it is for. With a base domain, an environment has
   its own address at once, `<environment>-<application>.<base>`: only the previews had one.

@@ -11011,6 +11011,10 @@ mod machines {
         async fn move_to(&self, _name: Option<String>) -> HostrixResult<bool> {
             Ok(true)
         }
+
+        async fn name_applications(&self, _domain: Option<String>) -> HostrixResult<bool> {
+            Ok(true)
+        }
     }
 
     #[tokio::test]
@@ -11044,6 +11048,26 @@ mod machines {
         assert!(
             entries.contains("server.address_removed")
                 && entries.contains("\"hostrix.example.com\"")
+        );
+
+        // The domain of the applications, typed as its record is.
+        let domain = "/v1/server/domain";
+        let new = named("*.Apps.example.com");
+        assert_eq!(w.status("PUT", domain, developer, new.clone()).await, 403);
+        assert_eq!(w.status("PUT", domain, admin, named("nodot")).await, 400);
+        let (status, kept) = w.call("PUT", domain, admin, new).await;
+        assert_eq!(status, 202, "{kept}");
+        documented::conforms(&doc, "PUT", domain, 202, &kept);
+        assert_eq!(
+            w.status("DELETE", domain, developer, Value::Null).await,
+            403
+        );
+        let (status, kept) = w.call("DELETE", domain, admin, Value::Null).await;
+        assert_eq!(status, 202, "{kept}");
+        documented::conforms(&doc, "DELETE", domain, 202, &kept);
+        let entries = w.get("/v1/audit?limit=100", admin).await.1.to_string();
+        assert!(
+            entries.contains("server.domain_removed") && entries.contains("\"apps.example.com\"")
         );
 
         // An application is there.

@@ -6,7 +6,11 @@
 //!   stays at the address it had in its configuration too;
 //! - `DELETE /v1/server/address`: back to that one only.
 //!
-//! All for who manages the settings of the server; the last two are audited.
+//! - `PUT /v1/server/domain` `{name}`: the domain each application has a name
+//!   under, `<application>.<name>`, once `*.<name>` leads here;
+//! - `DELETE /v1/server/domain`: no longer; the names given stay.
+//!
+//! All for who manages the settings of the server; all but the first are audited.
 
 use hostrix_contracts::prelude::*;
 use hostrix_core::error::ErrorKind;
@@ -32,6 +36,10 @@ pub struct Address {
     pub ip: Option<String>,
     /// Why it is not decided here.
     pub why_not: Option<String>,
+    /// The domain the applications have a name under.
+    pub applications: Option<String>,
+    /// Why that one is not decided here.
+    pub applications_why_not: Option<String>,
 }
 
 /// The name wanted for it.
@@ -101,6 +109,37 @@ async fn forget(req: Request) -> Result<Response, ApiError> {
     Ok((202, Json(kept)).into_response())
 }
 
+/// Has the applications under `name`, or none.
+async fn under(req: &Request, name: Option<String>) -> Result<Response, ApiError> {
+    let who = require(req, Permission::ManageSettings).await?;
+    let services = services(req)?;
+    settled(req).await?;
+    let restarts = services.name_applications(name.clone()).await?;
+    let actor = Actor::User(who.user.id);
+    let entry = match name {
+        Some(name) => NewEntry::new(actor, "server.domain").target(name),
+        None => NewEntry::new(actor, "server.domain_removed"),
+    };
+    record(req, entry).await;
+    let kept = Kept {
+        restarts,
+        ..Kept::default()
+    };
+    Ok((202, Json(kept)).into_response())
+}
+
+async fn choose_domain(req: Request) -> Result<Response, ApiError> {
+    require(&req, Permission::ManageSettings).await?;
+    let typed = body::<Named>(&req).await?.name;
+    // The record is typed as it is at the registrar, too.
+    let name = name_in(typed.trim().trim_start_matches("*."))?;
+    under(&req, Some(name)).await
+}
+
+async fn forget_domain(req: Request) -> Result<Response, ApiError> {
+    under(&req, None).await
+}
+
 /// Mounts the routes of the address of HOSTRIX.
 pub fn routes(app: &mut App) {
     use crate::openapi::operation;
@@ -108,6 +147,10 @@ pub fn routes(app: &mut App) {
     app.get(PATH, show).doc(operation("GET", PATH));
     app.put(PATH, choose).doc(operation("PUT", PATH));
     app.delete(PATH, forget).doc(operation("DELETE", PATH));
+    const DOMAIN: &str = "/v1/server/domain";
+    app.put(DOMAIN, choose_domain).doc(operation("PUT", DOMAIN));
+    app.delete(DOMAIN, forget_domain)
+        .doc(operation("DELETE", DOMAIN));
 }
 
 #[cfg(test)]

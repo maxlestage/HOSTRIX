@@ -10156,6 +10156,20 @@
               "null"
             ]
           },
+          "applications": {
+            "description": "The domain the applications have a name under: `<application>.<domain>`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "applications_why_not": {
+            "description": "Why that one is not decided here.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "at": {
             "description": "Where its dashboard, its API and its webhooks are.",
             "type": [
@@ -10182,7 +10196,9 @@
           "at",
           "also",
           "ip",
-          "why_not"
+          "why_not",
+          "applications",
+          "applications_why_not"
         ],
         "type": "object"
       },
@@ -51874,6 +51890,231 @@
         "x-hostrix-permission": "manage_owners",
         "x-hostrix-reach": "installation",
         "x-hostrix-roles": [
+          "owner"
+        ]
+      }
+    },
+    "/v1/server/domain": {
+      "delete": {
+        "description": "Back to the domain of the configuration, if it has one. The names given stay, until they are removed. hostrixd starts again. Audited.",
+        "operationId": "removeApplicationsDomain",
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "restarts": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "restarts"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Kept"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not now, or not here"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server does not decide of it"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Gives the applications no more names",
+        "tags": [
+          "nodes"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_settings",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "operator",
+          "admin",
+          "owner"
+        ]
+      },
+      "put": {
+        "description": "Each has `<application>.<domain>`, those that are there too, and its other environments `<environment>-<application>.<domain>`. Every name under the domain must lead to this server (a record `*`). hostrixd starts again with it: 409 while something is deployed, or when it is not decided here. Audited.",
+        "operationId": "setApplicationsDomain",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "name": {
+                    "description": "`example.com`, or `apps.example.com`.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "restarts": {
+                      "description": "Whether hostrixd starts again with it now; else at its next start.",
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "restarts"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Kept"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not now, or not here"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server does not decide of it"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Gives the applications names under a domain",
+        "tags": [
+          "nodes"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_settings",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "operator",
+          "admin",
           "owner"
         ]
       }

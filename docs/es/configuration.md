@@ -98,7 +98,7 @@ archivo vacío funciona. El ejemplo comentado es
 
 | Clave | Por defecto | Significado |
 | --- | --- | --- |
-| `base` | ninguna | Cada aplicación recibe `<nombre>.<base>`; el comodín `*.<base>` debe apuntar al servidor |
+| `base` | ninguna | Cada aplicación recibe `<nombre>.<base>`; el comodín `*.<base>` debe apuntar al servidor. Se elige también desde la página «Servidor» del panel, cuando el archivo no dice nada |
 | `server_addresses` | halladas solas | Las direcciones públicas del servidor, a decir cuando está detrás de un router que las traduce: un dominio propio se verifica cuando solo resuelve hacia ellas |
 
 ## `[network]`

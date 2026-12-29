@@ -1901,12 +1901,14 @@ fn schemas(spec: OpenApi) -> OpenApi {
     .schema(
         "ServerAddress",
         object(
-            &["at", "also", "ip", "why_not"],
+            &["at", "also", "ip", "why_not", "applications", "applications_why_not"],
             json!({
                 "at": { "type": ["string", "null"], "description": "Where its dashboard, its API and its webhooks are." },
                 "also": { "type": ["string", "null"], "description": "The address of its configuration, where it is too when `at` was chosen from the dashboard." },
                 "ip": { "type": ["string", "null"], "description": "The address of the server on the Internet, for the DNS of a name." },
-                "why_not": { "type": ["string", "null"], "description": "Why it is not decided here." }
+                "why_not": { "type": ["string", "null"], "description": "Why it is not decided here." },
+                "applications": { "type": ["string", "null"], "description": "The domain the applications have a name under: `<application>.<domain>`." },
+                "applications_why_not": { "type": ["string", "null"], "description": "Why that one is not decided here." }
             }),
         ),
     )
@@ -6961,6 +6963,35 @@ fn describe(method: &str, path: &str) -> Operation {
             .description("hostrixd starts again. Audited.")
             .tag("nodes")
             .operation_id("removeServerAddress")
+            .response_json(202, "Kept", object(&["restarts"], json!({
+                "restarts": { "type": "boolean" }
+            })))
+            .response_json(409, "Not now, or not here", schema("Problem"))
+            .response_json(503, "This server does not decide of it", schema("Problem")),
+        ("PUT", "/v1/server/domain") => invalid(
+            op.summary("Gives the applications names under a domain")
+                .description(
+                    "Each has `<application>.<domain>`, those that are there too, and its other \
+                     environments `<environment>-<application>.<domain>`. Every name under the \
+                     domain must lead to this server (a record `*`). hostrixd starts again with \
+                     it: 409 while something is deployed, or when it is not decided here. Audited.",
+                )
+                .tag("nodes")
+                .operation_id("setApplicationsDomain")
+                .body(body(&["name"], json!({
+                    "name": { "type": "string", "description": "`example.com`, or `apps.example.com`." }
+                })))
+                .response_json(202, "Kept", object(&["restarts"], json!({
+                    "restarts": { "type": "boolean", "description": "Whether hostrixd starts again with it now; else at its next start." }
+                })))
+                .response_json(409, "Not now, or not here", schema("Problem"))
+                .response_json(503, "This server does not decide of it", schema("Problem")),
+        ),
+        ("DELETE", "/v1/server/domain") => op
+            .summary("Gives the applications no more names")
+            .description("Back to the domain of the configuration, if it has one. The names given stay, until they are removed. hostrixd starts again. Audited.")
+            .tag("nodes")
+            .operation_id("removeApplicationsDomain")
             .response_json(202, "Kept", object(&["restarts"], json!({
                 "restarts": { "type": "boolean" }
             })))

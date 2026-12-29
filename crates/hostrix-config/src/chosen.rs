@@ -1,7 +1,8 @@
 //! What is chosen from the dashboard, over the configuration file: whether
 //! this server runs databases, has buckets and takes nodes, whether the
-//! vulnerabilities are looked up, where its backups go and the name it is at,
-//! nothing else. `hostrixd` has no right on `/etc/hostrix`; it keeps the
+//! vulnerabilities are looked up, whether pull requests have previews, where
+//! its backups go, the name it is at and that of its applications, nothing
+//! else. `hostrixd` has no right on `/etc/hostrix`; it keeps the
 //! choice in a file of its data, and what is secret in it in `secrets/`.
 //!
 //! A variable (`HOSTRIX_DATABASES__ENABLED`) goes before the choice: it is how
@@ -49,6 +50,12 @@ pub struct Chosen {
     /// The name HOSTRIX itself is at: `api.public_url`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub address: Option<String>,
+    /// The domain the applications have a name under: `domains.base`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub applications: Option<String>,
+    /// Whether each pull request has its preview.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub previews: Option<ChosenService>,
     /// Where the backups go, in a file of its own.
     #[serde(skip)]
     pub backups: Option<ChosenBackups>,
@@ -138,6 +145,8 @@ pub struct ChosenService {
 pub fn variable(name: &str) -> String {
     match name {
         "vulnerabilities" => "HOSTRIX_SECURITY__VULNERABILITIES".to_owned(),
+        "previews" => "HOSTRIX_DEPLOYMENTS__PREVIEWS".to_owned(),
+        "applications" => "HOSTRIX_DOMAINS__BASE".to_owned(),
         section => format!("HOSTRIX_{}__ENABLED", section.to_ascii_uppercase()),
     }
 }
@@ -273,6 +282,14 @@ impl HostrixConfig {
             let who = if asked.enabled { "osv" } else { "off" };
             config.security.vulnerabilities = who.to_owned();
         }
+        if let Some(previews) = chosen.previews.filter(|_| !fixed(vars, "previews")) {
+            config.deployments.previews = previews.enabled;
+        }
+        if let Some(base) = &chosen.applications
+            && !fixed(vars, "applications")
+        {
+            config.domains.base = Some(base.clone());
+        }
         if let Some(name) = &chosen.address
             && !vars.contains_key("HOSTRIX_API__PUBLIC_URL")
         {
@@ -324,10 +341,14 @@ mod tests {
         let chosen = Chosen {
             cluster: one(true),
             vulnerabilities: one(true),
+            previews: one(true),
+            applications: Some("apps.example.com".into()),
             ..Chosen::default()
         };
         let none = BTreeMap::new();
         let config = HostrixConfig::default().with(&chosen, &none);
+        assert!(config.deployments.previews);
+        assert_eq!(config.domains.base.as_deref(), Some("apps.example.com"));
         assert!(config.cluster.is_on());
         assert_eq!(config.security.vulnerabilities, "osv");
         // The nodes join at the address of HOSTRIX: it has to have one.
