@@ -225,9 +225,9 @@ volumes), whose image is only there.
 **What an application must not count on**, on a node: `localhost`. A database or
 another application of the server is not there; the internal addresses of the
 applications (`HOSTRIX_SERVICE_…`) are those of the server. Give it an address the node
-reaches. HOSTRIX installs Node.js, Go, Rythme and Facile on a node by itself;
-Python, Ruby, PHP, Java and .NET must be installed there, as on the server. Its
-instances run as the user of the node, without a systemd service for each.
+reaches. HOSTRIX installs Node.js, Python, Go, Java, Bun, Rythme and Facile on a
+node by itself; Ruby, PHP and .NET must be installed there, as on the server.
+Its instances run as the user of the node, without a systemd service for each.
 
 ## The Control Plane on several servers
 

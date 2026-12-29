@@ -4044,6 +4044,7 @@ dependencies = [
  "async-trait",
  "bollard",
  "futures-util",
+ "hostrix-build-isolation",
  "hostrix-contracts",
  "hostrix-core",
  "hostrix-dependency",
@@ -4149,6 +4150,7 @@ name = "hostrix-dependency"
 version = "0.2.0"
 dependencies = [
  "async-trait",
+ "base64 0.23.1",
  "chrono",
  "flate2",
  "hostrix-contracts",

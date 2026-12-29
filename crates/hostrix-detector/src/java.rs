@@ -82,6 +82,10 @@ pub fn detect(dir: &Path) -> HostrixResult<Option<Finding>> {
     };
     if tool.starts_with("./") {
         reasons.push(format!("the wrapper {tool}"));
+    } else {
+        reasons.push(format!(
+            "no wrapper: {tool} must be on the server (add mvnw or gradlew, it comes with the project)"
+        ));
     }
     let mut hints = Hints::default();
     let (build, jar) = match (maven, framework) {
@@ -105,7 +109,9 @@ pub fn detect(dir: &Path) -> HostrixResult<Option<Finding>> {
         ),
     };
     hints.build = Some(build);
-    hints.output = Some(jar.to_owned());
+    // The jar of Quarkus is nothing without the folder it is in.
+    let output = jar.strip_suffix("/quarkus-run.jar").unwrap_or(jar);
+    hints.output = Some(output.to_owned());
     let port = match framework {
         Some("spring-boot") => " --server.port=$PORT",
         Some("micronaut") => " -Dmicronaut.server.port=$PORT",

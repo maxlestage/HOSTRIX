@@ -142,6 +142,55 @@ async fn an_interpreted_application_keeps_the_project_without_git() {
     );
 }
 
+#[test]
+fn the_programs_of_python_name_no_folder() {
+    let env = "#!/usr/bin/env python3\n";
+    for (script, expected) in [
+        (
+            "#!/build/python/bin/python3.14\nimport sys\n",
+            Some("import sys\n"),
+        ),
+        // Its path is too long for the system, or has a space.
+        (
+            "#!/bin/sh\n'\'\'exec' \"/a very/long/bin/python3\" \"$0\" \"$@\"\n' \'\'\'\nimport sys\nx = 1\n",
+            Some("import sys\nx = 1\n"),
+        ),
+        ("#!/bin/sh\necho python\n", None),
+        ("import sys\n", None),
+        ("", None),
+    ] {
+        let expected = expected.map(|rest| format!("{env}{rest}"));
+        assert_eq!(started_from_path(script), expected, "{script}");
+    }
+}
+
+/// What a project of Python installs starts once it is elsewhere, with the
+/// Python of the place.
+#[tokio::test]
+async fn the_packages_of_python_follow_the_artifact() {
+    let dir = project(&[
+        ("requirements.txt", ""),
+        ("main.py", ""),
+        (
+            "hostrix.toml",
+            "[build]\ncommand = \"\"\"mkdir -p $PYTHONUSERBASE/bin .hostrix-tools\n\
+             printf '#!/of/the/build/python3\\\\nprint(40 + 2)\\\\n' > $PYTHONUSERBASE/bin/tool\n\
+             chmod 755 $PYTHONUSERBASE/bin/tool\"\"\"\n",
+        ),
+    ]);
+    let plan = plan_for(dir.path()).unwrap();
+    let artifacts = tempfile::tempdir().unwrap();
+    let toolbox = Toolbox::bare(artifacts.path());
+    let pipeline = pipeline(AppId::new(), &plan, Vec::new(), &toolbox).unwrap();
+    let report = build(dir.path(), &pipeline, build_env(&plan)).await;
+    assert_eq!(report.status, BuildStatus::Succeeded, "{:?}", report.error);
+    let artifact = Path::new(&report.values["artifact"]);
+    assert!(!artifact.join(".hostrix-tools").exists());
+    let tool = artifact.join(".python/bin/tool");
+    let said = std::process::Command::new(tool).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&said.stdout), "42\n");
+}
+
 #[tokio::test]
 async fn a_missing_output_says_how_to_fix_it() {
     let dir = project(&[(

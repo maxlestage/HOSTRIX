@@ -124,7 +124,52 @@ fn findings(dir: &Path) -> HostrixResult<Vec<Finding>> {
             found.push(finding);
         }
     }
+    assets(dir, &mut found)?;
     Ok(found)
+}
+
+/// How sure one is of a `package.json` that only makes the assets of an
+/// application of another language.
+const ASSETS: u8 = 50;
+
+/// A Laravel, Django or Rails application often has a `package.json` too,
+/// for its styles: it is not a site of its own, and is built with it.
+fn assets(dir: &Path, found: &mut [Finding]) -> HostrixResult<()> {
+    let node = |f: &Finding| f.detection.stack == Stack::Node && f.hints.run.is_none();
+    if !found.iter().any(node) {
+        return Ok(());
+    }
+    let mut served = false;
+    for finding in found.iter_mut() {
+        let language = !matches!(
+            finding.detection.stack,
+            Stack::Node | Stack::Static | Stack::Docker | Stack::Rythme | Stack::Wasm
+        );
+        if !language || finding.detection.framework.is_none() || finding.hints.run.is_none() {
+            continue;
+        }
+        served = true;
+        // PHP has it after Composer; Rails builds its own.
+        if matches!(finding.detection.stack, Stack::Python | Stack::Go)
+            && let Some(assets) = node::assets(dir)?
+        {
+            let hints = &mut finding.hints;
+            hints.build = Some(match hints.build.take() {
+                Some(build) => format!("{assets} && {build}"),
+                None => assets,
+            });
+            let reason = "package.json: the assets are built with it";
+            finding.detection.reasons.push(reason.to_owned());
+        }
+    }
+    if served {
+        for finding in found.iter_mut().filter(|f| node(f)) {
+            finding.detection.confidence = finding.detection.confidence.min(ASSETS);
+            let reason = "the assets of the application beside it";
+            finding.detection.reasons.push(reason.to_owned());
+        }
+    }
+    Ok(())
 }
 
 fn order(a: &Candidate, b: &Candidate) -> std::cmp::Ordering {

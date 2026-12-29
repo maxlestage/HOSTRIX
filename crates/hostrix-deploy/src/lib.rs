@@ -875,6 +875,14 @@ impl Deployer {
         // The runtimes HOSTRIX installs, first in the PATH of the build and
         // of the instances.
         let mut runtime_bins: Vec<String> = Vec::new();
+        // The version of each, that the dependencies kept depend on.
+        let mut versions: BTreeMap<String, String> = requests
+            .iter()
+            .filter_map(|r| {
+                let version = capabilities.runtimes.get(&r.runtime)?;
+                Some((format!("runtime.{}", r.runtime), version.to_string()))
+            })
+            .collect();
 
         // 6. Install the runtimes.
         t.begin().await?;
@@ -916,6 +924,10 @@ impl Deployer {
                         log.line(&line);
                     }
                     bins.push(installed.bin.display().to_string());
+                    versions.insert(
+                        format!("runtime.{}", installed.runtime),
+                        installed.version.to_string(),
+                    );
                 }
                 runtime_bins.clone_from(&bins);
                 bins.push(
@@ -958,7 +970,7 @@ impl Deployer {
                         dir: project.clone(),
                         env: env.clone(),
                         writable: Vec::new(),
-                        values: Default::default(),
+                        values: versions,
                         log: log.clone(),
                         cancel: Cancel::default(),
                     },

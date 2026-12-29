@@ -51,6 +51,8 @@ fn repository(dir: &Path, mirror: &Path) -> String {
         ("answer", ANSWER),
         ("Dockerfile", DOCKERFILE),
         ("hostrix.toml", MANIFEST),
+        // As many do: it is built all the same.
+        (".dockerignore", "Dockerfile\n.git\n"),
     ] {
         std::fs::write(work.join(name), text).unwrap();
     }

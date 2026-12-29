@@ -68,9 +68,10 @@ pub fn detect(dir: &Path) -> HostrixResult<Option<Finding>> {
         }
     }
     let laravel = framework == Some("laravel") && dir.join("artisan").is_file();
-    if laravel && dir.join("package.json").is_file() {
-        build.push("npm ci && npm run build".to_owned());
-        reasons.push("package.json: the assets are built with npm".to_owned());
+    // After Composer: they may read what it installed.
+    if let Some(assets) = crate::node::assets(dir)? {
+        build.push(assets);
+        reasons.push("package.json: the assets are built with it".to_owned());
     }
     hints.build = (!build.is_empty()).then(|| build.join(" && "));
 

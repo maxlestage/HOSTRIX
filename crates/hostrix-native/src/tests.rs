@@ -362,6 +362,15 @@ mod systemd {
             env.contains("QUOTED=\"say \\\"hi\\\" \\$HOME\\nnext\"\n"),
             "{env}"
         );
+        assert!(!env.contains("PATH="), "{env}");
+        // The programs the project installed for itself, where the unit has it.
+        std::fs::create_dir_all(world.artifact.join(".python/bin")).unwrap();
+        let env = env_file(&spec).unwrap();
+        assert!(
+            env.contains("PATH=\"/app/.python/bin:/app/node_modules/.bin:/"),
+            "{env}"
+        );
+        assert!(env.contains("PYTHONUSERBASE=\"/app/.python\"\n"), "{env}");
         let mut bad = spec.clone();
         bad.env.insert("BAD NAME".into(), "x".into());
         assert!(env_file(&bad).is_err());

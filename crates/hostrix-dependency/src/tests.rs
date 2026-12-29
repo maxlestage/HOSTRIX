@@ -114,6 +114,39 @@ fn the_newest_matching_version_is_chosen() {
 }
 
 #[test]
+fn an_image_is_asked_for_in_the_range() {
+    for (asked, line) in [
+        ("22.12.0", Some("22.12.0")),
+        ("22.x", Some("22")),
+        ("^22.1", Some("22")),
+        ("^8.3", Some("8")),
+        ("~3.12.1", Some("3.12")),
+        ("^20 || ^22", Some("22")),
+        (">=3.12,<4", Some("3")),
+        (">=3.12,<3.14", Some("3.13")),
+        // The newest is good.
+        (">=18", None),
+        ("^18 || >=20", None),
+        ("lts", None),
+        ("stable", None),
+    ] {
+        let found = req(asked).line().map(|v| v.to_string());
+        assert_eq!(found.as_deref(), line, "{asked}");
+        if let Some(version) = req(asked).line() {
+            // `22` is any 22.
+            assert!(
+                req(asked).matches(&Version {
+                    minor: version.minor.or(Some(99)),
+                    patch: version.patch.or(Some(99)),
+                    ..version
+                }),
+                "{asked}"
+            );
+        }
+    }
+}
+
+#[test]
 fn channels_are_kept_for_the_toolchain_manager() {
     let nightly = req("nightly-2025-06-01");
     assert_eq!(nightly.channel(), Some("nightly-2025-06-01"));
@@ -672,6 +705,175 @@ mod install {
             std::fs::read_to_string(go.home.join("VERSION")).unwrap(),
             "go1.25.3"
         );
+    }
+
+    /// Node.js asks for libatomic from its version 25, that Debian lacks.
+    #[tokio::test]
+    async fn a_version_that_would_not_start_here_is_not_chosen() {
+        let node = |major: u64| Release {
+            version: Version::new(major, 1, 0),
+            url: format!("https://node/{major}.tar.gz"),
+            sha256: Some(sha256(&archive("node", &[("bin/node", "x")], &[]))),
+            checksums_url: None,
+            signature_url: None,
+        };
+        let net = Arc::new(FakeNet::default());
+        for major in [24, 26] {
+            let url = format!("https://node/{major}.tar.gz");
+            net.serve(&url, archive("node", &[("bin/node", "x")], &[]));
+        }
+        let (dir, system) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let installer = Installer::new(dir.path(), net)
+            .for_platform(Platform::LINUX_X64)
+            .on_system(system.path())
+            .with_source(
+                Runtime::Node,
+                Arc::new(FixedReleases(vec![node(26), node(24)])),
+            );
+        for asked in ["lts", ">=22"] {
+            let got = installer.install(&request(Runtime::Node, asked)).await;
+            assert_eq!(got.unwrap().version, Version::new(24, 1, 0), "{asked}");
+        }
+        let error = installer.install(&request(Runtime::Node, "26")).await;
+        let error = error.unwrap_err().to_string();
+        assert!(error.contains("apt install libatomic1"), "{error}");
+
+        // Installed since: the newest is.
+        let folder = system.path().join("usr/lib/x86_64-linux-gnu");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("libatomic.so.1"), "").unwrap();
+        let got = installer.install(&request(Runtime::Node, "lts")).await;
+        assert_eq!(got.unwrap().version, Version::new(26, 1, 0));
+    }
+
+    #[tokio::test]
+    async fn python_bun_and_java_are_installed_from_their_publishers() {
+        use sources::{BunReleases, JavaReleases, PythonReleases};
+
+        let net = Arc::new(FakeNet::default());
+        let python = archive("python", &[("bin/python3", "3.14.5")], &[]);
+        let of = |version: &str, archives: &str| {
+            format!(r#"{{"version":"{version}","date":"x","artifacts":[{archives}]}}"#)
+        };
+        let one = |variant: &str, file: &str, sum: &str| {
+            format!(
+                r#"{{"platform":"x86_64-unknown-linux-gnu","variant":"{variant}","sha256":"{sum}",
+                     "url":"https://github.com/astral-sh/pbs/{file}"}}"#
+            )
+            .replace('\n', "")
+        };
+        let sum = sha256(&python);
+        let index = [
+            of("3.16.0a3+20261215", &one("install_only", "a", &sum)),
+            // Brand new: chosen only when it is asked for.
+            of("3.15.1+20261215", &one("install_only", "new", &sum)),
+            of(
+                "3.14.5+20261215",
+                &[
+                    one("debug+full", "debug", "0"),
+                    one("install_only", "whole", &sum),
+                    one("install_only_stripped", "small", &sum),
+                ]
+                .join(","),
+            ),
+            of(
+                "3.14.5+20261201",
+                &one("install_only_stripped", "older", "0"),
+            ),
+        ];
+        net.serve(
+            "https://releases.astral.sh/github/versions/main/v1/python-build-standalone.ndjson",
+            index.join("\n"),
+        );
+        for file in ["small", "new"] {
+            let url = format!("https://releases.astral.sh/github/pbs/{file}");
+            net.serve(&url, python.clone());
+        }
+
+        let bun = archive("package", &[("bin/bun", "1.5.0")], &[]);
+        let sha512 = |bytes: &[u8]| {
+            use base64::Engine as _;
+            base64::engine::general_purpose::STANDARD.encode(sha2::Sha512::digest(bytes))
+        };
+        net.serve(
+            "https://registry.npmjs.org/@oven/bun-linux-x64-baseline",
+            format!(
+                r#"{{"versions":{{
+                     "1.5.0":{{"dist":{{"tarball":"https://npm/bun.tgz","integrity":"sha512-{}"}}}},
+                     "1.4.9":{{"dist":{{"tarball":"https://npm/bad.tgz","integrity":"sha512-{}"}}}},
+                     "1.6.0-canary.1":{{"dist":{{"tarball":"https://npm/no.tgz"}}}}}}}}"#,
+                sha512(&bun),
+                sha512(b"another")
+            ),
+        );
+        net.serve("https://npm/bun.tgz", bun.clone());
+        net.serve("https://npm/bad.tgz", bun);
+
+        let java = archive("amazon-corretto", &[("bin/java", "21")], &[]);
+        net.serve(
+            "https://corretto.github.io/corretto-downloads/latest_links/indexmap_with_checksum.json",
+            format!(
+                r#"{{"linux":{{"x64":{{"jdk":{{
+                     "8":{{"tar.gz":{{"checksum_sha256":"0","resource":"/downloads/resources/8.492.09.2/a.tar.gz"}}}},
+                     "21":{{"rpm":{{}},"tar.gz":{{"checksum_sha256":"{0}","resource":"/downloads/resources/21.0.13.1.2/b.tar.gz"}}}},
+                     "26":{{"tar.gz":{{"checksum_sha256":"{0}","resource":"/downloads/resources/26.0.1.8.1/c.tar.gz"}}}}}}}}}}}}"#,
+                sha256(&java)
+            ),
+        );
+        net.serve(
+            "https://corretto.aws/downloads/resources/21.0.13.1.2/b.tar.gz",
+            java,
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        let installer = Installer::new(dir.path(), net.clone())
+            .for_platform(Platform::LINUX_X64)
+            .with_source(Runtime::Python, Arc::new(PythonReleases::default()))
+            .with_source(Runtime::Bun, Arc::new(BunReleases::default()))
+            .with_source(Runtime::Java, Arc::new(JavaReleases::default()));
+        for (runtime, asked, version, program) in [
+            (Runtime::Python, "lts", Version::new(3, 14, 5), "python3"),
+            (Runtime::Python, ">=3.15", Version::new(3, 15, 1), "python3"),
+            (Runtime::Bun, "stable", Version::new(1, 5, 0), "bun"),
+            (Runtime::Java, "lts", Version::new(21, 0, 13), "java"),
+        ] {
+            let got = installer.install(&request(runtime, asked)).await.unwrap();
+            assert_eq!(got.version, version, "{runtime} {asked}");
+            assert!(got.bin.join(program).is_file(), "{runtime}");
+            // What the report shows is a SHA-256, whatever was published.
+            let sum = std::fs::read_to_string(got.home.join(COMPLETE)).unwrap();
+            assert_eq!(sum.len(), 64, "{runtime}");
+        }
+        let error = installer.install(&request(Runtime::Bun, "1.4.9")).await;
+        let error = error.unwrap_err().to_string();
+        assert!(error.contains("checksum"), "{error}");
+        let error = installer.install(&request(Runtime::Java, "26")).await;
+        assert!(error.is_err());
+    }
+
+    /// Asks them: `cargo test -p hostrix-dependency -- --ignored`.
+    #[tokio::test]
+    #[ignore = "downloads some 300 MB from their publishers"]
+    async fn the_published_runtimes_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let installer = Installer::published(dir.path(), RYTHME_FACILE_BUCKET).unwrap();
+        for (runtime, asked, program, args) in [
+            (Runtime::Python, "lts", "python", "--version"),
+            (Runtime::Python, "3.12.4", "python3", "--version"),
+            (Runtime::Bun, "stable", "bun", "--version"),
+            (Runtime::Java, "lts", "java", "-version"),
+            (Runtime::Java, "17", "javac", "-version"),
+        ] {
+            let got = installer.install(&request(runtime, asked)).await.unwrap();
+            let run = std::process::Command::new(got.bin.join(program))
+                .arg(args)
+                .output()
+                .unwrap();
+            let said = [run.stdout, run.stderr].concat();
+            let said = crate::choice::version_in(&String::from_utf8_lossy(&said));
+            assert_eq!(said.as_ref(), Some(&got.version), "{runtime} {asked}");
+            println!("{runtime} {}", got.version);
+        }
     }
 
     /// A `.tar.gz` holding one program at its root, which says `said`.
@@ -1830,6 +2032,8 @@ mod choice {
             ),
             ("PHP 8.4.2 (cli) (built: Dec 17 2024)", "8.4.2"),
             ("openjdk version \"21.0.5\" 2024-10-15", "21.0.5"),
+            ("openjdk version \"25.0.5.1\" 2026-11-17 LTS", "25.0.5"),
+            ("javac 21.0.13.1", "21.0.13"),
             ("rustc 1.100.1 (abc 2026-11-01)", "1.100.1"),
             ("10.0.100", "10.0.100"),
         ] {

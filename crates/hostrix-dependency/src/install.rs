@@ -26,8 +26,10 @@ use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+pub mod libraries;
 pub mod lifecycle;
 pub mod offline;
+pub mod sources;
 
 use crate::{Runtime, RuntimeRequest, Version};
 
@@ -78,7 +80,7 @@ pub struct Release {
     pub version: Version,
     /// Where its archive (`.tar.gz`) is.
     pub url: String,
-    /// Its SHA-256, when the index gives it.
+    /// Its SHA-256, when the index gives it (or its SHA-512, longer).
     pub sha256: Option<String>,
     /// Where the list of checksums is, when the index does not give it
     /// (`SHASUMS256.txt`).
@@ -244,11 +246,18 @@ pub struct Installer {
     keyrings: HashMap<Runtime, crate::signature::Keyring>,
     locks: Arc<Locks>,
     clock: Option<Arc<dyn hostrix_core::clock::Clock>>,
+    /// The root of the server, where its libraries are.
+    system: PathBuf,
 }
 
 fn sha256_of(path: &Path) -> HostrixResult<String> {
+    hash_of::<Sha256>(path)
+}
+
+/// The checksum of the file at `path`, in hexadecimal.
+fn hash_of<D: Digest>(path: &Path) -> HostrixResult<String> {
     let mut file = std::fs::File::open(path)?;
-    let mut hasher = Sha256::new();
+    let mut hasher = D::new();
     let mut buffer = vec![0; 64 * 1024];
     loop {
         let read = file.read(&mut buffer)?;
@@ -348,17 +357,24 @@ impl Installer {
             keyrings: HashMap::new(),
             locks: Arc::default(),
             clock: None,
+            system: PathBuf::from("/"),
         }
     }
 
     /// Installs under `root` what HOSTRIX installs, each runtime from its
-    /// publisher: Node.js (its checksums signed by its releasers), Go, and
-    /// Rythme and Facile from `rythme_facile`.
+    /// publisher: Node.js (its checksums signed by its releasers), Go, those
+    /// of [`sources`] (Python, Bun, Java), and Rythme and Facile from `rythme_facile`.
     pub fn published(root: impl Into<PathBuf>, rythme_facile: &str) -> HostrixResult<Self> {
         Ok(Installer::new(root, Arc::new(HttpFetch::new()?))
             .with_source(Runtime::Node, Arc::new(NodeReleases::default()))
             .with_keyring(Runtime::Node, crate::signature::Keyring::node()?)
             .with_source(Runtime::Go, Arc::new(GoReleases::default()))
+            .with_source(
+                Runtime::Python,
+                Arc::new(sources::PythonReleases::default()),
+            )
+            .with_source(Runtime::Bun, Arc::new(sources::BunReleases::default()))
+            .with_source(Runtime::Java, Arc::new(sources::JavaReleases::default()))
             .with_source(
                 Runtime::Rythme,
                 Arc::new(BucketReleases::rythme(rythme_facile)),
@@ -373,6 +389,19 @@ impl Installer {
     pub fn for_platform(mut self, platform: Platform) -> Self {
         self.platform = platform;
         self
+    }
+
+    /// The same installer, for a server whose libraries are under `root`.
+    pub fn on_system(mut self, root: impl Into<PathBuf>) -> Self {
+        self.system = root.into();
+        self
+    }
+
+    /// The library `version` of `runtime` asks for and the server lacks.
+    fn lacks(&self, runtime: Runtime, version: &Version) -> Option<&'static str> {
+        libraries::asked_by(runtime, version)
+            .filter(|_| self.platform.os == "linux")
+            .filter(|name| !libraries::has(&self.system, name))
     }
 
     /// The same installer, listing the releases of `runtime` with `source`.
@@ -477,11 +506,23 @@ impl Installer {
             .map(|r| r.version.clone())
             .filter(|v| !self.is_held(runtime, v))
             .collect();
-        let version = request.resolve(&versions).ok_or_else(|| {
-            HostrixError::not_found(
-                "runtime version",
-                format!("{runtime} {} ({})", request.requirement, request.source),
-            )
+        // Nor one that would not start here, when another is accepted.
+        let (starting, not): (Vec<Version>, Vec<Version>) = versions
+            .into_iter()
+            .partition(|v| self.lacks(runtime, v).is_none());
+        let version = request.resolve(&starting).ok_or_else(|| {
+            let asked = format!("{runtime} {} ({})", request.requirement, request.source);
+            let lacking = request
+                .resolve(&not)
+                .and_then(|version| Some((version, self.lacks(runtime, version)?)));
+            match lacking {
+                Some((version, library)) => HostrixError::Unavailable(format!(
+                    "{asked}: {runtime} {version} does not start without {library}, that this \
+                     server does not have: {}",
+                    libraries::how(library)
+                )),
+                None => HostrixError::not_found("runtime version", asked),
+            }
         })?;
         let release = releases
             .iter()
@@ -598,7 +639,13 @@ impl Installer {
         }
         let (archive_path, staging_path) = (archive.clone(), staging.clone());
         let checked = tokio::task::spawn_blocking(move || -> HostrixResult<String> {
-            let actual = sha256_of(&archive_path)?;
+            let sha256 = sha256_of(&archive_path)?;
+            // A SHA-512 is twice as long: some publish that one.
+            let actual = if expected.len() == 128 {
+                hash_of::<sha2::Sha512>(&archive_path)?
+            } else {
+                sha256.clone()
+            };
             if actual != expected {
                 return Err(HostrixError::invalid(format!(
                     "the checksum of the download does not match: expected {expected}, got {actual}"
@@ -615,8 +662,8 @@ impl Installer {
             // The list of its files, to check them when the source is out of
             // reach.
             offline::write_files(&staging_path)?;
-            std::fs::write(staging_path.join(COMPLETE), &actual)?;
-            Ok(actual)
+            std::fs::write(staging_path.join(COMPLETE), &sha256)?;
+            Ok(sha256)
         })
         .await
         .map_err(|e| HostrixError::other(format!("the installation failed: {e}")));

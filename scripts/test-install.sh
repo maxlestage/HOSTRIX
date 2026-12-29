@@ -68,6 +68,8 @@ fi
 [ "$(stat -c '%U:%G %a' /var/lib/hostrix)" = "hostrix:hostrix 750" ]
 [ "$(stat -c '%a' /usr/local/bin/hostrixd)" = "755" ]
 [ -f /usr/share/hostrix/dashboard/index.html ]
+# Without it, the Node.js that HOSTRIX installs does not start.
+[ -n "$(ls /usr/lib*/libatomic.so.1 /usr/lib/*-linux-gnu/libatomic.so.1 2>/dev/null || true)" ]
 grep -q "^User=hostrix" /etc/systemd/system/hostrixd.service
 grep -q "^CapabilityBoundingSet=$" /etc/systemd/system/hostrixd.service
 grep -q -- "--machines$" /etc/systemd/system/hostrix-machines.service

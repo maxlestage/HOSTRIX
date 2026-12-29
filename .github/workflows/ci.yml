@@ -354,7 +354,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Nightly Rust (libFuzzer needs it)
-        run: rustup toolchain install nightly --profile minimal
+        # Of one day: another may refuse a dependency that did not change.
+        run: rustup toolchain install nightly-2026-12-28 --profile minimal
       - uses: taiki-e/install-action@72c3ce8c13229c05980c8b8d810f42bc12148908 # v2
         with:
           tool: cargo-fuzz@0.13.2
@@ -368,7 +369,7 @@ jobs:
             mkdir -p "corpus/$target"
             cp ../crates/hostrix-fuzz/seeds/"$target"/* "corpus/$target/"
             # The target said: a cargo-fuzz built for musl would take musl.
-            cargo +nightly fuzz run --target x86_64-unknown-linux-gnu "$target" "corpus/$target" \
+            cargo +nightly-2026-12-28 fuzz run --target x86_64-unknown-linux-gnu "$target" "corpus/$target" \
               -- -max_total_time=60 -rss_limit_mb=4096
           done
       - if: failure()

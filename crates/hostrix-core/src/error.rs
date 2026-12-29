@@ -115,7 +115,7 @@ impl fmt::Display for ErrorKind {
 #[derive(Debug, Error)]
 pub enum HostrixError {
     /// A wrapped [`std::io::Error`].
-    #[error("io error: {0}")]
+    #[error("io error: {}", with_causes(.0))]
     Io(#[from] std::io::Error),
     /// The configuration is missing or invalid.
     #[error("config error: {0}")]
@@ -263,6 +263,22 @@ impl<T, E: Into<HostrixError>> ResultExt<T> for Result<T, E> {
     }
 }
 
+/// `error`, and why: an archive that cannot be unpacked says which file, and
+/// only its cause says that the disk is full.
+fn with_causes(error: &std::io::Error) -> String {
+    let mut text = error.to_string();
+    let mut cause = std::error::Error::source(error);
+    while let Some(why) = cause {
+        let said = why.to_string();
+        if !text.contains(&said) {
+            text.push_str(": ");
+            text.push_str(&said);
+        }
+        cause = why.source();
+    }
+    text
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -309,5 +325,20 @@ mod tests {
         let r: Result<(), std::io::Error> = Err(std::io::Error::other("boom"));
         let err = r.with_context(|| "writing the manifest").unwrap_err();
         assert_eq!(err.to_string(), "writing the manifest: io error: boom");
+    }
+
+    #[test]
+    fn an_io_error_says_its_cause() {
+        #[derive(Debug, thiserror::Error)]
+        #[error("failed to unpack `java`")]
+        struct Unpack(#[source] std::io::Error);
+
+        let full = std::io::Error::from(std::io::ErrorKind::StorageFull);
+        let why = full.to_string();
+        let error = HostrixError::from(std::io::Error::other(Unpack(full)));
+        assert_eq!(
+            error.to_string(),
+            format!("io error: failed to unpack `java`: {why}")
+        );
     }
 }

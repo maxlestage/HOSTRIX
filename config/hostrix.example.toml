@@ -94,9 +94,9 @@ blue_green_keep_mins = 30
 native_isolation = "process"
 
 [runtimes]
-# The runtime versions the server lacks (Node.js, Go, Rythme, Facile) are
-# installed by HOSTRIX, checksums verified, in data_dir/runtimes; false: only
-# those of the server.
+# The runtime versions the server lacks (Node.js, Python, Go, Java, Bun,
+# Rythme, Facile) are installed by HOSTRIX, checksums verified, in
+# data_dir/runtimes; false: only those of the server.
 install = true
 rythme_facile_url = "https://pub-557c67d3ac8344c8a14acaf22f106562.r2.dev"
 

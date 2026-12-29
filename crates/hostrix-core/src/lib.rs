@@ -3,8 +3,9 @@
 //! The fundamentals every HOSTRIX crate shares: the error type
 //! ([`HostrixError`], with [`ErrorKind`] and context), typed identifiers
 //! ([`id`]), the injected clock ([`clock`]), secrets kept out of logs
-//! ([`secret`]) and folders one does not trust ([`tree`]). What the domains exchange (model, events, interfaces) is in
-//! `hostrix-contracts`. Import it all with `use hostrix_core::prelude::*;`.
+//! ([`secret`]), folders one does not trust ([`tree`]) and what a project
+//! installs for itself ([`programs`]). What the domains exchange (model,
+//! events, interfaces) is in `hostrix-contracts`. Import it all with `use hostrix_core::prelude::*;`.
 
 pub mod clock;
 #[cfg(feature = "db")]
@@ -14,6 +15,7 @@ pub mod id;
 pub mod lines;
 pub mod names;
 pub mod prelude;
+pub mod programs;
 pub mod secret;
 pub mod tree;
 

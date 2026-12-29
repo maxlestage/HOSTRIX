@@ -430,7 +430,8 @@ async fn the_audit_log_goes_by_http_with_its_signature() {
                 let read = stream.read(&mut buffer).unwrap();
                 text.push_str(std::str::from_utf8(&buffer[..read]).unwrap());
             }
-            let answer = format!("HTTP/1.1 {status}\r\ncontent-length: 0\r\n\r\n");
+            let answer =
+                format!("HTTP/1.1 {status}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
             stream.write_all(answer.as_bytes()).unwrap();
             heard.push(text);
         }

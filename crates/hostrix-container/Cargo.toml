@@ -12,6 +12,7 @@ description = "HOSTRIX containers: the Docker Engine API on its socket (no CLI),
 hostrix-contracts = { workspace = true }
 hostrix-core = { workspace = true }
 hostrix-storage = { workspace = true }
+hostrix-build-isolation = { workspace = true }
 bollard = { workspace = true }
 async-trait = { workspace = true }
 futures-util = { workspace = true }
@@ -20,12 +21,12 @@ hostrix-dependency = { workspace = true }
 hostrix-manifest = { workspace = true }
 serde_json = { workspace = true }
 tar = { workspace = true }
-tokio = { workspace = true, features = ["io-util", "rt", "time"] }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["io-util", "process", "rt", "time"] }
 tracing = { workspace = true }
 
 [dev-dependencies]
 hostrix-runtime = { workspace = true }
-tempfile = { workspace = true }
 
 [lints]
 workspace = true

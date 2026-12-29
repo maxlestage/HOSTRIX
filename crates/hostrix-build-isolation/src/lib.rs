@@ -209,6 +209,8 @@ impl Cgroup {
         // On cgroupfs the files go with the folder; elsewhere (tests) they
         // are ordinary files.
         for _ in 0..20 {
+            // Those made inside (by the engine of the containers) first.
+            remove_inside(&self.path);
             match std::fs::remove_dir(&self.path) {
                 Ok(()) => return Ok(()),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
@@ -223,6 +225,16 @@ impl Cgroup {
             "the cgroup {} still holds processes",
             self.path.display()
         )))
+    }
+}
+
+/// Removes the cgroups inside the one at `path`, those that hold nothing.
+fn remove_inside(path: &Path) {
+    for entry in std::fs::read_dir(path).into_iter().flatten().flatten() {
+        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            remove_inside(&entry.path());
+            let _ = std::fs::remove_dir(entry.path());
+        }
     }
 }
 

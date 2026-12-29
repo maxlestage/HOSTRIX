@@ -40,6 +40,7 @@ use hostrix_core::id::InstanceId;
 use serde::{Deserialize, Serialize};
 use tokio::io::AsyncWriteExt as _;
 
+mod buildkit;
 pub mod image;
 
 /// The default socket of the Docker Engine.
@@ -310,11 +311,13 @@ pub struct DockerEngine {
     /// this client).
     agreed: std::sync::Arc<tokio::sync::OnceCell<Docker>>,
     builds: BuildLimits,
+    /// Its own client, for what its API does not limit.
+    program: buildkit::Program,
 }
 
 /// What building an image may take, and for how long; nothing is said:
 /// whatever there is.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BuildLimits {
     /// Its processor, in thousandths of one.
     pub cpu_millis: Option<u32>,
@@ -322,6 +325,11 @@ pub struct BuildLimits {
     pub memory_mib: Option<u32>,
     /// Past this, it is stopped.
     pub timeout: Option<std::time::Duration>,
+    /// The cgroup HOSTRIX is delegated, where the builds that need BuildKit
+    /// are held: the engine does not limit them itself.
+    pub cgroups: Option<std::path::PathBuf>,
+    /// Its commands reach no network.
+    pub offline: bool,
 }
 
 impl DockerEngine {
@@ -357,6 +365,10 @@ impl DockerEngine {
             docker,
             agreed: std::sync::Arc::default(),
             builds: BuildLimits::default(),
+            program: buildkit::Program {
+                docker: "docker".into(),
+                socket: path.to_owned(),
+            },
         })
     }
 
@@ -909,6 +921,15 @@ impl ContainerEngine for DockerEngine {
         tag: &str,
         logs: &dyn LogSink,
     ) -> HostrixResult<()> {
+        if let Some(text) = buildkit::text_of(&context, dockerfile)?
+            && let Some(why) = buildkit::needs(&text)
+        {
+            let file = (dockerfile, text.as_str());
+            let program = &self.program;
+            return program
+                .build(context, file, &why, tag, &self.builds, logs)
+                .await;
+        }
         let mut options = bollard::query_parameters::BuildImageOptionsBuilder::default()
             .dockerfile(dockerfile)
             .t(tag)
@@ -922,6 +943,9 @@ impl ContainerEngine for DockerEngine {
         }
         if let Some(millis) = self.builds.cpu_millis {
             options = options.cpuperiod(100_000).cpuquota(i64::from(millis) * 100);
+        }
+        if self.builds.offline {
+            options = options.networkmode("none");
         }
         let options = options.build();
         let mut progress = self.client().await.build_image(

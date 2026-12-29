@@ -11,6 +11,7 @@ import json
 import os
 import pathlib
 import platform
+import random
 import shutil
 import signal
 import socket
@@ -65,6 +66,31 @@ class Answer(http.server.BaseHTTPRequestHandler):
 http.server.ThreadingHTTPServer(("127.0.0.1", int(os.environ["PORT"])), Answer).serve_forever()
 '''
 
+# Projects as people have them, without a hostrix.toml, in languages the server
+# has nothing of: each answers with the name of its own.
+LANGUAGES = {
+    "node": {
+        "package.json": json.dumps({
+            "name": "node", "scripts": {"start": "node index.js"}, "dependencies": {"express": "^5"}}),
+        "index.js": """const app = require("express")();
+app.get("/", (_, answer) => answer.json({ language: "node" }));
+app.listen(process.env.PORT);
+""",
+    },
+    "python": {
+        "requirements.txt": "flask\n",
+        "app.py": """from flask import Flask
+
+app = Flask(__name__)
+
+
+@app.get("/")
+def home():
+    return {"language": "python"}
+""",
+    },
+}
+
 START = time.monotonic()
 
 
@@ -90,10 +116,20 @@ def eventually(what, within, attempt):
     raise AssertionError(f"{what}: not within {within:.0f} s ({last})")
 
 
+# Below those the system gives to connections (from 32768): a port chosen now
+# is still free when its machine starts, or starts again. Each given once.
+PORTS = iter(random.sample(range(20000, 32000), 12000))
+
+
 def free_port():
-    with contextlib.closing(socket.socket()) as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+    for port in PORTS:
+        with contextlib.closing(socket.socket()) as s:
+            try:
+                s.bind(("127.0.0.1", port))
+            except OSError:
+                continue
+            return port
+    raise SystemExit("no port is free")
 
 
 class Machine:
@@ -316,10 +352,10 @@ class Owner:
         return len(self.call("GET", f"/v1/apps/{app}/deployments"))
 
 
-def push(owner, commit):
+def push(owner, commit, name="shop"):
     payload = json.dumps({
         "ref": "refs/heads/main", "before": "0" * 40, "after": commit, "deleted": False, "forced": False,
-        "repository": {"full_name": "acme/shop"}, "pusher": {"name": "shop"},
+        "repository": {"full_name": f"acme/{name}"}, "pusher": {"name": "shop"},
         "head_commit": {"message": "The shop"}, "installation": {"id": 42},
     }).encode()
     signature = hmac.new(WEBHOOKS.encode(), payload, hashlib.sha256).hexdigest()
@@ -338,6 +374,15 @@ def shop(machine, ca, wanted):
         return said if wanted.items() <= said.items() else None
 
     return eventually(f"the application with {wanted}", machine.patience(120), answered)
+
+
+def languages(machine, ca):
+    for name in LANGUAGES:
+        def answered():
+            status, _, body = machine.request(f"{name}.{BASE}", ca=ca)
+            return status == 200 and json.loads(body) == {"language": name}
+
+        eventually(f"the application in {name}", machine.patience(180), answered)
 
 
 def authority(machine):

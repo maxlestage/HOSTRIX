@@ -30,6 +30,7 @@ use hostrix_contracts::ports::{CommandCheck, LogSink, Runtime};
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::clock::Clock;
 use hostrix_core::id::InstanceId;
+use hostrix_core::programs;
 use hostrix_process::Signal;
 use tokio::io::AsyncReadExt as _;
 use tokio::sync::watch;
@@ -95,11 +96,11 @@ impl NativeRuntime {
     }
 
     fn environment(spec: &InstanceSpec, dir: &Path) -> Vec<(String, String)> {
-        let mut env: Vec<(String, String)> = spec
-            .env
-            .iter()
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect();
+        let mut env = spec.env.clone();
+        if programs::has_programs(dir) {
+            programs::with_programs(&mut env, &dir.display().to_string(), DEFAULT_PATH);
+        }
+        let mut env: Vec<(String, String)> = env.into_iter().collect();
         let set =
             |env: &mut Vec<(String, String)>, name: &str, value: String, force: bool| match env
                 .iter_mut()

@@ -169,7 +169,8 @@ install_with() {
     apt-get)
       export DEBIAN_FRONTEND=noninteractive
       apt-get update -qq
-      apt-get install -y -qq --no-install-recommends "$@" >/dev/null
+      # Nothing that is there goes away for it (another Docker, for one).
+      apt-get install -y -qq --no-install-recommends --no-remove "$@" >/dev/null
       ;;
     dnf | yum) "$with" install -y -q "$@" >/dev/null ;;
     zypper) zypper --non-interactive --quiet install --no-recommends "$@" >/dev/null ;;
@@ -180,6 +181,15 @@ install_with() {
         die "update this system first (pacman -Syu), then run this again"
       ;;
   esac
+}
+
+# Whether this system has the library $1.
+has_library() {
+  local folder
+  for folder in /usr/lib /usr/lib64 /lib /lib64 /usr/lib/*-linux-gnu /lib/*-linux-gnu; do
+    [ ! -e "$folder/$1" ] || return 0
+  done
+  return 1
 }
 
 install_packages() {
@@ -203,6 +213,14 @@ install_packages() {
     fi
   done
   [ -d /etc/ssl/certs ] || packages+=(ca-certificates)
+  # Node.js does not start without it, from its version 25.
+  if ! has_library libatomic.so.1; then
+    case "$with" in
+      apt-get | zypper) packages+=(libatomic1) ;;
+      dnf | yum) packages+=(libatomic) ;;
+      pacman) packages+=(gcc-libs) ;;
+    esac
+  fi
   # The users systemd makes, one for each application (native_isolation), have
   # a name for the programs that ask: a package of its own on Debian and Ubuntu.
   if [ "$with" = apt-get ] && [ -d /run/systemd/system ] && ! grep -q '^passwd:.*systemd' /etc/nsswitch.conf; then
@@ -264,6 +282,24 @@ install_docker() {
   if [ -d /run/systemd/system ]; then
     systemctl enable --now docker >/dev/null 2>&1 || warn "Docker does not start: journalctl -u docker"
   fi
+  # Its client, that builds the Dockerfiles that ask for BuildKit: packages of
+  # its own, whose names change with the system.
+  local names
+  for names in docker-buildx-plugin "docker-cli docker-buildx" docker-buildx; do
+    ! buildkit || return 0
+    # shellcheck disable=SC2086
+    (install_with "$with" $names) >/dev/null 2>&1 || true
+  done
+  buildkit ||
+    warn "the Dockerfiles that need BuildKit (RUN --mount…) will not be built: install docker-buildx"
+}
+
+# Whether the client of Docker knows BuildKit: with a plugin, but the oldest.
+buildkit() {
+  local version
+  ! docker buildx version >/dev/null 2>&1 || return 0
+  version=$(docker version --format '{{.Client.Version}}' 2>/dev/null) || true
+  [ -n "$version" ] && [ "${version%%.*}" -lt 23 ]
 }
 
 # The firewall this system came with lets the web in: HOSTRIX receives it.

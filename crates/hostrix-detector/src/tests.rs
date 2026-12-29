@@ -351,9 +351,11 @@ mod node {
         assert_eq!(found.detection.confidence, 90);
         assert_eq!(
             found.hints.build.as_deref(),
-            Some("pnpm install --frozen-lockfile && pnpm run build")
+            Some(
+                "npx --yes pnpm@9.12.0 install --frozen-lockfile && npx --yes pnpm@9.12.0 run build"
+            )
         );
-        assert_eq!(found.hints.run.as_deref(), Some("pnpm run start"));
+        assert_eq!(found.hints.run.as_deref(), Some("npm run start"));
         assert_eq!(found.hints.output.as_deref(), Some(".next"));
         assert_eq!(found.hints.runtime_version.as_deref(), Some(">=22"));
         let reasons = found.detection.reasons.join(" | ");
@@ -367,8 +369,16 @@ mod node {
     fn the_lockfile_names_the_package_manager() {
         for (lock, extra, install) in [
             ("package-lock.json", None, "npm ci"),
-            ("yarn.lock", None, "yarn install --frozen-lockfile"),
-            ("yarn.lock", Some(".yarnrc.yml"), "yarn install --immutable"),
+            (
+                "yarn.lock",
+                None,
+                "npx --yes yarn@1 install --frozen-lockfile",
+            ),
+            (
+                "yarn.lock",
+                Some(".yarnrc.yml"),
+                "npx --yes --package=@yarnpkg/cli-dist yarn install --immutable",
+            ),
             ("bun.lock", None, "bun install --frozen-lockfile"),
             ("bun.lockb", None, "bun install --frozen-lockfile"),
         ] {
@@ -384,6 +394,32 @@ mod node {
         }
         let (_tmp, dir) = project("api", &[("package.json", "{}")]);
         assert_eq!(node(&dir).hints.build.as_deref(), Some("npm install"));
+    }
+
+    #[test]
+    fn sveltekit_goes_where_its_adapter_says() {
+        for (adapter, build, run) in [
+            (
+                "adapter-auto",
+                "npm install && GCP_BUILDPACKS=1 npm run build",
+                Some("node build"),
+            ),
+            (
+                "adapter-node",
+                "npm install && npm run build",
+                Some("node build"),
+            ),
+            ("adapter-static", "npm install && npm run build", None),
+        ] {
+            let package = format!(
+                r#"{{"scripts":{{"build":"vite build"}},"devDependencies":{{"@sveltejs/kit":"3","@sveltejs/{adapter}":"8","vite":"8"}}}}"#
+            );
+            let (_tmp, dir) = project("web", &[("package.json", package.as_str())]);
+            let hints = node(&dir).hints;
+            assert_eq!(hints.build.as_deref(), Some(build), "{adapter}");
+            assert_eq!(hints.run.as_deref(), run, "{adapter}");
+            assert_eq!(hints.output.as_deref(), Some("build"), "{adapter}");
+        }
     }
 
     #[test]
@@ -544,7 +580,9 @@ mod python {
         assert_eq!(found.detection.confidence, 90);
         assert_eq!(
             found.hints.build.as_deref(),
-            Some("pip install -r requirements.txt && python manage.py collectstatic --noinput")
+            Some(
+                "pip install --user -r requirements.txt && python manage.py collectstatic --noinput"
+            )
         );
         assert_eq!(
             found.hints.run.as_deref(),
@@ -573,11 +611,17 @@ mod python {
         assert_eq!(found.detection.framework.as_deref(), Some("fastapi"));
         assert_eq!(
             found.hints.build.as_deref(),
-            Some("uv sync --frozen --no-dev")
+            Some(
+                "python3 -m venv .hostrix-tools && .hostrix-tools/bin/pip install --quiet uv && \
+                 .hostrix-tools/bin/uv export --quiet --frozen --no-dev --no-editable \
+                 -o .hostrix-tools/requirements.txt && \
+                 .hostrix-tools/bin/uv pip install --python \"$(command -v python3)\" \
+                 --prefix \"$PYTHONUSERBASE\" -r .hostrix-tools/requirements.txt"
+            )
         );
         assert_eq!(
             found.hints.run.as_deref(),
-            Some("uv run uvicorn app.main:api --host 0.0.0.0 --port $PORT")
+            Some("uvicorn app.main:api --host 0.0.0.0 --port $PORT")
         );
         assert_eq!(found.hints.runtime_version.as_deref(), Some(">=3.12"));
     }
@@ -600,11 +644,16 @@ mod python {
         assert_eq!(found.detection.framework.as_deref(), Some("flask"));
         assert_eq!(
             found.hints.build.as_deref(),
-            Some("poetry install --only main --no-interaction")
+            Some(
+                "python3 -m venv .hostrix-tools && .hostrix-tools/bin/pip install --quiet poetry \
+                 poetry-plugin-export && .hostrix-tools/bin/poetry export --only main \
+                 -o .hostrix-tools/requirements.txt && pip install --user \
+                 -r .hostrix-tools/requirements.txt && pip install --user gunicorn"
+            )
         );
         assert_eq!(
             found.hints.run.as_deref(),
-            Some("poetry run flask --app app:app run --host 0.0.0.0 --port $PORT")
+            Some("gunicorn app:app --bind 0.0.0.0:$PORT")
         );
         assert!(
             found
@@ -614,6 +663,69 @@ mod python {
                 .any(|r| r.contains("gunicorn"))
         );
         assert_eq!(found.hints.runtime_version.as_deref(), Some("3.12.8"));
+    }
+
+    #[test]
+    fn a_django_site_as_it_is_made() {
+        let settings = "DEBUG = True\nALLOWED_HOSTS = []\nINSTALLED_APPS = []\n";
+        let files = [
+            ("requirements.txt", "Django==6.0\n"),
+            ("manage.py", MANAGE),
+            ("mysite/settings.py", settings),
+        ];
+        let (_tmp, dir) = project("site", &files);
+        let found = python(&dir);
+        // Nowhere to collect its files, and a server is added.
+        assert_eq!(
+            found.hints.build.as_deref(),
+            Some("pip install --user -r requirements.txt gunicorn")
+        );
+        assert!(found.hints.run.unwrap().starts_with("gunicorn mysite.wsgi"));
+        let reasons = found.detection.reasons.join(" | ");
+        assert!(reasons.contains("ALLOWED_HOSTS is empty"), "{reasons}");
+        assert!(reasons.contains("gunicorn is added"), "{reasons}");
+
+        let more = format!("{settings}STATIC_ROOT = 'static'\n").replace("[]", "['x']");
+        std::fs::write(dir.join("mysite/settings.py"), more).unwrap();
+        let found = python(&dir);
+        assert!(
+            found
+                .hints
+                .build
+                .unwrap()
+                .ends_with("collectstatic --noinput")
+        );
+        let reasons = found.detection.reasons.join(" | ");
+        assert!(!reasons.contains("ALLOWED_HOSTS"), "{reasons}");
+    }
+
+    #[test]
+    fn a_server_that_can_serve_it() {
+        for (deps, app, added, run) in [
+            ("flask\nuvicorn\n", "Flask", " gunicorn", "gunicorn app:app"),
+            ("fastapi\n", "FastAPI", " uvicorn", "uvicorn app:app"),
+            (
+                "fastapi\ngunicorn\n",
+                "FastAPI",
+                " uvicorn",
+                "uvicorn app:app",
+            ),
+            (
+                "fastapi\ngunicorn\nuvicorn-worker\n",
+                "FastAPI",
+                "",
+                "gunicorn app:app -k uvicorn_worker",
+            ),
+        ] {
+            let text = format!("app = {app}(__name__)\n");
+            let files = [("requirements.txt", deps), ("app.py", text.as_str())];
+            let (_tmp, dir) = project("api", &files);
+            let hints = python(&dir).hints;
+            let build = format!("pip install --user -r requirements.txt{added}");
+            assert_eq!(hints.build.as_deref(), Some(build.as_str()), "{deps}");
+            let started = hints.run.unwrap();
+            assert!(started.starts_with(run), "{deps}: {started}");
+        }
     }
 
     #[test]
@@ -634,7 +746,12 @@ mod python {
         let found = python(&dir);
         assert_eq!(
             found.hints.build.as_deref(),
-            Some("pipenv install --deploy")
+            Some(
+                "python3 -m venv .hostrix-tools && .hostrix-tools/bin/pip install --quiet pipenv \
+                 && .hostrix-tools/bin/pipenv lock && .hostrix-tools/bin/pipenv requirements \
+                 --hash > .hostrix-tools/requirements.txt && pip install --user \
+                 -r .hostrix-tools/requirements.txt"
+            )
         );
         assert_eq!(
             found.hints.run.as_deref(),
@@ -656,7 +773,7 @@ mod python {
 
         let (_tmp, dir) = project("lib", &[("setup.py", "")]);
         let found = python(&dir);
-        assert_eq!(found.hints.build.as_deref(), Some("pip install ."));
+        assert_eq!(found.hints.build.as_deref(), Some("pip install --user ."));
         assert_eq!(found.hints.run, None);
         assert_eq!(found.detection.confidence, 50);
     }
@@ -775,7 +892,8 @@ mod php {
                 ),
                 ("composer.lock", "{}"),
                 ("artisan", ""),
-                ("package.json", "{}"),
+                ("package.json", r#"{"scripts":{"build":"vite build"}}"#),
+                ("package-lock.json", "{}"),
                 ("public/index.php", ""),
             ],
         );
@@ -1203,7 +1321,7 @@ mod static_site {
             (
                 &[("mkdocs.yml", "site_name: Docs\n")],
                 "mkdocs",
-                "pip install mkdocs && mkdocs build",
+                "pip install --user mkdocs && mkdocs build",
                 "site",
             ),
             (
@@ -1260,6 +1378,50 @@ mod analysis {
         ] {
             assert!(text.contains(expected), "{expected} in:\n{text}");
         }
+    }
+
+    #[test]
+    fn the_assets_of_an_application_are_not_a_site() {
+        let package = (
+            "package.json",
+            r#"{"scripts":{"build":"vite build"},"devDependencies":{"vite":"8"}}"#,
+        );
+        for (files, stack, build) in [
+            (
+                vec![
+                    (
+                        "composer.json",
+                        r#"{"require":{"laravel/framework":"^13"}}"#,
+                    ),
+                    ("artisan", ""),
+                    ("public/index.php", ""),
+                ],
+                Stack::Php,
+                "composer install --no-dev --optimize-autoloader --no-interaction && npm install && npm run build",
+            ),
+            (
+                vec![
+                    ("requirements.txt", "flask\n"),
+                    ("app.py", "app = Flask(__name__)\n"),
+                ],
+                Stack::Python,
+                "npm install && npm run build && pip install --user -r requirements.txt gunicorn",
+            ),
+        ] {
+            let (_tmp, dir) = project("shop", &[files, vec![package]].concat());
+            let analysis = analyze(&dir, None).unwrap();
+            let chosen = analysis.chosen.unwrap().finding;
+            assert_eq!(chosen.detection.stack, stack);
+            assert_eq!(chosen.hints.build.as_deref(), Some(build));
+        }
+        // Without an application beside it, it is one.
+        let files = [package, ("requirements.txt", "requests\n")];
+        let (_tmp, dir) = project("site", &files);
+        let analysis = analyze(&dir, None).unwrap();
+        assert_eq!(
+            analysis.chosen.unwrap().finding.detection.stack,
+            Stack::Node
+        );
     }
 
     #[test]

@@ -6,11 +6,15 @@
 //!   (`Pipfile`), else pip;
 //! - the framework from the dependencies (Django, FastAPI, Flask,
 //!   Starlette, Litestar…);
+//! - whatever the tool, the packages go in the user base of Python
+//!   (`pip install --user`), a folder of the project
+//!   ([`hostrix_core::programs`]): found wherever the project runs, unlike a
+//!   virtual environment, which stays where it was made;
 //! - the start from the `web:` line of a `Procfile` when there is one,
 //!   else from the framework: the WSGI or ASGI module of Django, the
 //!   variable holding the `FastAPI(…)` or `Flask(…)` application, served by
 //!   the production server the project depends on (Gunicorn, Uvicorn,
-//!   Hypercorn, Granian);
+//!   Hypercorn, Granian), else by the usual one, installed beside;
 //! - the Python version from `.python-version`, `requires-python`,
 //!   `runtime.txt` or the `Pipfile`.
 
@@ -18,6 +22,7 @@ use std::path::Path;
 
 use hostrix_contracts::model::{Detection, Stack};
 use hostrix_contracts::prelude::HostrixResult;
+use hostrix_core::programs::TOOLS;
 
 use crate::{Finding, Hints, procfile_web, read_text};
 
@@ -42,16 +47,6 @@ impl Tool {
             Tool::Poetry => "poetry",
             Tool::Pipenv => "pipenv",
             Tool::Pip => "pip",
-        }
-    }
-
-    /// Runs `command` in the environment of the project.
-    fn run(self, command: &str) -> String {
-        match self {
-            Tool::Uv => format!("uv run {command}"),
-            Tool::Poetry => format!("poetry run {command}"),
-            Tool::Pipenv => format!("pipenv run {command}"),
-            Tool::Pip => command.to_owned(),
         }
     }
 }
@@ -170,18 +165,107 @@ fn tool(dir: &Path, pyproject: Option<&toml::Table>) -> (Tool, &'static str) {
     }
 }
 
-fn install(dir: &Path, tool: Tool, pyproject: bool) -> String {
+/// The commands installing what the project depends on as its lockfile says,
+/// then `server`, which it lacks.
+fn install(
+    dir: &Path,
+    tool: Tool,
+    pyproject: Option<&toml::Table>,
+    server: Option<&str>,
+) -> Option<String> {
+    let has = |file: &str| dir.join(file).is_file();
+    // A tool in a place of its own: neither with the packages of the
+    // project, nor in the artifact.
+    let made = |packages: &str| {
+        format!("python3 -m venv {TOOLS} && {TOOLS}/bin/pip install --quiet {packages}")
+    };
+    let list = format!("{TOOLS}/requirements.txt");
+    let mut commands = Vec::new();
+    let mut also = server
+        .map(|server| format!(" {server}"))
+        .unwrap_or_default();
     match tool {
-        Tool::Uv if dir.join("uv.lock").is_file() => "uv sync --frozen --no-dev".to_owned(),
-        Tool::Uv => "uv sync --no-dev".to_owned(),
-        Tool::Poetry => "poetry install --only main --no-interaction".to_owned(),
-        Tool::Pipenv => "pipenv install --deploy".to_owned(),
-        Tool::Pip if dir.join("requirements.txt").is_file() => {
-            "pip install -r requirements.txt".to_owned()
+        Tool::Uv => {
+            let frozen = if has("uv.lock") { "--frozen " } else { "" };
+            commands.push(made("uv"));
+            commands.push(format!(
+                "{TOOLS}/bin/uv export --quiet {frozen}--no-dev --no-editable -o {list}"
+            ));
+            commands.push(format!(
+                "{TOOLS}/bin/uv pip install --python \"$(command -v python3)\" \
+                 --prefix \"$PYTHONUSERBASE\" -r {list}{also}"
+            ));
+            also.clear();
         }
-        Tool::Pip if pyproject || dir.join("setup.py").is_file() => "pip install .".to_owned(),
-        Tool::Pip => "pip install -r requirements.txt".to_owned(),
+        Tool::Poetry => {
+            commands.push(made("poetry poetry-plugin-export"));
+            commands.push(format!("{TOOLS}/bin/poetry export --only main -o {list}"));
+            commands.push(format!("pip install --user -r {list}"));
+            if poetry_package(dir, pyproject) {
+                commands.push("pip install --user --no-deps .".to_owned());
+            }
+        }
+        Tool::Pipenv => {
+            commands.push(made("pipenv"));
+            if !has("Pipfile.lock") {
+                commands.push(format!("{TOOLS}/bin/pipenv lock"));
+            }
+            commands.push(format!("{TOOLS}/bin/pipenv requirements --hash > {list}"));
+            commands.push(format!("pip install --user -r {list}"));
+        }
+        Tool::Pip if has("requirements.txt") => {
+            commands.push(format!("pip install --user -r requirements.txt{also}"));
+            also.clear();
+        }
+        Tool::Pip if pyproject.is_some_and(installable) || has("setup.py") => {
+            commands.push(format!("pip install --user .{also}"));
+            also.clear();
+        }
+        Tool::Pip => {}
     }
+    if !also.is_empty() {
+        commands.push(format!("pip install --user{also}"));
+    }
+    (!commands.is_empty()).then(|| commands.join(" && "))
+}
+
+/// Whether `pyproject.toml` describes something to install, and not only the
+/// settings of a linter.
+fn installable(pyproject: &toml::Table) -> bool {
+    pyproject.contains_key("project") || pyproject.contains_key("build-system")
+}
+
+/// Whether a project of Poetry is a package itself, and not only an
+/// application with dependencies.
+fn poetry_package(dir: &Path, pyproject: Option<&toml::Table>) -> bool {
+    let Some(pyproject) = pyproject else {
+        return false;
+    };
+    let poetry = pyproject.get("tool").and_then(|t| t.get("poetry"));
+    let said = |key: &str| poetry.and_then(|p| p.get(key));
+    if said("package-mode").and_then(toml::Value::as_bool) == Some(false) {
+        return false;
+    }
+    if said("packages").is_some() {
+        return true;
+    }
+    let name = said("name").or_else(|| pyproject.get("project")?.get("name"));
+    name.and_then(toml::Value::as_str).is_some_and(|name| {
+        let folder = name.to_lowercase().replace(['-', '.'], "_");
+        dir.join(&folder).join("__init__.py").is_file() || dir.join("src").join(&folder).is_dir()
+    })
+}
+
+/// Whether the settings of Django say where `collectstatic` puts its files:
+/// without it, it fails.
+fn collects_static(dir: &Path) -> HostrixResult<bool> {
+    let settings = settings_text(dir)?.unwrap_or_default();
+    // Settings split in several files, made elsewhere: it may be there.
+    let whole = settings.contains("INSTALLED_APPS");
+    let said = settings
+        .lines()
+        .any(|line| line.trim_start().starts_with("STATIC_ROOT"));
+    Ok(said || !whole)
 }
 
 /// `app/main.py` → `app.main`; `app/__init__.py` → `app`.
@@ -251,6 +335,13 @@ pub(crate) fn settings_text(dir: &Path) -> HostrixResult<Option<String>> {
         }
     }
     Ok(None)
+}
+
+/// Whether the settings of Django accept no address yet, as they are made.
+fn refuses_every_name(dir: &Path) -> HostrixResult<bool> {
+    let settings = settings_text(dir)?.unwrap_or_default();
+    let empty = |line: &str| line.split_whitespace().collect::<String>() == "ALLOWED_HOSTS=[]";
+    Ok(settings.lines().any(empty))
 }
 
 fn python_version(
@@ -340,23 +431,53 @@ pub fn detect(dir: &Path) -> HostrixResult<Option<Finding>> {
     }
 
     let mut hints = Hints::default();
-    let mut build = install(dir, tool, pyproject.is_some());
-    let server = ["gunicorn", "uvicorn", "hypercorn", "granian"]
-        .into_iter()
-        .find(|s| depends(s));
+    // Those that serve it: Flask is not asynchronous, and Gunicorn alone
+    // serves nothing that is.
+    let servers: &[&str] = match framework {
+        Some("flask") => &["gunicorn", "granian"],
+        Some("fastapi" | "litestar" | "starlette" | "quart") if !depends("uvicorn-worker") => {
+            &["uvicorn", "hypercorn", "granian"]
+        }
+        _ => &["gunicorn", "uvicorn", "hypercorn", "granian"],
+    };
+    let server = servers.iter().copied().find(|s| depends(s));
+    let procfile = procfile_web(dir)?;
+    // Without one, the project would be served by what its framework gives
+    // for development, or not at all.
+    let usual = match framework {
+        Some("django" | "flask") => Some("gunicorn"),
+        Some("fastapi" | "litestar" | "starlette" | "quart") => Some("uvicorn"),
+        _ => None,
+    };
+    let added = usual.filter(|_| server.is_none() && procfile.is_none());
+    if let Some(added) = added {
+        reasons.push(format!(
+            "no production server in the dependencies: {added} is added"
+        ));
+    }
+    let server = server.or(added);
+    let mut build = install(dir, tool, pyproject, added);
     let bind = "0.0.0.0";
 
-    let run = if let Some(web) = procfile_web(dir)? {
+    let run = if let Some(web) = procfile {
         reasons.push("the web process of the Procfile".to_owned());
         Some(web)
     } else {
         match framework {
             Some("django") => {
-                if depends("django") && dir.join("manage.py").is_file() {
-                    build.push_str(&format!(
-                        " && {}",
-                        tool.run("python manage.py collectstatic --noinput")
-                    ));
+                if dir.join("manage.py").is_file() && collects_static(dir)? {
+                    let collect = "python manage.py collectstatic --noinput";
+                    build = Some(match build {
+                        Some(build) => format!("{build} && {collect}"),
+                        None => collect.to_owned(),
+                    });
+                }
+                if refuses_every_name(dir)? {
+                    reasons.push(
+                        "ALLOWED_HOSTS is empty in the settings: Django refuses every address \
+                         but localhost"
+                            .to_owned(),
+                    );
                 }
                 match django_project(dir)? {
                     Some(project) => {
@@ -365,12 +486,7 @@ pub fn detect(dir: &Path) -> HostrixResult<Option<Finding>> {
                             Some("uvicorn") => format!("uvicorn {project}.asgi:application --host {bind} --port $PORT"),
                             Some("hypercorn") => format!("hypercorn {project}.asgi:application --bind {bind}:$PORT"),
                             Some("granian") => format!("granian --interface asgi {project}.asgi:application --host {bind} --port $PORT"),
-                            _ => {
-                                if server.is_none() {
-                                    reasons.push("no gunicorn in the dependencies: add it".to_owned());
-                                }
-                                format!("gunicorn {project}.wsgi --bind {bind}:$PORT")
-                            }
+                            _ => format!("gunicorn {project}.wsgi --bind {bind}:$PORT"),
                         })
                     }
                     None => None,
@@ -388,7 +504,7 @@ pub fn detect(dir: &Path) -> HostrixResult<Option<Finding>> {
                     match server {
                         Some("hypercorn") => format!("hypercorn {target} --bind {bind}:$PORT"),
                         Some("granian") => format!("granian --interface asgi {target} --host {bind} --port $PORT"),
-                        Some("gunicorn") if depends("uvicorn-worker") || depends("uvicorn") => format!(
+                        Some("gunicorn") => format!(
                             "gunicorn {target} -k uvicorn_worker.UvicornWorker --bind {bind}:$PORT"
                         ),
                         _ => format!("uvicorn {target} --host {bind} --port $PORT"),
@@ -398,13 +514,10 @@ pub fn detect(dir: &Path) -> HostrixResult<Option<Finding>> {
             Some("flask") => find_app(dir, "Flask")?.map(|target| {
                 reasons.push(format!("application {target}"));
                 match server {
-                    Some("gunicorn") => format!("gunicorn {target} --bind {bind}:$PORT"),
-                    Some("granian") => format!("granian --interface wsgi {target} --host {bind} --port $PORT"),
-                    _ => {
-                        reasons.push("no gunicorn in the dependencies: add it for production".to_owned());
-                        let (module, variable) = target.split_once(':').unwrap_or((&target, "app"));
-                        format!("flask --app {module}:{variable} run --host {bind} --port $PORT")
+                    Some("granian") => {
+                        format!("granian --interface wsgi {target} --host {bind} --port $PORT")
                     }
+                    _ => format!("gunicorn {target} --bind {bind}:$PORT"),
                 }
             }),
             Some("streamlit") => APP_FILES
@@ -413,21 +526,20 @@ pub fn detect(dir: &Path) -> HostrixResult<Option<Finding>> {
                 .map(|f| format!("streamlit run {f} --server.address {bind} --server.port $PORT")),
             _ => None,
         }
-        .map(|command| tool.run(&command))
         .or_else(|| {
             ["main.py", "app.py", "server.py"]
                 .into_iter()
                 .find(|f| dir.join(f).is_file())
                 .map(|f| {
                     reasons.push(format!("an entry file {f}"));
-                    tool.run(&format!("python {f}"))
+                    format!("python {f}")
                 })
         })
     };
     if run.is_none() {
         reasons.push("nothing to start found: set run.command in hostrix.toml".to_owned());
     }
-    hints.build = Some(build);
+    hints.build = build;
     hints.run = run;
     if let Some((version, why)) = python_version(dir, pyproject)? {
         reasons.push(why);

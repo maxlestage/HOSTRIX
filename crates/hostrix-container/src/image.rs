@@ -18,8 +18,9 @@ use hostrix_contracts::model::Stack;
 use hostrix_contracts::ports::LogSink;
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::id::{AppId, BuildId};
-use hostrix_dependency::RuntimeRequest;
-use hostrix_dependency::choice::image_for;
+use hostrix_core::programs::PYTHON;
+use hostrix_dependency::choice::image_of;
+use hostrix_dependency::{Runtime, RuntimeRequest};
 use hostrix_manifest::Plan;
 
 use crate::ContainerEngine;
@@ -111,6 +112,9 @@ fn ignored(rules: &[Rule], path: &str) -> bool {
 /// file (the generated Dockerfile).
 pub fn context(dir: &Path, extra: Option<(&str, &str)>) -> HostrixResult<Vec<u8>> {
     let rules = rules(dir);
+    // The engine needs them even when they are ignored, and then leaves them
+    // out itself.
+    let needed = [Some(".dockerignore"), own_dockerfile(dir)];
     let mut tar = tar::Builder::new(Vec::new());
     tar.follow_symlinks(false);
     let mut pending = vec![dir.to_path_buf()];
@@ -124,7 +128,7 @@ pub fn context(dir: &Path, extra: Option<(&str, &str)>) -> HostrixResult<Vec<u8>
                 .map_err(|e| HostrixError::other(e.to_string()))?
                 .to_string_lossy()
                 .replace('\\', "/");
-            if ignored(&rules, &relative) {
+            if ignored(&rules, &relative) && !needed.contains(&Some(relative.as_str())) {
                 continue;
             }
             let kind = entry.file_type()?;
@@ -148,20 +152,59 @@ pub fn context(dir: &Path, extra: Option<(&str, &str)>) -> HostrixResult<Vec<u8>
     Ok(bytes)
 }
 
-/// The exact version a request names, for an image tag.
-fn exact(request: &RuntimeRequest) -> Option<String> {
-    request
-        .requirement
-        .to_string()
-        .parse::<hostrix_dependency::Version>()
-        .ok()
-        .map(|v| v.to_string())
-}
-
 /// A shell command as an exec-form JSON array, for `CMD`.
 fn exec_form(command: &str) -> String {
     let quoted = serde_json::to_string(command).unwrap_or_else(|_| "\"\"".to_owned());
     format!("[\"/bin/sh\", \"-c\", {quoted}]")
+}
+
+/// What the official image of a runtime does not have, and that `build`
+/// calls: the other runtimes of the project, Composer, Maven, Gradle.
+fn beside(build: &str, requests: &[RuntimeRequest]) -> String {
+    let mut text = String::new();
+    let first = requests.first().map(|r| r.runtime);
+    if let Some(node) = requests.iter().skip(1).find(|r| r.runtime == Runtime::Node)
+        && let Some(image) = image_of(node)
+    {
+        // Node.js, with a library it asks for and these images lack (libatomic,
+        // from Node.js 25: copied beside it, so that one file is always
+        // there), and npm.
+        let _ = writeln!(
+            text,
+            "COPY --from={image} /usr/local/bin/node /usr/lib/*-linux-gnu/libatomic.so.1* /usr/local/node/\n\
+             COPY --from={image} /usr/local/lib/node_modules /usr/local/lib/node_modules\n\
+             RUN mv /usr/local/node/node /usr/local/bin/node && \
+             cp -an /usr/local/node/. /usr/local/lib/ && ldconfig && \
+             ln -sf ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm && \
+             ln -sf ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx"
+        );
+    }
+    let calls = |tool: &str| {
+        build
+            .split("&&")
+            .any(|command| command.split_whitespace().next() == Some(tool))
+    };
+    if first == Some(Runtime::Php) && calls("composer") {
+        text.push_str(
+            "COPY --from=docker.io/library/composer:2 /usr/bin/composer /usr/local/bin/composer\n\
+             RUN apt-get update && apt-get install -y --no-install-recommends git unzip && \
+             rm -rf /var/lib/apt/lists/*\n",
+        );
+    }
+    if first == Some(Runtime::Java) {
+        for (tool, image, home) in [
+            ("mvn", "docker.io/library/maven:3", "/usr/share/maven"),
+            ("gradle", "docker.io/library/gradle:jdk", "/opt/gradle"),
+        ] {
+            if calls(tool) {
+                let _ = writeln!(
+                    text,
+                    "COPY --from={image} {home} {home}\nRUN ln -s {home}/bin/{tool} /usr/local/bin/{tool}"
+                );
+            }
+        }
+    }
+    text
 }
 
 /// A Dockerfile for `plan`, with the runtimes of `requests`.
@@ -174,11 +217,14 @@ pub fn generate(plan: &Plan, requests: &[RuntimeRequest]) -> HostrixResult<Strin
             Some(build) => {
                 let builder = requests
                     .first()
-                    .and_then(|r| image_for(r.runtime, exact(r).as_deref()))
+                    .and_then(image_of)
                     .unwrap_or_else(|| "docker.io/library/node:lts-slim".to_owned());
                 let _ = writeln!(
                     text,
-                    "FROM {builder} AS build\nWORKDIR /app\nCOPY . .\nRUN {build}\n"
+                    "FROM {builder} AS build\n{}WORKDIR /app\nCOPY . .\n\
+                     ENV PATH=/app/{PYTHON}/bin:/app/node_modules/.bin:$PATH \
+                     PYTHONUSERBASE=/app/{PYTHON}\nRUN {build}\n",
+                    beside(build, requests)
                 );
                 let _ = writeln!(
                     text,
@@ -211,15 +257,22 @@ pub fn generate(plan: &Plan, requests: &[RuntimeRequest]) -> HostrixResult<Strin
             plan.stack.label()
         ))
     })?;
-    let image = image_for(request.runtime, exact(request).as_deref()).ok_or_else(|| {
+    let image = image_of(request).ok_or_else(|| {
         HostrixError::NotImplemented(format!(
             "no official image for {}: add a Dockerfile, or run it natively",
             request.runtime
         ))
     })?;
     let _ = writeln!(text, "FROM {image}");
+    // Before the project: kept from a build to the next.
+    text.push_str(&beside(plan.build.as_deref().unwrap_or_default(), requests));
     let _ = writeln!(text, "WORKDIR /app");
     let _ = writeln!(text, "COPY . .");
+    // What the project installs for itself, as in a native build.
+    let _ = writeln!(
+        text,
+        "ENV PATH=/app/{PYTHON}/bin:/app/node_modules/.bin:$PATH PYTHONUSERBASE=/app/{PYTHON}"
+    );
     if let Some(build) = &plan.build {
         let _ = writeln!(text, "RUN {build}");
     }
