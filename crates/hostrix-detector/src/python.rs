@@ -89,14 +89,27 @@ fn normalize(requirement: &str) -> Option<String> {
     (!name.is_empty()).then(|| name.to_ascii_lowercase().replace(['_', '.'], "-"))
 }
 
+/// Where the dependencies of the project in production are listed, the first
+/// one being installed: the others are often taken by it (`-r base.txt`).
+const REQUIREMENTS: &[&str] = &[
+    "requirements.txt",
+    "requirements/production.txt",
+    "requirements/prod.txt",
+    "requirements/base.txt",
+];
+
+/// The list of dependencies to install.
+fn requirements(dir: &Path) -> Option<&'static str> {
+    REQUIREMENTS
+        .iter()
+        .copied()
+        .find(|file| dir.join(file).is_file())
+}
+
 /// Every dependency the project declares, normalized.
 fn dependencies(dir: &Path, pyproject: Option<&toml::Table>) -> HostrixResult<Vec<String>> {
     let mut found = Vec::new();
-    for file in [
-        "requirements.txt",
-        "requirements/base.txt",
-        "requirements/prod.txt",
-    ] {
+    for file in REQUIREMENTS {
         if let Some(text) = read_text(dir, file)? {
             found.extend(
                 text.lines()
@@ -158,10 +171,8 @@ fn tool(dir: &Path, pyproject: Option<&toml::Table>) -> (Tool, &'static str) {
         (Tool::Poetry, "[tool.poetry]")
     } else if section("uv") {
         (Tool::Uv, "[tool.uv]")
-    } else if dir.join("requirements.txt").is_file() {
-        (Tool::Pip, "requirements.txt")
     } else {
-        (Tool::Pip, "pip")
+        (Tool::Pip, requirements(dir).unwrap_or("pip"))
     }
 }
 
@@ -184,8 +195,8 @@ fn install(
     let mut also = server
         .map(|server| format!(" {server}"))
         .unwrap_or_default();
-    match tool {
-        Tool::Uv => {
+    match (tool, requirements(dir)) {
+        (Tool::Uv, _) => {
             let frozen = if has("uv.lock") { "--frozen " } else { "" };
             commands.push(made("uv"));
             commands.push(format!(
@@ -197,7 +208,7 @@ fn install(
             ));
             also.clear();
         }
-        Tool::Poetry => {
+        (Tool::Poetry, _) => {
             commands.push(made("poetry poetry-plugin-export"));
             commands.push(format!("{TOOLS}/bin/poetry export --only main -o {list}"));
             commands.push(format!("pip install --user -r {list}"));
@@ -205,7 +216,7 @@ fn install(
                 commands.push("pip install --user --no-deps .".to_owned());
             }
         }
-        Tool::Pipenv => {
+        (Tool::Pipenv, _) => {
             commands.push(made("pipenv"));
             if !has("Pipfile.lock") {
                 commands.push(format!("{TOOLS}/bin/pipenv lock"));
@@ -213,15 +224,15 @@ fn install(
             commands.push(format!("{TOOLS}/bin/pipenv requirements --hash > {list}"));
             commands.push(format!("pip install --user -r {list}"));
         }
-        Tool::Pip if has("requirements.txt") => {
-            commands.push(format!("pip install --user -r requirements.txt{also}"));
+        (Tool::Pip, Some(list)) => {
+            commands.push(format!("pip install --user -r {list}{also}"));
             also.clear();
         }
-        Tool::Pip if pyproject.is_some_and(installable) || has("setup.py") => {
+        (Tool::Pip, None) if pyproject.is_some_and(installable) || has("setup.py") => {
             commands.push(format!("pip install --user .{also}"));
             also.clear();
         }
-        Tool::Pip => {}
+        (Tool::Pip, None) => {}
     }
     if !also.is_empty() {
         commands.push(format!("pip install --user{also}"));
@@ -307,6 +318,39 @@ fn find_app(dir: &Path, constructor: &str) -> HostrixResult<Option<String>> {
         }
     }
     Ok(None)
+}
+
+/// The application that `wsgi.py`, written for the servers, gives:
+/// `from shop import app`, `application = create_app()`. Without it, the one
+/// of what starts the project for its developer.
+fn given_to_servers(dir: &Path) -> HostrixResult<Option<String>> {
+    for file in ["wsgi.py", "run.py", "main.py", "server.py", "app.py"] {
+        if let Some(text) = read_text(dir, file)?
+            && let Some(name) = application_in(&text)
+        {
+            return Ok(Some(format!("{}:{name}", module_of(file))));
+        }
+    }
+    Ok(None)
+}
+
+/// The name under which a module has an application made elsewhere.
+fn application_in(text: &str) -> Option<&'static str> {
+    let gives = |name: &str| {
+        text.lines().any(|line| {
+            let assigned = line
+                .strip_prefix(name)
+                .is_some_and(|rest| rest.trim_start().starts_with('=') && !rest.contains("=="));
+            let imported = line.starts_with("from ")
+                && line.split_once(" import ").is_some_and(|(_, names)| {
+                    names
+                        .split(',')
+                        .any(|one| one.split_whitespace().last() == Some(name))
+                });
+            assigned || imported
+        })
+    };
+    ["app", "application"].into_iter().find(|name| gives(name))
 }
 
 /// The Django settings package: `mysite` from `mysite.settings`.
@@ -511,7 +555,11 @@ pub fn detect(dir: &Path) -> HostrixResult<Option<Finding>> {
                     }
                 })
             }
-            Some("flask") => find_app(dir, "Flask")?.map(|target| {
+            Some("flask") => match find_app(dir, "Flask")? {
+                Some(target) => Some(target),
+                None => given_to_servers(dir)?,
+            }
+            .map(|target| {
                 reasons.push(format!("application {target}"));
                 match server {
                     Some("granian") => {

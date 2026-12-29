@@ -751,7 +751,7 @@ impl Deployer {
 
         // 5. Choose the mode.
         t.begin().await?;
-        let dockerfile = image::own_dockerfile(&project).is_some();
+        let dockerfile = plan.dockerfile.is_some() || image::own_dockerfile(&project).is_some();
         let capabilities = self.probe.capabilities().await?;
         let installer = self.toolbox.installer.clone();
         let selection = mode::select(

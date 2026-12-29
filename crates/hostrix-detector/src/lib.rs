@@ -72,6 +72,13 @@ pub struct Hints {
     /// project, when it is one.
     #[serde(default)]
     pub function: Option<String>,
+    /// The Dockerfile that makes its image, when it is not at the root under
+    /// its usual name.
+    #[serde(default)]
+    pub dockerfile: Option<String>,
+    /// The stage of this Dockerfile that makes it, when it is not the last.
+    #[serde(default)]
+    pub target: Option<String>,
 }
 
 /// What a detector found.

@@ -129,6 +129,24 @@ it publishes it as a GitHub release of this repository only when
   installed for themself alone (rustup, nvm) is no longer taken for a runtime of the server.
 - **A `compose.yaml` is read**: the variables, the volumes and the port of the project, and the
   databases beside it, are proposed as what it needs. It is not run itself.
+- **More projects are understood as they are**: sites made with VuePress, webpack, Middleman,
+  nanoc, Pelican and Sphinx; a Rust workspace whose other programs are tools (`xtask`, or
+  `default-members`). A `start` script that serves the developer alone (`webpack-dev-server`) is
+  no longer what the public gets: the files it builds are served. Nuxt 2 starts with its own
+  server; Laravel Mix is built; a PHP project is served from its `web`, `webroot` or `htdocs`; a
+  .NET solution starts its program, not its tests; Flask, the application of `wsgi.py` or `run.py`;
+  Django, with its `requirements/production.txt`.
+- **Java projects of several modules**: the module that makes the application is found and built
+  with those it uses. **Maven and Gradle** are installed by HOSTRIX for a project without its
+  wrapper, their checksums verified.
+- **A site in a container** answers as it does natively: an application of one page no longer
+  says `404` for its own addresses, `/about` finds `about.html`, and files named after their
+  content are kept by browsers. Caddy serves it.
+- **A Dockerfile anywhere in the project**: `build.dockerfile` and `build.target` in
+  `hostrix.toml`, or those of its `compose.yaml` when nothing else is recognized.
+- **PHP is served by FrankenPHP** in its containers (PHP 8.2 and later), in place of the server
+  that PHP keeps for development, with the settings of production: errors no longer reach the
+  visitors. The extensions asked for by `composer.json` or a package are installed.
 - **Deno** is recognized: its `start` task, or the file it starts from, on the port HOSTRIX
   gives, with its packages kept in the release; Fresh too. HOSTRIX installs it.
 - **A program compiled from Rust or Go runs without its compiler**: a node no longer downloads

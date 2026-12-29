@@ -186,6 +186,12 @@ const FRAMEWORKS: &[Framework] = &[
         start: Start::Static,
     },
     Framework {
+        name: "vuepress",
+        package: "vuepress",
+        output: Some(".vuepress/dist"),
+        start: Start::Static,
+    },
+    Framework {
         name: "eleventy",
         package: "@11ty/eleventy",
         output: Some("_site"),
@@ -262,14 +268,80 @@ const FOR_DEVELOPERS: &[&str] = &[
     "vue-cli-service serve",
     "astro dev",
     "webpack serve",
+    "webpack-dev-server",
+    "vuepress dev",
+    "vuepress serve",
     "parcel",
 ];
+
+/// Whether `start` runs for the developer alone.
+fn for_developers(start: &str) -> bool {
+    FOR_DEVELOPERS.iter().any(|tool| start.contains(tool))
+}
+
+/// Where webpack puts what it makes, in the project in `dir`: the folder its
+/// configuration says plainly, else `dist`.
+fn webpack_output(dir: &Path) -> HostrixResult<String> {
+    for kind in ["js", "cjs", "mjs", "ts"] {
+        let Some(text) = read_text(dir, &format!("webpack.config.{kind}"))? else {
+            continue;
+        };
+        // `path: path.resolve(__dirname, './build'),`
+        let said = text
+            .split_once("output:")
+            .and_then(|(_, after)| after.split_once("path:"))
+            .and_then(|(_, after)| after.lines().next())
+            .and_then(|line| line.rsplit(['\'', '"']).nth(1))
+            .map(|folder| folder.trim_start_matches("./").trim_matches('/'))
+            .filter(|folder| {
+                !folder.is_empty()
+                    && !folder.contains("..")
+                    && folder
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || "-_./".contains(c))
+            });
+        if let Some(folder) = said {
+            return Ok(folder.to_owned());
+        }
+    }
+    Ok("dist".to_owned())
+}
+
+/// Whether the project makes pages with Vite.
+fn made_with_vite(dir: &Path, package: &Value) -> bool {
+    let has = |file: &str| dir.join(file).is_file();
+    let called = package
+        .get("scripts")
+        .and_then(Value::as_object)
+        .is_some_and(|scripts| {
+            let all = scripts.values().filter_map(Value::as_str);
+            all.flat_map(str::split_whitespace)
+                .any(|word| word == "vite" || word.ends_with("/vite"))
+        });
+    called
+        || has("index.html")
+        || ["js", "ts", "mjs", "mts", "cjs", "cts"]
+            .iter()
+            .any(|kind| has(&format!("vite.config.{kind}")))
+}
+
+/// The major version of `name` that the project asks for (`^2.15.8` → 2).
+fn major(package: &Value, name: &str) -> Option<u32> {
+    ["dependencies", "devDependencies"]
+        .iter()
+        .find_map(|key| package.get(key)?.get(name)?.as_str())?
+        .trim_start_matches(|c: char| !c.is_ascii_digit())
+        .split(|c: char| !c.is_ascii_digit())
+        .next()?
+        .parse()
+        .ok()
+}
 
 /// The server of a project that also builds its pages with Vite, Angular…:
 /// it is what starts, and it gives the pages itself.
 fn server_beside(package: &Value) -> Option<&'static Framework> {
     let start = script(package, "start")?;
-    if FOR_DEVELOPERS.iter().any(|tool| start.contains(tool)) {
+    if for_developers(start) {
         return None;
     }
     FRAMEWORKS.iter().find(|f| {
@@ -457,12 +529,22 @@ fn node_version(dir: &Path, package: &Value) -> HostrixResult<Option<(String, St
 pub(crate) fn assets(dir: &Path) -> HostrixResult<Option<String>> {
     let package = read_text(dir, "package.json")?
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-        .filter(|package| script(package, "build").is_some());
-    Ok(package.map(|package| {
+        .and_then(|package| {
+            // Laravel Mix, before Vite, has another name for it.
+            let mix = has_dependency(&package, "laravel-mix");
+            let names: &[&str] = if mix {
+                &["build", "production", "prod"]
+            } else {
+                &["build"]
+            };
+            let made = names.iter().find(|name| script(&package, name).is_some())?;
+            Some((package, *made))
+        });
+    Ok(package.map(|(package, made)| {
         let (pm, _) = package_manager(dir, &package);
         let called = called(dir, &package, pm);
         let install = install(dir, pm, &called);
-        format!("{install} && {called} run build")
+        format!("{install} && {called} run {made}")
     }))
 }
 
@@ -496,6 +578,8 @@ pub fn detect(dir: &Path) -> HostrixResult<Option<Finding>> {
 
     let mut framework = FRAMEWORKS
         .iter()
+        // Vite comes with Vitest too, for the tests of any program.
+        .filter(|f| f.name != "vite" || made_with_vite(dir, &package))
         .find(|f| has_dependency(&package, f.package));
     if framework.is_some_and(|f| matches!(f.start, Start::Static))
         && let Some(server) = server_beside(&package)
@@ -535,6 +619,16 @@ pub fn detect(dir: &Path) -> HostrixResult<Option<Finding>> {
                 start = Some(Start::Static);
                 output = Some("out".to_owned());
             }
+            // Before the third one: other folders, and its own server.
+            "nuxt" if major(&package, "nuxt").is_some_and(|version| version < 3) => {
+                if script(&package, "build").is_some_and(|s| s.contains(" generate")) {
+                    start = Some(Start::Static);
+                    output = Some("dist".to_owned());
+                } else {
+                    output = Some(".nuxt".to_owned());
+                    started = Some("HOST=0.0.0.0 npx nuxt start".to_owned());
+                }
+            }
             // Not only made at once, but asked for as files.
             "nuxt" if script(&package, "build").is_some_and(|s| s.contains(" generate")) => {
                 start = Some(Start::Static);
@@ -571,10 +665,30 @@ pub fn detect(dir: &Path) -> HostrixResult<Option<Finding>> {
                     folder => format!("npx vitepress build {}", folder.trim_end_matches('/')),
                 });
             }
+            "vuepress" => {
+                // `vuepress build docs`: beside its pages.
+                let folder = script(&package, "build")
+                    .and_then(|build| build.split_once("vuepress build "))
+                    .and_then(|(_, after)| after.split_whitespace().next())
+                    .filter(|folder| !folder.starts_with('-') && !folder.contains(".."))
+                    .map(|folder| folder.trim_start_matches("./").trim_matches('/'));
+                output = Some(match folder {
+                    None | Some("" | ".") => ".vuepress/dist".to_owned(),
+                    Some(folder) => format!("{folder}/.vuepress/dist"),
+                });
+            }
             "eleventy" => builds = Some("npx @11ty/eleventy".to_owned()),
             "hexo" => builds = Some("npx hexo generate".to_owned()),
             _ => {}
         }
+    }
+
+    if framework.is_none()
+        && script(&package, "start").is_some_and(for_developers)
+        && script(&package, "build").is_some()
+    {
+        start = Some(Start::Static);
+        output = Some(webpack_output(dir)?);
     }
 
     let mut hints = Hints::default();

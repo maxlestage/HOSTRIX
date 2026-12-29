@@ -82,7 +82,7 @@ file works. The commented example is
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `install` | `true` | HOSTRIX installs the runtime versions the server lacks (Node.js, Python, Go, Rust, Java, .NET, Bun, Deno, Rythme, Facile), checksums verified, in `data_dir/runtimes`; `false`: only those of the server |
+| `install` | `true` | HOSTRIX installs the runtime versions the server lacks (Node.js, Python, Go, Rust, Java, Maven, Gradle, .NET, Bun, Deno, Rythme, Facile), checksums verified, in `data_dir/runtimes`; `false`: only those of the server |
 | `rythme_facile_url` | `https://pub-557c67d3ac8344c8a14acaf22f106562.r2.dev` | Where Rythme and Facile are published (`https://`) |
 
 ## `[domains]`

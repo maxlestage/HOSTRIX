@@ -50,7 +50,9 @@ limits) or in a Docker container (`HOSTRIX_DOCKER=1` at installation). The
 detection chooses; `[app] mode` in the manifest or `POST /v1/apps/:id/mode`
 decides.
 
-A Dockerfile is built as it is, within the limits of `[builds]`. When it needs
+A Dockerfile is looked for at the root of the project, then where its
+`compose.yaml` says when nothing else is recognized; `build.dockerfile` names
+another. It is built as it is, within the limits of `[builds]`. When it needs
 BuildKit (`RUN --mount`, `COPY --chmod`, `<<EOF`, `TARGETARCH`…), the client of
 Docker and its `buildx` plugin are needed too: the installer puts them with
 Docker. What `--mount=type=cache` keeps is the application's own, and `# syntax=`
@@ -69,21 +71,31 @@ anything fails.
 A native application runs with the runtime versions it asks for
 (`.nvmrc`, `.python-version`, `go.mod`, `.facile-version`,
 `.rythme-version`…). The server's own are used when they fit; otherwise
-HOSTRIX installs Node.js, Python, Go, Rust, Java (Amazon Corretto), .NET, Bun, Deno,
-Rythme and Facile itself, from where they are published, the checksum checked before
+HOSTRIX installs Node.js, Python, Go, Rust, Java (Amazon Corretto), Maven and
+Gradle, .NET, Bun, Deno, Rythme and Facile itself, from where they are published, the checksum checked before
 anything is unpacked (and, for Node.js, its list of checksums signed by one of
 its releasers, whose keys HOSTRIX carries), in `data_dir/runtimes`, then
 reused. A release keeps them first in its `PATH`; restored on a new server, it
 is built again. Another runtime missing (PHP, Ruby): a container
 ([`[runtimes]`](configuration.md#runtimes)), from the official image of the
 language. That of PHP is given what reaches MySQL and, with a `composer.json`,
-PostgreSQL, `bcmath`, `intl`, `pcntl` and `zip`; for another extension, bring a
-`Dockerfile`.
+PostgreSQL, `bcmath`, `intl`, `pcntl` and `zip`, and the extensions that it or
+its packages ask for (`"ext-redis": "*"`).
+
+In a container, PHP 8.2 or later is served by [FrankenPHP](https://frankenphp.dev),
+several visitors at a time, and Laravel Octane uses it; errors go to the log,
+not to the visitors; hidden files (`.env`), `composer.json` and `hostrix.toml`
+are never served. Natively, where PHP is installed on the server, it is served
+by the small server of PHP: for a site with many visitors, prefer the container
+(`mode = "container"`).
 
 Rust links its programs with the C compiler of the server: without one, a Rust
 project goes in a container, and without a container engine either, HOSTRIX says
 what to install (`apt install gcc libc6-dev` on Debian and Ubuntu, `dnf install
-gcc` on Red Hat and Fedora). So does one that asks for a nightly version. .NET
+gcc` on Red Hat and Fedora). So does one that asks for a nightly version. A Java
+project brings Maven or Gradle with its wrapper (`mvnw`, `gradlew`); without it,
+HOSTRIX installs them. Of its modules, the one that makes the application is
+built, with those it uses. .NET
 writes dates and numbers as every language does with the library ICU, and all of
 them in one way on a server without it.
 
@@ -113,8 +125,7 @@ is served by HOSTRIX itself, natively:
 - a browser asks whether a file changed before it shows the one it kept, but for
   those named after their content (`assets/index-DiwrgTda.js`), kept a year.
 
-In a container, a small server (BusyBox) does the same, but for the browser that
-keeps files, and the status is 404 for the addresses inside an application.
+In a container, [Caddy](https://caddyserver.com) does the same.
 
 An instance is told that it serves the public: `NODE_ENV=production` for
 Node.js, `RAILS_ENV` and `RACK_ENV` for Ruby, `APP_ENV=prod` for Symfony, `GIN_MODE=release` for Gin, and
@@ -143,6 +154,8 @@ root = "services/api"     # where the project is, in a monorepo
 [build]
 command = "cargo build --release --locked"
 test = "cargo test --release --locked"   # a failure stops the deployment
+dockerfile = "docker/Dockerfile"         # when it is not at the root of the project
+target = "production"                    # its stage, when it is not the last one
 output = "target/release/api"
 memory_mib = 4096
 timeout_secs = 1800

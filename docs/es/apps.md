@@ -53,7 +53,9 @@ con límites) o en un contenedor Docker (`HOSTRIX_DOCKER=1` en la instalación).
 La detección elige; `[app] mode` en el manifiesto o `POST /v1/apps/:id/mode`
 decide.
 
-Un Dockerfile se construye tal cual, con los límites de `[builds]`. Si necesita
+Un Dockerfile se busca en la raíz del proyecto, y luego donde lo dice su
+`compose.yaml` si no se reconoce nada más; `build.dockerfile` nombra otro. Se
+construye tal cual, con los límites de `[builds]`. Si necesita
 BuildKit (`RUN --mount`, `COPY --chmod`, `<<EOF`, `TARGETARCH`…), hacen falta también
 el cliente de Docker y su módulo `buildx`, que la instalación pone con Docker. Lo
 que guarda `--mount=type=cache` es propio de la aplicación, y `# syntax=` solo puede
@@ -72,21 +74,32 @@ anterior funciona hasta que la nueva está sana, y el modo vuelve si algo falla.
 Una aplicación nativa se ejecuta con las versiones de entorno que pide
 (`.nvmrc`, `.python-version`, `go.mod`, `.facile-version`,
 `.rythme-version`…). Se usan las del servidor cuando sirven; si no, HOSTRIX
-instala él mismo Node.js, Python, Go, Rust, Java (Amazon Corretto), .NET, Bun, Deno,
-Rythme y Facile, desde donde se publican, con la suma de comprobación verificada antes de
+instala él mismo Node.js, Python, Go, Rust, Java (Amazon Corretto), Maven y
+Gradle, .NET, Bun, Deno, Rythme y Facile, desde donde se publican, con la suma de comprobación verificada antes de
 extraer nada (y, para Node.js, su lista de sumas firmada por uno de sus
 publicadores, cuyas claves lleva HOSTRIX), en `data_dir/runtimes`, y luego los
 reutiliza. Una versión los mantiene primero en su `PATH`; restaurada en un
 servidor nuevo, se vuelve a construir. Si falta otro entorno (PHP, Ruby):
 un contenedor ([`[runtimes]`](configuration.md#runtimes)), desde la imagen
 oficial del lenguaje. La de PHP recibe lo necesario para llegar a MySQL y, con
-un `composer.json`, a PostgreSQL, `bcmath`, `intl`, `pcntl` y `zip`; para otra
-extensión, aporte un `Dockerfile`.
+un `composer.json`, a PostgreSQL, `bcmath`, `intl`, `pcntl` y `zip`, además de
+las extensiones que él o sus paquetes piden (`"ext-redis": "*"`).
+
+En un contenedor, PHP 8.2 o posterior lo sirve
+[FrankenPHP](https://frankenphp.dev), a varios visitantes a la vez, y Laravel
+Octane lo usa; los errores van al registro, no a los visitantes; los archivos
+ocultos (`.env`), `composer.json` y `hostrix.toml` nunca se sirven. En nativo,
+donde PHP está instalado en el servidor, responde el pequeño servidor de PHP:
+para un sitio muy visitado, prefiera el contenedor
+(`mode = "container"`).
 
 Rust enlaza sus programas con el compilador de C del servidor: sin él, un
 proyecto Rust va en un contenedor, y sin motor de contenedores tampoco, HOSTRIX
 dice qué instalar (`apt install gcc libc6-dev` en Debian y Ubuntu, `dnf install
-gcc` en Red Hat y Fedora). Lo mismo para el que pide una versión nightly. .NET
+gcc` en Red Hat y Fedora). Lo mismo para el que pide una versión nightly. Un
+proyecto Java trae Maven o Gradle con su «wrapper» (`mvnw`, `gradlew`); sin él,
+HOSTRIX los instala. De sus módulos, se construye el que hace la aplicación, con
+los que utiliza. .NET
 escribe las fechas y los números como lo hace cada idioma gracias a la
 biblioteca ICU, y todos de una sola manera en un servidor que no la tiene.
 
@@ -119,9 +132,7 @@ construcción (Vite, Astro, Hugo…), lo sirve el propio HOSTRIX, de forma nativ
   guardó, salvo los que llevan el nombre de su contenido
   (`assets/index-DiwrgTda.js`), guardados un año.
 
-En un contenedor, un pequeño servidor (BusyBox) hace lo mismo, salvo para los
-archivos que guarda el navegador, y el estado es 404 para las direcciones
-internas de una aplicación.
+En un contenedor, [Caddy](https://caddyserver.com) hace lo mismo.
 
 Una instancia sabe que atiende al público: `NODE_ENV=production` para Node.js,
 `RAILS_ENV` y `RACK_ENV` para Ruby, `APP_ENV=prod` para Symfony, `GIN_MODE=release` para Gin, y
@@ -151,6 +162,8 @@ root = "services/api"     # dónde está el proyecto, en un monorrepositorio
 [build]
 command = "cargo build --release --locked"
 test = "cargo test --release --locked"   # un fallo detiene el despliegue
+dockerfile = "docker/Dockerfile"         # cuando no está en la raíz del proyecto
+target = "production"                    # su etapa, cuando no es la última
 output = "target/release/api"
 memory_mib = 4096
 timeout_secs = 1800

@@ -30,6 +30,20 @@ impl Project {
         Some(self.text[start..end].trim())
     }
 
+    /// Whether it only tests the others.
+    fn tests(&self) -> bool {
+        self.text.contains("Microsoft.NET.Test.Sdk")
+            || self.value("IsTestProject") == Some("true")
+            || (self.path.rsplit_once('.'))
+                .is_some_and(|(stem, _)| stem.ends_with("Test") || stem.ends_with("Tests"))
+    }
+
+    /// Whether it makes a program, and not a library.
+    fn program(&self) -> bool {
+        self.value("OutputType")
+            .is_some_and(|kind| kind.to_ascii_lowercase().ends_with("exe"))
+    }
+
     /// The name of the built assembly: `AssemblyName`, else the file name.
     fn assembly(&self) -> String {
         self.value("AssemblyName")
@@ -104,10 +118,12 @@ pub fn detect(dir: &Path) -> HostrixResult<Option<Finding>> {
     if let Some(solution) = &solution {
         reasons.push(solution.clone());
     }
-    let web: Vec<&Project> = projects.iter().filter(|p| p.web()).collect();
-    let (chosen, confidence) = match (web.as_slice(), projects.as_slice()) {
-        ([one], _) => (Some(*one), 90),
-        ([], [one]) => (Some(one), 75),
+    let served: Vec<&Project> = projects.iter().filter(|p| !p.tests()).collect();
+    let web: Vec<&Project> = served.iter().copied().filter(|p| p.web()).collect();
+    let programs: Vec<&Project> = served.iter().copied().filter(|p| p.program()).collect();
+    let (chosen, confidence) = match (web.as_slice(), programs.as_slice(), served.as_slice()) {
+        ([one], ..) => (Some(*one), 90),
+        ([], [one], _) | ([], [], [one]) => (Some(*one), 75),
         _ => (None, 50),
     };
     let mut hints = Hints::default();
@@ -127,7 +143,12 @@ pub fn detect(dir: &Path) -> HostrixResult<Option<Finding>> {
             });
             if let Some(target) = project.value("TargetFramework") {
                 reasons.push(format!("TargetFramework {target}"));
-                hints.runtime_version = Some(target.trim_start_matches("net").to_owned());
+                hints.runtime_version = Some(
+                    target
+                        .trim_start_matches("net")
+                        .trim_start_matches("coreapp")
+                        .to_owned(),
+                );
             }
             project.web().then(|| {
                 reasons.push("Microsoft.NET.Sdk.Web: an ASP.NET Core application".to_owned());
@@ -135,11 +156,15 @@ pub fn detect(dir: &Path) -> HostrixResult<Option<Finding>> {
             })
         }
         None => {
-            let names: Vec<_> = projects.iter().map(|p| p.path.as_str()).collect();
-            reasons.push(format!(
-                "several projects ({}): set the build and run commands in hostrix.toml",
-                names.join(", ")
-            ));
+            let names: Vec<_> = served.iter().map(|p| p.path.as_str()).collect();
+            reasons.push(if names.is_empty() {
+                "no project to start: set the build and run commands in hostrix.toml".to_owned()
+            } else {
+                format!(
+                    "several projects ({}): set the build and run commands in hostrix.toml",
+                    names.join(", ")
+                )
+            });
             None
         }
     };

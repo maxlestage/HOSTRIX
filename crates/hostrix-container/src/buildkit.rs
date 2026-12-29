@@ -195,7 +195,7 @@ pub(crate) fn text_of(context: &[u8], name: &str) -> HostrixResult<Option<String
 }
 
 /// The tar `context`, the text of its file `name` being `text`.
-fn with_text(mut context: Vec<u8>, name: &str, text: &str) -> HostrixResult<Vec<u8>> {
+pub(crate) fn with_text(mut context: Vec<u8>, name: &str, text: &str) -> HostrixResult<Vec<u8>> {
     let Some((_, mut header, place)) = find(&context, name)? else {
         return Err(HostrixError::not_found("file of the context", name));
     };

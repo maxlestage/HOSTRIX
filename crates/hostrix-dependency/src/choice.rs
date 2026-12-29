@@ -76,8 +76,22 @@ pub struct Decision {
     pub reasons: Vec<String>,
 }
 
+/// The image of FrankenPHP: PHP, and the server its foundation supports.
+pub const FRANKENPHP: &str = "docker.io/dunglas/frankenphp";
+
 /// The official image of `runtime` at `version` (or its newest).
 pub fn image_for(runtime: Runtime, version: Option<&str>) -> Option<String> {
+    // PHP with a server made to answer visitors, for the versions it has.
+    if runtime == Runtime::Php {
+        let asked: Option<Version> = version.and_then(|v| v.parse().ok());
+        match asked.map(|v| (v.major, v.minor)) {
+            None | Some((8, None)) => return Some(format!("{FRANKENPHP}:1-php8")),
+            Some((8, Some(minor))) if minor >= 2 => {
+                return Some(format!("{FRANKENPHP}:1-php8.{minor}"));
+            }
+            _ => {}
+        }
+    }
     let (name, variant) = match runtime {
         Runtime::Node => ("docker.io/library/node", "slim"),
         Runtime::Bun => ("docker.io/oven/bun", "slim"),
@@ -91,7 +105,8 @@ pub fn image_for(runtime: Runtime, version: Option<&str>) -> Option<String> {
         Runtime::Php => ("docker.io/library/php", "cli"),
         Runtime::Java => ("docker.io/library/eclipse-temurin", "jdk"),
         Runtime::Dotnet => ("mcr.microsoft.com/dotnet/sdk", ""),
-        Runtime::Rythme | Runtime::Facile => return None,
+        // Added to the image of Java where a build calls them.
+        Runtime::Maven | Runtime::Gradle | Runtime::Rythme | Runtime::Facile => return None,
     };
     let tag = match (version, variant) {
         (Some(version), "") => version.to_owned(),
@@ -300,7 +315,7 @@ impl Probe for SystemProbe {
                 break;
             }
         }
-        let tools: [(Runtime, &str, &[&str]); 12] = [
+        let tools: [(Runtime, &str, &[&str]); 14] = [
             (Runtime::Node, "node", &["--version"]),
             (Runtime::Bun, "bun", &["--version"]),
             (Runtime::Deno, "deno", &["--version"]),
@@ -319,6 +334,8 @@ impl Probe for SystemProbe {
             (Runtime::Php, "php", &["--version"]),
             // The compiler: `java` alone may be there without it.
             (Runtime::Java, "javac", &["-version"]),
+            (Runtime::Maven, "mvn", &["--version"]),
+            (Runtime::Gradle, "gradle", &["--version"]),
             (Runtime::Dotnet, "dotnet", &["--version"]),
             (Runtime::Rythme, "rythme", &["--version"]),
             (Runtime::Facile, "facile", &["version"]),

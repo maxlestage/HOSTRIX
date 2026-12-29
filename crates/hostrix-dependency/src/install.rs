@@ -326,6 +326,52 @@ pub fn extract_whole(archive: &Path, dest: &Path) -> HostrixResult<()> {
     unpack(archive, dest, 0)
 }
 
+/// Extracts the `.zip` at `archive` into `dest`, without the first `above`
+/// folders of every path. Links are refused: Gradle has none.
+fn unzip(archive: &Path, dest: &Path, above: usize) -> HostrixResult<()> {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let refused = |what: &str| HostrixError::invalid(format!("the archive is refused: {what}"));
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(archive)?)
+        .map_err(|error| refused(&error.to_string()))?;
+    for index in 0..zip.len() {
+        let mut entry = zip
+            .by_index(index)
+            .map_err(|error| refused(&error.to_string()))?;
+        let name = entry
+            .name()
+            .map_err(|error| refused(&error.to_string()))?
+            .into_owned();
+        let inner = within(Path::new(&name), above)
+            .ok_or_else(|| refused(&format!("{name} leaves the directory")))?;
+        if entry.is_symlink() {
+            return Err(refused(&format!("{name} is a link")));
+        }
+        if inner.as_os_str().is_empty() {
+            continue;
+        }
+        let target = dest.join(&inner);
+        if entry.is_dir() {
+            std::fs::create_dir_all(&target)?;
+            continue;
+        }
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::io::copy(&mut entry, &mut std::fs::File::create(&target)?)?;
+        let mode = entry.unix_mode().unwrap_or(0o644) & 0o755;
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(mode))?;
+    }
+    Ok(())
+}
+
+/// Whether the file at `path` is a `.zip`, by its first bytes.
+fn is_zip(path: &Path) -> HostrixResult<bool> {
+    let mut start = Vec::new();
+    std::fs::File::open(path)?.take(4).read_to_end(&mut start)?;
+    Ok(start == b"PK\x03\x04")
+}
+
 /// `path` without its first `above` folders, when it stays where it is put;
 /// empty for those folders themselves.
 fn within(path: &Path, above: usize) -> Option<PathBuf> {
@@ -429,7 +475,11 @@ fn checked(
         Layout::Programs => (0, staging.join("bin")),
     };
     std::fs::create_dir_all(&folder)?;
-    unpack(archive, &folder, above)?;
+    if is_zip(archive)? {
+        unzip(archive, &folder, above)?;
+    } else {
+        unpack(archive, &folder, above)?;
+    }
     Ok(sha256)
 }
 
@@ -463,7 +513,7 @@ impl Installer {
 
     /// Installs under `root` what HOSTRIX installs, each runtime from its
     /// publisher: Node.js (its checksums signed by its releasers), Go, those
-    /// of [`sources`] (Python, Bun, Deno, Java, Rust, .NET), and Rythme and Facile from `rythme_facile`.
+    /// of [`sources`] (Python, Bun, Deno, Java, Maven, Gradle, Rust, .NET), and Rythme and Facile from `rythme_facile`.
     pub fn published(root: impl Into<PathBuf>, rythme_facile: &str) -> HostrixResult<Self> {
         Ok(Installer::new(root, Arc::new(HttpFetch::new()?))
             .with_source(Runtime::Node, Arc::new(NodeReleases::default()))
@@ -476,6 +526,11 @@ impl Installer {
             .with_source(Runtime::Bun, Arc::new(sources::NpmReleases::bun()))
             .with_source(Runtime::Deno, Arc::new(sources::NpmReleases::deno()))
             .with_source(Runtime::Java, Arc::new(sources::JavaReleases::default()))
+            .with_source(Runtime::Maven, Arc::new(sources::MavenReleases::default()))
+            .with_source(
+                Runtime::Gradle,
+                Arc::new(sources::GradleReleases::default()),
+            )
             .with_source(Runtime::Rust, Arc::new(sources::RustReleases::default()))
             .with_source(
                 Runtime::Dotnet,
@@ -745,6 +800,17 @@ impl Installer {
     }
 
     fn sum_in(sums: &str, url: &str, file: &str) -> HostrixResult<String> {
+        // Some publish it alone (Maven): the name of its file says of what.
+        let alone = sums.trim();
+        if matches!(alone.len(), 64 | 128)
+            && alone.chars().all(|c| c.is_ascii_hexdigit())
+            && url
+                .rsplit('/')
+                .next()
+                .is_some_and(|name| name.starts_with(file))
+        {
+            return Ok(alone.to_ascii_lowercase());
+        }
         sums.lines()
             .find_map(|line| {
                 let (sum, name) = line.split_once(char::is_whitespace)?;
