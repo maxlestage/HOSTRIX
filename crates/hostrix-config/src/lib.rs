@@ -994,12 +994,16 @@ fn auto_region() -> String {
 pub struct StorageSettings {
     /// What all the volumes of one application may hold, in mebibytes.
     pub volume_quota_mib: u64,
+    /// Days the volumes of a deleted application are kept, set aside: they
+    /// can be given to another. 0: deleted with it.
+    pub keep_deleted_days: u32,
 }
 
 impl Default for StorageSettings {
     fn default() -> Self {
         Self {
             volume_quota_mib: 10_240,
+            keep_deleted_days: 30,
         }
     }
 }
@@ -2247,6 +2251,9 @@ impl HostrixConfig {
         self.backups.problems(&mut out);
         if self.storage.volume_quota_mib == 0 {
             out.push("storage.volume_quota_mib must be at least 1".into());
+        }
+        if self.storage.keep_deleted_days > 3650 {
+            out.push("storage.keep_deleted_days must be at most 3650".into());
         }
         if !(1..=730).contains(&self.metrics.keep_days) {
             out.push(format!(

@@ -344,7 +344,7 @@ fn one(d: &mut Dashboard, ui: &mut egui::Ui, network: &Network, machines: &[Stri
             ui.label(RichText::new("●").color(color));
             ui.label(&member.name);
             ui.label(RichText::new(&member.address).monospace().color(muted()));
-            let leave = egui::Button::new(t("Take out")).small();
+            let leave = egui::Button::new(t("Take out"));
             if ui.add_enabled(!sending, leave).clicked() {
                 d.member(&network.name, &member.machine, false);
             }
@@ -415,13 +415,13 @@ fn rules(d: &mut Dashboard, ui: &mut egui::Ui, network: &Network, group: &Group)
         ui.label(RichText::new(t("Comes in:")).color(muted()));
         ui.label(&group.name);
         for rule in &group.inbound {
-            let less = egui::Button::new(format!("{} ×", rule.told())).small();
+            let less = egui::Button::new(format!("{} ×", rule.told()));
             if ui.add_enabled(!sending, less).clicked() {
                 let changed = with(&|group| group.inbound.retain(|other| other != rule));
                 d.change_network(&changed);
             }
         }
-        if ui.small_button("+").clicked() {
+        if ui.button("+").clicked() {
             let of = (network.name.clone(), group.name.clone());
             d.machines.network.ruling = Some(of);
         }
@@ -464,7 +464,7 @@ fn entrances(d: &mut Dashboard, ui: &mut egui::Ui, network: &Network) {
             ui.label(RichText::new("●").color(color));
             ui.label(RichText::new(&entrance.listen).monospace());
             ui.label(format!("→ {} :{}", entrance.to, entrance.port));
-            let close = egui::Button::new(t("Close")).small();
+            let close = egui::Button::new(t("Close"));
             if ui.add_enabled(!sending, close).clicked() {
                 let mut changed = network.clone();
                 changed.entrances.retain(|other| other != entrance);
@@ -592,7 +592,7 @@ fn peers(d: &mut Dashboard, ui: &mut egui::Ui, network: &Network) {
             ui.label(RichText::new("●").color(color));
             ui.label(format!("{} (WireGuard)", peer.name));
             ui.label(RichText::new(&peer.address).monospace().color(muted()));
-            let out = egui::Button::new(t("Take out")).small();
+            let out = egui::Button::new(t("Take out"));
             if ui.add_enabled(!sending, out).clicked() {
                 d.dismiss(&network.name, &peer.name);
             }

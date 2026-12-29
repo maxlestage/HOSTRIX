@@ -1604,6 +1604,7 @@ fn every_text_has_its_french_and_its_spanish() {
         include_str!("bills.rs"),
         include_str!("disks.rs"),
         include_str!("networks.rs"),
+        include_str!("gone.rs"),
         include_str!("buckets.rs"),
         include_str!("databases.rs"),
         include_str!("regions.rs"),
@@ -2995,7 +2996,7 @@ fn the_virtual_machines_have_their_page() {
     fake.answer("/v1/machine-hosts", Err(refused));
     dashboard.open(Screen::Machines);
     frame(&ctx, &mut dashboard);
-    dashboard.machines.form.organization = " acme ".into();
+    dashboard.organizations.name = " acme ".into();
     frame(&ctx, &mut dashboard);
     fake.answer("/v1/organizations", Ok("{}".into()));
     fake.answer("/v1/organizations", Ok(acme.to_string()));
@@ -3009,7 +3010,7 @@ fn the_virtual_machines_have_their_page() {
     let hosts = serde_json::json!([host("server", false), host("cloud", true)]);
     fake.ok("/v1/machine-hosts", hosts);
     fake.answer("/v1/organizations/acme/machines", Ok("[]".into()));
-    dashboard.create_organization();
+    dashboard.make_organization();
     for _ in 0..3 {
         frame(&ctx, &mut dashboard);
     }
@@ -4319,4 +4320,127 @@ fn how_the_browser_stands_is_said() {
             assert_eq!(dashboard.notify.here, Some(here.clone()));
         }
     }
+}
+
+/// A page that needs an organisation makes the first one itself, and goes on.
+#[test]
+fn the_first_organization_is_made_where_it_is_needed() {
+    let acme = serde_json::json!([{
+        "id": "org_1", "name": "acme", "title": "acme", "created_at": "2026-12-23T18:00:00Z",
+        "quotas": {}
+    }]);
+    for screen in [
+        Screen::Services,
+        Screen::Databases,
+        Screen::Buckets,
+        Screen::Bills,
+        Screen::Machines,
+    ] {
+        let fake = server();
+        fake.kept.lock().unwrap().replace("hxs_secret".into());
+        let ctx = egui::Context::default();
+        let mut dashboard = Dashboard::new(fake.clone());
+        frame(&ctx, &mut dashboard);
+        fake.answer("/v1/organizations", Ok("[]".into()));
+        dashboard.open(screen.clone());
+        frame(&ctx, &mut dashboard);
+        dashboard.organizations.name = " acme ".into();
+        for lang in Lang::ALL {
+            dashboard.set_lang(lang);
+            frame_at(&ctx, &mut dashboard, 320.0);
+            let used = frame_at(&ctx, &mut dashboard, 320.0);
+            assert!(used.max.x <= 320.5, "{screen:?} {lang:?}: {used:?}");
+        }
+        let asked = || {
+            let calls = fake.asked.lock().unwrap();
+            let to = calls.iter().filter(|c| c.path == "/v1/organizations");
+            to.map(|c| c.method).collect::<Vec<_>>()
+        };
+        let before = asked().len();
+        fake.answer("/v1/organizations", Ok("{}".into()));
+        fake.answer("/v1/organizations", Ok(acme.to_string()));
+        dashboard.make_organization();
+        frame(&ctx, &mut dashboard);
+        let given = {
+            let calls = fake.asked.lock().unwrap();
+            let post = calls.iter().rfind(|c| c.method == "POST").unwrap();
+            assert_eq!(post.path, "/v1/organizations");
+            post.body.clone().unwrap()
+        };
+        assert_eq!(given, serde_json::json!({ "name": "acme" }).to_string());
+        assert_eq!(asked()[before..], ["POST", "GET"], "{screen:?}");
+    }
+}
+
+/// Every button is as high as a finger: the small ones of egui are not.
+#[test]
+fn no_button_is_too_small_to_touch() {
+    let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    for file in std::fs::read_dir(here).unwrap() {
+        let path = file.unwrap().path();
+        if path.extension().is_none_or(|kind| kind != "rs") || path.ends_with("tests.rs") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("small_button("), "{}", path.display());
+        for (at, _) in text.match_indices("Button::new(") {
+            // Its end: where its parenthesis closes.
+            let mut depth = 0;
+            let end = text[at..].find(|c: char| {
+                depth += i32::from(c == '(') - i32::from(c == ')');
+                c == ')' && depth == 0
+            });
+            let after = text[at + end.unwrap() + 1..].trim_start();
+            let line = text[..at].lines().count();
+            assert!(!after.starts_with(".small()"), "{}:{line}", path.display());
+        }
+    }
+}
+
+/// What an application deleted had is given to the one made again, from its
+/// page or from that of the backups.
+#[test]
+fn the_data_of_a_deleted_application_is_given_back() {
+    let fake = server();
+    fake.kept.lock().unwrap().replace("hxs_secret".into());
+    let ctx = egui::Context::default();
+    let mut dashboard = Dashboard::new(fake.clone());
+    frame(&ctx, &mut dashboard);
+    let aside = serde_json::json!([
+        { "id": "app_1-5", "app": "app_1", "name": "shop", "deleted_at": "2026-12-20T18:00:00Z",
+          "until": "2027-01-19T18:00:00Z",
+          "volumes": [{ "name": "data", "bytes": 4096, "files": 2 }] },
+        { "id": "app_2-6", "app": "app_2", "name": "notes", "deleted_at": "2026-12-19T18:00:00Z",
+          "until": null, "volumes": [{ "name": "files", "bytes": 10, "files": 1 }] }
+    ]);
+    let all = "/v1/volumes/deleted";
+    fake.answer(all, Ok(aside.to_string()));
+    dashboard.open(Screen::Backups);
+    for lang in Lang::ALL {
+        dashboard.set_lang(lang);
+        for giving in [None, Some(("app_1-5".to_owned(), "shop".to_owned()))] {
+            dashboard.gone.giving = giving;
+            frame_at(&ctx, &mut dashboard, 320.0);
+            let used = frame_at(&ctx, &mut dashboard, 320.0);
+            assert!(used.max.x <= 320.5, "{lang:?}: {used:?}");
+        }
+    }
+    let Load::Loaded(shown) = &dashboard.gone.all else {
+        panic!("{:?}", dashboard.gone.all)
+    };
+    assert_eq!((shown.len(), shown[1].until.as_ref()), (2, None));
+
+    let give = format!("{all}/app_1-5/give");
+    fake.answer(&give, Ok("[]".into()));
+    fake.answer(all, Ok("[]".into()));
+    dashboard.give_gone("app_1-5", " shop ");
+    frame(&ctx, &mut dashboard);
+    frame(&ctx, &mut dashboard);
+    let calls = fake.asked.lock().unwrap();
+    let post = calls.iter().find(|c| c.path == give).unwrap();
+    assert_eq!(post.method, "POST");
+    let body = post.body.clone().unwrap();
+    assert_eq!(body, serde_json::json!({ "app": "shop" }).to_string());
+    drop(calls);
+    assert_eq!(dashboard.gone.all, Load::Loaded(Vec::new()));
 }

@@ -47,7 +47,7 @@ pub(crate) fn title(ui: &mut egui::Ui, text: &str) -> bool {
     let mut refresh = false;
     ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new(text).size(18.0).strong());
-        refresh = ui.small_button(t("Refresh")).clicked();
+        refresh = ui.button(t("Refresh")).clicked();
     });
     refresh
 }
@@ -323,10 +323,10 @@ pub(crate) fn domains(d: &mut Dashboard, ui: &mut egui::Ui) {
                 ui.label(RichText::new(tls).color(color));
             });
             ui.horizontal_wrapped(|ui| {
-                if ui.small_button(t("Check the DNS")).clicked() {
+                if ui.button(t("Check the DNS")).clicked() {
                     verify = Some(domain.hostname.clone());
                 }
-                if ui.small_button(t("Remove")).clicked() {
+                if ui.button(t("Remove")).clicked() {
                     remove = Some(domain.hostname.clone());
                 }
             });
@@ -386,7 +386,7 @@ pub(crate) fn secrets(d: &mut Dashboard, ui: &mut egui::Ui) {
             if secret.revoked {
                 ui.label(RichText::new(t("revoked: set it again")).color(red()));
             }
-            if ui.small_button(t("Delete")).clicked() {
+            if ui.button(t("Delete")).clicked() {
                 delete = Some(secret.name.clone());
             }
         });
@@ -478,7 +478,7 @@ fn one_user(d: &mut Dashboard, ui: &mut egui::Ui, user: &crate::model::User) {
             ui.label(RichText::new(t("no second factor")).small().color(amber()));
         }
         // One's own account is on its own page.
-        if !me && role.is_none() && ui.small_button(t("Change")).clicked() {
+        if !me && role.is_none() && ui.button(t("Change")).clicked() {
             d.user_changed = Some((user.id.clone(), user.role.clone()));
         }
     });

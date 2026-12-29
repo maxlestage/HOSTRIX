@@ -88,6 +88,9 @@ pub(crate) fn apps(d: &mut Dashboard, ui: &mut egui::Ui) {
         return;
     }
     if apps.is_empty() {
+        if ui.button(t("Install a ready-made service")).clicked() {
+            d.open(Screen::Services);
+        }
         return;
     }
     several(d, ui, apps.len());

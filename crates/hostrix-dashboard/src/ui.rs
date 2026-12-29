@@ -213,7 +213,10 @@ pub(crate) fn draw(d: &mut Dashboard, ui: &mut egui::Ui) {
                                     Screen::Bills => crate::bills::page(d, ui),
                                     Screen::Advice => crate::advice::page(d, ui),
                                     Screen::Buckets => crate::buckets::page(d, ui),
-                                    Screen::Backups => crate::destination::page(d, ui),
+                                    Screen::Backups => {
+                                        crate::destination::page(d, ui);
+                                        crate::gone::part(d, ui);
+                                    }
                                     Screen::Regions => crate::regions::page(d, ui),
                                     Screen::Github => crate::github::page(d, ui),
                                     Screen::Approvals => crate::approvals::page(d, ui),
@@ -448,7 +451,7 @@ pub(crate) fn loading<T>(ui: &mut egui::Ui, load: &Load<T>) -> bool {
 fn overview(d: &mut Dashboard, ui: &mut egui::Ui) {
     ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new(t("The server")).size(18.0).strong());
-        if ui.small_button(t("Refresh")).clicked() {
+        if ui.button(t("Refresh")).clicked() {
             d.open(Screen::Overview);
         }
     });

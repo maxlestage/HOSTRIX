@@ -4003,9 +4003,67 @@ async fn volumes_are_shown_with_their_size_and_deleted_when_unused() {
     let log = stores.audit().list(&Default::default()).await.unwrap();
     assert!(log.iter().any(|e| e.action == "volume.delete"));
 
+    // Another environment mounts its own.
+    let staging = stores.environments().create(app_id, "staging").await;
+    let staging = staging.unwrap();
+    let mut own = config.clone();
+    own["volumes"][0]["name"] = "staging_data".into();
+    let release = stores.releases().create(staging.id, build.id, &own).await;
+    let release = release.unwrap();
+    let environments = stores.environments();
+    let current = environments.set_current_release(staging.id, release.id);
+    current.await.unwrap();
+    storage.ensure(app_id, "staging_data").unwrap();
+    assert_eq!(delete("staging_data").await.status(), 409);
+
+    // Deleted, its volumes are set aside; the one made again gets them.
+    let data = storage.ensure(app_id, "data").unwrap();
+    std::fs::write(data.join("orders"), "3").unwrap();
+    let ask = |method: &str, path: &str, body: Value| {
+        let request = match method {
+            "GET" => client.get(path),
+            "POST" => client.post(path).json(&body),
+            _ => client.delete(path),
+        };
+        request.header("authorization", &token)
+    };
+    let gone = ask("DELETE", "/v1/apps/shop?confirm=shop", Value::Null).await;
+    assert_eq!(gone.status(), 204, "{}", gone.text());
+    let aside = "/v1/volumes/deleted";
+    let shown: Value = ask("GET", aside, Value::Null).await.json();
+    assert_eq!(shown[0]["name"], "shop", "{shown}");
+    assert_eq!(shown[0]["volumes"][0]["name"], "data");
+    let days = |of: &Value| {
+        of.as_str()
+            .unwrap()
+            .parse::<chrono::DateTime<chrono::Utc>>()
+            .unwrap()
+    };
+    let kept = days(&shown[0]["until"]) - days(&shown[0]["deleted_at"]);
+    assert_eq!(kept.num_days(), 30);
+    let again = stores.apps().create(NewApp::new("shop")).await.unwrap().id;
+    let empty = storage.ensure(again, "data").unwrap();
+    std::fs::write(empty.join("new"), "0").unwrap();
+    let one = format!("{aside}/{}", shown[0]["id"].as_str().unwrap());
+    let give = format!("{one}/give");
+    let to = |name: &str| serde_json::json!({ "app": name });
+    assert_eq!(ask("POST", &give, to("nobody")).await.status(), 404);
+    let given = ask("POST", &give, to("shop")).await;
+    assert_eq!(given.status(), 200, "{}", given.text());
+    assert!(empty.join("orders").exists() && !empty.join("new").exists());
+    let left: Value = given.json();
+    assert_eq!(left.as_array().unwrap().len(), 1, "what it had: {left}");
+    assert_eq!(ask("POST", &give, to("shop")).await.status(), 404);
+    let one = format!("{aside}/{}", left[0]["id"].as_str().unwrap());
+    let left: Value = ask("DELETE", &one, Value::Null).await.json();
+    assert_eq!(left, serde_json::json!([]));
+    let log = stores.audit().list(&Default::default()).await.unwrap();
+    assert!(log.iter().any(|e| e.action == "volume.give"));
+
     // A server that keeps no volumes says so.
+    stores.apps().create(NewApp::new("blog")).await.unwrap();
     let res = TestClient::new(app(ApiState::new(stores.clone())))
-        .get("/v1/apps/shop/volumes")
+        .get("/v1/apps/blog/volumes")
         .header("authorization", &token)
         .await;
     assert_eq!(res.status(), 503);

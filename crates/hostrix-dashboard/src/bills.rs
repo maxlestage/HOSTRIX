@@ -314,9 +314,8 @@ pub(crate) fn page(d: &mut Dashboard, ui: &mut egui::Ui) {
         return;
     };
     if organizations.is_empty() {
-        ui.label(t(
-            "Bills are those of an organisation. Make the first one from the page Machines.",
-        ));
+        let why = t("Bills are those of an organisation. Make the first one.");
+        crate::organizations::first(d, ui, why);
         return;
     }
     if organizations.len() > 1 {

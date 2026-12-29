@@ -546,9 +546,10 @@ pub(crate) fn page(d: &mut Dashboard, ui: &mut egui::Ui) {
         return;
     };
     if organizations.is_empty() {
-        ui.label(t(
-            "Databases belong to an organisation. An application that asks for one makes both from its settings; or make the organisation from the page Machines.",
-        ));
+        let why = t(
+            "Databases belong to an organisation. An application that asks for one makes both from its settings; or make the first one.",
+        );
+        crate::organizations::first(d, ui, why);
         return;
     }
     if organizations.len() > 1 {

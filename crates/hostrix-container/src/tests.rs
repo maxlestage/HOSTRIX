@@ -1349,3 +1349,14 @@ async fn a_container_that_never_stopped_is_taken_back() {
     runtime().stop(spec.instance, 1).await.unwrap();
     assert!(runtime().left().await.unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn an_image_that_no_longer_arrives_is_not_waited_for() {
+    let short = Duration::from_millis(20);
+    let said = heard("postgres:18", short, async { 7 }).await;
+    assert_eq!(said.unwrap(), 7);
+    let silent = heard("postgres:18", short, std::future::pending::<()>()).await;
+    let error = silent.unwrap_err();
+    assert!(matches!(error, HostrixError::Unavailable(_)), "{error:?}");
+    assert!(error.to_string().contains("pulling postgres:18"), "{error}");
+}

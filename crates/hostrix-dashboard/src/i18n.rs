@@ -1059,6 +1059,11 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
         "Se leen los repositorios privados de {}.",
     ),
     ("Forget its token", "Oublier son jeton", "Olvidar su token"),
+    (
+        "Install a ready-made service",
+        "Installer un service prêt à l'emploi",
+        "Instalar un servicio listo para usar",
+    ),
     ("Deploy it", "Le déployer", "Desplegarlo"),
     ("branch", "branche", "rama"),
     (
@@ -2011,9 +2016,9 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
         "Este servidor no tiene bases de datos.",
     ),
     (
-        "Databases belong to an organisation. An application that asks for one makes both from its settings; or make the organisation from the page Machines.",
-        "Les bases de données appartiennent à une organisation. Une application qui en demande une crée les deux depuis ses réglages ; ou créez l'organisation depuis la page Machines.",
-        "Las bases de datos pertenecen a una organización. Una aplicación que pide una crea las dos desde sus ajustes; o cree la organización desde la página Máquinas.",
+        "Databases belong to an organisation. An application that asks for one makes both from its settings; or make the first one.",
+        "Les bases de données appartiennent à une organisation. Une application qui en demande une crée les deux depuis ses réglages ; ou créez la première.",
+        "Las bases de datos pertenecen a una organización. Una aplicación que pide una crea las dos desde sus ajustes; o cree la primera.",
     ),
     (
         "No database yet.",
@@ -2075,9 +2080,9 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
         "Este servidor no tiene buckets.",
     ),
     (
-        "Buckets belong to an organisation. Make the first one from the page Machines.",
-        "Les buckets appartiennent à une organisation. Créez la première depuis la page Machines.",
-        "Los buckets pertenecen a una organización. Cree la primera desde la página Máquinas.",
+        "Buckets belong to an organisation. Make the first one.",
+        "Les buckets appartiennent à une organisation. Créez la première.",
+        "Los buckets pertenecen a una organización. Cree la primera.",
     ),
     (
         "No bucket yet.",
@@ -2450,9 +2455,9 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
     ("Answered", "Répondu", "Respondido"),
     ("Billing", "Facturation", "Facturación"),
     (
-        "Bills are those of an organisation. Make the first one from the page Machines.",
-        "Les factures sont celles d'une organisation. Créez la première depuis la page Machines.",
-        "Las facturas son de una organización. Cree la primera desde la página Máquinas.",
+        "Bills are those of an organisation. Make the first one.",
+        "Les factures sont celles d'une organisation. Créez la première.",
+        "Las facturas son de una organización. Cree la primera.",
     ),
     (
         "Invoice {} of {} (UTC)",
@@ -2618,9 +2623,9 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
     ),
     ("Services", "Services", "Servicios"),
     (
-        "Services belong to an organisation. Make the first one from the page Machines.",
-        "Les services appartiennent à une organisation. Créez la première depuis la page Machines.",
-        "Los servicios pertenecen a una organización. Cree la primera desde la página Máquinas.",
+        "Services belong to an organisation. Make the first one.",
+        "Les services appartiennent à une organisation. Créez la première.",
+        "Los servicios pertenecen a una organización. Cree la primera.",
     ),
     (
         "Nothing is installed yet.",
@@ -3094,9 +3099,56 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
         "Será dueña de todo aquí: guarde bien su contraseña.",
     ),
     (
-        "Its environments, domains, secrets and volumes go with it. Type its name:",
-        "Ses environnements, domaines, secrets et volumes partent avec elle. Tapez son nom :",
-        "Sus entornos, dominios, secretos y volúmenes desaparecen con ella. Escriba su nombre:",
+        "Its environments, domains and secrets go with it. Its volumes are kept for a while, on the page Backups. Type its name:",
+        "Ses environnements, domaines et secrets partent avec elle. Ses volumes sont gardés un temps, à la page Sauvegardes. Tapez son nom :",
+        "Sus entornos, dominios y secretos desaparecen con ella. Sus volúmenes se guardan un tiempo, en la página Copias de seguridad. Escriba su nombre:",
+    ),
+    (
+        "Data of the applications deleted",
+        "Données des applications supprimées",
+        "Datos de las aplicaciones eliminadas",
+    ),
+    (
+        "Deleted {} (UTC)",
+        "Supprimée le {} (UTC)",
+        "Eliminada el {} (UTC)",
+    ),
+    (
+        "kept until {} (UTC)",
+        "gardées jusqu'au {} (UTC)",
+        "guardados hasta el {} (UTC)",
+    ),
+    (
+        "kept until you delete them",
+        "gardées jusqu'à ce que vous les effaciez",
+        "guardados hasta que usted los borre",
+    ),
+    (
+        "The application takes them and starts again. What it had under the same names is set aside in their place.",
+        "L'application les reprend et redémarre. Ce qu'elle avait sous les mêmes noms est mis de côté à leur place.",
+        "La aplicación los recupera y se reinicia. Lo que tenía con los mismos nombres se guarda aparte en su lugar.",
+    ),
+    ("Give them", "Les donner", "Darlos"),
+    (
+        "Give them to an application",
+        "Les donner à une application",
+        "Darlos a una aplicación",
+    ),
+    (
+        "Data of an application of this name, deleted {} (UTC):",
+        "Données d'une application de ce nom, supprimée le {} (UTC) :",
+        "Datos de una aplicación con este nombre, eliminada el {} (UTC):",
+    ),
+    ("Take them back", "Les reprendre", "Recuperarlos"),
+    (
+        "Nothing that runs uses it.",
+        "Rien de ce qui tourne ne l'utilise.",
+        "Nada de lo que funciona lo usa.",
+    ),
+    (
+        "Delete it and its data",
+        "L'effacer avec ses données",
+        "Borrarlo con sus datos",
     ),
     ("Join", "Rejoindre", "Unirse"),
     ("Journal", "Journal", "Registro"),

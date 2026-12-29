@@ -179,6 +179,9 @@ pub struct Volume {
     pub name: String,
     /// What it holds.
     pub bytes: u64,
+    /// Where what runs has it; none: nothing that runs does.
+    #[serde(default)]
+    pub path: Option<String>,
 }
 
 /// What it may keep.
@@ -312,6 +315,7 @@ impl Dashboard {
     pub(crate) fn ask_settings(&mut self, app: &str) {
         self.settings.changed = None;
         self.settings.mode_wanted = None;
+        self.ask_gone();
         self.settings.places.source = None;
         if !matches!(self.apps, Load::Loaded(_)) {
             self.send("GET", "/v1/apps".into(), None, crate::Message::Apps);
@@ -489,10 +493,13 @@ pub(crate) fn page(d: &mut Dashboard, ui: &mut egui::Ui) {
     crate::people::links(d, ui, &app);
     crate::people::who(d, ui, &app);
     previews(d, ui);
-    volumes(d, ui);
+    volumes(d, ui, &app);
+    crate::gone::of_the_same_name(d, ui, &app);
     ui.add_space(16.0);
     ui.collapsing(t("Delete this application"), |ui| {
-        let text = t("Its environments, domains, secrets and volumes go with it. Type its name:");
+        let text = t(
+            "Its environments, domains and secrets go with it. Its volumes are kept for a while, on the page Backups. Type its name:",
+        );
         ui.label(RichText::new(text).color(red()));
         let name = crate::ui::field(&mut d.settings.name);
         ui.add(name.hint_text(&app).desired_width(200.0));
@@ -969,8 +976,8 @@ fn mib(bytes: u64) -> String {
     format!("{:.1}", bytes as f64 / 1_048_576.0)
 }
 
-fn volumes(d: &Dashboard, ui: &mut egui::Ui) {
-    let Load::Loaded(kept) = &d.settings.volumes else {
+fn volumes(d: &mut Dashboard, ui: &mut egui::Ui, app: &str) {
+    let Load::Loaded(kept) = d.settings.volumes.clone() else {
         return;
     };
     ui.label(RichText::new(t("Volumes")).strong());
@@ -988,5 +995,8 @@ fn volumes(d: &Dashboard, ui: &mut egui::Ui) {
     for volume in &kept.volumes {
         let size = fill(t("{} MiB"), &[&mib(volume.bytes)]);
         ui.label(format!("{} · {size}", volume.name));
+        if volume.path.is_none() {
+            crate::gone::unused(d, ui, app, volume);
+        }
     }
 }

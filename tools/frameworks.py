@@ -106,9 +106,9 @@ PROJECTS = {
     # Nx: what is built is not in the folder of the application, which has no script.
     "nx-angular": Project(make=NX.format("--preset=angular-monorepo --appName=shop --ssr=false"),
                           files={"hostrix.toml": '[app]\nroot = "apps/shop"\n'}, path="/products", says="<app-root"),
-    # Rendered by a server: its first page only leads to this one.
+    # Rendered by a server: its first page may only lead to another.
     "nx-angular-ssr": Project(make=NX.format("--preset=angular-monorepo --appName=shop --ssr=true"),
-                              files={"hostrix.toml": '[app]\nroot = "apps/shop"\n'}, path="/products", says="<app-root"),
+                              files={"hostrix.toml": '[app]\nroot = "apps/shop"\n'}, says="<app-root"),
     "nx-nest": Project(make=NX.format("--preset=nest --appName=api --docker=false --workspaces=false"), path="/api", says="Hello API"),
     "nx-next": Project(make=NX.format("--preset=next --appName=web --style=css --workspaces=false"), says="<html"),
     "nx-react": Project(make=NX.format("--preset=react-monorepo --appName=shop --bundler=vite"),
@@ -593,8 +593,8 @@ class Frameworks(Load):
             git("clone", "-q", "--bare", ".", str(self.folder / "git/acme" / f"{name}-{mode}.git"))
         return None
 
-    def ask(self, app, path):
-        """What a visitor gets."""
+    def ask(self, app, path, follow=3):
+        """What a visitor gets, led from page to page of the site at most `follow` times."""
         link = http.client.HTTPConnection("127.0.0.1", self.ports["proxy"], timeout=60)
         try:
             link.request("GET", path, headers={"host": f"{app}.apps.test", "accept": "text/html,*/*"})
@@ -603,6 +603,9 @@ class Frameworks(Load):
             if PROJECTS[app.rpartition("-")[0]].to_https and answer.status in (301, 308):
                 there = answer.getheader("location", "")
                 return (200, text) if there == f"https://{app}.apps.test{path}" else (answer.status, there)
+            there = answer.getheader("location", "")
+            if follow and answer.status in (302, 303, 307) and there.startswith("/") and there != path:
+                return self.ask(app, there, follow - 1)
             return answer.status, text
         except OSError as error:
             return 0, str(error)

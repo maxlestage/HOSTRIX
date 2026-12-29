@@ -353,6 +353,23 @@ fn arriving(socket: &str) -> Arriving {
     all.entry(socket.to_owned()).or_default().clone()
 }
 
+/// How long the engine may say nothing while it pulls an image.
+const SILENT: std::time::Duration = std::time::Duration::from_secs(300);
+
+/// What the engine says next of `image`, unless it says nothing for `long`:
+/// a registry that keeps the connection and sends nothing is asked again
+/// later, instead of being waited for without end.
+async fn heard<T>(
+    image: &str,
+    long: std::time::Duration,
+    next: impl Future<Output = T>,
+) -> HostrixResult<T> {
+    tokio::time::timeout(long, next).await.map_err(|_| {
+        let secs = long.as_secs();
+        HostrixError::Unavailable(format!("pulling {image}: nothing came for {secs} s"))
+    })
+}
+
 /// The Docker Engine, through its socket.
 #[derive(Debug, Clone)]
 pub struct DockerEngine {
@@ -682,7 +699,7 @@ impl ContainerEngine for DockerEngine {
             .client()
             .await
             .create_image(Some(options.build()), None, None);
-        while let Some(step) = progress.next().await {
+        while let Some(step) = heard(image, SILENT, progress.next()).await? {
             let step = step.map_err(|e| docker_error(image, e))?;
             if let Some(detail) = step.error_detail {
                 return Err(HostrixError::Unavailable(format!(

@@ -1200,13 +1200,17 @@ impl DatabaseHost for Server {
             at: Utc::now(),
             ..DatabaseUse::default()
         };
-        let Ok(stats) = self.engine.stats(&self.container(id)).await else {
+        // What does not answer is measured the next time: who measures, and
+        // who stops HOSTRIX, waits for this.
+        let container = self.container(id);
+        let stats = tokio::time::timeout(ANSWER, self.engine.stats(&container)).await;
+        let Ok(Ok(stats)) = stats else {
             return Ok(used);
         };
         used.cpu_percent = stats.cpu_percent;
         used.memory_bytes = stats.memory_bytes;
         let order = engines::ask_use(about.engine, about.port);
-        if let Ok(said) = self.done(id, &order).await {
+        if let Ok(Ok(said)) = tokio::time::timeout(ANSWER, self.done(id, &order)).await {
             engines::read_use(about.engine, &said, &mut used);
         }
         Ok(used)

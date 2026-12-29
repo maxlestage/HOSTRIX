@@ -373,6 +373,7 @@ impl Dashboard {
             key @ (Key::Backups(_) | Key::Recovery(_) | Key::BackupAsked(..)) => {
                 self.backups_data(key, &answer);
             }
+            Key::Gone => self.gone_data(&answer),
             key @ (Key::Github
             | Key::Repositories
             | Key::RepositoryFound

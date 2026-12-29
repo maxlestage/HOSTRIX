@@ -133,6 +133,13 @@ impl Organizations {
 }
 
 impl Dashboard {
+    /// Makes the organisation whose name was typed.
+    pub fn make_organization(&mut self) {
+        let name = std::mem::take(&mut self.organizations.name);
+        let body = serde_json::json!({ "name": name.trim() });
+        self.manage("POST", "/v1/organizations".into(), Some(body));
+    }
+
     /// Asks for the organisations, and for the one shown.
     pub(crate) fn ask_organizations(&mut self) {
         if !matches!(self.organizations.all, Load::Loaded(_)) {
@@ -241,17 +248,28 @@ pub(crate) fn page(d: &mut Dashboard, ui: &mut egui::Ui) {
     ui.horizontal_wrapped(|ui| {
         let name = crate::ui::field(&mut d.organizations.name);
         ui.add(name.hint_text(t("name")).desired_width(180.0));
-        let name = d.organizations.name.trim().to_owned();
-        let ready = !name.is_empty() && !d.managing.sending;
+        let ready = !d.organizations.name.trim().is_empty() && !d.managing.sending;
         if ui
             .add_enabled(ready, egui::Button::new(t("Create")))
             .clicked()
         {
-            let body = serde_json::json!({ "name": name });
-            d.manage("POST", "/v1/organizations".into(), Some(body));
-            d.organizations.name.clear();
+            d.make_organization();
         }
     });
+}
+
+/// The first organisation, made from the page that needs one: `why` says so.
+pub(crate) fn first(d: &mut Dashboard, ui: &mut egui::Ui, why: &str) {
+    let width = ui.available_width();
+    ui.label(why);
+    ui.label(t("Name, in lowercase letters"));
+    ui.add(crate::ui::field(&mut d.organizations.name).desired_width(width));
+    ui.add_space(6.0);
+    let ready = !d.organizations.name.trim().is_empty() && !d.managing.sending;
+    let button = egui::Button::new(t("Create the organisation")).min_size(egui::vec2(width, 40.0));
+    if ui.add_enabled(ready, button).clicked() {
+        d.make_organization();
+    }
 }
 
 fn one(d: &mut Dashboard, ui: &mut egui::Ui) {
@@ -391,7 +409,7 @@ fn members(d: &mut Dashboard, ui: &mut egui::Ui) {
             ui.label(RichText::new(&member.name).strong());
             ui.label(RichText::new(&member.email).color(muted()));
             ui.label(RichText::new(tw(&member.role)).color(accent()));
-            if ui.small_button(t("Change")).clicked() {
+            if ui.button(t("Change")).clicked() {
                 d.organizations.changing = Some((member.user.clone(), member.role.clone()));
             }
         });

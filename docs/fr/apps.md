@@ -1113,9 +1113,14 @@ version à l'autre, dans `data_dir`, dans la limite de
 `DELETE /v1/apps/:id/volumes/:name` en supprime un (et son contenu), réservé
 aux rôles qui peuvent supprimer des applications.
 
-Supprimer une application retire ses versions construites et ses images, jamais
-ses volumes : ils restent dans `data_dir/volumes/<id de l'application>`, à
-effacer à la main quand plus personne n'en a besoin.
+Supprimer une application retire ses versions construites et ses images. Ses volumes sont
+mis de côté pendant `storage.keep_deleted_days` (30 jours), puis effacés : une suppression
+regrettée ne perd rien. Créez l'application de nouveau, puis touchez *Les reprendre* dans ses
+réglages, ou choisissez à qui les donner sur la page *Sauvegardes* du tableau de bord
+(`GET /v1/volumes/deleted`, `POST /v1/volumes/deleted/:id/give`). Ce que l'application avait
+sous les mêmes noms est mis de côté à son tour. `DELETE /v1/volumes/deleted/:id` les efface
+tout de suite. Sur un [nœud](servers.md), les volumes restent dans ses données, à effacer à la
+main.
 
 Un conteneur avec un volume tourne sous l'utilisateur à qui est le volume, jamais
 root : celui de hostrixd, qui peut alors le mesurer, le sauvegarder et le retirer.

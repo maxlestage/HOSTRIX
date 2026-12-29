@@ -144,6 +144,7 @@ Used by hostrix-agent. See [Operations](operations.md#updates).
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `volume_quota_mib` | `10240` | What all the volumes of one application may hold; an alert at 90 % |
+| `keep_deleted_days` | `30` | Days the volumes of a deleted application are kept, set aside; `0`: deleted with it |
 
 ## `[metrics]`
 

@@ -508,7 +508,7 @@ fn sessions(d: &mut Dashboard, ui: &mut egui::Ui) {
             if one.current {
                 ui.label(RichText::new(t("here")).color(accent()));
             } else if ui
-                .add_enabled(!d.mine.sending, egui::Button::new(t("Sign out")).small())
+                .add_enabled(!d.mine.sending, egui::Button::new(t("Sign out")))
                 .clicked()
             {
                 d.end_session(Some(&one.id));

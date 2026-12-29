@@ -1059,9 +1059,13 @@ What an application in a container declares in `[run] volumes` is kept across it
 them; `DELETE /v1/apps/:id/volumes/:name` removes one (and what it holds), and
 is kept to the roles allowed to delete applications.
 
-Deleting an application removes what was built of it and its images, never its
-volumes: they stay in `data_dir/volumes/<id of the application>`, to be deleted
-by hand once nobody needs them.
+Deleting an application removes its built versions and its images. Its volumes are set
+aside for `storage.keep_deleted_days` (30 days), then deleted: a deletion one regrets loses
+nothing. Create the application again, then touch *Take them back* in its settings, or choose
+who gets them on the page *Backups* of the dashboard (`GET /v1/volumes/deleted`,
+`POST /v1/volumes/deleted/:id/give`). What the application had under the same names is set
+aside in turn. `DELETE /v1/volumes/deleted/:id` deletes them at once. On a [node](servers.md),
+the volumes stay in its data, to be deleted by hand.
 
 A container with a volume runs as the user the volume is of, not root: that of
 hostrixd, which can then measure it, back it up and remove it. An image that

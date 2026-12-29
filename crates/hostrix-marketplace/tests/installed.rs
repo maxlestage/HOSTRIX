@@ -361,10 +361,12 @@ async fn its_data_may_stay() {
     let world = world().await;
     let made = world.install_notes().await;
     let volume = world.storage.ensure(made.app, "data").unwrap();
+    std::fs::write(volume.join("note"), "hello").unwrap();
     world.marketplace.remove(made.id, true).await.unwrap();
     world.server.runs.lock().unwrap().clear();
     world.settle().await;
-    assert!(volume.is_dir());
+    let aside = world.storage.deleted().unwrap();
+    assert_eq!((aside[0].app, aside[0].until), (made.app, None));
     let left = world.databases.list(None).await.unwrap();
     let spec: DatabaseSpec = left[0].spec().unwrap();
     assert!(spec.apps.is_empty(), "nobody has its address any more");

@@ -321,6 +321,9 @@ Sin él, la respuesta es 403, exista o no la aplicación.
 | `GET /v1/apps/:id/environments/:env/estimate` | view_metrics |
 | `GET /v1/apps/:id/volumes` | view_apps |
 | `DELETE /v1/apps/:id/volumes/:name` | delete_apps |
+| `GET /v1/volumes/deleted` | delete_apps |
+| `POST /v1/volumes/deleted/:id/give` | delete_apps |
+| `DELETE /v1/volumes/deleted/:id` | delete_apps |
 | `GET /v1/apps/:id/backups` | view_apps |
 | `PUT /v1/apps/:id/backups` | manage_apps |
 | `POST /v1/apps/:id/backups` | deploy |

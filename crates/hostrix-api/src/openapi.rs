@@ -1748,6 +1748,24 @@ fn schemas(spec: OpenApi) -> OpenApi {
             }),
         ),
     )
+    .schema(
+        "DeletedVolumes",
+        object(
+            &["id", "app", "name", "deleted_at", "until", "volumes"],
+            json!({
+                "id": { "type": "string" },
+                "app": { "type": "string", "description": "The application they were of: its id." },
+                "name": { "type": "string", "description": "Its name." },
+                "deleted_at": { "type": "string", "format": "date-time" },
+                "until": { "type": ["string", "null"], "format": "date-time", "description": "When they are deleted; null: when somebody asks." },
+                "volumes": { "type": "array", "items": object(&["name", "bytes", "files"], json!({
+                    "name": { "type": "string" },
+                    "bytes": { "type": "integer" },
+                    "files": { "type": "integer" }
+                })) }
+            }),
+        ),
+    )
     .schema("BackupPolicy", backup_policy())
     .schema(
         "AppBackups",
@@ -6482,8 +6500,8 @@ fn describe(method: &str, path: &str) -> Operation {
             volume_name(app_id(
                 op.summary("Deletes a volume and its data")
                     .description(
-                        "For good. Refused (409) while the running release mounts it: deploy a \
-                         release without it first.",
+                        "For good. Refused (409) while the running release of an environment \
+                         mounts it: deploy one without it first.",
                     )
                     .tag("apps")
                     .operation_id("deleteVolume")
@@ -6492,6 +6510,45 @@ fn describe(method: &str, path: &str) -> Operation {
             ))
             .response(204, "Deleted"),
         ),
+        ("GET", "/v1/volumes/deleted") => ok(
+            op.summary("The volumes of the applications deleted")
+                .description(
+                    "Set aside for `storage.keep_deleted_days`, those of a service uninstalled \
+                     without its data until somebody deletes them. The last deleted first.",
+                )
+                .tag("apps")
+                .operation_id("listDeletedVolumes")
+                .response_json(503, "The server keeps no volumes", schema("Problem")),
+            "What is set aside",
+            list_of("DeletedVolumes"),
+        ),
+        ("POST", "/v1/volumes/deleted/:id/give") => missing(invalid(ok(
+            op.summary("Gives them to an application")
+                .description(
+                    "What it had in volumes of the same names is set aside in their place: nothing \
+                     is lost, and giving them back undoes it. It is started again. Audited.",
+                )
+                .tag("apps")
+                .operation_id("giveDeletedVolumes")
+                .path_param("id", "What is set aside", json!({ "type": "string" }))
+                .body(body(&["app"], json!({
+                    "app": { "type": "string", "description": "The name of the application." }
+                })))
+                .response_json(409, "Its volumes are on a node", schema("Problem"))
+                .response_json(503, "The server keeps no volumes", schema("Problem")),
+            "What is still set aside",
+            list_of("DeletedVolumes"),
+        ))),
+        ("DELETE", "/v1/volumes/deleted/:id") => missing(ok(
+            op.summary("Deletes them for good")
+                .description("Audited.")
+                .tag("apps")
+                .operation_id("deleteDeletedVolumes")
+                .path_param("id", "What is set aside", json!({ "type": "string" }))
+                .response_json(503, "The server keeps no volumes", schema("Problem")),
+            "What is still set aside",
+            list_of("DeletedVolumes"),
+        )),
         ("GET", "/v1/apps/:id/backups") => missing(ok(
             app_id(
                 op.summary("The backups of an application")

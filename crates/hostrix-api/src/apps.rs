@@ -573,6 +573,14 @@ async fn delete_app(req: Request) -> Result<Response, ApiError> {
     let state = state(&req);
     crate::billing::leaves(&req, app.id).await;
     state.stores.apps().delete(app.id).await?;
+    if let Some(storage) = &state.storage {
+        let now = state.stores.clock().now();
+        let until = Some(storage.until(now));
+        // Otherwise it is done later, its name forgotten.
+        if let Err(error) = storage.set_aside(app.id, &app.name, now, until) {
+            tracing::warn!(app = %app.name, %error, "its volumes are not set aside yet");
+        }
+    }
     crate::databases::left(&req, who.user.id, app.id).await;
     state.events.publish(Event::new(
         state.stores.clock().as_ref(),
