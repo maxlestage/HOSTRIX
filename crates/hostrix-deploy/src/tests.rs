@@ -49,7 +49,7 @@ fn python_server() -> hostrix_dependency::Capabilities {
         cgroups_v2: true,
         runtimes: [(
             hostrix_dependency::Runtime::Python,
-            hostrix_dependency::Version::new(3, 13, 0),
+            hostrix_dependency::Version::new(3, 13, 9),
         )]
         .into(),
     }
@@ -440,7 +440,7 @@ mod modes {
             }),
             cgroups_v2: true,
             runtimes: if python {
-                [(Runtime::Python, Version::new(3, 13, 0))].into()
+                [(Runtime::Python, Version::new(3, 13, 9))].into()
             } else {
                 Default::default()
             },
@@ -481,7 +481,7 @@ mod modes {
             chosen
                 .reasons
                 .iter()
-                .any(|r| r.contains("python 3.13.0 is on the server"))
+                .any(|r| r.contains("python 3.13.9 is on the server"))
         );
 
         let chosen = select(None, &plan, false, &requests, &server(true, false), none).unwrap();
@@ -2176,7 +2176,7 @@ async fn a_runtime_hostrix_installs_serves_the_build_and_the_instances() {
         .find(|p| p.is_file())
         .expect("python3");
     let downloads = tempfile::tempdir().unwrap();
-    let top = downloads.path().join("python-3.13.0/bin");
+    let top = downloads.path().join("python-3.13.9/bin");
     std::fs::create_dir_all(&top).unwrap();
     std::fs::write(
         top.join("python3"),
@@ -2192,7 +2192,7 @@ async fn a_runtime_hostrix_installs_serves_the_build_and_the_instances() {
     )
     .unwrap();
     let packed = std::process::Command::new("tar")
-        .args(["-czf", "python.tar.gz", "python-3.13.0"])
+        .args(["-czf", "python.tar.gz", "python-3.13.9"])
         .current_dir(downloads.path())
         .status()
         .unwrap();
@@ -2208,7 +2208,7 @@ async fn a_runtime_hostrix_installs_serves_the_build_and_the_instances() {
         .with_source(
             hostrix_dependency::Runtime::Python,
             Arc::new(FixedReleases(vec![Release {
-                version: hostrix_dependency::Version::new(3, 13, 0),
+                version: hostrix_dependency::Version::new(3, 13, 9),
                 url: "https://example.com/python.tar.gz".into(),
                 sha256: Some(sum),
                 checksums_url: None,
@@ -2235,7 +2235,7 @@ async fn a_runtime_hostrix_installs_serves_the_build_and_the_instances() {
     // The release keeps it first in its PATH; the instance ran it.
     let release = world.stores.releases().get(deployed.release).await.unwrap();
     let frozen = ReleaseConfig::parse(&release.config).unwrap();
-    let bin = runtimes.join("python/3.13.0/bin");
+    let bin = runtimes.join("python/3.13.9/bin");
     assert!(
         frozen.env["PATH"].starts_with(&format!("{}:", bin.display())),
         "{}",
