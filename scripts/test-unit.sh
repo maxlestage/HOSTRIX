@@ -10,7 +10,7 @@ unit=packaging/hostrixd.service
 dir=/var/lib/hostrix/unit-test
 
 programs=$(cargo test --locked --no-run --message-format=json \
-  -p hostrix-build-isolation -p hostrix-plugins |
+  -p hostrix-build-isolation -p hostrix-plugins -p hostrix-container |
   jq -r 'select(.profile.test == true and .executable != null) | .executable')
 [ -n "$programs" ] || { echo "no test was built" >&2; exit 1; }
 [ ! -e "$dir" ] || { echo "$dir is there already" >&2; exit 1; }
@@ -33,7 +33,9 @@ for program in $programs; do
   install -m 0755 "$program" "$dir/tests-$number"
 done
 
-for test in delegated_limits_hold_for_real \
+# Those of Docker where it answers.
+docker info >/dev/null 2>&1 && docker=a_build_by_buildkit_is_held_in_the_unit || docker=
+for test in delegated_limits_hold_for_real $docker \
   a_jailed_build_writes_only_its_folder_and_sees_nothing_of_hostrix \
   in_the_unit_the_limits_hold; do
   found=0

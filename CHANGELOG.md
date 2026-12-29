@@ -68,6 +68,14 @@ it publishes it as a GitHub release of this repository only when
   until the backup, that may take hours, was over, and the database was said not to run.
 - **The first containers of a server can start together**: one of them could fail, "network
   already exists".
+- **Dockerfiles that need BuildKit are built**: `RUN --mount`, `COPY --chmod`, here-documents,
+  `# syntax=`, `TARGETARCH`… were refused. They are held within `[builds]` like the others, and
+  what `--mount=type=cache` keeps is never shared between applications. The installer adds the
+  client of Docker and `buildx`; on a server that has Docker already, run it again with
+  `HOSTRIX_DOCKER=1`.
+- A secret read at the very moment the master key is replaced no longer fails.
+- **A `.dockerignore` that lists the `Dockerfile`**, as many do, no longer breaks the build; and
+  `[builds] network = "none"` holds for images too.
 - **Deleting an application frees the disk**: what was built of it and its images stayed there for
   ever, on the server and on its nodes. Those left by the deletions before go with the next
   cleaning of the server, but the images. Volumes are never deleted: they are data.

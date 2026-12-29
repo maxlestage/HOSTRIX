@@ -169,7 +169,8 @@ install_with() {
     apt-get)
       export DEBIAN_FRONTEND=noninteractive
       apt-get update -qq
-      apt-get install -y -qq --no-install-recommends "$@" >/dev/null
+      # Nothing that is there goes away for it (another Docker, for one).
+      apt-get install -y -qq --no-install-recommends --no-remove "$@" >/dev/null
       ;;
     dnf | yum) "$with" install -y -q "$@" >/dev/null ;;
     zypper) zypper --non-interactive --quiet install --no-recommends "$@" >/dev/null ;;
@@ -264,6 +265,24 @@ install_docker() {
   if [ -d /run/systemd/system ]; then
     systemctl enable --now docker >/dev/null 2>&1 || warn "Docker does not start: journalctl -u docker"
   fi
+  # Its client, that builds the Dockerfiles that ask for BuildKit: packages of
+  # its own, whose names change with the system.
+  local names
+  for names in docker-buildx-plugin "docker-cli docker-buildx" docker-buildx; do
+    ! buildkit || return 0
+    # shellcheck disable=SC2086
+    (install_with "$with" $names) >/dev/null 2>&1 || true
+  done
+  buildkit ||
+    warn "the Dockerfiles that need BuildKit (RUN --mount…) will not be built: install docker-buildx"
+}
+
+# Whether the client of Docker knows BuildKit: with a plugin, but the oldest.
+buildkit() {
+  local version
+  ! docker buildx version >/dev/null 2>&1 || return 0
+  version=$(docker version --format '{{.Client.Version}}' 2>/dev/null) || true
+  [ -n "$version" ] && [ "${version%%.*}" -lt 23 ]
 }
 
 # The firewall this system came with lets the web in: HOSTRIX receives it.

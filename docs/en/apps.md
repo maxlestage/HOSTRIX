@@ -50,6 +50,12 @@ limits) or in a Docker container (`HOSTRIX_DOCKER=1` at installation). The
 detection chooses; `[app] mode` in the manifest or `POST /v1/apps/:id/mode`
 decides.
 
+A Dockerfile is built as it is, within the limits of `[builds]`. When it needs
+BuildKit (`RUN --mount`, `COPY --chmod`, `<<EOF`, `TARGETARCH`…), the client of
+Docker and its `buildx` plugin are needed too: the installer puts them with
+Docker. What `--mount=type=cache` keeps is the application's own, and `# syntax=`
+may only name `docker/dockerfile`, read with the BuildKit of the server.
+
 A change of runtime is checked first and refused, with every reason, when the
 application could not run (no container engine; a Dockerfile of its own going
 native) or its data would be at risk: volumes never go native, nothing is

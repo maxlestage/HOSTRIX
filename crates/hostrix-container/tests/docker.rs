@@ -6,7 +6,9 @@ use std::os::unix::fs::{MetadataExt as _, chown};
 use std::sync::Arc;
 use std::time::Duration;
 
-use hostrix_container::{ContainerEngine as _, ContainerRuntime, DOCKER_SOCKET, DockerEngine};
+use hostrix_container::{
+    BuildLimits, ContainerEngine as _, ContainerRuntime, DOCKER_SOCKET, DockerEngine,
+};
 use hostrix_contracts::model::{
     Artifact, ExecutionMode, InstanceSpec, ResourceLimits, VolumeMount,
 };
@@ -170,5 +172,118 @@ async fn those_that_start_together_share_one_network() {
     let first = answers[0].as_ref().unwrap();
     for one in &answers {
         assert_eq!(one.as_ref().unwrap(), first);
+    }
+}
+
+/// What only BuildKit builds, by the client of Docker; one application never
+/// finds what another kept in its cache.
+#[tokio::test]
+async fn an_image_that_needs_buildkit_is_built() {
+    if std::env::var("HOSTRIX_DOCKER").as_deref() != Ok("1") {
+        return;
+    }
+    let engine = DockerEngine::connect(DOCKER_SOCKET).unwrap();
+    let dockerfile = "# syntax=docker/dockerfile:1\n\
+        FROM docker.io/library/alpine:3\n\
+        ARG TARGETOS\n\
+        RUN --mount=type=cache,target=/kept [ ! -e /kept/one ] && echo mine > /kept/one\n\
+        COPY --chmod=755 <<END /hello\n\
+        #!/bin/sh\n\
+        echo hello from $TARGETOS\n\
+        END\n\
+        RUN /hello | grep 'hello from linux'\n";
+    for app in [AppId::new(), AppId::new()] {
+        let mut tar = tar::Builder::new(Vec::new());
+        let mut header = tar::Header::new_gnu();
+        // Never what an earlier run built.
+        let text =
+            format!("{dockerfile}LABEL app={app}\n").replace("echo mine", &format!("echo {app}"));
+        header.set_size(text.len() as u64);
+        header.set_mode(0o644);
+        header.set_cksum();
+        tar.append_data(&mut header, "Dockerfile", text.as_bytes())
+            .unwrap();
+        let tag = hostrix_container::image::tag(app, BuildId::new());
+        let built = engine.build(tar.into_inner().unwrap(), "Dockerfile", &tag, &NullLogs);
+        built.await.unwrap();
+        assert!(engine.has_image(&tag).await.unwrap());
+        assert!(engine.remove_image(&tag).await.unwrap());
+    }
+}
+
+/// Under systemd, in a cgroup it is delegated (scripts/test-unit.sh): such a
+/// build is held within the limits of the others, whatever the engine does.
+#[tokio::test]
+async fn a_build_by_buildkit_is_held_in_the_unit() {
+    if std::env::var_os("CGROUP_DELEGATED").is_none() {
+        return;
+    }
+    // Once per process: it moves this one.
+    let delegated = hostrix_build_isolation::Delegated::detect().unwrap();
+    let limits = BuildLimits {
+        cpu_millis: Some(1000),
+        memory_mib: Some(64),
+        timeout: Some(Duration::from_secs(300)),
+        cgroups: Some(delegated.root().to_path_buf()),
+        offline: true,
+    };
+    let engine = DockerEngine::connect(DOCKER_SOCKET)
+        .unwrap()
+        .with_build_limits(limits);
+    for (mib, fits) in [(20, true), (200, false)] {
+        let app = AppId::new();
+        let text = format!(
+            "FROM docker.io/library/alpine:3\n\
+             RUN --mount=type=tmpfs,target=/t echo {app} && head -c {mib}m /dev/zero > /t/x\n"
+        );
+        let mut tar = tar::Builder::new(Vec::new());
+        let mut header = tar::Header::new_gnu();
+        header.set_size(text.len() as u64);
+        header.set_mode(0o644);
+        header.set_cksum();
+        tar.append_data(&mut header, "Dockerfile", text.as_bytes())
+            .unwrap();
+        let tag = hostrix_container::image::tag(app, BuildId::new());
+        let logs = Lines::default();
+        let built = engine.build(tar.into_inner().unwrap(), "Dockerfile", &tag, &logs);
+        let built = built.await;
+        let lines = logs.0.into_inner().unwrap();
+        assert!(
+            !lines.iter().any(|l| l.contains("do not apply")),
+            "{lines:?}"
+        );
+        match built {
+            Ok(()) => assert!(
+                fits && engine.remove_image(&tag).await.unwrap(),
+                "{lines:?}"
+            ),
+            Err(error) => {
+                let error = error.to_string();
+                assert!(!fits, "{error} {lines:?}");
+                assert!(error.contains("more than its 64 MiB"), "{error} {lines:?}");
+            }
+        }
+    }
+    // Nothing of them is left.
+    let images = delegated.root().join("images");
+    let left = || {
+        let all = std::fs::read_dir(&images).unwrap().map(Result::unwrap);
+        all.filter(|e| e.file_type().unwrap().is_dir()).count()
+    };
+    for _ in 0..100 {
+        if left() == 0 {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("a cgroup stays in {}", images.display());
+}
+
+#[derive(Default)]
+struct Lines(std::sync::Mutex<Vec<String>>);
+
+impl hostrix_contracts::ports::LogSink for Lines {
+    fn line(&self, text: &str) {
+        self.0.lock().unwrap().push(text.to_owned());
     }
 }

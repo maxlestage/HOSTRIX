@@ -570,7 +570,7 @@ mod images {
             ("docs/notes.md", ""),
             (
                 ".dockerignore",
-                "# build output\ntarget/\n**/*.log\n!logs/keep.log\n*.env\n",
+                "# build output\ntarget/\n**/*.log\n!logs/keep.log\n*.env\nDockerfile\n.dockerignore\n",
             ),
         ]);
         let tar = context(dir.path(), Some((GENERATED, "FROM x"))).unwrap();
@@ -841,6 +841,8 @@ async fn an_image_is_built_within_the_limits_of_builds() {
         cpu_millis: Some(1500),
         memory_mib: Some(512),
         timeout: Some(Duration::from_secs(60)),
+        cgroups: None,
+        offline: true,
     };
     let engine = DockerEngine::connect(socket.to_str().unwrap()).unwrap();
     let engine = engine.with_build_limits(limits);
@@ -853,6 +855,7 @@ async fn an_image_is_built_within_the_limits_of_builds() {
         "memswap=536870912",
         "cpuperiod=100000",
         "cpuquota=150000",
+        "networkmode=none",
     ] {
         assert!(asked.contains(wanted), "{wanted}: {asked}");
     }

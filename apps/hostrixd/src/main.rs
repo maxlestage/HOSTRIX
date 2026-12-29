@@ -1199,6 +1199,8 @@ fn deployer(
                 timeout: Some(std::time::Duration::from_secs(u64::from(
                     config.builds.timeout_secs,
                 ))),
+                cgroups: cgroups.clone(),
+                offline: config.builds.network == "none",
             },
         },
     )?;

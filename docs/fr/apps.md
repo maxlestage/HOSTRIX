@@ -53,6 +53,12 @@ des limites) ou dans un conteneur Docker (`HOSTRIX_DOCKER=1` à l'installation).
 La détection choisit ; `[app] mode` dans le manifeste ou
 `POST /v1/apps/:id/mode` décide.
 
+Un Dockerfile est construit tel quel, avec les limites de `[builds]`. S'il a besoin
+de BuildKit (`RUN --mount`, `COPY --chmod`, `<<EOF`, `TARGETARCH`…), il faut aussi
+le client de Docker et son module `buildx`, que l'installation met avec Docker. Ce
+que `--mount=type=cache` garde est propre à l'application, et `# syntax=` ne peut
+nommer que `docker/dockerfile`, lu avec le BuildKit du serveur.
+
 Un changement de runtime est vérifié d'abord et refusé, avec toutes les
 raisons, quand l'application ne pourrait pas tourner (pas de moteur de
 conteneurs ; un Dockerfile à elle passant en natif) ou que ses données seraient

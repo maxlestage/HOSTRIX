@@ -111,6 +111,9 @@ fn ignored(rules: &[Rule], path: &str) -> bool {
 /// file (the generated Dockerfile).
 pub fn context(dir: &Path, extra: Option<(&str, &str)>) -> HostrixResult<Vec<u8>> {
     let rules = rules(dir);
+    // The engine needs them even when they are ignored, and then leaves them
+    // out itself.
+    let needed = [Some(".dockerignore"), own_dockerfile(dir)];
     let mut tar = tar::Builder::new(Vec::new());
     tar.follow_symlinks(false);
     let mut pending = vec![dir.to_path_buf()];
@@ -124,7 +127,7 @@ pub fn context(dir: &Path, extra: Option<(&str, &str)>) -> HostrixResult<Vec<u8>
                 .map_err(|e| HostrixError::other(e.to_string()))?
                 .to_string_lossy()
                 .replace('\\', "/");
-            if ignored(&rules, &relative) {
+            if ignored(&rules, &relative) && !needed.contains(&Some(relative.as_str())) {
                 continue;
             }
             let kind = entry.file_type()?;
