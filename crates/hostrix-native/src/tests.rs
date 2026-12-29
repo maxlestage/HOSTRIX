@@ -518,7 +518,9 @@ mod systemd {
         ));
         let logs = root.path().join("logs");
         let agent = AgentUnits::new(&socket).with_logs(&logs);
-        let spec = limited(&world, "./server");
+        let mut spec = limited(&world, "./server");
+        let process = hostrix_contracts::model::PROCESS_VARIABLE.to_owned();
+        spec.env.insert(process, "queue".into());
         let name = unit_name(spec.instance);
 
         agent.start(&spec).await.unwrap();
@@ -541,6 +543,7 @@ mod systemd {
             app: Some(spec.app),
             release: Some(spec.release),
             port: Some(spec.port),
+            process: Some("queue".into()),
         };
         assert_eq!(agent.left().await.unwrap(), [left]);
         let mut same = spec.clone();

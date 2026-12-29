@@ -33,12 +33,15 @@ use crate::{Deployer, Scale};
 pub struct Load {
     /// When.
     pub at: DateTime<Utc>,
-    /// Its live instances.
+    /// Its live web instances.
     pub instances: usize,
     /// The CPU of all of them, in percent of one core.
     pub cpu_percent: f64,
     /// The memory of all of them, in bytes.
     pub memory_bytes: u64,
+    /// Its background processes: they count for the server, and say nothing
+    /// of how many instances it needs.
+    pub beside: usize,
 }
 
 /// Where the load comes from.
@@ -227,7 +230,7 @@ impl Autoscaler {
                     .last()
                     .copied()
             })
-            .map(|l| l.instances)
+            .map(|l| l.instances + l.beside)
             .sum();
         for policy in policies {
             let Ok(place) = stores.environments().get(policy.environment).await else {
@@ -382,6 +385,7 @@ mod tests {
                 instances,
                 cpu_percent: each * instances as f64,
                 memory_bytes: 256 * 1024 * 1024 * instances as u64,
+                beside: 0,
             })
             .collect()
     }

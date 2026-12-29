@@ -19,7 +19,7 @@ use std::path::Path;
 
 use hostrix_contracts::execution::Triggers;
 use hostrix_contracts::function::FunctionSpec;
-use hostrix_contracts::model::{ExecutionMode, HealthCheck, ResourceLimits, Stack};
+use hostrix_contracts::model::{ExecutionMode, HealthCheck, ResourceLimits, Stack, Worker};
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_detector::packages::{BROWSERS, PackageNeed};
 use hostrix_detector::{Analysis, Candidate, Hints};
@@ -142,6 +142,9 @@ pub struct Plan {
     pub volumes: Vec<hostrix_contracts::model::VolumeMount>,
     /// The version of the runtime the project asks for.
     pub runtime_version: Option<String>,
+    /// The processes that run beside its web instances.
+    #[serde(default)]
+    pub workers: BTreeMap<String, Worker>,
     /// The programs and libraries of the system it needs.
     #[serde(default)]
     pub packages: Vec<PackageNeed>,
@@ -402,6 +405,16 @@ pub fn plan(manifest: Option<&Manifest>, analysis: &Analysis) -> HostrixResult<P
     }
 
     let packages = packages(m, candidate, analysis);
+    // Nothing of the project runs, or HOSTRIX runs it itself.
+    let workers = match serve_static || function.is_some() {
+        true => BTreeMap::new(),
+        false => workers(
+            m,
+            &analysis.needs.processes,
+            member.as_deref(),
+            &mut warnings,
+        )?,
+    };
 
     if m.placement.nodes && mode == ExecutionMode::Container {
         warnings.push(
@@ -454,6 +467,7 @@ pub fn plan(manifest: Option<&Manifest>, analysis: &Analysis) -> HostrixResult<P
             })
             .collect(),
         runtime_version: hints.runtime_version.clone(),
+        workers,
         packages,
         env: m.env.clone(),
         build_env: m.build.env.clone(),
@@ -473,6 +487,66 @@ pub fn plan(manifest: Option<&Manifest>, analysis: &Analysis) -> HostrixResult<P
         confidence,
         warnings,
     })
+}
+
+/// What the usual processes of a `Procfile` are called, beside the web one.
+/// The others are often there to be started by hand (`console`, `test`).
+const USUAL: &[&str] = &[
+    "worker", "job", "queue", "sched", "clock", "cron", "beat", "sidekiq", "celery", "resque",
+    "horizon", "consumer",
+];
+
+/// The processes that run beside the web instances: those `m` names, and
+/// those of the `Procfile` (`named`).
+fn workers(
+    m: &Manifest,
+    named: &BTreeMap<String, String>,
+    member: Option<&str>,
+    warnings: &mut Vec<String>,
+) -> HostrixResult<BTreeMap<String, Worker>> {
+    let mut workers = BTreeMap::new();
+    let nothing = crate::WorkerSection::default();
+    let usual = named.keys().filter(|name| {
+        let lower = name.to_ascii_lowercase();
+        USUAL.iter().any(|usual| lower.contains(usual))
+    });
+    let all: std::collections::BTreeSet<&String> = m.workers.keys().chain(usual).collect();
+    for name in &all {
+        let said = m.workers.get(*name).unwrap_or(&nothing);
+        let instances = said.instances.unwrap_or(1);
+        if instances == 0 {
+            continue;
+        }
+        let Some(command) = said.command.as_ref().or_else(|| named.get(*name)) else {
+            return Err(HostrixError::invalid(format!(
+                "workers.{name}.command: nothing says how to start it"
+            )));
+        };
+        let worker = Worker {
+            command: match member {
+                Some(member) => hostrix_detector::workspace::start_in(member, command),
+                None => command.clone(),
+            },
+            instances,
+            limits: ResourceLimits {
+                cpu_millis: said.cpu_millis.or(m.run.cpu_millis),
+                memory_mib: said.memory_mib.or(m.run.memory_mib),
+                timeout_secs: None,
+            },
+        };
+        workers.insert((*name).clone(), worker);
+    }
+    for name in named.keys().filter(|name| !all.contains(name)) {
+        // Run once at each release, elsewhere: it is no process.
+        if name == "release" {
+            warnings.push("the `release` command of the Procfile is not run".to_owned());
+            continue;
+        }
+        warnings.push(format!(
+            "the Procfile names {name} too: [workers.{name}] in hostrix.toml starts it"
+        ));
+    }
+    Ok(workers)
 }
 
 /// The packages of the system it needs: those `m` names, else those found
@@ -707,6 +781,13 @@ impl Plan {
                 "Health: {check}, every {} s ({}).",
                 health.interval_secs,
                 self.origin("health")
+            );
+        }
+        for (name, worker) in &self.workers {
+            let _ = writeln!(
+                text,
+                "Beside it: {name}, {} ({}).",
+                worker.command, worker.instances
             );
         }
         if self.instances > 1 {

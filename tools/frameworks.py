@@ -259,6 +259,20 @@ PROJECTS = {
                            "  await browser.close();\n"
                            "}).listen(process.env.PORT);\n"},
         says="Hello browser", modes=("container",)),
+    # A process beside the site, that writes what the site shows.
+    "workers": Project(
+        files={"package.json": '{"name": "app"}\n',
+               "Procfile": "web: node web.js\nworker: node worker.js\n",
+               "hostrix.toml": '[run]\nvolumes = { data = "/data" }\n',
+               "web.js": 'const fs = require("fs");\n'
+                         'const said = "/data/said";\n'
+                         'require("http").createServer((_, response) => {\n'
+                         '  response.end(fs.existsSync(said) ? fs.readFileSync(said) : "nothing yet");\n'
+                         "}).listen(process.env.PORT);\n",
+               "worker.js": "setInterval(() => {\n"
+                            '  require("fs").writeFileSync("/data/said", "Hello from the " + process.env.HOSTRIX_PROCESS);\n'
+                            "}, 200);\n"},
+        says="Hello from the worker", modes=("container",)),
     # Ruby.
     # Its gems come ready for the Ruby of their time only.
     "sinatra-pinned": Project(
@@ -415,7 +429,7 @@ class Frameworks(Load):
             if given:
                 said += f"[{table}]\n" + "".join(f"{key} = {json.dumps(value)}\n" for key, value in given.items())
         if said:
-            (folder / "hostrix.toml").write_text(said)
+            (folder / "hostrix.toml").write_text(project.files.get("hostrix.toml", "") + said)
         shutil.rmtree(folder / ".git", ignore_errors=True)
         who = {f"GIT_{role}_{what}": value for role in ("AUTHOR", "COMMITTER")
                for what, value in (("NAME", "Trial"), ("EMAIL", "trial@example.com"))}
@@ -461,12 +475,15 @@ class Frameworks(Load):
                 return f"not deployed in {within} s"
         if said[0]["status"] != "succeeded":
             return self.with_logs(at, f"{said[0]['status']}: {said[0].get('error')}")
-        status, text = self.ask(app, project.path)
         # The trial has no certificate: what depends on HTTPS says `http` here.
         expected = project.says
-        if status != 200 or not any(wanted in text for wanted in (expected, expected.replace("https", "http"))):
-            return self.with_logs(at, f"{project.path} answers {status}: {text[:300]}")
-        return None
+        # What runs beside the site has only just started.
+        for _ in range(20 if "Procfile" in project.files else 1):
+            status, text = self.ask(app, project.path)
+            if status == 200 and any(wanted in text for wanted in (expected, expected.replace("https", "http"))):
+                return None
+            time.sleep(1)
+        return self.with_logs(at, f"{project.path} answers {status}: {text[:300]}")
 
     def with_logs(self, at, why):
         status, lines, _ = self.api.call("GET", f"{at}/logs?limit=30")

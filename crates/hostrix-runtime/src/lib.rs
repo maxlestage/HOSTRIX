@@ -63,6 +63,9 @@ pub struct Instance {
     pub mode: ExecutionMode,
     /// The port it listens on.
     pub port: u16,
+    /// The background process it is; `None` for a web instance.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub process: Option<String>,
     /// What its runtime says.
     pub status: InstanceStatus,
 }
@@ -212,6 +215,7 @@ impl Instances {
             release: spec.release,
             mode: spec.artifact.mode,
             port: spec.port,
+            process: spec.process().map(str::to_owned),
             status: InstanceStatus {
                 state: InstanceState::Starting,
                 ..status
@@ -287,6 +291,7 @@ impl Instances {
                 release: spec.release,
                 mode,
                 port: spec.port,
+                process: spec.process().map(str::to_owned),
                 status,
             };
             let (tx, _) = watch::channel(InstanceState::Starting);

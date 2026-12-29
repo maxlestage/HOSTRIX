@@ -413,6 +413,7 @@ fn with_needs(dir: &Path, root: &str, mut analysis: Analysis) -> HostrixResult<A
     } else {
         // `hostrix.toml` may say all the rest.
         analysis.needs.packages = crate::packages::read(&dir.join(root))?;
+        analysis.needs.processes = crate::needs::processes(&dir.join(root))?;
     }
     Ok(analysis)
 }

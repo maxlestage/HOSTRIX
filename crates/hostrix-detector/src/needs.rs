@@ -101,6 +101,10 @@ pub struct Needs {
     /// The programs and libraries of the system it calls.
     #[serde(default)]
     pub packages: Vec<PackageNeed>,
+    /// The processes it names beside its web one (`Procfile`), and their
+    /// commands.
+    #[serde(default)]
+    pub processes: BTreeMap<String, String>,
     /// What an instance usually takes; `None` when nothing runs (static
     /// files).
     pub resources: Option<ResourceNeed>,
@@ -113,6 +117,7 @@ impl Needs {
             && self.storage.is_empty()
             && self.services.is_empty()
             && self.packages.is_empty()
+            && self.processes.is_empty()
             && self.resources.is_none()
     }
 }
@@ -321,6 +326,7 @@ pub fn detect(
         storage: storage(dir, detection, &deps)?,
         services: services(&deps),
         packages: crate::packages::read(dir)?,
+        processes: processes(dir)?,
         resources: resources(detection, hints),
     };
     if let Some(around) = around {
@@ -756,6 +762,12 @@ fn dependencies(dir: &Path) -> HostrixResult<BTreeMap<String, String>> {
         }
     }
     Ok(found)
+}
+
+/// The processes of the project beside its web one.
+pub(crate) fn processes(dir: &Path) -> HostrixResult<BTreeMap<String, String>> {
+    let all = crate::procfile(dir)?.into_iter();
+    Ok(all.filter(|(name, _)| name != "web").collect())
 }
 
 fn services(deps: &BTreeMap<String, String>) -> Vec<ServiceNeed> {

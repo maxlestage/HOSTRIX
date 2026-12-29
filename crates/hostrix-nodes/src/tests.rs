@@ -1041,6 +1041,7 @@ mod alone {
                 id: spec.instance,
                 app: spec.app,
                 release: spec.release,
+                process: None,
                 port: spec.port,
                 status: InstanceStatus {
                     instance: spec.instance,

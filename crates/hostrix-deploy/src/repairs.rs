@@ -136,7 +136,7 @@ impl Deployer {
         }
         if of_production
             .iter()
-            .any(|i| i.status.state == InstanceState::Running)
+            .any(|i| i.process.is_none() && i.status.state == InstanceState::Running)
         {
             return Err(HostrixError::Conflict(
                 "an instance of it is well: it is not stopped".into(),

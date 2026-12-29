@@ -115,6 +115,17 @@ container, or, without a container engine, the log says what to type
 cannot isolate its own pages: Puppeteer has to be started with `--no-sandbox`, and
 only for pages you trust.
 
+An application may do work that no visitor waits for: Sidekiq, Celery, the queues of
+Laravel, a scheduler. Name these processes in a `Procfile`, or in `[workers.NAME]` of
+`hostrix.toml`. Those of the `Procfile` whose name says so (`worker`, `queue`, `clock`,
+`scheduler`, `sidekiq`, `celery`…) start by themselves; the log of the deployment lists
+the others. They run the same release as the web instances, with the same variables
+and `HOSTRIX_PROCESS`, their name. A deployment stops the old ones, once the new
+release takes the visitors, before it starts the new ones: a scheduler never runs
+twice at once, and each has 30 seconds to end its task. One that stops is started
+again; one that keeps stopping raises an alert, and the site stays up. They always run
+on the server of `hostrixd`, even in a cluster, and go on while the application sleeps.
+
 In a container, PHP 8.2 or later is served by [FrankenPHP](https://frankenphp.dev),
 several visitors at a time, and Laravel Octane uses it; errors go to the log,
 not to the visitors; hidden files (`.env`), `composer.json` and `hostrix.toml`
@@ -218,6 +229,12 @@ instances = 2
 memory_mib = 512
 cpu_millis = 500
 volumes = { data = "/var/lib/data" }   # kept across deployments (containers)
+
+[workers.queue]           # a process beside the site; its command may be in the Procfile
+command = "bundle exec sidekiq"
+instances = 1             # 0: not started
+memory_mib = 512          # those of [run] otherwise
+cpu_millis = 500
 
 [health]
 path = "/health"          # or tcp = true, or command = "./healthcheck", run where the

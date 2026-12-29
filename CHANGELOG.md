@@ -142,6 +142,13 @@ it publishes it as a GitHub release of this repository only when
 - **Elixir and Phoenix** are recognized, umbrellas too, and deployed in a container: the assets
   made, the domain given to Phoenix (without it, it sends its visitors to `example.com`), its
   variables and its database proposed, and its migrations read before going back.
+- **Background processes**: Sidekiq, Celery, the queues of Laravel, a scheduler… named in the
+  `Procfile` or in `[workers.NAME]` of `hostrix.toml`, run beside the web instances, with the
+  release that serves. They are replaced after the switch, never twice at once, started again
+  when they stop, and found again by a `hostrixd` that restarts. One that keeps stopping raises an
+  alert and leaves the site up. The `Procfile` was read for its `web` process only.
+- **Scaling by itself** counts the web instances of an application alone. An instance of another
+  environment that waits to start again is no longer forgotten by a deployment.
 - **Programs and libraries of the system**: FFmpeg, Chromium for Puppeteer and Playwright,
   Tesseract, ImageMagick, OpenSSL, the clients of MySQL and PostgreSQL… HOSTRIX knows which
   dependencies need them, or reads them in `app.packages`, an `Aptfile`, `nixpacks.toml` or

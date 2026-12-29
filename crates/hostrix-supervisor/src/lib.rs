@@ -26,7 +26,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use hostrix_contracts::events::{Event, EventKind, EventSink};
+use hostrix_contracts::events::{Event, EventKind, EventSink, Severity};
 use hostrix_contracts::model::{InstanceSpec, InstanceState};
 use hostrix_contracts::ports::LogSink;
 use hostrix_core::clock::Clock;
@@ -87,7 +87,8 @@ pub enum Decision {
         /// The delay.
         after: Duration,
     },
-    /// Leave it: it is in a crash loop.
+    /// Leave it: it is in a crash loop. A background process, that nothing
+    /// replaces, is started again all the same, later.
     GiveUp {
         /// The crashes within the window.
         crashes: u32,
@@ -172,6 +173,8 @@ struct Entry {
     history: History,
     phase: Phase,
     restart_at: Option<Instant>,
+    /// A background process: whether its crash loop was said.
+    said: bool,
 }
 
 impl Entry {
@@ -240,6 +243,7 @@ impl Supervisor {
             spec,
             phase: Phase::Watching,
             restart_at: None,
+            said: false,
         };
         self.lock().insert(entry.spec.instance, entry);
     }
@@ -293,12 +297,34 @@ impl Supervisor {
     /// Records a crash of `id` and decides.
     fn crashed(&self, id: InstanceId, why: &str) {
         let now = Instant::now();
+        let mut alert = None;
         let (app, decision) = {
             let mut entries = self.lock();
             let Some(entry) = entries.get_mut(&id) else {
                 return;
             };
-            let decision = entry.history.crashed(now, &self.policy);
+            let mut decision = entry.history.crashed(now, &self.policy);
+            // The release before is not better for it, and the others of the
+            // application are well: said once, and tried again.
+            if let Some(process) = entry.spec.process() {
+                match decision {
+                    Decision::Restart { attempt: 1, .. } => entry.said = false,
+                    Decision::Restart { .. } => {}
+                    Decision::GiveUp { crashes } => {
+                        if !std::mem::replace(&mut entry.said, true) {
+                            alert = Some(format!(
+                                "the background process {process} stops as soon as it starts \
+                                 ({crashes} times): its logs say why. It is still started \
+                                 again, less often"
+                            ));
+                        }
+                        decision = Decision::Restart {
+                            attempt: entry.history.attempt,
+                            after: self.policy.loop_window,
+                        };
+                    }
+                }
+            }
             match decision {
                 Decision::Restart { after, .. } => {
                     entry.phase = Phase::Restarting;
@@ -311,6 +337,11 @@ impl Supervisor {
             }
             (entry.spec.app, decision)
         };
+        if let Some(message) = alert {
+            tracing::error!(%app, instance = %id, %message);
+            let severity = Severity::Critical;
+            self.publish(app, EventKind::Alert { severity, message });
+        }
         match decision {
             Decision::Restart { attempt, after } => {
                 tracing::warn!(%app, instance = %id, attempt, delay = ?after, why, "instance crashed: restarting");
@@ -384,6 +415,9 @@ impl Supervisor {
                         entry.phase = Phase::Watching;
                         entry.restart_at = None;
                         entry.history.started(Instant::now());
+                    }
+                    if spec.process().is_some() {
+                        let _ = self.instances.health(id, true);
                     }
                     tracing::info!(app = %spec.app, instance = %id, "instance started again");
                 }

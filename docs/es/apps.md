@@ -121,6 +121,18 @@ escribir (`apt-get install ffmpeg`). `packages = []` lo desactiva. En un contene
 Chromium no puede aislar sus propias páginas: Puppeteer debe arrancarse con
 `--no-sandbox`, y solo para páginas de confianza.
 
+Una aplicación puede hacer un trabajo que ningún visitante espera: Sidekiq, Celery, las
+colas de Laravel, un planificador. Nombre esos procesos en un `Procfile`, o en
+`[workers.NOMBRE]` de `hostrix.toml`. Los del `Procfile` cuyo nombre lo dice (`worker`,
+`queue`, `clock`, `scheduler`, `sidekiq`, `celery`…) arrancan solos; el registro del
+despliegue cita los demás. Ejecutan la misma versión que las instancias web, con las
+mismas variables y `HOSTRIX_PROCESS`, su nombre. Un despliegue detiene los antiguos, una
+vez que los visitantes pasan a la nueva versión, antes de arrancar los nuevos: un
+planificador nunca se ejecuta dos veces a la vez, y cada uno tiene 30 segundos para
+terminar su tarea. El que se detiene se vuelve a arrancar; el que se detiene sin parar
+lanza una alerta, y el sitio sigue en línea. Siempre se ejecutan en el servidor de
+`hostrixd`, incluso en un clúster, y continúan mientras la aplicación duerme.
+
 En un contenedor, PHP 8.2 o posterior lo sirve
 [FrankenPHP](https://frankenphp.dev), a varios visitantes a la vez, y Laravel
 Octane lo usa; los errores van al registro, no a los visitantes; los archivos
@@ -230,6 +242,12 @@ instances = 2
 memory_mib = 512
 cpu_millis = 500
 volumes = { data = "/var/lib/data" }   # conservados entre despliegues (contenedores)
+
+[workers.queue]           # un proceso junto al sitio; su orden puede estar en el Procfile
+command = "bundle exec sidekiq"
+instances = 1             # 0: no se arranca
+memory_mib = 512          # los de [run] si no
+cpu_millis = 500
 
 [health]
 path = "/health"          # o tcp = true, o command = "./healthcheck", lanzada donde corre

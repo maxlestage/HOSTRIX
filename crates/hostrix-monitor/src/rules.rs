@@ -385,6 +385,7 @@ mod tests {
                     disk_bytes: 0,
                     net_rx_per_sec: None,
                     net_tx_per_sec: None,
+                    beside: Default::default(),
                 })
                 .collect()
         }

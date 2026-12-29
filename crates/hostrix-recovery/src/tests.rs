@@ -388,6 +388,7 @@ impl UnitHost for Services {
                 app: said(spec).then_some(spec.app),
                 release: said(spec).then_some(spec.release),
                 port: said(spec).then_some(spec.port),
+                process: spec.process().map(str::to_owned),
             })
             .collect())
     }
@@ -401,6 +402,54 @@ impl UnitHost for Services {
                 .await?
                 .contains("ActiveState=active"))
     }
+}
+
+/// The background processes that are services do not stop either; what is no
+/// longer wanted of them does.
+#[tokio::test]
+async fn background_processes_that_never_stopped_are_taken_back() {
+    let mut server = Server::new().await;
+    server.origin.commit(
+        "hostrix.toml",
+        &format!("{MANIFEST}\n[workers.queue]\ncommand = \"exec sleep 600\"\ninstances = 2\n"),
+    );
+    let commit = server.origin.commits.last().unwrap().clone();
+    let services = Arc::new(Services {
+        processes: server.processes(),
+        units: Mutex::default(),
+        silent: Mutex::default(),
+        old: false.into(),
+    });
+    let systemd = || {
+        Arc::new(SystemdRuntime::new(services.clone(), Arc::new(SystemClock))) as Arc<dyn Runtime>
+    };
+    let (before, _, _) = server.boot_with(32_350..=32_369, systemd());
+    let app = server.app("shop").await;
+    before.deploy(app, &commit, Trigger::Manual).await.unwrap();
+    let ids = |deployer: &Deployer| {
+        let all = deployer.node.instances_of(app).into_iter();
+        let mut ids: Vec<_> = all.map(|one| (one.process, one.id)).collect();
+        ids.sort();
+        ids
+    };
+    let known = ids(&before);
+    let processes: Vec<Option<&str>> = known.iter().map(|(p, _)| p.as_deref()).collect();
+    assert_eq!(processes, [None, Some("queue"), Some("queue")]);
+    // One of them dies while hostrixd is away.
+    services.processes.stop(known[2].1, 5).await.unwrap();
+    drop(before);
+
+    let (after, _, _) = server.boot_with(32_350..=32_369, systemd());
+    after.node.look_for_left().await.unwrap();
+    after.restore(app).await.unwrap().unwrap();
+    let now = ids(&after);
+    assert_eq!(now.len(), 3);
+    assert_eq!(now[0], known[0]);
+    assert!(now.contains(&known[1]), "{now:?} after {known:?}");
+    assert!(!now.contains(&known[2]));
+    assert_eq!(services.running().len(), 3, "none runs twice");
+    after.retire_app(app).await.unwrap();
+    assert!(services.running().is_empty());
 }
 
 /// hostrixd restarts, or is updated: the applications that are services of

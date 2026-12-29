@@ -1289,9 +1289,10 @@ impl hostrix_deploy::autoscale::LoadSource for Measured {
             .into_iter()
             .map(|p| hostrix_deploy::autoscale::Load {
                 at: p.at,
-                instances: p.instances,
-                cpu_percent: p.cpu_percent,
-                memory_bytes: p.memory_bytes,
+                instances: p.instances.saturating_sub(p.beside.instances),
+                cpu_percent: (p.cpu_percent - p.beside.cpu_percent).max(0.0),
+                memory_bytes: p.memory_bytes.saturating_sub(p.beside.memory_bytes),
+                beside: p.beside.instances,
             })
             .collect()
     }

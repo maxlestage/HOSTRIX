@@ -482,6 +482,7 @@ fn measured(at: DateTime<Utc>, instances: usize, cpu: f64, memory: u64) -> AppSa
         disk_bytes: memory * 10,
         net_rx_per_sec: Some(100),
         net_tx_per_sec: None,
+        beside: Default::default(),
     }
 }
 

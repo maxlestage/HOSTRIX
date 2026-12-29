@@ -3241,6 +3241,7 @@ impl crate::autoscale::LoadSource for Busy {
                 instances: 1,
                 cpu_percent: each,
                 memory_bytes: 64 * 1024 * 1024,
+                beside: 0,
             })
             .collect()
     }
@@ -3532,6 +3533,107 @@ async fn blue_green_keeps_the_release_before_ready_to_switch_back_at_once() {
         .stop_app(world.app, Duration::from_secs(5))
         .await
         .unwrap();
+}
+
+/// The background processes of `world` that run: their name and release.
+fn beside(world: &World) -> Vec<(String, ReleaseId)> {
+    let mut found: Vec<_> = live(world)
+        .into_iter()
+        .filter_map(|i| Some((i.process?, i.release)))
+        .collect();
+    found.sort();
+    found
+}
+
+#[tokio::test]
+async fn background_processes_follow_the_release_that_serves() {
+    use hostrix_contracts::model::Strategy;
+
+    let mut world = world_with(|deployer, _| {
+        deployer.blue_green = crate::bluegreen::BlueGreen::new(Duration::from_secs(60));
+    })
+    .await;
+    let deployer = world.deployer.clone();
+    let manifest = format!(
+        "{MANIFEST}\n[workers.queue]\ninstances = 2\n\n[workers.broken]\n\
+         command = \"exec ./not-there\"\n\n[workers.clock]\ninstances = 0\n"
+    );
+    world.origin.commit("hostrix.toml", &manifest);
+    let said = world._dir.path().join("said.txt");
+    let procfile = format!(
+        "web: false\nqueue: echo \"$HOSTRIX_PROCESS of $HOSTRIX_RELEASE\" >> {}; \
+         exec sleep 600\nclock: exec sleep 600\nconsole: exec sleep 600\n",
+        said.display()
+    );
+    world.origin.commit("Procfile", &procfile);
+    let deploy = async |world: &World| {
+        let commit = world.origin.commits.last().unwrap();
+        let deployed = deployer.deploy(world.app, commit, Trigger::Manual).await;
+        deployed.unwrap()
+    };
+    let v1 = deploy(&world).await;
+    // Its web instances alone take the traffic.
+    assert_eq!(v1.instances.len(), 1);
+    let queues = |release| vec![("queue".to_owned(), release); 2];
+    // The one that cannot start does not undo the rest; it stops a moment
+    // later.
+    let settle = async |world: &World| {
+        for _ in 0..100 {
+            deployer.node.refresh().await;
+            if beside(world).iter().all(|(name, _)| name == "queue") {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        beside(world)
+    };
+    assert_eq!(settle(&world).await, queues(v1.release));
+    let web = world.instances.get(v1.instance).unwrap();
+    assert_eq!(web.process, None);
+    let said = std::fs::read_to_string(said).unwrap();
+    assert_eq!(said, "queue of v1\n".repeat(2));
+
+    // Those of the release before are gone.
+    world.origin.commit("VERSION", "2");
+    let v2 = deploy(&world).await;
+    assert_eq!(settle(&world).await, queues(v2.release));
+    // More visitors, no more of them.
+    let production = world.stores.environments().production(world.app).await;
+    let production = production.unwrap().id;
+    let scale = Scale {
+        instances: Some(2),
+        ..Default::default()
+    };
+    let v3 = deployer.scale(world.app, production, scale).await.unwrap();
+    let v3 = v3.unwrap();
+    assert_eq!(v3.instances.len(), 2);
+    assert_eq!(settle(&world).await, queues(v3.release));
+
+    // Started again, no more of them either: others.
+    let ids = |world: &World| -> std::collections::BTreeSet<InstanceId> {
+        let all = live(world).into_iter().filter(|i| i.process.is_some());
+        all.map(|i| i.id).collect()
+    };
+    let before = ids(&world);
+    let v3 = deployer.restart(world.app).await.unwrap();
+    assert_eq!(settle(&world).await, queues(v3.release));
+    assert!(before.is_disjoint(&ids(&world)));
+
+    // The release kept ready answers nobody, and does nothing either.
+    let stores = world.stores.apps();
+    stores
+        .set_strategy(world.app, Some(Strategy::BlueGreen))
+        .await
+        .unwrap();
+    world.origin.commit("VERSION", "4");
+    let v4 = deploy(&world).await;
+    assert_eq!(settle(&world).await, queues(v4.release));
+    let back = deployer.rollback(world.app, None).await.unwrap();
+    assert_eq!(back.instances, v3.instances, "kept ready");
+    assert_eq!(settle(&world).await, queues(v3.release));
+
+    deployer.retire_app(world.app).await.unwrap();
+    assert!(live(&world).is_empty());
 }
 
 /// An application whose answers say its version, and fail when it is `bad`.

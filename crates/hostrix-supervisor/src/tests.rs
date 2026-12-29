@@ -198,6 +198,39 @@ async fn a_crashed_instance_starts_again_on_its_port() {
 }
 
 #[tokio::test]
+async fn a_background_process_in_a_loop_is_said_once_and_tried_again() {
+    let w = world();
+    let app = AppId::new();
+    let mut spec = spec(app, 41511, "/a", "./queue");
+    let name = hostrix_contracts::model::PROCESS_VARIABLE.to_owned();
+    spec.env.insert(name, "queue".into());
+    w.instances.start(&spec, &NullLogs).await.unwrap();
+    w.supervisor.watch(spec.clone());
+    let id = spec.instance;
+    let alerts = || w.bus.history(&Filter::all().app(app).kind("alert"));
+    until(&w.supervisor, || {
+        if w.instances.get(id).unwrap().status.state.is_alive() {
+            w.runtime.crash(id);
+        }
+        !alerts().is_empty()
+    })
+    .await;
+    // The application is not gone back for it.
+    let loops = w.bus.history(&Filter::all().app(app).kind("crash_loop"));
+    assert!(loops.is_empty());
+    let seen = w.supervisor.get(id).unwrap();
+    assert_eq!(seen.phase, Phase::Restarting, "it is started again, later");
+    let EventKind::Alert { message, .. } = &alerts()[0].kind else {
+        panic!("not an alert");
+    };
+    assert!(
+        message.contains("the background process queue"),
+        "{message}"
+    );
+    assert_eq!(alerts().len(), 1);
+}
+
+#[tokio::test]
 async fn a_crash_loop_is_left_alone_until_retried() {
     let w = world();
     let app = AppId::new();

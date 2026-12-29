@@ -123,14 +123,23 @@ pub(crate) fn files_ending(dir: &Path, suffix: &str) -> Vec<String> {
     found
 }
 
+/// The processes of a `Procfile`, in its order: their name and their command.
+pub(crate) fn procfile(dir: &Path) -> HostrixResult<Vec<(String, String)>> {
+    let text = read_text(dir, "Procfile")?.unwrap_or_default();
+    Ok(text
+        .lines()
+        .filter_map(|line| line.trim().split_once(':'))
+        .map(|(name, command)| (name.trim().to_owned(), command.trim().to_owned()))
+        .filter(|(name, command)| {
+            !command.is_empty() && hostrix_contracts::model::is_process_name(name)
+        })
+        .collect())
+}
+
 /// The command of the `web:` process of a `Procfile`.
 pub(crate) fn procfile_web(dir: &Path) -> HostrixResult<Option<String>> {
-    Ok(read_text(dir, "Procfile")?.and_then(|text| {
-        text.lines()
-            .find_map(|line| line.trim().strip_prefix("web:"))
-            .map(|command| command.trim().to_owned())
-            .filter(|command| !command.is_empty())
-    }))
+    let web = procfile(dir)?.into_iter().find(|(name, _)| name == "web");
+    Ok(web.map(|(_, command)| command))
 }
 
 /// Detectors usable through the port of the core.

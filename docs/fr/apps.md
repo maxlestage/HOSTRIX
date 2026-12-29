@@ -122,6 +122,18 @@ journal dit quoi taper (`apt-get install ffmpeg`). `packages = []` arrête tout 
 Dans un conteneur, Chromium ne peut pas isoler ses propres pages : Puppeteer doit
 être lancé avec `--no-sandbox`, et seulement pour des pages de confiance.
 
+Une application peut faire un travail qu'aucun visiteur n'attend : Sidekiq, Celery, les
+files de Laravel, un planificateur. Nommez ces processus dans un `Procfile`, ou dans
+`[workers.NOM]` de `hostrix.toml`. Ceux du `Procfile` dont le nom le dit (`worker`,
+`queue`, `clock`, `scheduler`, `sidekiq`, `celery`…) démarrent seuls ; le journal du
+déploiement cite les autres. Ils font tourner la même version que les instances web,
+avec les mêmes variables et `HOSTRIX_PROCESS`, leur nom. Un déploiement arrête les
+anciens, une fois les visiteurs passés à la nouvelle version, avant de démarrer les
+nouveaux : un planificateur ne tourne jamais en double, et chacun a 30 secondes pour
+finir sa tâche. Celui qui s'arrête est relancé ; celui qui s'arrête sans cesse
+déclenche une alerte, et le site reste en ligne. Ils tournent toujours sur le serveur
+de `hostrixd`, même dans un cluster, et continuent quand l'application dort.
+
 Dans un conteneur, PHP 8.2 ou plus récent est servi par
 [FrankenPHP](https://frankenphp.dev), à plusieurs visiteurs à la fois, et
 Laravel Octane l'utilise ; les erreurs vont dans le journal, pas aux visiteurs ;
@@ -232,6 +244,12 @@ instances = 2
 memory_mib = 512
 cpu_millis = 500
 volumes = { data = "/var/lib/data" }   # gardés d'un déploiement à l'autre (conteneurs)
+
+[workers.queue]           # un processus à côté du site ; sa commande peut être dans le Procfile
+command = "bundle exec sidekiq"
+instances = 1             # 0 : pas démarré
+memory_mib = 512          # ceux de [run] sinon
+cpu_millis = 500
 
 [health]
 path = "/health"          # ou tcp = true, ou command = "./healthcheck", lancée là où tourne

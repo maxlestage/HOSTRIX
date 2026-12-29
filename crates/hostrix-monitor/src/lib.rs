@@ -419,7 +419,7 @@ impl Monitor {
             .instances
             .of_app(app.id)
             .into_iter()
-            .filter(|i| i.release == current)
+            .filter(|i| i.release == current && i.process.is_none())
             .collect();
         let looping = self.supervisor.as_ref().is_some_and(|s| {
             instances.iter().any(|i| {
@@ -602,7 +602,7 @@ impl Monitor {
                 .instances
                 .of_app(app.id)
                 .into_iter()
-                .filter(|i| is_alive(i.status.state))
+                .filter(|i| i.process.is_none() && is_alive(i.status.state))
                 .map(|i| format!("127.0.0.1:{}", i.port))
                 .collect();
             let Some(counted) = proxied.proxy.upstream_stats(&upstreams).await? else {
@@ -662,7 +662,8 @@ impl Monitor {
         let routes = proxied.proxy.routes().await?;
         for app in self.stores.apps().list().await? {
             let production = self.stores.environments().production(app.id).await?;
-            let instances = self.instances.of_app(app.id);
+            let mut instances = self.instances.of_app(app.id);
+            instances.retain(|i| i.process.is_none());
             // Nothing runs: said for the application itself.
             if !instances.iter().any(|i| {
                 i.status.state == InstanceState::Running

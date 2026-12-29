@@ -19,7 +19,8 @@ use std::collections::BTreeMap;
 
 use hostrix_contracts::execution::Triggers;
 use hostrix_contracts::model::{
-    Artifact, ExecutionMode, InstanceSpec, ResourceLimits, Stack, VolumeMount,
+    Artifact, ExecutionMode, InstanceSpec, PROCESS_VARIABLE, ResourceLimits, Stack, VolumeMount,
+    Worker,
 };
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::id::{AppId, BuildId, EnvironmentId, InstanceId, ReleaseId};
@@ -67,6 +68,9 @@ pub struct ReleaseConfig {
     pub port: Option<u16>,
     /// How many instances run.
     pub instances: u16,
+    /// The processes that run beside them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub workers: BTreeMap<String, Worker>,
     /// How health is checked.
     pub health: Option<HealthPlan>,
     /// The limits of an instance.
@@ -153,6 +157,7 @@ impl ReleaseConfig {
             framework: plan.framework.clone(),
             port: plan.port,
             instances: plan.instances,
+            workers: plan.workers.clone(),
             health: plan.health.clone(),
             limits: plan.run_limits,
             env: plan
@@ -226,6 +231,8 @@ impl ReleaseConfig {
             env.insert(name.clone(), value.clone());
         }
         env.insert("HOSTRIX_RELEASE".into(), format!("v{version}"));
+        // Its web instances are none.
+        env.remove(PROCESS_VARIABLE);
         Ok(InstanceSpec {
             placement: self.placement.clone(),
             instance,
@@ -242,6 +249,17 @@ impl ReleaseConfig {
             volumes: self.volumes.clone(),
             secrets: self.secrets.iter().cloned().collect(),
         })
+    }
+
+    /// `web`, an instance of this release, as one of its background process
+    /// `name`. It runs on this server, wherever the others do.
+    pub fn as_worker(&self, mut web: InstanceSpec, name: &str, worker: &Worker) -> InstanceSpec {
+        web.env.insert(PROCESS_VARIABLE.to_owned(), name.to_owned());
+        web.artifact.start_command = Some(worker.command.clone());
+        web.limits = worker.limits;
+        web.placement.nodes = false;
+        web.listens = None;
+        web
     }
 
     /// What changed from `before` to this release.

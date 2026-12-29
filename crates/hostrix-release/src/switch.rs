@@ -107,6 +107,7 @@ mod tests {
 
     fn release(mode: ExecutionMode, stack: Stack, volumes: &[&str]) -> ReleaseConfig {
         ReleaseConfig {
+            workers: Default::default(),
             placement: Default::default(),
             schema: 1,
             artifact: Artifact {

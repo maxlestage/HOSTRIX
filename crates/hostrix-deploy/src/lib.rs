@@ -59,10 +59,10 @@ use hostrix_contracts::edge::{EdgePolicy, Purge};
 use hostrix_contracts::events::{Event, EventKind, EventSink, Severity, StepStatus};
 use hostrix_contracts::model::{
     Artifact, ExecutionMode, HealthCheck, InstanceSpec, KeptIn, Placement, Route, RouteChange,
-    Routing,
+    Routing, Worker,
 };
 use hostrix_contracts::node::{DataPlane, HealthWatch, NodeInstance};
-use hostrix_contracts::ports::{LogSink, Proxy};
+use hostrix_contracts::ports::{Left, LogSink, Proxy};
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::clock::Clock;
 use hostrix_core::id::{AppId, DeploymentId, EnvironmentId, InstanceId, ReleaseId};
@@ -299,6 +299,63 @@ struct Switch {
 
 /// How long an instance that never stopped has to answer when HOSTRIX is back.
 const TAKEN_BACK_WITHIN: Duration = Duration::from_secs(10);
+
+/// What the instances of a release are made with: the values of now.
+struct Making<'a> {
+    deployer: &'a Deployer,
+    app: AppId,
+    release: &'a hostrix_database::models::Release,
+    frozen: &'a ReleaseConfig,
+    given: Given,
+    /// What tells them that HOSTRIX calls.
+    token: Option<String>,
+    /// The main domain.
+    host: Option<String>,
+    /// The name of its environment.
+    place: String,
+}
+
+impl Making<'_> {
+    /// An instance exactly as the release describes it.
+    fn spec(&self, instance: InstanceId, port: u16) -> HostrixResult<InstanceSpec> {
+        let (app, release, frozen) = (self.app, self.release, self.frozen);
+        let mut spec = frozen.spec(
+            app,
+            release.id,
+            release.version,
+            instance,
+            port,
+            &self.given.values,
+        )?;
+        // Phoenix writes its addresses with it, and believes it alone.
+        if let Some(host) = self
+            .host
+            .as_ref()
+            .filter(|_| frozen.framework.as_deref() == Some("phoenix"))
+        {
+            let name = "PHX_HOST".to_owned();
+            spec.env.entry(name).or_insert_with(|| host.clone());
+        }
+        // Where the other applications are: all of them, or only what it
+        // was given when they are kept apart.
+        if let Some(network) = &self.deployer.network {
+            for (name, value) in network.env_for(app, frozen.mode == ExecutionMode::Container) {
+                spec.env.entry(name).or_insert(value);
+            }
+        }
+        if let Some(token) = &self.token {
+            let name = hostrix_contracts::execution::TOKEN_VARIABLE;
+            spec.env
+                .entry(name.to_owned())
+                .or_insert_with(|| token.clone());
+            spec.secrets.insert(name.to_owned());
+        }
+        Ok(spec)
+    }
+}
+
+/// How long a background process has to end what it is doing.
+const STOPS_WITHIN: Duration = Duration::from_secs(30);
 
 /// What is put in service.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -796,7 +853,10 @@ impl Deployer {
                 room.as_ref(),
                 &room::NodePorts(self.node.as_ref()),
                 room::Needs {
-                    instances: plan.instances,
+                    instances: plan
+                        .workers
+                        .values()
+                        .fold(plan.instances, |all, w| all.saturating_add(w.instances)),
                     memory_mib: plan.run_limits.memory_mib,
                     disk_mib: self.min_free_disk_mib,
                 },
@@ -1425,8 +1485,8 @@ impl Deployer {
         }
     }
 
-    /// The instances of `app` alive in `environment` (their release is one
-    /// of it), but those of `except`.
+    /// The web instances of `app` alive in `environment` (their release is
+    /// one of it), but those of `except`.
     async fn alive_in(
         &self,
         app: AppId,
@@ -1435,7 +1495,10 @@ impl Deployer {
     ) -> HostrixResult<Vec<NodeInstance>> {
         let mut found = Vec::new();
         for instance in self.node.instances_of(app) {
-            if except.contains(&instance.id) || !is_alive(instance.status.state) {
+            if except.contains(&instance.id)
+                || instance.process.is_some()
+                || !is_alive(instance.status.state)
+            {
                 continue;
             }
             let release = self.stores.releases().get(instance.release).await?;
@@ -1588,19 +1651,14 @@ impl Deployer {
         Ok(())
     }
 
-    /// Steps 12 to 17: the instances of `release` started from its frozen
-    /// configuration, checked, given the traffic, the previous ones drained
-    /// and stopped, and the release made current. A failure stops the new
-    /// instances and leaves the previous ones serving.
-    async fn put_in_service(
-        &self,
-        t: &mut Tracker<'_>,
+    /// What the instances of `release` are made with, read now.
+    async fn making<'a>(
+        &'a self,
+        app: AppId,
         environment: EnvironmentId,
-        release: &hostrix_database::models::Release,
-        frozen: &ReleaseConfig,
-        kind: Placed,
-    ) -> HostrixResult<Vec<(InstanceId, u16)>> {
-        let app = t.app;
+        release: &'a hostrix_database::models::Release,
+        frozen: &'a ReleaseConfig,
+    ) -> HostrixResult<Making<'a>> {
         // The values of now: a secret changed since the release was frozen
         // is given its new value (a rollback keeps the new credentials).
         // Decrypted here, right before the instances start, and nowhere
@@ -1629,6 +1687,40 @@ impl Deployer {
                 release.version
             )));
         }
+        // What tells its instances that HOSTRIX calls.
+        let token = match &self.secrets {
+            Some(vault) => Some(vault.call_token(app).await?),
+            None => None,
+        };
+        let host = self.main_domain(app, environment).await?;
+
+        Ok(Making {
+            deployer: self,
+            app,
+            release,
+            frozen,
+            given,
+            token: token.map(|token| token.expose().clone()),
+            host,
+            place: place.name,
+        })
+    }
+
+    /// Steps 12 to 17: the instances of `release` started from its frozen
+    /// configuration, checked, given the traffic, the previous ones drained
+    /// and stopped, and the release made current. A failure stops the new
+    /// instances and leaves the previous ones serving.
+    async fn put_in_service(
+        &self,
+        t: &mut Tracker<'_>,
+        environment: EnvironmentId,
+        release: &hostrix_database::models::Release,
+        frozen: &ReleaseConfig,
+        kind: Placed,
+    ) -> HostrixResult<Vec<(InstanceId, u16)>> {
+        let app = t.app;
+        let making = self.making(app, environment, release, frozen).await?;
+        let given = &making.given;
         // What the release does not ask for is not given.
         let held = Names {
             given: given
@@ -1659,41 +1751,8 @@ impl Deployer {
             0
         };
 
-        // What tells its instances that HOSTRIX calls.
-        let token = match &self.secrets {
-            Some(vault) => Some(vault.call_token(app).await?),
-            None => None,
-        };
-        let host = self.main_domain(app, environment).await?;
-
         // An instance exactly as the release describes it.
-        let spec_of = |instance: InstanceId, port: u16| -> HostrixResult<InstanceSpec> {
-            let mut spec =
-                frozen.spec(app, release.id, release.version, instance, port, secrets)?;
-            // Phoenix writes its addresses with it, and believes it alone.
-            if let Some(host) = host
-                .as_ref()
-                .filter(|_| frozen.framework.as_deref() == Some("phoenix"))
-            {
-                let name = "PHX_HOST".to_owned();
-                spec.env.entry(name).or_insert_with(|| host.clone());
-            }
-            // Where the other applications are: all of them, or only what it
-            // was given when they are kept apart.
-            if let Some(network) = &self.network {
-                for (name, value) in network.env_for(app, frozen.mode == ExecutionMode::Container) {
-                    spec.env.entry(name).or_insert(value);
-                }
-            }
-            if let Some(token) = &token {
-                let name = hostrix_contracts::execution::TOKEN_VARIABLE;
-                spec.env
-                    .entry(name.to_owned())
-                    .or_insert_with(|| token.expose().clone());
-                spec.secrets.insert(name.to_owned());
-            }
-            Ok(spec)
-        };
+        let spec_of = |instance: InstanceId, port: u16| making.spec(instance, port);
         let policy = match &frozen.health {
             Some(health) => Policy::from(health),
             None => Policy::http_root(self.default_grace),
@@ -1903,7 +1962,7 @@ impl Deployer {
         // (Those that never stopped hold what they held.)
         if !never_stopped
             && let Some(vault) = &self.secrets
-            && let Err(error) = vault.remember_given(app, &place.name, &held).await
+            && let Err(error) = vault.remember_given(app, &making.place, &held).await
         {
             tracing::warn!(%app, %error, "what the instances hold was not recorded");
         }
@@ -1916,7 +1975,13 @@ impl Deployer {
             .into_iter()
             .filter(|old| !new.contains(&old.id) && !is_alive(old.status.state))
         {
-            self.node.forget(dead.id);
+            // One of another environment may be about to start again, and the
+            // background processes go with those of the release before.
+            let release = self.stores.releases().get(dead.release).await;
+            let elsewhere = release.is_ok_and(|release| release.environment != environment);
+            if !elsewhere && dead.process.is_none() {
+                self.node.forget(dead.id);
+            }
         }
         // Those of this environment: the others keep running. Blue-green:
         // the release before stays ready to take the traffic back; what was
@@ -1956,9 +2021,91 @@ impl Deployer {
         for spec in specs {
             self.node.keep(spec, watch.clone());
         }
+        self.run_workers(&making, environment, kind).await;
+        // Kept apart, they are known by their addresses, all of them.
+        if switch.production && !frozen.workers.is_empty() {
+            self.expose(app, &started.iter().map(|(_, p)| *p).collect::<Vec<_>>())
+                .await;
+        }
         t.done();
 
         Ok(started)
+    }
+
+    /// The background processes of the release that has just gone live in
+    /// `environment`, in place of those of the one before: a scheduler does not
+    /// run twice at once. One that does not start does not undo the
+    /// deployment: the web instances answer.
+    async fn run_workers(&self, making: &Making<'_>, environment: EnvironmentId, kind: Placed) {
+        let (app, frozen) = (making.app, making.frozen);
+        let mut wanted: Vec<(&String, &Worker)> = Vec::new();
+        for (name, worker) in &frozen.workers {
+            wanted.extend((0..worker.instances).map(|_| (name, worker)));
+        }
+        let spec_of = |name: &str, worker: &Worker, instance: InstanceId, port: u16| {
+            let web = making.spec(instance, port)?;
+            Ok::<_, HostrixError>(frozen.as_worker(web, name, worker))
+        };
+        let of_release =
+            |one: &Left| one.app == Some(app) && one.release == Some(making.release.id);
+        // Those that never stopped, in a restart of HOSTRIX.
+        let mut kept = Vec::new();
+        if kind == Placed::Known {
+            for one in self.node.left().iter().filter(|one| of_release(one)) {
+                let at = wanted
+                    .iter()
+                    .position(|(name, _)| one.process.as_ref() == Some(*name));
+                let (Some(at), Some(port)) = (at, one.port) else {
+                    continue;
+                };
+                let (name, worker) = wanted[at];
+                if let Ok(spec) = spec_of(name, worker, one.instance, port)
+                    && let Ok(true) = self.node.take_back(&spec).await
+                {
+                    kept.push(spec.instance);
+                    self.node.keep_process(spec);
+                    wanted.remove(at);
+                }
+            }
+            self.stop_left_of(app, of_release).await;
+        }
+        self.stop_workers(app, environment, &kept).await;
+        for (name, worker) in wanted {
+            let instance = InstanceId::new();
+            let begun = async {
+                let port = self.node.reserve(app, instance)?;
+                let spec = spec_of(name, worker, instance, port)?;
+                self.node.start(&spec).await?;
+                Ok::<_, HostrixError>(spec)
+            };
+            match begun.await {
+                Ok(spec) => self.node.keep_process(spec),
+                Err(error) => {
+                    self.node.forget(instance);
+                    let message = format!(
+                        "v{}: its background process {name} did not start: {error}",
+                        making.release.version
+                    );
+                    tracing::warn!(%app, %message);
+                    self.alert(app, Severity::Critical, message);
+                }
+            }
+        }
+    }
+
+    /// Stops the background processes of `app` in `environment`, but `except`.
+    async fn stop_workers(&self, app: AppId, environment: EnvironmentId, except: &[InstanceId]) {
+        for one in self.node.instances_of(app) {
+            if one.process.is_none() || except.contains(&one.id) {
+                continue;
+            }
+            let release = self.stores.releases().get(one.release).await;
+            if release.is_ok_and(|release| release.environment != environment) {
+                continue;
+            }
+            self.node.retire(one.id, STOPS_WITHIN).await;
+            self.node.forget(one.id);
+        }
     }
 
     /// What the switch to the instances `started` needs, read before it.
@@ -2505,6 +2652,7 @@ impl Deployer {
                 .into_iter()
                 .filter(|i| {
                     i.status.state == hostrix_contracts::model::InstanceState::Running
+                        && i.process.is_none()
                         && Some(i.release) == environment.current_release
                 })
                 .map(|i| i.port)
@@ -2693,6 +2841,14 @@ impl Deployer {
         t.done();
         // 17. Live again.
         t.begin().await?;
+        if let Ok(frozen) = ReleaseConfig::parse(&release.config) {
+            match self.making(app, environment, release, &frozen).await {
+                Ok(making) => self.run_workers(&making, environment, Placed::New).await,
+                Err(error) => {
+                    tracing::warn!(%app, %error, "its background processes are not started");
+                }
+            }
+        }
         t.done();
         // 18.
         t.begin().await?;
@@ -2789,10 +2945,10 @@ impl Deployer {
         let environments = self.stores.environments().of_app(app).await?;
         // What the run before left running (services outlive hostrixd): what is
         // no longer current goes first, the rest is taken back.
-        self.stop_left_of(app, |release| {
+        self.stop_left_of(app, |one| {
             !environments
                 .iter()
-                .any(|place| place.current_release == release)
+                .any(|place| place.current_release == one.release)
         })
         .await;
         for environment in environments {
@@ -2809,11 +2965,11 @@ impl Deployer {
         production.unwrap_or(Ok(None))
     }
 
-    /// Stops what the run before left of `app`, where `going` says so of its
-    /// release (`None`: not known).
-    async fn stop_left_of(&self, app: AppId, going: impl Fn(Option<ReleaseId>) -> bool) {
+    /// Stops what the run before left of `app`, where `going` says so, or whose
+    /// release is not known.
+    async fn stop_left_of(&self, app: AppId, going: impl Fn(&Left) -> bool) {
         let left: Vec<InstanceId> = (self.node.left().iter())
-            .filter(|one| one.app == Some(app) && (one.release.is_none() || going(one.release)))
+            .filter(|one| one.app == Some(app) && (one.release.is_none() || going(one)))
             .map(|one| one.instance)
             .collect();
         if !left.is_empty() {
@@ -2836,6 +2992,7 @@ impl Deployer {
         let of_release = |found: Option<ReleaseId>| found == Some(release);
         let left: Vec<(InstanceId, u16)> = (self.node.left().iter())
             .filter(|one| one.app == Some(app) && of_release(one.release))
+            .filter(|one| one.process.is_none())
             .filter_map(|one| Some((one.instance, one.port?)))
             .collect();
         // A command that cannot run in them says nothing against them.
@@ -2877,7 +3034,8 @@ impl Deployer {
                 self.node.retire(instance, Duration::from_secs(10)).await;
             }
         }
-        self.stop_left_of(app, of_release).await;
+        self.stop_left_of(app, |one| one.process.is_none() && of_release(one.release))
+            .await;
         taken
     }
 

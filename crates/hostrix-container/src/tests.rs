@@ -1288,7 +1288,9 @@ async fn what_a_container_writes_is_kept_until_it_is_gone() {
 async fn a_container_that_never_stopped_is_taken_back() {
     let engine = MemoryEngine::new();
     let runtime = || ContainerRuntime::new(engine.clone(), Arc::new(ManualClock::default()));
-    let spec = spec("ghcr.io/acme/shop:v3", 41063);
+    let mut spec = spec("ghcr.io/acme/shop:v3", 41063);
+    let name = hostrix_contracts::model::PROCESS_VARIABLE.to_owned();
+    spec.env.insert(name, "queue".into());
     let first = runtime().start(&spec, &NullLogs).await.unwrap();
 
     let next = runtime();
@@ -1298,6 +1300,7 @@ async fn a_container_that_never_stopped_is_taken_back() {
         app: Some(spec.app),
         release: Some(spec.release),
         port: Some(41063),
+        process: Some("queue".into()),
     };
     assert_eq!(next.left().await.unwrap(), [left]);
     // Its variables are those it started with, and none is in its labels.
