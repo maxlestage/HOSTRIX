@@ -37,6 +37,7 @@ use serde::{Deserialize, Serialize};
 pub use analysis::{Analysis, Candidate, analyze};
 
 pub mod analysis;
+pub mod beside;
 pub mod compose;
 pub mod deno;
 pub mod docker;

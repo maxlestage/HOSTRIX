@@ -41,6 +41,8 @@ pub struct Compose {
     /// The Dockerfile it is built with, relative to it, and the stage of it,
     /// unless they are for the development.
     pub dockerfile: Option<(String, Option<String>)>,
+    /// The commands of the other services built from the project.
+    pub beside: Vec<(String, String)>,
 }
 
 /// What a variable is given.
@@ -84,7 +86,13 @@ fn of(file: &str, services: &Services, root: &str) -> Compose {
         .values()
         .filter_map(|service| Some((service, context(service)?)))
         .collect();
-    let here = built.iter().find(|(_, context)| context == clean(root));
+    // Of several made of the project, the one that is reached; the others work
+    // beside it.
+    let mine = || built.iter().filter(|(_, context)| context == clean(root));
+    let here = mine()
+        .find(|(service, _)| port(service).is_some())
+        .or_else(|| mine().find(|(service, _)| command(service).is_none()))
+        .or_else(|| mine().next());
     // Alone to be built, it is the project, wherever it is said to be.
     let own = here.or(match built.as_slice() {
         [one] => Some(one),
@@ -95,6 +103,7 @@ fn of(file: &str, services: &Services, root: &str) -> Compose {
         said.dockerfile = dockerfile(service);
         said.storage = volumes(service, file);
         said.port = port(service);
+        said.beside = beside(services, service);
     }
     for (name, service) in services {
         let Some((kind, image)) = known(service) else {
@@ -112,6 +121,74 @@ fn of(file: &str, services: &Services, root: &str) -> Compose {
     }
     said.services.sort_by_key(|s| s.service);
     said
+}
+
+/// What a word of the name, or of the command, of a service for the developer
+/// is.
+const OF_DEVELOPER: &[&str] = &[
+    "dev",
+    "development",
+    "local",
+    "test",
+    "tests",
+    "debug",
+    "lint",
+    "watch",
+];
+
+/// Whether `text` says that it is for the development.
+fn of_developer(text: &str) -> bool {
+    text.to_ascii_lowercase()
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|word| OF_DEVELOPER.contains(&word))
+}
+
+/// The commands of the services made of what `own` is, that are not reached
+/// and always run.
+fn beside(services: &Services, own: &Value) -> Vec<(String, String)> {
+    let image = own.get("image").and_then(Value::as_str);
+    services
+        .iter()
+        .filter(|(name, service)| {
+            let same = match context(service) {
+                Some(folder) => context(own).as_deref() == Some(folder.as_str()),
+                None => image.is_some() && service.get("image").and_then(Value::as_str) == image,
+            };
+            same && !std::ptr::eq(*service, own)
+                && port(service).is_none()
+                // Started when asked only.
+                && service.get("profiles").is_none()
+                && !of_developer(name)
+        })
+        .filter_map(|(name, service)| {
+            let command = command(service)?;
+            (!of_developer(&command)).then(|| (name.clone(), command))
+        })
+        .collect()
+}
+
+/// The command of `service`, as a shell reads it.
+fn command(service: &Value) -> Option<String> {
+    let plain = |word: &str| {
+        let usual = |c: char| c.is_ascii_alphanumeric() || "-_./:=,@%+".contains(c);
+        !word.is_empty() && word.chars().all(usual)
+    };
+    let said = match service.get("command")? {
+        Value::String(line) => line.split_whitespace().collect::<Vec<_>>().join(" "),
+        Value::Array(words) => {
+            let words = words.iter().map(|word| {
+                let word = text(word)?;
+                Some(match plain(&word) {
+                    true => word,
+                    false => format!("'{}'", word.replace('\'', r"'\''")),
+                })
+            });
+            words.collect::<Option<Vec<_>>>()?.join(" ")
+        }
+        _ => return None,
+    };
+    // What the file gives by a variable is of the machine of each.
+    (!said.is_empty() && !said.contains('$')).then_some(said)
 }
 
 /// `./api/` is `api`, and the folder itself is `.`.
@@ -138,11 +215,6 @@ fn dockerfile(service: &Value) -> Option<(String, Option<String>)> {
     let build = service.get("build")?;
     let file = clean(build.get("dockerfile")?.as_str()?);
     let stage = build.get("target").and_then(Value::as_str);
-    let of_developer = |name: &str| {
-        name.to_ascii_lowercase()
-            .split(|c: char| !c.is_ascii_alphanumeric())
-            .any(|word| ["dev", "development", "local", "test", "debug"].contains(&word))
-    };
     let inside = !file.starts_with('/') && file.split('/').all(|part| part != "..");
     (inside && !of_developer(file) && !stage.is_some_and(of_developer))
         .then(|| (file.to_owned(), stage.map(str::to_owned)))
@@ -390,6 +462,48 @@ services:
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn what_works_beside_a_project() {
+        let shop = said(
+            r#"
+services:
+  beat: { build: ., command: [celery, -A, shop, beat, -l, "a b"] }
+  celery: { build: ., command: "celery -A shop worker" }
+  api: { build: ., command: "gunicorn shop", ports: ['8000:8000'], environment: { A: 1 } }
+  migrate: { build: ., command: python manage.py migrate }
+  shell: { build: ., command: bash, profiles: [tools] }
+  test: { build: ., command: pytest }
+  watch: { build: ., command: npm run dev }
+  other: { build: ./other, command: "./other" }
+  flower: { build: ., command: celery flower, ports: ['5555'] }
+  each: { build: ., command: "celery -c ${COUNT}" }
+"#,
+            ".",
+        );
+        // The one that is reached, wherever it is written.
+        assert_eq!(shop.port, Some(8000));
+        assert_eq!(shop.env.len(), 1);
+        let beside: Vec<_> = shop
+            .beside
+            .iter()
+            .map(|(name, command)| (name.as_str(), command.as_str()))
+            .collect();
+        assert_eq!(
+            beside,
+            [
+                ("beat", "celery -A shop beat -l 'a b'"),
+                ("celery", "celery -A shop worker"),
+                ("migrate", "python manage.py migrate"),
+            ]
+        );
+        // Several of the same image, made once.
+        let once = said(
+            "services: { a: { image: shop, command: run }, web: { image: shop, build: . } }",
+            ".",
+        );
+        assert_eq!(once.beside, [("a".to_owned(), "run".to_owned())]);
     }
 
     #[test]

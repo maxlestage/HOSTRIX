@@ -356,6 +356,8 @@ pub fn plan(manifest: Option<&Manifest>, analysis: &Analysis) -> HostrixResult<P
     }
 
     for (field, set) in [
+        ("deploy.command", m.deploy.command.is_some()),
+        ("workers", !m.workers.is_empty()),
         ("memory", m.run.memory_mib.is_some()),
         ("cpu", m.run.cpu_millis.is_some()),
     ] {
@@ -560,7 +562,7 @@ const USUAL: &[&str] = &[
 ];
 
 /// How long the command run before a release may take, when nothing says so.
-const BEFORE_WITHIN: u32 = 900;
+pub(crate) const BEFORE_WITHIN: u32 = 900;
 
 /// The command run once before the instances of a release start: that of `m`,
 /// or of the `Procfile` (`named`).

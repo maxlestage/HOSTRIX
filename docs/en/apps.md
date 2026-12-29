@@ -587,6 +587,13 @@ without a fallback, a secret when the name says so), the data it keeps
 (PostgreSQL, MySQL, Redis, MongoDB, RabbitMQ, SMTP) and the memory and CPU an
 instance usually takes. What `hostrix.toml` already says is not proposed.
 
+It also proposes what nothing starts yet: the command of the migrations found in the project
+(Django, Rails, Laravel, Doctrine, Prisma, Alembic, Flask-Migrate, Drizzle, Knex, Sequelize), as
+`deploy.command`, and the background process of its libraries (Sidekiq, GoodJob, Solid Queue,
+Delayed Job, Resque, Celery, the queues of Laravel, Horizon), as `workers.jobs`. A migration that
+a script of the start or of the build runs already is not proposed; `[deploy] command = ""` and
+`instances = 0` say no in the repository.
+
 A `compose.yaml` (or `docker-compose.yml`) is read for this: the variables, the
 named volumes and the port of the service that is built from the project, and
 the databases beside it. It is not run: the application goes as any other, and
@@ -594,7 +601,9 @@ its database is one HOSTRIX keeps and backs up ([databases](storage.md#databases
 points to another service of the file (`postgres://…@db/…`) is asked again,
 without that value; a folder of the machine (`./src:/app`) is left out. Of
 several services that are built, each is an application, with its folder in
-`app.root`.
+`app.root`; but those of the same folder that open no port and have their `command` are proposed
+as background processes (`workers.NAME`), and the one that runs the migrations as
+`deploy.command`.
 
 Nothing applies before a decision: `GET /v1/apps/:id/needs` shows the
 proposal; `PUT /v1/apps/:id/needs/:key` with `{"choice": "accepted"}`,

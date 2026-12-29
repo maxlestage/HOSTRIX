@@ -609,6 +609,13 @@ Dockerfile), los servicios que usa (PostgreSQL, MySQL, Redis, MongoDB,
 RabbitMQ, SMTP) y la memoria y la CPU que suele tomar una instancia. Lo que ya
 dice `hostrix.toml` no se propone.
 
+También propone lo que nada lanza todavía: la orden de las migraciones encontradas en el proyecto
+(Django, Rails, Laravel, Doctrine, Prisma, Alembic, Flask-Migrate, Drizzle, Knex, Sequelize), como
+`deploy.command`, y el proceso de fondo de sus bibliotecas (Sidekiq, GoodJob, Solid Queue, Delayed
+Job, Resque, Celery, las colas de Laravel, Horizon), como `workers.jobs`. Una migración que un
+script de arranque o de compilación ya lanza no se propone; `[deploy] command = ""` e
+`instances = 0` dicen que no en el repositorio.
+
 Un `compose.yaml` (o `docker-compose.yml`) se lee para ello: las variables, los
 volúmenes con nombre y el puerto del servicio construido desde el proyecto, y las
 bases que tiene al lado. No se ejecuta: la aplicación se trata como cualquier
@@ -616,7 +623,9 @@ otra, y su base es de las que HOSTRIX guarda y copia
 ([bases de datos](storage.md#bases-de-datos)). Lo que señala a otro servicio del archivo
 (`postgres://…@db/…`) se vuelve a pedir, sin ese valor; una carpeta de la máquina
 (`./src:/app`) se deja de lado. De varios servicios construidos, cada uno es una
-aplicación, con su carpeta en `app.root`.
+aplicación, con su carpeta en `app.root`; pero los de la misma carpeta que no abren ningún puerto y
+tienen su `command` se proponen como procesos de fondo (`workers.NOMBRE`), y el que lanza las
+migraciones como `deploy.command`.
 
 Nada se aplica antes de una decisión: `GET /v1/apps/:id/needs` muestra la
 propuesta; `PUT /v1/apps/:id/needs/:key` con `{"choice": "accepted"}`,

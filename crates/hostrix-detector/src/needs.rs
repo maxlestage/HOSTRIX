@@ -109,6 +109,12 @@ pub struct Needs {
     /// commands.
     #[serde(default)]
     pub processes: BTreeMap<String, String>,
+    /// What runs its migrations, when nothing does.
+    #[serde(default)]
+    pub migration: Option<crate::beside::Command>,
+    /// What does the background work of its libraries, when nothing does.
+    #[serde(default)]
+    pub workers: BTreeMap<String, crate::beside::Command>,
     /// What an instance usually takes; `None` when nothing runs (static
     /// files).
     pub resources: Option<ResourceNeed>,
@@ -123,6 +129,8 @@ impl Needs {
             && self.packages.is_empty()
             && self.processes.is_empty()
             && self.bot.is_none()
+            && self.migration.is_none()
+            && self.workers.is_empty()
             && self.resources.is_none()
     }
 }
@@ -332,6 +340,11 @@ pub fn detect(
         services: services(&deps),
         packages: crate::packages::read(dir)?,
         processes: processes(dir)?,
+        migration: crate::beside::migration(dir, &deps, &crate::migrations::files(dir, &[]))?,
+        workers: crate::beside::worker(dir, &deps)?
+            .map(|worker| ("jobs".to_owned(), worker))
+            .into_iter()
+            .collect(),
         bot: match crate::procfile_web(dir)? {
             Some(_) => None,
             None => bot(&deps, hints),
@@ -339,6 +352,7 @@ pub fn detect(
         resources: resources(detection, hints),
     };
     if let Some(around) = around {
+        crate::beside::add(&mut needs, around);
         add(&mut needs, around);
     }
     if let Some(key) = rails_key(dir, detection)
@@ -748,7 +762,7 @@ fn variables(dir: &Path, files: &[String]) -> HostrixResult<Vec<EnvNeed>> {
 }
 
 /// The packages the project depends on, lower case, and the file of each.
-fn dependencies(dir: &Path) -> HostrixResult<BTreeMap<String, String>> {
+pub(crate) fn dependencies(dir: &Path) -> HostrixResult<BTreeMap<String, String>> {
     let mut found = BTreeMap::new();
     let mut files: Vec<String> = DEPENDENCY_FILES.iter().map(|f| (*f).to_owned()).collect();
     files.extend(crate::files_ending(dir, ".csproj"));

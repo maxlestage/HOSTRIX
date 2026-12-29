@@ -6706,7 +6706,9 @@
               "storage",
               "service",
               "memory",
-              "cpu"
+              "cpu",
+              "release",
+              "worker"
             ],
             "type": "string"
           },

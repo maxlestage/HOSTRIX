@@ -266,3 +266,80 @@ fn decisions_read_and_written() {
     let back: Proposal = serde_json::from_str(&serde_json::to_string(&proposal).unwrap()).unwrap();
     assert_eq!(back, proposal);
 }
+
+#[test]
+fn what_nothing_runs_is_proposed_and_runs_once_accepted() {
+    let made = |more: &[(&str, &str)]| {
+        let dir = tempfile::tempdir().unwrap();
+        let files = [
+            (
+                "manage.py",
+                "os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'shop.settings')\n",
+            ),
+            ("requirements.txt", "Django==5.2\ncelery==5.5\ngunicorn\n"),
+            ("shop/wsgi.py", "application = get_wsgi_application()\n"),
+            ("shop/celery.py", "app = Celery('shop')\n"),
+            ("shop/migrations/0001_initial.py", ""),
+        ];
+        for (name, text) in files.iter().chain(more) {
+            let path = dir.path().join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        let analysis = hostrix_detector::analyze(dir.path(), None).unwrap();
+        let manifest = crate::Manifest::read(dir.path()).unwrap();
+        let plan = crate::plan::plan(manifest.as_ref(), &analysis).unwrap();
+        let proposal = propose(&plan, &analysis.needs);
+        (plan, proposal)
+    };
+    let (mut plan, proposal) = made(&[]);
+    let migration = proposal.item("deploy.command").unwrap();
+    assert_eq!(migration.reason, "1 migration of Django, that nothing runs");
+    // Nothing runs before it is decided.
+    assert!(plan.before.is_none() && plan.workers.is_empty());
+    let bad = Decision::Modified {
+        value: "a\nb".to_owned(),
+    };
+    assert!(proposal.check("workers.jobs", &bad).is_err());
+    let decisions = BTreeMap::from([
+        ("deploy.command".to_owned(), Decision::Accepted),
+        (
+            "workers.jobs".to_owned(),
+            Decision::Modified {
+                value: "celery -A shop worker -c 2".to_owned(),
+            },
+        ),
+        (
+            "resources.memory_mib".to_owned(),
+            Decision::Modified {
+                value: "300".to_owned(),
+            },
+        ),
+    ]);
+    proposal.apply(&mut plan, &decisions).unwrap();
+    let before = plan.before.unwrap();
+    assert_eq!(before.command, "python manage.py migrate --noinput");
+    assert_eq!(before.limits.timeout_secs, Some(900));
+    let worker = &plan.workers["jobs"];
+    assert_eq!(worker.command, "celery -A shop worker -c 2");
+    assert_eq!((worker.instances, worker.limits.memory_mib), (1, Some(300)));
+
+    // Its compose.yaml knows better.
+    let compose = "services: { web: { build: ., ports: [80] }, \
+                   beat: { build: ., command: celery -A shop beat }, \
+                   init: { build: ., command: python manage.py migrate shop } }";
+    let (_, proposal) = made(&[("compose.yaml", compose)]);
+    let value = |key: &str| proposal.item(key).map(|item| item.value.as_str());
+    assert_eq!(value("workers.beat"), Some("celery -A shop beat"));
+    assert_eq!(value("workers.jobs"), None);
+    assert_eq!(
+        value("deploy.command"),
+        Some("python manage.py migrate shop")
+    );
+
+    // What is said is not proposed, even when it is nothing.
+    let said = "[deploy]\ncommand = \"\"\n[workers.jobs]\ncommand = \"x\"\ninstances = 0\n";
+    let (_, proposal) = made(&[("hostrix.toml", said)]);
+    assert!(proposal.item("deploy.command").is_none());
+    assert!(proposal.item("workers.jobs").is_none());
+}
