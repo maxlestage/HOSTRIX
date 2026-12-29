@@ -155,7 +155,12 @@ impl ReleaseConfig {
             instances: plan.instances,
             health: plan.health.clone(),
             limits: plan.run_limits,
-            env: plan.env.clone(),
+            env: plan
+                .production()
+                .iter()
+                .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+                .chain(plan.env.clone())
+                .collect(),
             secrets,
             volumes: plan.volumes.clone(),
             commit: origin.commit,

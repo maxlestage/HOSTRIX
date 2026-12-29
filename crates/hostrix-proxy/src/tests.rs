@@ -66,7 +66,7 @@ async fn instance(name: &'static str) -> SocketAddr {
                             }
                             "/headers" => {
                                 *response.body_mut() = Full::new(Bytes::from(format!(
-                                    "for={} proto={} host={} id={}{}",
+                                    "for={} proto={} host={} id={}{}{}",
                                     header_of("x-forwarded-for"),
                                     header_of("x-forwarded-proto"),
                                     header_of("x-forwarded-host"),
@@ -75,6 +75,11 @@ async fn instance(name: &'static str) -> SocketAddr {
                                         "-" => String::new(),
                                         proof => format!(" proof={proof}"),
                                     },
+                                    ["forwarded", "x-forwarded-port", "x-forwarded-prefix"]
+                                        .into_iter()
+                                        .filter(|name| header_of(name) != "-")
+                                        .map(|name| format!(" claimed={name}"))
+                                        .collect::<String>(),
                                 )));
                                 return Ok(response);
                             }
@@ -668,6 +673,9 @@ async fn the_instance_learns_who_asked() {
         &[
             ("x-forwarded-for", "6.6.6.6"),
             ("x-forwarded-proto", "https"),
+            ("forwarded", "for=6.6.6.6;host=evil.example"),
+            ("x-forwarded-port", "666"),
+            ("x-forwarded-prefix", "//evil.example"),
         ],
     )
     .await;

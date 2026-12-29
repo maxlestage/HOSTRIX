@@ -168,15 +168,7 @@ fn by_stack(plan: &Plan) -> Buildpack {
                 hostrix_core::programs::TOOLS,
             ],
         ),
-        Stack::Ruby => interpreted(
-            "ruby",
-            &[
-                ("RAILS_ENV", "production"),
-                ("RACK_ENV", "production"),
-                ("BUNDLE_FROZEN", "true"),
-            ],
-            &["tmp", "log"],
-        ),
+        Stack::Ruby => interpreted("ruby", &[], &["tmp", "log"]),
         Stack::Php => interpreted(
             "php",
             &[("COMPOSER_NO_INTERACTION", "1"), ("COMPOSER_NO_AUDIT", "1")],
@@ -185,7 +177,14 @@ fn by_stack(plan: &Plan) -> Buildpack {
         Stack::Rythme => interpreted("rythme", &[("NO_COLOR", "1")], &[".cache"]),
         Stack::Static => Buildpack {
             name: "static",
-            env: &[("NO_COLOR", "1")],
+            env: &[
+                ("NO_COLOR", "1"),
+                // Hugo and MkDocs come with Python: see there.
+                ("PIP_DISABLE_PIP_VERSION_CHECK", "1"),
+                ("PIP_BREAK_SYSTEM_PACKAGES", "1"),
+                ("PIP_NO_WARN_SCRIPT_LOCATION", "1"),
+                ("PIP_ROOT_USER_ACTION", "ignore"),
+            ],
             package: Package::Output {
                 output: output("."),
                 alongside: &[],
@@ -590,6 +589,7 @@ pub fn build_env(plan: &Plan) -> BTreeMap<String, String> {
     let mut env: BTreeMap<String, String> = buildpack(plan)
         .env
         .iter()
+        .chain(plan.production_build())
         .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
         .collect();
     env.extend(plan.env.clone());

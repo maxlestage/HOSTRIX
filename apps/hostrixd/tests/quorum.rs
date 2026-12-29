@@ -444,7 +444,10 @@ fn the_applications_of_the_nodes_run_again_from_the_next_server() {
     let temporary = tempfile::tempdir().unwrap();
     let dir = temporary.path();
     let mirror = dir.join("git");
-    let commit = repository(dir, &mirror, "[placement]\nnodes = true\n");
+    // Its node is this very program, that serves no site as HOSTRIX does.
+    let manifest = "[placement]\nnodes = true\n[run]\n\
+        command = 'exec python3 -m http.server \"$PORT\" --bind 127.0.0.1 --directory public'\n";
+    let commit = repository(dir, &mirror, manifest);
     let key = dir.join("github-app.pem");
     run(std::process::Command::new("openssl")
         .args(["genrsa", "-out"])

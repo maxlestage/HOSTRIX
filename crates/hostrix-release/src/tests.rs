@@ -35,6 +35,35 @@ fn origin(commit: &str) -> Origin {
 }
 
 #[test]
+fn a_framework_is_told_that_it_serves_the_public() {
+    let env = |manifest: &str| {
+        ReleaseConfig::freeze(
+            &plan(manifest),
+            artifact(BuildId::new()),
+            origin(&"1".repeat(40)),
+            Vec::new(),
+        )
+        .env
+    };
+    let app = |stack: &str, env: &str| {
+        format!("[app]\nstack = \"{stack}\"\n[run]\ncommand = \"x\"\n[env]\n{env}")
+    };
+    assert_eq!(env(&app("node", ""))["NODE_ENV"], "production");
+    assert_eq!(env(&app("ruby", ""))["RAILS_ENV"], "production");
+    assert!(env(&app("go", "")).is_empty());
+    // The proxy is to be believed: beside a container, it is not 127.0.0.1.
+    assert_eq!(
+        env(&app("java", ""))["SERVER_FORWARD_HEADERS_STRATEGY"],
+        "native"
+    );
+    assert!(env(&app("python", "")).is_empty());
+    let contained = env(&app("python", "").replace("[run]", "mode = \"container\"\n[run]"));
+    assert_eq!(contained["FORWARDED_ALLOW_IPS"], "*");
+    let own = env(&app("node", "NODE_ENV = \"staging\"\n"));
+    assert_eq!(own["NODE_ENV"], "staging", "what the project says wins");
+}
+
+#[test]
 fn a_frozen_configuration_is_read_back_the_same() {
     let config = ReleaseConfig::freeze(
         &plan(MANIFEST),

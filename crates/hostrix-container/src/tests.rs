@@ -505,7 +505,10 @@ mod images {
             "{text}"
         );
         assert!(text.contains("RUN npm ci && npm run build\n"));
-        assert!(text.contains("ENV PORT=8080 HOST=0.0.0.0\n"));
+        assert!(
+            text.contains("ENV PORT=8080 HOST=0.0.0.0 NODE_ENV=production AUTH_TRUST_HOST=true\n"),
+            "after its build, that needs its development packages: {text}"
+        );
         assert!(
             text.contains("CMD [\"/bin/sh\", \"-c\", \"npm run start\"]"),
             "{text}"
@@ -518,7 +521,7 @@ mod images {
         let plan = plan_for(dir.path()).unwrap();
         let text = generate(&plan, &requests(dir.path(), plan.stack)).unwrap();
         assert!(
-            text.contains("FROM docker.io/library/python:slim"),
+            text.contains("FROM docker.io/library/python:latest"),
             "the newest without a pin: {text}"
         );
         assert!(text.contains("ENV PORT=5000 HOST=0.0.0.0 PYTHONUNBUFFERED=1"));
@@ -546,6 +549,7 @@ mod images {
             "FROM docker.io/library/php:cli\n",
             "COPY --from=docker.io/library/node:lts-slim /usr/local/bin/node ",
             "COPY --from=docker.io/library/composer:2 ",
+            " pdo_mysql pdo_pgsql ",
             " && npm install && npm run build\n",
         ] {
             assert!(text.contains(expected), "{expected} in {text}");
@@ -576,6 +580,9 @@ mod images {
             "{text}"
         );
         assert!(text.contains("httpd -f -p"));
+        let at = |what: &str| text.find(what).unwrap();
+        assert!(at("COPY . /www") < at("rm -f /www/hostrix.toml"));
+        assert!(at("E404:/www/404.html") < at("CMD "), "{text}");
 
         let dir = project(&[(
             "package.json",
@@ -1034,6 +1041,11 @@ async fn images_and_health_reach_the_docker_api() {
     assert_eq!(listed, expected);
     assert!(engine.remove_image(&old).await.unwrap());
     assert!(!engine.remove_image(&old).await.unwrap());
+    // Not while another image arrives, for this engine or another client of it.
+    let other = DockerEngine::connect(socket.to_str().unwrap()).unwrap();
+    let arriving = other.arriving.read().await;
+    assert_eq!(engine.prune_images().await.unwrap(), 0);
+    drop(arriving);
     assert_eq!(engine.prune_images().await.unwrap(), 4096);
 
     // A build pulls its base images again.

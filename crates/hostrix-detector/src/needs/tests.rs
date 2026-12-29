@@ -290,6 +290,24 @@ fn data_that_must_outlive_a_release() {
 }
 
 #[test]
+fn rails_is_asked_for_its_key() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "Gemfile", "gem \"rails\"\ngem \"puma\"\n");
+    write(dir.path(), "config/application.rb", "");
+    let key = |name: &str| {
+        let analysis = analyze(dir.path(), None).unwrap();
+        let key = env(&analysis.needs, name);
+        key.required && key.secret
+    };
+    assert!(key("SECRET_KEY_BASE"));
+    write(dir.path(), "config/credentials.yml.enc", "x");
+    assert!(key("RAILS_MASTER_KEY"));
+    // Named already, as one to do without.
+    write(dir.path(), ".env.example", "RAILS_MASTER_KEY=abc\n");
+    assert!(key("RAILS_MASTER_KEY"));
+}
+
+#[test]
 fn static_files_take_no_resources() {
     let dir = tempfile::tempdir().unwrap();
     write(dir.path(), "index.html", "<!doctype html><title>x</title>");

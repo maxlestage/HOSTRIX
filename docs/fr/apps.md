@@ -79,7 +79,10 @@ vérifiée avant toute extraction (et, pour Node.js, sa liste de sommes signée 
 l'un de ses publieurs, dont HOSTRIX porte les clés), dans `data_dir/runtimes`,
 puis les réutilise. Une version les garde en tête de son `PATH` ; restaurée sur
 un serveur neuf, elle est reconstruite. Un autre environnement manque (PHP,
-Ruby, .NET) : un conteneur ([`[runtimes]`](configuration.md#runtimes)).
+Ruby, .NET) : un conteneur ([`[runtimes]`](configuration.md#runtimes)), depuis
+l'image officielle du langage. Celle de PHP reçoit de quoi joindre MySQL et,
+avec un `composer.json`, PostgreSQL, `bcmath`, `intl`, `pcntl` et `zip` ; pour
+une autre extension, apportez un `Dockerfile`.
 
 Sans version demandée, Node.js et Java sont leur dernière version à long terme,
 et Python la dernière déjà corrigée plusieurs fois. Node.js a besoin de la
@@ -95,6 +98,37 @@ vient sans serveur de production, Gunicorn (Flask, Django) ou Uvicorn (FastAPI,
 Starlette) est ajouté ; un `Procfile` ou `run.command` en décide autrement. Un
 `package.json` à côté d'une application Laravel, Django, Flask ou Go construit
 ses fichiers statiques.
+
+Un projet de simples fichiers, écrits tels quels ou produits par une
+construction (Vite, Astro, Hugo…), est servi par HOSTRIX lui-même, nativement :
+
+- `/a-propos` trouve `a-propos.html` ou `a-propos/index.html`. Un dossier n'est
+  jamais listé ;
+- ce qui n'est pas trouvé montre votre `404.html`. Quand `index.html` est la
+  seule page, le site est une application qui lit elle-même l'adresse (React,
+  Vue, Svelte…) : elle reçoit cette page, avec le statut 200 ;
+- les noms qui commencent par un point (sauf `.well-known`) et `hostrix.toml` ne
+  sont pas montrés ;
+- un navigateur demande si un fichier a changé avant de montrer celui qu'il a
+  gardé, sauf pour ceux nommés d'après leur contenu
+  (`assets/index-DiwrgTda.js`), gardés un an.
+
+Dans un conteneur, un petit serveur (BusyBox) fait de même, sauf pour les
+fichiers gardés par le navigateur, et le statut est 404 pour les adresses
+internes d'une application.
+
+Une instance est prévenue qu'elle sert le public : `NODE_ENV=production` pour
+Node.js, `RAILS_ENV` et `RACK_ENV` pour Ruby, `APP_ENV=prod` pour Symfony, et
+`PHP_CLI_SERVER_WORKERS=4` pour le serveur de PHP (combien de visiteurs il sert
+à la fois). Une [variable](#variables) à vous l'emporte. En production, Rails ne
+démarre pas sans sa clé : mettez `RAILS_MASTER_KEY` (le contenu de
+`config/master.key`) ou `SECRET_KEY_BASE` dans les [secrets](#secrets).
+
+Elle est aussi prévenue de croire le proxy de HOSTRIX, qui dit qui demande, pour
+quel nom et si c'est en HTTPS, et retire ce qu'un visiteur en prétend : Angular,
+Auth.js, Spring Boot, .NET, et dans un conteneur Uvicorn et Gunicorn, écrivent
+alors les bonnes adresses. Laravel, Django et Express se règlent dans leur code
+(`trustProxies`, `SECURE_PROXY_SSL_HEADER`, `trust proxy`).
 
 ## Le `hostrix.toml` d'un dépôt
 

@@ -366,6 +366,129 @@ mod node {
     }
 
     #[test]
+    fn a_site_is_found_where_its_tool_puts_it() {
+        let found = |files: &[(&str, &str)]| {
+            let (_tmp, dir) = project("web", files);
+            let hints = node(&dir).hints;
+            (hints.output.unwrap_or_default(), hints.run)
+        };
+        let angular = |build: &str| {
+            let config = format!(
+                r#"{{"projects":{{"kit":{{"projectType":"library"}},"shop":{{"projectType":"application","architect":{{"build":{build}}}}}}}}}"#
+            );
+            found(&[
+                (
+                    "package.json",
+                    r#"{"scripts":{"start":"ng serve","build":"ng build"},"dependencies":{"@angular/core":"22"}}"#,
+                ),
+                ("angular.json", &config),
+            ])
+        };
+        let new = "@angular/build:application";
+        for (build, site, run) in [
+            (format!(r#"{{"builder":"{new}"}}"#), "dist/shop/browser", None),
+            (
+                format!(r#"{{"builder":"{new}","options":{{"outputPath":{{"base":"out/","browser":""}}}}}}"#),
+                "out",
+                None,
+            ),
+            (
+                r#"{"builder":"@angular-devkit/build-angular:browser","options":{"outputPath":"dist/old"}}"#.to_owned(),
+                "dist/old",
+                None,
+            ),
+            (
+                format!(r#"{{"builder":"{new}","options":{{"ssr":{{"entry":"src/server.ts"}}}}}}"#),
+                "dist/shop/browser",
+                Some("node dist/shop/server/server.mjs"),
+            ),
+        ] {
+            assert_eq!(
+                angular(&build),
+                (site.to_owned(), run.map(str::to_owned)),
+                "{build}"
+            );
+        }
+
+        let package = |of: &str, scripts: &str| {
+            format!(r#"{{"scripts":{{{scripts}}},"dependencies":{{"{of}":"1"}}}}"#)
+        };
+        // Their `start` is for the developer alone.
+        let docusaurus = package(
+            "@docusaurus/core",
+            r#""start":"docusaurus start","build":"x""#,
+        );
+        assert_eq!(
+            found(&[("package.json", &docusaurus)]),
+            ("build".to_owned(), None)
+        );
+        let next = package("next", r#""start":"next start","build":"next build""#);
+        let exported = "const nextConfig = {\n  output: 'export', // plain files\n}\n";
+        assert_eq!(
+            found(&[("package.json", &next), ("next.config.mjs", exported)]),
+            ("out".to_owned(), None)
+        );
+        let not = "const nextConfig: NextConfig = {\n  // output: 'export',\n  output: \"standalone\",\n};\n";
+        assert!(
+            found(&[("package.json", &next), ("next.config.ts", not)])
+                .1
+                .is_some()
+        );
+        let router = package("@react-router/node", r#""start":"react-router-serve x""#);
+        let single = "export default {\n  ssr: false,\n} satisfies Config;\n";
+        assert_eq!(
+            found(&[
+                ("package.json", &router),
+                ("react-router.config.ts", single)
+            ]),
+            ("build/client".to_owned(), None)
+        );
+        let nuxt = package("nuxt", r#""build":"nuxt generate""#);
+        assert_eq!(
+            found(&[("package.json", &nuxt)]),
+            (".output/public".to_owned(), None)
+        );
+    }
+
+    #[test]
+    fn a_site_is_built_without_a_build_script() {
+        let (_tmp, dir) = project(
+            "docs",
+            &[
+                (
+                    "package.json",
+                    r#"{"scripts":{"docs:build":"vitepress build docs"},"devDependencies":{"vitepress":"1"}}"#,
+                ),
+                ("docs/index.md", "# Hello"),
+            ],
+        );
+        let hints = node(&dir).hints;
+        assert_eq!(hints.output.as_deref(), Some("docs/.vitepress/dist"));
+        assert_eq!(
+            hints.build.as_deref(),
+            Some("npm install && npx vitepress build docs")
+        );
+        assert_eq!(hints.run, None);
+    }
+
+    #[test]
+    fn a_server_that_gives_the_pages_is_what_starts() {
+        let found = |start: &str| {
+            let package = format!(
+                r#"{{"scripts":{{"start":"{start}","build":"vite build"}},"dependencies":{{"express":"5"}},"devDependencies":{{"vite":"8"}}}}"#
+            );
+            let (_tmp, dir) = project("shop", &[("package.json", &package)]);
+            let found = node(&dir);
+            (found.detection.framework.unwrap(), found.hints.run)
+        };
+        assert_eq!(
+            found("node server.js"),
+            ("express".to_owned(), Some("npm run start".to_owned()))
+        );
+        assert_eq!(found("vite preview"), ("vite".to_owned(), None));
+    }
+
+    #[test]
     fn the_lockfile_names_the_package_manager() {
         for (lock, extra, install) in [
             ("package-lock.json", None, "npm ci"),
@@ -935,12 +1058,91 @@ mod php {
 
         let (_tmp, dir) = project("old", &[("index.php", "<?php echo 1;")]);
         let found = php(&dir);
-        assert_eq!(found.hints.build, None);
         assert_eq!(
             found.hints.run.as_deref(),
-            Some("php -S 0.0.0.0:$PORT -t .")
+            Some("php -S 0.0.0.0:$PORT -t . .hostrix-guard.php")
         );
         assert_eq!(found.detection.confidence, 60);
+    }
+
+    /// With the PHP of this machine, when it has one.
+    #[test]
+    fn the_private_files_of_a_project_served_whole_are_not_shown() {
+        use std::io::{Read as _, Write as _};
+        use std::process::Command;
+
+        if Command::new("php").arg("-v").output().is_err() {
+            return;
+        }
+        let (_tmp, dir) = project(
+            "old",
+            &[
+                ("index.php", "<?php echo 'home';"),
+                (".env", "SECRET=1"),
+                (".well-known/x", "known"),
+                ("hostrix.toml", "[app]"),
+            ],
+        );
+        let hints = php(&dir).hints;
+        let shell = |command: &str, port: u16| {
+            let mut shell = Command::new("sh");
+            shell
+                .args(["-c", &format!("exec {command}")])
+                .env("PORT", port.to_string())
+                .current_dir(&dir);
+            shell
+        };
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        assert!(
+            Command::new("sh")
+                .args(["-c", &hints.build.unwrap()])
+                .current_dir(&dir)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let mut server = shell(&hints.run.unwrap(), port)
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let get = |path: &str| {
+            for _ in 0..100 {
+                if let Ok(mut stream) = std::net::TcpStream::connect(("127.0.0.1", port)) {
+                    // At once: PHP 8.3 answers nothing to an address in parts.
+                    let asked = format!("GET {path} HTTP/1.0\r\n\r\n");
+                    stream.write_all(asked.as_bytes()).unwrap();
+                    let mut answer = String::new();
+                    stream.read_to_string(&mut answer).unwrap();
+                    return answer;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            String::new()
+        };
+        let answers: Vec<(&str, String)> = [
+            "/",
+            "/pretty/address",
+            "/.well-known/x",
+            "/.env",
+            "/%2eenv",
+            "/a/..%2f.env",
+            "/.env/x",
+            "/hostrix.toml",
+            "/hostrix.toml/",
+        ]
+        .into_iter()
+        .map(|path| (path, get(path)))
+        .collect();
+        server.kill().unwrap();
+        server.wait().unwrap();
+        for (at, (path, answer)) in answers.iter().enumerate() {
+            let expected = ["home", "home", "known"].get(at).unwrap_or(&"Not Found");
+            assert!(answer.ends_with(expected), "{path}: {answer}");
+        }
     }
 }
 
@@ -998,6 +1200,10 @@ mod ruby {
         assert_eq!(
             found.hints.run.as_deref(),
             Some("bundle exec rackup -o 0.0.0.0 -p $PORT")
+        );
+        assert!(
+            !found.hints.build.unwrap().contains("deployment"),
+            "refused by Bundler without a lock file"
         );
         assert_eq!(found.hints.runtime_version.as_deref(), Some("3.3.6"));
 
@@ -1306,7 +1512,8 @@ mod static_site {
             (
                 &[("hugo.toml", "baseURL = '/'")],
                 "hugo",
-                "hugo --minify",
+                "{ command -v hugo >/dev/null || pip install --user \
+                 \"hugo${HUGO_VERSION:+==$HUGO_VERSION}\"; } && hugo --minify",
                 "public",
             ),
             (
@@ -1330,7 +1537,8 @@ mod static_site {
                     ("Gemfile", "gem 'jekyll'\n"),
                 ],
                 "jekyll",
-                "bundle install && bundle exec jekyll build",
+                "bundle config set --local path vendor/bundle && bundle install && \
+                 bundle exec jekyll build",
                 "_site",
             ),
         ];

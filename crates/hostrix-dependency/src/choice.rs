@@ -82,10 +82,12 @@ pub fn image_for(runtime: Runtime, version: Option<&str>) -> Option<String> {
         Runtime::Node => ("docker.io/library/node", "slim"),
         Runtime::Bun => ("docker.io/oven/bun", "slim"),
         Runtime::Deno => ("docker.io/denoland/deno", ""),
-        Runtime::Python => ("docker.io/library/python", "slim"),
-        Runtime::Rust => ("docker.io/library/rust", "slim"),
+        // Whole, as for Rust and Ruby: libraries are compiled there, with a
+        // compiler and those of the system (OpenSSL, PostgreSQL…).
+        Runtime::Python => ("docker.io/library/python", ""),
+        Runtime::Rust => ("docker.io/library/rust", ""),
         Runtime::Go => ("docker.io/library/golang", ""),
-        Runtime::Ruby => ("docker.io/library/ruby", "slim"),
+        Runtime::Ruby => ("docker.io/library/ruby", ""),
         Runtime::Php => ("docker.io/library/php", "cli"),
         Runtime::Java => ("docker.io/library/eclipse-temurin", "jdk"),
         Runtime::Dotnet => ("mcr.microsoft.com/dotnet/sdk", ""),

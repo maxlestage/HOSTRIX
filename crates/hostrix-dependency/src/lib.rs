@@ -464,6 +464,10 @@ fn needed(dir: &Path, stack: Stack) -> HostrixResult<Vec<Runtime>> {
     let package = read(dir, "package.json")?.unwrap_or_default();
     let bun = has("bun.lock") || has("bun.lockb") || package.contains("\"bun@");
     let frontend = has("package.json");
+    let hugo = ["hugo.toml", "hugo.yaml", "hugo.yml", "hugo.json"]
+        .into_iter()
+        .any(has)
+        || read(dir, "config.toml")?.is_some_and(|text| text.contains("baseURL"));
     // Python and Go have no use of Node.js but to build their assets.
     let assets = serde_json::from_str::<serde_json::Value>(&package)
         .is_ok_and(|package| package.pointer("/scripts/build").is_some());
@@ -486,8 +490,31 @@ fn needed(dir: &Path, stack: Stack) -> HostrixResult<Vec<Runtime>> {
         Stack::Rythme => vec![Runtime::Rythme],
         // MkDocs is made with Python.
         Stack::Static if has("mkdocs.yml") || has("mkdocs.yaml") => vec![Runtime::Python],
+        // Hugo comes with it where the server has none.
+        Stack::Static if hugo => vec![Runtime::Python],
+        // Jekyll.
+        Stack::Static if has("_config.yml") && has("Gemfile") => vec![Runtime::Ruby],
         Stack::Static | Stack::Docker | Stack::Wasm => Vec::new(),
     })
+}
+
+/// As [`requests`], with the version `detected` in the build file of a .NET
+/// or Gradle project when no other file says one.
+pub fn requests_of(
+    dir: &Path,
+    stack: Stack,
+    detected: Option<&str>,
+) -> HostrixResult<Vec<RuntimeRequest>> {
+    let mut found = requests(dir, stack)?;
+    if let (Some(first), Some(version)) = (found.first_mut(), detected)
+        && matches!(first.runtime, Runtime::Dotnet | Runtime::Java)
+        && first.source == "default"
+        && let Ok(requirement) = clean(first.runtime, version).parse()
+    {
+        first.requirement = requirement;
+        first.source = "the build file".to_owned();
+    }
+    Ok(found)
 }
 
 /// The runtimes the project in `dir` (of `stack`) needs, with the versions

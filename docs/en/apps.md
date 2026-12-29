@@ -75,7 +75,10 @@ anything is unpacked (and, for Node.js, its list of checksums signed by one of
 its releasers, whose keys HOSTRIX carries), in `data_dir/runtimes`, then
 reused. A release keeps them first in its `PATH`; restored on a new server, it
 is built again. Another runtime missing (PHP, Ruby, .NET): a container
-([`[runtimes]`](configuration.md#runtimes)).
+([`[runtimes]`](configuration.md#runtimes)), from the official image of the
+language. That of PHP is given what reaches MySQL and, with a `composer.json`,
+PostgreSQL, `bcmath`, `intl`, `pcntl` and `zip`; for another extension, bring a
+`Dockerfile`.
 
 Without a version asked, Node.js and Java are their latest long-term one, and
 Python the latest that has been corrected a few times. Node.js needs the
@@ -90,6 +93,34 @@ yours installs others there the same way. When a Python framework comes with no
 server for production, Gunicorn (Flask, Django) or Uvicorn (FastAPI, Starlette)
 is added; a `Procfile` or `run.command` decides otherwise. A `package.json`
 beside a Laravel, Django, Flask or Go application builds its assets.
+
+A project of plain files, written so or made by a build (Vite, Astro, Hugo…),
+is served by HOSTRIX itself, natively:
+
+- `/about` finds `about.html` or `about/index.html`. A folder is never listed;
+- what is not found shows your `404.html`. When `index.html` is the only page,
+  the site is an application that reads the address itself (React, Vue,
+  Svelte…): it gets that page, with the status 200;
+- names that start with a dot (but `.well-known`) and `hostrix.toml` are not
+  shown;
+- a browser asks whether a file changed before it shows the one it kept, but for
+  those named after their content (`assets/index-DiwrgTda.js`), kept a year.
+
+In a container, a small server (BusyBox) does the same, but for the browser that
+keeps files, and the status is 404 for the addresses inside an application.
+
+An instance is told that it serves the public: `NODE_ENV=production` for
+Node.js, `RAILS_ENV` and `RACK_ENV` for Ruby, `APP_ENV=prod` for Symfony, and
+`PHP_CLI_SERVER_WORKERS=4` for the server of PHP (how many visitors it answers
+at once). A [variable](#variables) of yours wins. In production,
+Rails does not start without its key: put `RAILS_MASTER_KEY` (the content of
+`config/master.key`) or `SECRET_KEY_BASE` in the [secrets](#secrets).
+
+It is also told to believe the proxy of HOSTRIX, which says who asks, for which
+name and whether over HTTPS, and removes what a visitor claims of it: Angular,
+Auth.js, Spring Boot, .NET, and in a container Uvicorn and Gunicorn, then write
+the right addresses. Laravel, Django and Express are told in their own code
+(`trustProxies`, `SECURE_PROXY_SSL_HEADER`, `trust proxy`).
 
 ## `hostrix.toml` of a repository
 

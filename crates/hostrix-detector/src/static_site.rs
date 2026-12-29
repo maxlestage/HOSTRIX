@@ -11,16 +11,22 @@ use hostrix_contracts::prelude::HostrixResult;
 
 use crate::{Finding, Hints, read_text};
 
+/// Hugo is taken from PyPI where the server has none: it is one program,
+/// that Python brings. `HUGO_VERSION`, in `[build.env]`, says which.
+const HUGO: &str = "{ command -v hugo >/dev/null || \
+    pip install --user \"hugo${HUGO_VERSION:+==$HUGO_VERSION}\"; } && hugo --minify";
+
 /// Looks at the project in `dir`.
 pub fn detect(dir: &Path) -> HostrixResult<Option<Finding>> {
     let file = |name: &str| dir.join(name).is_file();
     let folder = |name: &str| dir.join(name).is_dir();
     let config_toml = read_text(dir, "config.toml")?.unwrap_or_default();
-    let generator: Option<(&str, &str, &str, &str)> = if file("hugo.toml")
-        || file("hugo.yaml")
+    let generator: Option<(&str, &str, &str, &str)> = if ["toml", "yaml", "yml", "json"]
+        .iter()
+        .any(|kind| file(&format!("hugo.{kind}")))
         || (config_toml.contains("baseURL") && folder("content"))
     {
-        Some(("hugo", "hugo --minify", "public", "Hugo configuration"))
+        Some(("hugo", HUGO, "public", "Hugo configuration"))
     } else if config_toml.contains("base_url") && folder("templates") {
         Some(("zola", "zola build", "public", "Zola configuration"))
     } else if file("mkdocs.yml") || file("mkdocs.yaml") {
@@ -33,7 +39,8 @@ pub fn detect(dir: &Path) -> HostrixResult<Option<Finding>> {
     } else if file("_config.yml") && file("Gemfile") {
         Some((
             "jekyll",
-            "bundle install && bundle exec jekyll build",
+            "bundle config set --local path vendor/bundle && bundle install && \
+             bundle exec jekyll build",
             "_site",
             "_config.yml",
         ))

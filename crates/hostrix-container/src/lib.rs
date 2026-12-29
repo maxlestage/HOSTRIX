@@ -302,6 +302,22 @@ fn docker_error(what: &str, error: bollard::errors::Error) -> HostrixError {
     }
 }
 
+/// Held while an engine pulls or builds an image: Docker, asked meanwhile to
+/// remove the images without a tag, removes parts of that one too, and it
+/// fails ("lease does not exist").
+type Arriving = std::sync::Arc<tokio::sync::RwLock<()>>;
+
+/// That of the engine at `socket`, that the applications and the databases
+/// each connect to.
+fn arriving(socket: &str) -> Arriving {
+    static ALL: std::sync::Mutex<BTreeMap<String, Arriving>> =
+        std::sync::Mutex::new(BTreeMap::new());
+    let mut all = ALL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    all.entry(socket.to_owned()).or_default().clone()
+}
+
 /// The Docker Engine, through its socket.
 #[derive(Debug, Clone)]
 pub struct DockerEngine {
@@ -311,6 +327,7 @@ pub struct DockerEngine {
     /// this client).
     agreed: std::sync::Arc<tokio::sync::OnceCell<Docker>>,
     builds: BuildLimits,
+    arriving: Arriving,
     /// Its own client, for what its API does not limit.
     program: buildkit::Program,
 }
@@ -365,6 +382,7 @@ impl DockerEngine {
             docker,
             agreed: std::sync::Arc::default(),
             builds: BuildLimits::default(),
+            arriving: arriving(path),
             program: buildkit::Program {
                 docker: "docker".into(),
                 socket: path.to_owned(),
@@ -451,6 +469,10 @@ impl ContainerEngine for DockerEngine {
     }
 
     async fn prune_images(&self) -> HostrixResult<u64> {
+        // The next deployment will do it.
+        let Ok(_alone) = self.arriving.try_write() else {
+            return Ok(0);
+        };
         let filters =
             std::collections::HashMap::from([("dangling".to_owned(), vec!["true".to_owned()])]);
         let options = bollard::query_parameters::PruneImagesOptionsBuilder::default()
@@ -485,6 +507,7 @@ impl ContainerEngine for DockerEngine {
     }
 
     async fn pull(&self, image: &str) -> HostrixResult<()> {
+        let _arriving = self.arriving.read().await;
         let (name, tag) = split_image(image);
         let mut options = CreateImageOptionsBuilder::default().from_image(name);
         if !tag.is_empty() {
@@ -921,6 +944,7 @@ impl ContainerEngine for DockerEngine {
         tag: &str,
         logs: &dyn LogSink,
     ) -> HostrixResult<()> {
+        let _arriving = self.arriving.read().await;
         if let Some(text) = buildkit::text_of(&context, dockerfile)?
             && let Some(why) = buildkit::needs(&text)
         {

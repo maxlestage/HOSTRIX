@@ -439,7 +439,68 @@ pub fn plan_for(dir: &Path) -> HostrixResult<Plan> {
     plan(manifest.as_ref(), &analysis)
 }
 
+/// Without it, the server of PHP answers one visitor at a time.
+const PHP_WORKERS: (&str, &str) = ("PHP_CLI_SERVER_WORKERS", "4");
+
+/// Rails before 7.1 writes no log and serves no asset without the last two.
+const RUBY: &[(&str, &str)] = &[
+    ("RAILS_ENV", "production"),
+    ("RACK_ENV", "production"),
+    ("RAILS_LOG_TO_STDOUT", "1"),
+    ("RAILS_SERVE_STATIC_FILES", "1"),
+];
+
+/// Auth.js refuses every sign-in without it but at two hosts it knows.
+const AUTH_JS: (&str, &str) = ("AUTH_TRUST_HOST", "true");
+
 impl Plan {
+    /// What tells the frameworks of the project that they serve the public:
+    /// without it Rails, Symfony, Express… take themselves to be on the
+    /// machine of a developer, and show their errors to the visitors. And
+    /// that the proxy in front of them is to be believed: it routes the
+    /// names of the application alone, and writes who asks, for which name,
+    /// over HTTPS or not, in the place of what a visitor claims. Without it
+    /// Angular refuses its own name, and the others send visitors and their
+    /// sign-ins back to `http`. What the project sets itself wins.
+    pub fn production(&self) -> &'static [(&'static str, &'static str)] {
+        match self.stack {
+            // Not for its build, that needs its development packages.
+            Stack::Node if self.framework.as_deref() == Some("angular") => &[
+                ("NODE_ENV", "production"),
+                AUTH_JS,
+                ("NG_ALLOWED_HOSTS", "*"),
+                (
+                    "NG_TRUST_PROXY_HEADERS",
+                    "x-forwarded-for,x-forwarded-host,x-forwarded-proto",
+                ),
+            ],
+            Stack::Node => &[("NODE_ENV", "production"), AUTH_JS],
+            // Uvicorn and Gunicorn believe 127.0.0.1 alone, which a proxy
+            // outside the container is not.
+            Stack::Python if self.mode == ExecutionMode::Container => {
+                &[("FORWARDED_ALLOW_IPS", "*")]
+            }
+            // Spring Boot.
+            Stack::Java => &[("SERVER_FORWARD_HEADERS_STRATEGY", "native")],
+            Stack::Dotnet => &[("ASPNETCORE_FORWARDEDHEADERS_ENABLED", "true")],
+            Stack::Ruby => RUBY,
+            Stack::Php if self.framework.as_deref() == Some("symfony") => {
+                &[("APP_ENV", "prod"), PHP_WORKERS]
+            }
+            Stack::Php => &[PHP_WORKERS],
+            _ => &[],
+        }
+    }
+
+    /// As [`Self::production`], for the build.
+    pub fn production_build(&self) -> &'static [(&'static str, &'static str)] {
+        match self.stack {
+            Stack::Ruby => RUBY,
+            Stack::Php if self.framework.as_deref() == Some("symfony") => &[("APP_ENV", "prod")],
+            _ => &[],
+        }
+    }
+
     fn origin(&self, field: &str) -> &'static str {
         self.origins.get(field).map_or("default", |o| o.label())
     }

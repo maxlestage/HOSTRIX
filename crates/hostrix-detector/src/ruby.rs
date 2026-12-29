@@ -50,10 +50,17 @@ pub fn detect(dir: &Path) -> HostrixResult<Option<Finding>> {
         });
     let rails = framework == Some("rails") && dir.join("config/application.rb").is_file();
 
-    let mut build = String::from(
-        "bundle config set --local deployment true && bundle config set --local without development:test && bundle install",
+    // Bundler refuses its deployment mode without a lock file.
+    let pinned = dir.join("Gemfile.lock").is_file();
+    let mut build = format!(
+        "bundle config set --local {} && bundle config set --local without development:test && bundle install",
+        if pinned {
+            "deployment true"
+        } else {
+            "path vendor/bundle"
+        }
     );
-    if dir.join("Gemfile.lock").is_file() {
+    if pinned {
         reasons.push("Gemfile.lock: the versions are pinned".to_owned());
     }
     if rails {

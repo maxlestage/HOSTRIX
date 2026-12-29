@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
-description = "Runs a function: a WebAssembly component answering HTTP requests, each in an instance of its own, with its memory, its time and what it may reach counted"
+description = "Runs a function: a WebAssembly component answering HTTP requests, each in an instance of its own, with its memory, its time and what it may reach counted; and serves the sites of plain files"
 
 [dependencies]
 hostrix-contracts = { workspace = true }
@@ -17,6 +17,7 @@ http-body-util = { workspace = true }
 hyper = { workspace = true }
 hyper-util = { workspace = true }
 reqwest = { workspace = true }
+sha2 = { workspace = true }
 tokio = { workspace = true }
 wasmtime = { workspace = true }
 wasmtime-wasi = { workspace = true }

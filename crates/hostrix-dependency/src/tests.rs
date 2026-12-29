@@ -113,6 +113,43 @@ fn the_newest_matching_version_is_chosen() {
     assert!(Runtime::Dotnet.is_lts(&v("10.0.0")));
 }
 
+/// What builds a site is in a language too.
+#[test]
+fn a_generator_of_sites_brings_its_language() {
+    let of = |files: &[(&str, &str)]| -> Vec<Runtime> {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, text) in files {
+            std::fs::write(dir.path().join(name), text).unwrap();
+        }
+        let asked = requests(dir.path(), Stack::Static).unwrap();
+        asked.into_iter().map(|request| request.runtime).collect()
+    };
+    assert_eq!(of(&[("hugo.yaml", "")]), [Runtime::Python]);
+    assert_eq!(of(&[("config.toml", "baseURL = '/'")]), [Runtime::Python]);
+    assert_eq!(of(&[("_config.yml", ""), ("Gemfile", "")]), [Runtime::Ruby]);
+    assert!(of(&[("index.html", "")]).is_empty());
+}
+
+/// A project of .NET says its version in a file of its own.
+#[test]
+fn the_version_of_the_project_is_the_one_asked() {
+    let dir = tempfile::tempdir().unwrap();
+    let of = |stack, detected| requests_of(dir.path(), stack, detected).unwrap()[0].clone();
+    let asked = of(Stack::Dotnet, Some("10.0"));
+    assert_eq!(asked.source, "the build file");
+    assert_eq!(
+        crate::choice::image_of(&asked).unwrap(),
+        "mcr.microsoft.com/dotnet/sdk:10.0"
+    );
+    // One that is not a version, or none.
+    for detected in [Some("coreapp3.1"), Some("$(Target)"), None] {
+        assert_eq!(of(Stack::Dotnet, detected).source, "default");
+    }
+    assert_eq!(of(Stack::Java, Some("17")).requirement, req("17"));
+    std::fs::write(dir.path().join(".java-version"), "21\n").unwrap();
+    assert_eq!(of(Stack::Java, Some("17")).source, ".java-version");
+}
+
 #[test]
 fn an_image_is_asked_for_in_the_range() {
     for (asked, line) in [
@@ -1928,7 +1965,7 @@ mod choice {
         assert_eq!(decision.mode, ExecutionMode::Container);
         assert_eq!(
             decision.image.as_deref(),
-            Some("docker.io/library/ruby:3.4.1-slim")
+            Some("docker.io/library/ruby:3.4.1")
         );
         assert!(
             decision
