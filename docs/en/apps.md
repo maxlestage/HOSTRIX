@@ -103,6 +103,18 @@ Rails was made for; PHP, the last that every package of `composer.lock` accepts
 and that Laravel was made for; Rust, 1.79 with a `time` before 0.3.35; Java, the
 last long-term version that the Gradle of the project runs on.
 
+An application may call programs of the system (FFmpeg, Chromium, Tesseract…) or be
+compiled with its libraries (OpenSSL, PostgreSQL, MySQL). HOSTRIX knows what the
+usual dependencies need (Puppeteer, Playwright, `fluent-ffmpeg`, WeasyPrint,
+`mysqlclient`, `image_processing`, `openssl-sys`…); name the others in `app.packages`
+of `hostrix.toml`, or in an `Aptfile`, as packages of Debian; `nixpacks.toml` and
+`railpack.json` are read too. They are installed in the image. HOSTRIX installs
+nothing on the server itself: when it lacks one, the application goes in a
+container, or, without a container engine, the log says what to type
+(`apt-get install ffmpeg`). `packages = []` turns this off. In a container, Chromium
+cannot isolate its own pages: Puppeteer has to be started with `--no-sandbox`, and
+only for pages you trust.
+
 In a container, PHP 8.2 or later is served by [FrankenPHP](https://frankenphp.dev),
 several visitors at a time, and Laravel Octane uses it; errors go to the log,
 not to the visitors; hidden files (`.env`), `composer.json` and `hostrix.toml`
@@ -187,6 +199,7 @@ Every part is optional; an unknown key is an error, reported with where it is.
 stack = "rust"            # rust, node, python, go, php, ruby, elixir, java, dotnet, rythme, static, docker
 mode = "native"           # or "container"
 root = "services/api"     # where the project is, in a monorepo
+packages = ["ffmpeg"]     # programs of the system it needs, as packages of Debian
 
 [build]
 command = "cargo build --release --locked"

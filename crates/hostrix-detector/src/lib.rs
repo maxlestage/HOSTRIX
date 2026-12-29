@@ -25,7 +25,7 @@
 //! [`analysis::analyze`] runs them all on a repository, monorepos
 //! included, chooses, and explains the choice; [`needs`] reads what the
 //! chosen project expects around it (variables, storage, services,
-//! resources), to be proposed.
+//! resources), to be proposed, and [`packages`] what it needs of the system.
 
 use std::path::Path;
 
@@ -47,6 +47,7 @@ pub mod java;
 pub mod migrations;
 pub mod needs;
 pub mod node;
+pub mod packages;
 pub mod php;
 pub mod python;
 pub mod ruby;

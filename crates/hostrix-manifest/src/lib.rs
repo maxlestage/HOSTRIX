@@ -77,6 +77,7 @@ use hostrix_contracts::execution::{Queue, Trigger, Triggers, Workflow};
 use hostrix_contracts::function::FunctionSpec;
 use hostrix_contracts::model::{ExecutionMode, Stack};
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
+use hostrix_detector::packages::is_package;
 use hostrix_scheduler::Schedule;
 use serde::{Deserialize, Serialize};
 
@@ -159,6 +160,9 @@ pub struct AppSection {
     pub mode: Option<ExecutionMode>,
     /// The directory of the project, relative to the repository.
     pub root: Option<String>,
+    /// The packages of Debian or Ubuntu it needs around it (`ffmpeg`), in
+    /// place of those found.
+    pub packages: Option<Vec<String>>,
 }
 
 /// `[migrations]`.
@@ -353,6 +357,14 @@ impl Manifest {
         let mut out = Vec::new();
         if let Some(root) = &self.app.root {
             check_relative("app.root", root, &mut out);
+        }
+        for name in self.app.packages.iter().flatten() {
+            // Written in the Dockerfile.
+            if !is_package(name) {
+                out.push(format!(
+                    "app.packages: {name:?} is not the name of a package of Debian or Ubuntu"
+                ));
+            }
         }
         if let Some(output) = &self.build.output {
             check_relative("build.output", output, &mut out);

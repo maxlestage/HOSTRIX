@@ -54,7 +54,7 @@ pub mod signature;
 pub mod version;
 
 pub use cache::{CacheOwner, DependencyCache, Ecosystem};
-pub use choice::{Capabilities, Decision, Probe, choose};
+pub use choice::{Capabilities, Decision, Probe, choose, image_of};
 pub use install::lifecycle::{Action, HistoryEntry, Updated};
 pub use install::{Installed, Installer};
 pub use provider::{InstallReport, InstallRequest, InstallStatus, Isolation, RuntimeProvider};

@@ -7,7 +7,8 @@
 //! 3. the **project**: a Dockerfile asks for a container;
 //! 4. the **server**: native when every runtime is there or can be
 //!    installed, a container from the official image of the runtime
-//!    otherwise ([`hostrix_dependency::choose`]).
+//!    otherwise ([`hostrix_dependency::choose`]); a container too when the
+//!    server lacks a program or a library of the system that it needs.
 //!
 //! A choice the server cannot honor is refused with what is missing; the
 //! reasons go into the release, so the dashboard can always say why an
@@ -15,7 +16,7 @@
 
 use hostrix_contracts::model::{ExecutionMode, Stack};
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
-use hostrix_dependency::{Capabilities, Runtime, RuntimeRequest, choose};
+use hostrix_dependency::{Capabilities, Decision, Runtime, RuntimeRequest, choose, image_of};
 use hostrix_manifest::{Origin, Plan};
 use serde::{Deserialize, Serialize};
 
@@ -67,13 +68,15 @@ pub(crate) fn runs_with(plan: &Plan, runtime: Runtime) -> bool {
             .any(|word| word.trim_start_matches("./").starts_with(made))
 }
 
-/// Chooses the mode of a deployment.
+/// Chooses the mode of a deployment; `lacking`: the packages of the system it
+/// needs and the server does not have.
 pub fn select(
     dashboard: Option<ExecutionMode>,
     plan: &Plan,
     dockerfile: bool,
     requests: &[RuntimeRequest],
     capabilities: &Capabilities,
+    lacking: &[String],
     installable: impl Fn(&RuntimeRequest) -> Result<(), Option<String>>,
 ) -> HostrixResult<Selection> {
     if plan.function.is_some() {
@@ -113,7 +116,11 @@ pub fn select(
     };
     // A Dockerfile only matters when nothing above chose native.
     let dockerfile = dockerfile && asked != Some(ExecutionMode::Native);
-    let decision = choose(requests, capabilities, asked, dockerfile, installable)?;
+    let mut decision = choose(requests, capabilities, asked, dockerfile, installable)?;
+    if decision.mode == ExecutionMode::Native && !lacking.is_empty() {
+        let open = asked.is_none() && !plan.placement.nodes && capabilities.engine.is_some();
+        with_packages(&mut decision, plan, lacking, requests, open)?;
+    }
     let mut reasons = Vec::new();
     if let Some(why) = why {
         reasons.push(format!(
@@ -132,6 +139,42 @@ pub fn select(
         to_install: decision.to_install,
         reasons,
     })
+}
+
+/// What becomes of `decision`, a native process, when the server is `lacking`
+/// packages it needs: a container has them, when it is `open` to one.
+fn with_packages(
+    decision: &mut Decision,
+    plan: &Plan,
+    lacking: &[String],
+    requests: &[RuntimeRequest],
+    open: bool,
+) -> HostrixResult<()> {
+    let needs = || plan.packages.iter().filter(|p| lacking.contains(&p.name));
+    let named: Vec<String> = needs()
+        .map(|p| format!("{} ({})", p.name, p.reason))
+        .collect();
+    let named = named.join(", ");
+    if let Some(image) = requests.first().and_then(image_of).filter(|_| open) {
+        decision.mode = ExecutionMode::Container;
+        decision.image = Some(image);
+        decision.to_install.clear();
+        decision.reasons.push(format!(
+            "the server does not have {named}: a container, that has them"
+        ));
+        return Ok(());
+    }
+    let command = format!("`apt-get install {}`", lacking.join(" "));
+    if needs().any(|p| p.asked) {
+        return Err(HostrixError::Unavailable(format!(
+            "the application needs {named}, that the server does not have: {command} on it, or \
+             let it run in a container"
+        )));
+    }
+    decision.reasons.push(format!(
+        "the server does not have {named}: {command} on it if something is missing"
+    ));
+    Ok(())
 }
 
 #[cfg(test)]
@@ -159,6 +202,7 @@ mod tests {
                 true,
                 requests,
                 &Capabilities::default(),
+                &[],
                 |_| Err(None),
             )
         };

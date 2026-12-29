@@ -31,6 +31,7 @@ use hostrix_contracts::prelude::HostrixResult;
 use serde::{Deserialize, Serialize};
 
 use crate::compose::{Compose, Given};
+use crate::packages::PackageNeed;
 use crate::{Hints, read_text};
 
 /// At most this many source files are read.
@@ -97,6 +98,9 @@ pub struct Needs {
     pub storage: Vec<StorageNeed>,
     /// The services it talks to.
     pub services: Vec<ServiceNeed>,
+    /// The programs and libraries of the system it calls.
+    #[serde(default)]
+    pub packages: Vec<PackageNeed>,
     /// What an instance usually takes; `None` when nothing runs (static
     /// files).
     pub resources: Option<ResourceNeed>,
@@ -108,6 +112,7 @@ impl Needs {
         self.env.is_empty()
             && self.storage.is_empty()
             && self.services.is_empty()
+            && self.packages.is_empty()
             && self.resources.is_none()
     }
 }
@@ -315,6 +320,7 @@ pub fn detect(
         env: variables(dir, &files)?,
         storage: storage(dir, detection, &deps)?,
         services: services(&deps),
+        packages: crate::packages::read(dir)?,
         resources: resources(detection, hints),
     };
     if let Some(around) = around {

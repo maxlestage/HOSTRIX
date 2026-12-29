@@ -109,6 +109,18 @@ para el que se hizo Rails; PHP, el último que aceptan todos los paquetes de
 0.3.35; Java, la última versión de largo plazo con la que funciona el Gradle del
 proyecto.
 
+Una aplicación puede llamar a programas del sistema (FFmpeg, Chromium,
+Tesseract…) o compilarse con sus bibliotecas (OpenSSL, PostgreSQL, MySQL). HOSTRIX
+sabe lo que piden las dependencias habituales (Puppeteer, Playwright,
+`fluent-ffmpeg`, WeasyPrint, `mysqlclient`, `image_processing`, `openssl-sys`…); nombre
+las demás en `app.packages` de `hostrix.toml`, o en un `Aptfile`, por su nombre de
+paquete de Debian; también se leen `nixpacks.toml` y `railpack.json`. Se instalan en
+la imagen. HOSTRIX no instala nada en el propio servidor: si le falta uno, la
+aplicación va en un contenedor o, sin motor de contenedores, el registro dice qué
+escribir (`apt-get install ffmpeg`). `packages = []` lo desactiva. En un contenedor,
+Chromium no puede aislar sus propias páginas: Puppeteer debe arrancarse con
+`--no-sandbox`, y solo para páginas de confianza.
+
 En un contenedor, PHP 8.2 o posterior lo sirve
 [FrankenPHP](https://frankenphp.dev), a varios visitantes a la vez, y Laravel
 Octane lo usa; los errores van al registro, no a los visitantes; los archivos
@@ -199,6 +211,7 @@ con su ubicación.
 stack = "rust"            # rust, node, python, go, php, ruby, elixir, java, dotnet, rythme, static, docker
 mode = "native"           # o "container"
 root = "services/api"     # dónde está el proyecto, en un monorrepositorio
+packages = ["ffmpeg"]     # programas del sistema que necesita, como paquetes de Debian
 
 [build]
 command = "cargo build --release --locked"

@@ -753,6 +753,8 @@ impl Deployer {
         t.begin().await?;
         let dockerfile = plan.dockerfile.is_some() || image::own_dockerfile(&project).is_some();
         let capabilities = self.probe.capabilities().await?;
+        let packages: Vec<String> = plan.packages.iter().map(|p| p.name.clone()).collect();
+        let lacking = self.probe.lacking(&packages).await?;
         let installer = self.toolbox.installer.clone();
         let selection = mode::select(
             record.mode,
@@ -760,6 +762,7 @@ impl Deployer {
             dockerfile,
             &requests,
             &capabilities,
+            &lacking,
             |request| {
                 installer
                     .as_ref()
@@ -776,6 +779,13 @@ impl Deployer {
                 "the volumes {} need a container: their data would not be reachable natively",
                 names.join(", ")
             )));
+        }
+        if selection.mode == ExecutionMode::Native {
+            let there = !lacking.iter().any(|name| name == "chromium");
+            for (name, value) in plan.browser(there) {
+                let (name, value) = ((*name).to_owned(), (*value).to_owned());
+                plan.env.entry(name).or_insert(value);
+            }
         }
         tracing::info!(%app, mode = ?selection.mode, by = ?selection.decided_by, "mode chosen");
         self.may_run(&plan.placement, selection.mode).await?;

@@ -196,6 +196,49 @@ fn exec_form(command: &str) -> String {
     format!("[\"/bin/sh\", \"-c\", {quoted}]")
 }
 
+/// What reads the packages of Debian there are. Those of a release that is no
+/// longer kept have moved, with the older images.
+const APT_UPDATE: &str = "{ apt-get update || { \
+     sed -i -e 's|https\\?://[a-z.]*debian.org|http://archive.debian.org|' -e '/-updates/d' \
+     /etc/apt/sources.list && apt-get -o Acquire::Check-Valid-Until=false update; }; }";
+
+/// The packages of the system that `plan` needs. One that is only thought to
+/// be needed does not stop the build where it does not exist.
+fn packages(plan: &Plan) -> String {
+    let named = |asked: bool| -> Vec<&str> {
+        let of = plan.packages.iter().filter(|p| p.asked == asked);
+        of.map(|p| p.name.as_str()).collect()
+    };
+    let (asked, thought) = (named(true), named(false));
+    if asked.is_empty() && thought.is_empty() {
+        return String::new();
+    }
+    let mut set = asked.join(" ");
+    let mut text = format!("RUN {APT_UPDATE}");
+    if !thought.is_empty() {
+        let _ = write!(
+            text,
+            " && set -- {set}; for one in {}; do \
+             ! apt-get install -s $one > /dev/null 2>&1 || set -- \"$@\" $one; done",
+            thought.join(" ")
+        );
+        set = "\"$@\"".to_owned();
+    }
+    let _ = writeln!(
+        text,
+        " && apt-get install -y --no-install-recommends {set} && rm -rf /var/lib/apt/lists/*"
+    );
+    let browser: Vec<String> = plan
+        .browser(true)
+        .iter()
+        .map(|(name, value)| format!("{name}={value}"))
+        .collect();
+    if !browser.is_empty() {
+        let _ = writeln!(text, "ENV {}", browser.join(" "));
+    }
+    text
+}
+
 /// What the official image of a runtime does not have, and that `build`
 /// calls: the other runtimes of the project, Composer, Maven, Gradle.
 fn beside(build: &str, requests: &[RuntimeRequest]) -> String {
@@ -228,13 +271,13 @@ fn beside(build: &str, requests: &[RuntimeRequest]) -> String {
     };
     // The image of PHP reaches no database, and its frameworks ask for more.
     if first == Some(Runtime::Php) {
-        text.push_str(if calls("composer") {
-            "COPY --from=docker.io/library/composer:2 /usr/bin/composer /usr/local/bin/composer\n\
-             RUN apt-get update && apt-get install -y --no-install-recommends \
+        text.push_str(&if calls("composer") {
+            format!("COPY --from=docker.io/library/composer:2 /usr/bin/composer /usr/local/bin/composer\n\
+             RUN {APT_UPDATE} && apt-get install -y --no-install-recommends \
              git unzip libicu-dev libpq-dev libzip-dev && rm -rf /var/lib/apt/lists/* && \
-             docker-php-ext-install -j\"$(nproc)\" bcmath intl mysqli pcntl pdo_mysql pdo_pgsql zip\n"
+             docker-php-ext-install -j\"$(nproc)\" bcmath intl mysqli pcntl pdo_mysql pdo_pgsql zip\n")
         } else {
-            "RUN docker-php-ext-install -j\"$(nproc)\" mysqli pdo_mysql\n"
+            "RUN docker-php-ext-install -j\"$(nproc)\" mysqli pdo_mysql\n".to_owned()
         });
     }
     if frankenphp && calls("composer") {
@@ -430,9 +473,10 @@ pub fn generate(plan: &Plan, requests: &[RuntimeRequest]) -> HostrixResult<Strin
                     .unwrap_or_else(|| "docker.io/library/node:lts-slim".to_owned());
                 let _ = writeln!(
                     text,
-                    "FROM {builder} AS build\n{}WORKDIR /app\nCOPY . .\n\
+                    "FROM {builder} AS build\n{}{}WORKDIR /app\nCOPY . .\n\
                      ENV PATH=/app/{PYTHON}/bin:/app/node_modules/.bin:$PATH \
                      PYTHONUSERBASE=/app/{PYTHON}\nRUN {build}\n",
+                    packages(plan),
                     beside(build, requests)
                 );
                 let _ = writeln!(
@@ -484,6 +528,7 @@ pub fn generate(plan: &Plan, requests: &[RuntimeRequest]) -> HostrixResult<Strin
         }
     }
     // Before the project: kept from a build to the next.
+    text.push_str(&packages(plan));
     text.push_str(&beside(plan.build.as_deref().unwrap_or_default(), requests));
     // The application writes to its own folder: Laravel, Rails, Next.js… do
     // not start otherwise. Its user has a name, that Java asks for.

@@ -32,7 +32,7 @@ pub(crate) fn code(text: &str) -> String {
 }
 
 /// The dependencies that `mix`, a `mix.exs` without its comments, names.
-fn dependencies(mix: &str) -> Vec<&str> {
+pub(crate) fn dependencies(mix: &str) -> Vec<&str> {
     mix.match_indices("{:")
         .filter_map(|(at, open)| {
             let rest = &mix[at + open.len()..];

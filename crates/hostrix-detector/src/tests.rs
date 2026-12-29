@@ -741,6 +741,26 @@ mod python {
         "import os\nos.environ.setdefault('DJANGO_SETTINGS_MODULE', 'mysite.settings')\n";
 
     #[test]
+    fn what_a_library_needs_beside_it() {
+        let build = |list: &str| {
+            let files = [
+                ("requirements.txt", list),
+                ("app.py", "from flask import Flask\napp = Flask(__name__)\n"),
+            ];
+            let (_tmp, dir) = project("sounds", &files);
+            python(&dir).hints.build.unwrap()
+        };
+        assert!(
+            build("flask\npydub\n")
+                .ends_with(" && pip install --user 'audioop-lts; python_version >= \"3.13\"'")
+        );
+        assert!(
+            build("flask\nplaywright\n")
+                .ends_with(" && PLAYWRIGHT_BROWSERS_PATH=0 playwright install chromium")
+        );
+    }
+
+    #[test]
     fn a_django_site_with_pip_and_gunicorn() {
         let (_tmp, dir) = project(
             "site",

@@ -238,6 +238,27 @@ PROJECTS = {
                "public/index.php": '<?php echo "Hello ", class_exists("Redis"), function_exists("gd_info");\n'},
         says="Hello 11", modes=("container",)),
     "php": Project(files={"index.php": '<?php echo "Hello PHP";\n'}, says="Hello PHP"),
+    # With programs of the system, that its image has.
+    "programs": Project(
+        files={"requirements.txt": "flask\nweasyprint\npytesseract\npdf2image\npydub\n",
+               "app.py": "import pdf2image\nimport pydub.utils\nimport pytesseract\nimport weasyprint\n"
+                         "from flask import Flask\n\napp = Flask(__name__)\n\n\n"
+                         '@app.route("/")\ndef hello():\n'
+                         '    pdf = weasyprint.HTML(string="<h1>Written</h1>").write_pdf()\n'
+                         "    read = pytesseract.image_to_string(pdf2image.convert_from_bytes(pdf)[0])\n"
+                         '    return "Hello " + read.strip() + " " + str(pydub.utils.which("ffmpeg"))\n'},
+        says="Hello Written /usr/bin/ffmpeg", modes=("container",)),
+    "puppeteer": Project(
+        files={"package.json": '{"name": "app", "scripts": {"start": "node index.js"}, "dependencies": {"puppeteer": "^24"}}\n',
+               "index.js": 'const puppeteer = require("puppeteer");\n'
+                           'require("http").createServer(async (_, response) => {\n'
+                           '  const browser = await puppeteer.launch({ args: ["--no-sandbox"] });\n'
+                           "  const page = await browser.newPage();\n"
+                           '  await page.setContent("<title>Hello browser</title>");\n'
+                           "  response.end(await page.title());\n"
+                           "  await browser.close();\n"
+                           "}).listen(process.env.PORT);\n"},
+        says="Hello browser", modes=("container",)),
     # Ruby.
     # Its gems come ready for the Ruby of their time only.
     "sinatra-pinned": Project(

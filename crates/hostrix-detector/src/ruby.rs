@@ -23,7 +23,7 @@ const FRAMEWORKS: &[(&str, &str)] = &[
 ];
 
 /// The gems the `Gemfile` names.
-fn gems(gemfile: &str) -> Vec<String> {
+pub(crate) fn gems(gemfile: &str) -> Vec<String> {
     gemfile
         .lines()
         .map(str::trim)

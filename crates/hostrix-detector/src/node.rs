@@ -751,7 +751,12 @@ pub(crate) fn detect_in(dir: &Path, whole: Option<&Path>) -> HostrixResult<Optio
     hints.build = if whole.is_some() {
         made
     } else {
-        let install = install(at, pm, &called);
+        let mut install = install(at, pm, &called);
+        // In production, not for the tests alone.
+        let driven = package.get("dependencies");
+        if driven.is_some_and(|of| of.get("playwright").is_some()) {
+            install = format!("{install} && {}", crate::packages::PLAYWRIGHT);
+        }
         Some(match made {
             Some(made) => format!("{install} && {made}"),
             None => install,

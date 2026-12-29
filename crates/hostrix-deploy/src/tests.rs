@@ -469,10 +469,60 @@ mod modes {
     );
 
     #[test]
+    fn what_the_server_lacks_is_in_a_container() {
+        let (_d, plan, requests) = plan_of(&[APP, ("requirements.txt", "pytesseract\n")]);
+        let lacking = ["tesseract-ocr".to_owned()];
+        let choose = |plan: &Plan, engine, lacking: &[String]| {
+            let server = server(engine, true);
+            select(None, plan, false, &requests, &server, lacking, |_| {
+                Err(None)
+            })
+        };
+        let chosen = choose(&plan, true, &[]).unwrap();
+        assert_eq!(chosen.mode, ExecutionMode::Native);
+
+        let chosen = choose(&plan, true, &lacking).unwrap();
+        assert_eq!(chosen.mode, ExecutionMode::Container);
+        assert!(chosen.base_image.is_some());
+        let why = chosen.reasons.last().unwrap();
+        assert!(
+            why.contains("tesseract-ocr (pytesseract in the packages of Python)"),
+            "{why}"
+        );
+
+        // It is only thought to need it.
+        let chosen = choose(&plan, false, &lacking).unwrap();
+        assert_eq!(chosen.mode, ExecutionMode::Native);
+        let why = chosen.reasons.last().unwrap();
+        assert!(why.contains("`apt-get install tesseract-ocr`"), "{why}");
+
+        // Its processes are on the other servers.
+        let mut spread = plan.clone();
+        spread.placement.nodes = true;
+        let chosen = choose(&spread, true, &lacking).unwrap();
+        assert_eq!(chosen.mode, ExecutionMode::Native);
+
+        // It says it needs it.
+        let (_d, asked, _) = plan_of(&[APP, ("Aptfile", "tesseract-ocr\n")]);
+        let error = choose(&asked, false, &lacking).unwrap_err().to_string();
+        assert!(error.contains("`apt-get install tesseract-ocr`"), "{error}");
+        assert!(choose(&asked, true, &lacking).is_ok());
+    }
+
+    #[test]
     fn the_first_that_speaks_decides() {
         let (_d, plan, requests) = plan_of(&[APP]);
         let none = |_: &_| Err(None);
-        let chosen = select(None, &plan, false, &requests, &server(true, true), none).unwrap();
+        let chosen = select(
+            None,
+            &plan,
+            false,
+            &requests,
+            &server(true, true),
+            &[],
+            none,
+        )
+        .unwrap();
         assert_eq!(
             (chosen.mode, chosen.decided_by),
             (ExecutionMode::Native, Decider::Server)
@@ -484,7 +534,16 @@ mod modes {
                 .any(|r| r.contains("python 3.13.9 is on the server"))
         );
 
-        let chosen = select(None, &plan, false, &requests, &server(true, false), none).unwrap();
+        let chosen = select(
+            None,
+            &plan,
+            false,
+            &requests,
+            &server(true, false),
+            &[],
+            none,
+        )
+        .unwrap();
         assert_eq!(
             (chosen.mode, chosen.decided_by),
             (ExecutionMode::Container, Decider::Server)
@@ -494,7 +553,7 @@ mod modes {
             Some("docker.io/library/python:latest")
         );
 
-        let chosen = select(None, &plan, true, &requests, &server(true, true), none).unwrap();
+        let chosen = select(None, &plan, true, &requests, &server(true, true), &[], none).unwrap();
         assert_eq!(
             (chosen.mode, chosen.decided_by),
             (ExecutionMode::Container, Decider::Project)
@@ -506,6 +565,7 @@ mod modes {
             true,
             &requests,
             &server(true, true),
+            &[],
             none,
         )
         .unwrap();
@@ -519,16 +579,43 @@ mod modes {
             "hostrix.toml",
             "[app]\nstack = \"python\"\nmode = \"container\"\n[run]\ncommand = \"python3 app.py\"\n",
         )]);
-        let chosen = select(None, &plan, false, &requests, &server(true, true), none).unwrap();
+        let chosen = select(
+            None,
+            &plan,
+            false,
+            &requests,
+            &server(true, true),
+            &[],
+            none,
+        )
+        .unwrap();
         assert_eq!(
             (chosen.mode, chosen.decided_by),
             (ExecutionMode::Container, Decider::Manifest)
         );
 
-        let error = select(None, &plan, false, &requests, &server(false, true), none).unwrap_err();
+        let error = select(
+            None,
+            &plan,
+            false,
+            &requests,
+            &server(false, true),
+            &[],
+            none,
+        )
+        .unwrap_err();
         assert!(error.to_string().contains("no container engine"), "{error}");
         let (_d, plan, requests) = plan_of(&[APP]);
-        let error = select(None, &plan, false, &requests, &server(false, false), none).unwrap_err();
+        let error = select(
+            None,
+            &plan,
+            false,
+            &requests,
+            &server(false, false),
+            &[],
+            none,
+        )
+        .unwrap_err();
         assert!(
             error.to_string().contains("no container engine"),
             "nothing can run it: {error}"
