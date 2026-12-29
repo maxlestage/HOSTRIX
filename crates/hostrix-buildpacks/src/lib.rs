@@ -177,7 +177,14 @@ fn by_stack(plan: &Plan) -> Buildpack {
         Stack::Rythme => interpreted("rythme", &[("NO_COLOR", "1")], &[".cache"]),
         Stack::Static => Buildpack {
             name: "static",
-            env: &[("NO_COLOR", "1")],
+            env: &[
+                ("NO_COLOR", "1"),
+                // Hugo and MkDocs come with Python: see there.
+                ("PIP_DISABLE_PIP_VERSION_CHECK", "1"),
+                ("PIP_BREAK_SYSTEM_PACKAGES", "1"),
+                ("PIP_NO_WARN_SCRIPT_LOCATION", "1"),
+                ("PIP_ROOT_USER_ACTION", "ignore"),
+            ],
             package: Package::Output {
                 output: output("."),
                 alongside: &[],

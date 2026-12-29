@@ -3,7 +3,8 @@
 //! Is an instance well? Three ways to ask, each bounded in time:
 //!
 //! - **HTTP**: `GET <path>` on its port, healthy on a 2xx or 3xx status;
-//! - **TCP**: its port accepts a connection;
+//! - **TCP**: its port accepts a connection, and keeps it when the instance
+//!   is a container (its engine listens in its place);
 //! - **command**: `sh -c <command>` exits with 0 (`$PORT` is its port).
 //!
 //! [`Policy`] says how often, how long each check may take, and the
@@ -23,7 +24,7 @@ use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use hostrix_contracts::model::{HealthCheck, HealthReport};
+use hostrix_contracts::model::{ExecutionMode, HealthCheck, HealthReport};
 use hostrix_contracts::ports::{CommandCheck, HealthChecker};
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::id::InstanceId;
@@ -135,6 +136,29 @@ async fn http(path: &str, port: u16) -> Result<(), String> {
     }
 }
 
+/// How long an engine takes to say that nobody listens in a container.
+const HANGS_UP: Duration = Duration::from_millis(200);
+
+/// Whether someone listens on `port`. That of a container is held open by its
+/// engine even when nothing listens inside: it then hangs up at once, where
+/// an application waits for what it is asked, or speaks first.
+async fn tcp(port: u16, container: bool) -> Result<(), String> {
+    let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port))
+        .await
+        .map_err(|e| format!("port {port} refuses connections: {e}"))?;
+    if !container {
+        return Ok(());
+    }
+    match tokio::time::timeout(HANGS_UP, stream.read_u8()).await {
+        Err(_) | Ok(Ok(_)) => Ok(()),
+        Ok(Err(_)) => Err(
+            "nothing listens in the container: the application stopped, or it does not listen on \
+             $PORT at 0.0.0.0 (127.0.0.1 is the container alone)"
+                .to_owned(),
+        ),
+    }
+}
+
 /// Why a check did not pass.
 enum Why {
     /// This time.
@@ -222,10 +246,13 @@ async fn tried(
     let attempt = async {
         match check {
             HealthCheck::Http { path } => http(path, port).await.map_err(Why::Now),
-            HealthCheck::Tcp => tokio::net::TcpStream::connect(("127.0.0.1", port))
-                .await
-                .map(|_| ())
-                .map_err(|e| Why::Now(format!("port {port} refuses connections: {e}"))),
+            HealthCheck::Tcp => {
+                let container = context.instance.as_ref().is_some_and(|(all, one)| {
+                    all.get(*one)
+                        .is_ok_and(|instance| instance.mode == ExecutionMode::Container)
+                });
+                tcp(port, container).await.map_err(Why::Now)
+            }
             HealthCheck::Command { command: text } => command(text, port, context).await,
         }
     };

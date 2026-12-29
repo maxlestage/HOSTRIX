@@ -506,7 +506,7 @@ mod images {
         );
         assert!(text.contains("RUN npm ci && npm run build\n"));
         assert!(
-            text.contains("ENV PORT=8080 HOST=0.0.0.0 NODE_ENV=production\n"),
+            text.contains("ENV PORT=8080 HOST=0.0.0.0 NODE_ENV=production AUTH_TRUST_HOST=true\n"),
             "after its build, that needs its development packages: {text}"
         );
         assert!(
@@ -1041,6 +1041,11 @@ async fn images_and_health_reach_the_docker_api() {
     assert_eq!(listed, expected);
     assert!(engine.remove_image(&old).await.unwrap());
     assert!(!engine.remove_image(&old).await.unwrap());
+    // Not while another image arrives, for this engine or another client of it.
+    let other = DockerEngine::connect(socket.to_str().unwrap()).unwrap();
+    let arriving = other.arriving.read().await;
+    assert_eq!(engine.prune_images().await.unwrap(), 0);
+    drop(arriving);
     assert_eq!(engine.prune_images().await.unwrap(), 4096);
 
     // A build pulls its base images again.

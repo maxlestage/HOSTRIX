@@ -21,7 +21,8 @@
 //!   closes;
 //! - the instances learn who asked: `X-Forwarded-For` (the address of the
 //!   client, replacing what a client could have written there),
-//!   `X-Forwarded-Proto` and `X-Forwarded-Host`, and `X-Request-Id` (kept
+//!   `X-Forwarded-Proto` and `X-Forwarded-Host` (`Forwarded` and the other
+//!   `X-Forwarded-…` of a client are removed), and `X-Request-Id` (kept
 //!   when given, made otherwise, and answered);
 //! - text answers (HTML, CSS, JavaScript, JSON, SVG…) are **compressed**
 //!   with gzip, as they stream, for clients that accept it, unless the
@@ -118,6 +119,7 @@ const HOP_BY_HOP: [HeaderName; 8] = [
 ];
 
 const X_FORWARDED_FOR: HeaderName = HeaderName::from_static("x-forwarded-for");
+const X_REAL_IP: HeaderName = HeaderName::from_static("x-real-ip");
 const X_FORWARDED_PROTO: HeaderName = HeaderName::from_static("x-forwarded-proto");
 const X_FORWARDED_HOST: HeaderName = HeaderName::from_static("x-forwarded-host");
 const X_REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
@@ -315,6 +317,21 @@ fn strip_hop_by_hop(headers: &mut HeaderMap) {
         .filter_map(|name| HeaderName::from_bytes(name.trim().as_bytes()).ok())
         .collect();
     for name in named.iter().chain(HOP_BY_HOP.iter()) {
+        headers.remove(name);
+    }
+}
+
+/// Removes what a visitor claims of the way it came: the applications believe
+/// these headers, that the proxy alone writes.
+fn strip_claims(headers: &mut HeaderMap) {
+    let claims =
+        |name: &str| name == "forwarded" || name == "x-real-ip" || name.starts_with("x-forwarded-");
+    let claimed: Vec<HeaderName> = headers
+        .keys()
+        .filter(|name| claims(name.as_str()))
+        .cloned()
+        .collect();
+    for name in claimed {
         headers.remove(name);
     }
 }
@@ -1218,11 +1235,13 @@ impl HttpProxy {
         // asked.
         let headers = request.headers_mut();
         strip_hop_by_hop(headers);
+        strip_claims(headers);
         if let Ok(value) = HeaderValue::from_str(&host) {
             headers.insert(header::HOST, value.clone());
             headers.insert(X_FORWARDED_HOST, value);
         }
         if let Ok(value) = HeaderValue::from_str(&peer.ip().to_canonical().to_string()) {
+            headers.insert(X_REAL_IP, value.clone());
             headers.insert(X_FORWARDED_FOR, value);
         }
         headers.insert(

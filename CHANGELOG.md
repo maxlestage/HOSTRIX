@@ -68,6 +68,12 @@ it publishes it as a GitHub release of this repository only when
   until the backup, that may take hours, was over, and the database was said not to run.
 - **The first containers of a server can start together**: one of them could fail, "network
   already exists".
+- **An application in a container goes online once it listens.** Its port is held open by Docker
+  even when the application stopped at once, or listens on `127.0.0.1` inside the container: the
+  release was taken for a good one, and visitors got an error (502). Now the deployment fails, says
+  why, and the release before stays. An application with a `health.path` was never concerned.
+- **Two images can be built at the same time**: the cleaning at the end of a deployment broke the
+  build of another ("lease does not exist").
 - **Dockerfiles that need BuildKit are built**: `RUN --mount`, `COPY --chmod`, here-documents,
   `# syntax=`, `TARGETARCH`… were refused. They are held within `[builds]` like the others, and
   what `--mount=type=cache` keeps is never shared between applications. The installer adds the
@@ -95,6 +101,11 @@ it publishes it as a GitHub release of this repository only when
   - **Angular, Docusaurus, VitePress, Eleventy, Hexo, Vue CLI**, and the exports of Next.js, Nuxt
     and React Router are served as the plain files they are, from where their tool puts them. An
     Express or Fastify server that also builds its pages with Vite is started, not left out;
+  - **Hugo** is brought when the server has none (`HUGO_VERSION` in `[build.env]` says which), and
+    Jekyll gets Ruby;
+  - **the frameworks believe the proxy of HOSTRIX**, that removes what a visitor claims in
+    `Forwarded` or `X-Forwarded-…`: Angular's server refused every visitor (400), Auth.js every
+    sign-in, and Spring Boot, .NET and, in a container, Uvicorn and Gunicorn sent back to `http`;
   - the server of PHP answers four visitors at once instead of one, and a PHP project without a
     `public/` folder no longer shows its `.env` or its `hostrix.toml` to those who ask.
 - **Sites of plain files are served by HOSTRIX itself**, without Python on the server. The address

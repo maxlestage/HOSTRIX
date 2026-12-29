@@ -113,6 +113,23 @@ fn the_newest_matching_version_is_chosen() {
     assert!(Runtime::Dotnet.is_lts(&v("10.0.0")));
 }
 
+/// What builds a site is in a language too.
+#[test]
+fn a_generator_of_sites_brings_its_language() {
+    let of = |files: &[(&str, &str)]| -> Vec<Runtime> {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, text) in files {
+            std::fs::write(dir.path().join(name), text).unwrap();
+        }
+        let asked = requests(dir.path(), Stack::Static).unwrap();
+        asked.into_iter().map(|request| request.runtime).collect()
+    };
+    assert_eq!(of(&[("hugo.yaml", "")]), [Runtime::Python]);
+    assert_eq!(of(&[("config.toml", "baseURL = '/'")]), [Runtime::Python]);
+    assert_eq!(of(&[("_config.yml", ""), ("Gemfile", "")]), [Runtime::Ruby]);
+    assert!(of(&[("index.html", "")]).is_empty());
+}
+
 /// A project of .NET says its version in a file of its own.
 #[test]
 fn the_version_of_the_project_is_the_one_asked() {

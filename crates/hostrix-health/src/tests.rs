@@ -376,3 +376,33 @@ fn a_policy_comes_from_the_plan() {
         (2, 5)
     );
 }
+
+/// As Docker does when nothing listens in the container.
+#[tokio::test]
+async fn a_port_held_open_by_an_engine_is_not_an_application() {
+    let engine = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = engine.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((stream, _)) = engine.accept().await {
+            drop(stream);
+        }
+    });
+    let error = tcp(port, true).await.unwrap_err();
+    assert!(error.contains("0.0.0.0"), "{error}");
+    // A native instance has nobody in its place.
+    tcp(port, false).await.unwrap();
+
+    // One that waits for a question, one that speaks first.
+    for greeting in [None, Some(b"220 ready\r\n")] {
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = server.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (mut stream, _) = server.accept().await.unwrap();
+            if let Some(greeting) = greeting {
+                stream.write_all(greeting).await.unwrap();
+            }
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        });
+        tcp(port, true).await.unwrap();
+    }
+}

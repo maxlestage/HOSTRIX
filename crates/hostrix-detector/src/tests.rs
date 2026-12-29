@@ -1512,7 +1512,8 @@ mod static_site {
             (
                 &[("hugo.toml", "baseURL = '/'")],
                 "hugo",
-                "hugo --minify",
+                "{ command -v hugo >/dev/null || pip install --user \
+                 \"hugo${HUGO_VERSION:+==$HUGO_VERSION}\"; } && hugo --minify",
                 "public",
             ),
             (
@@ -1536,7 +1537,8 @@ mod static_site {
                     ("Gemfile", "gem 'jekyll'\n"),
                 ],
                 "jekyll",
-                "bundle install && bundle exec jekyll build",
+                "bundle config set --local path vendor/bundle && bundle install && \
+                 bundle exec jekyll build",
                 "_site",
             ),
         ];

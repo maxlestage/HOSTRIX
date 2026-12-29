@@ -124,6 +124,12 @@ Node.js, `RAILS_ENV` et `RACK_ENV` pour Ruby, `APP_ENV=prod` pour Symfony, et
 démarre pas sans sa clé : mettez `RAILS_MASTER_KEY` (le contenu de
 `config/master.key`) ou `SECRET_KEY_BASE` dans les [secrets](#secrets).
 
+Elle est aussi prévenue de croire le proxy de HOSTRIX, qui dit qui demande, pour
+quel nom et si c'est en HTTPS, et retire ce qu'un visiteur en prétend : Angular,
+Auth.js, Spring Boot, .NET, et dans un conteneur Uvicorn et Gunicorn, écrivent
+alors les bonnes adresses. Laravel, Django et Express se règlent dans leur code
+(`trustProxies`, `SECURE_PROXY_SSL_HEADER`, `trust proxy`).
+
 ## Le `hostrix.toml` d'un dépôt
 
 Facultatif, à la racine du dépôt, pour dire ce que la détection ne peut

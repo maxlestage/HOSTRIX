@@ -116,6 +116,12 @@ at once). A [variable](#variables) of yours wins. In production,
 Rails does not start without its key: put `RAILS_MASTER_KEY` (the content of
 `config/master.key`) or `SECRET_KEY_BASE` in the [secrets](#secrets).
 
+It is also told to believe the proxy of HOSTRIX, which says who asks, for which
+name and whether over HTTPS, and removes what a visitor claims of it: Angular,
+Auth.js, Spring Boot, .NET, and in a container Uvicorn and Gunicorn, then write
+the right addresses. Laravel, Django and Express are told in their own code
+(`trustProxies`, `SECURE_PROXY_SSL_HEADER`, `trust proxy`).
+
 ## `hostrix.toml` of a repository
 
 Optional, at the root of the repository, to say what detection cannot guess.
