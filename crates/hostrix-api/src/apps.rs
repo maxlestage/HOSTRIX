@@ -810,6 +810,65 @@ async fn set_strategy(req: Request) -> Result<Json<StrategyView>, ApiError> {
     Ok(Json(strategy_view(&req, app.id).await?))
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OnNodesBody {
+    nodes: Option<bool>,
+}
+
+#[derive(Debug, Serialize)]
+struct OnNodesView {
+    /// What people chose over `hostrix.toml`; `None`: as it says.
+    #[serde(rename = "override")]
+    chosen: Option<bool>,
+    /// Whether the release running in production may go there.
+    running: Option<bool>,
+    /// How it runs: a container stays on this server.
+    mode: Option<ExecutionMode>,
+    /// The nodes there are now.
+    online: usize,
+}
+
+async fn on_nodes_view(req: &Request, app: AppId) -> HostrixResult<OnNodesView> {
+    let stores = &state(req).stores;
+    let production = stores.environments().production(app).await?;
+    let running = match production.current_release {
+        Some(release) => {
+            let release = stores.releases().get(release).await?;
+            hostrix_release::ReleaseConfig::parse(&release.config).ok()
+        }
+        None => None,
+    };
+    let nodes = stores.nodes().list().await?;
+    Ok(OnNodesView {
+        chosen: stores.apps().on_nodes(app).await?,
+        running: running.as_ref().map(|c| c.placement.nodes),
+        mode: running.map(|c| c.mode),
+        online: nodes.iter().filter(|node| node.state == "online").count(),
+    })
+}
+
+async fn get_on_nodes(req: Request) -> Result<Json<OnNodesView>, ApiError> {
+    let (_, app) = on_app(&req, Permission::ViewApps).await?;
+    Ok(Json(on_nodes_view(&req, app.id).await?))
+}
+
+async fn set_on_nodes(req: Request) -> Result<Json<OnNodesView>, ApiError> {
+    let (who, app) = on_app(&req, Permission::ManageApps).await?;
+    let input: OnNodesBody = body(&req).await?;
+    let apps = state(&req).stores.apps();
+    apps.set_on_nodes(app.id, input.nodes).await?;
+    audit(
+        &req,
+        who.user.id,
+        "app.nodes",
+        &app,
+        serde_json::json!({ "nodes": input.nodes }),
+    )
+    .await;
+    Ok(Json(on_nodes_view(&req, app.id).await?))
+}
+
 async fn list_releases(req: Request) -> Result<Json<Vec<hostrix_release::ReleaseView>>, ApiError> {
     let (_, app) = on_app(&req, Permission::ViewApps).await?;
     let stores = &state(&req).stores;
@@ -1015,6 +1074,10 @@ pub fn routes(app: &mut App) {
         .doc(crate::openapi::operation("GET", "/v1/apps/:id/canary"));
     app.post("/v1/apps/:id/canary", decide_canary)
         .doc(crate::openapi::operation("POST", "/v1/apps/:id/canary"));
+    app.get("/v1/apps/:id/nodes", get_on_nodes)
+        .doc(crate::openapi::operation("GET", "/v1/apps/:id/nodes"));
+    app.put("/v1/apps/:id/nodes", set_on_nodes)
+        .doc(crate::openapi::operation("PUT", "/v1/apps/:id/nodes"));
     app.get("/v1/apps/:id/strategy", get_strategy)
         .doc(crate::openapi::operation("GET", "/v1/apps/:id/strategy"));
     app.put("/v1/apps/:id/strategy", set_strategy)

@@ -549,6 +549,46 @@ impl AppStore<'_> {
         Ok(found.and_then(|c| serde_json::from_value(serde_json::Value::String(c.strategy)).ok()))
     }
 
+    /// Whether people chose that `app` goes on the nodes; `None`: as its
+    /// `hostrix.toml` says.
+    pub async fn on_nodes(&self, app: AppId) -> HostrixResult<Option<bool>> {
+        let found = NodeChoice::query()
+            .filter(NodeChoice::APP.eq(app))
+            .first(self.0.db())
+            .await
+            .map_err(db_error)?;
+        Ok(found.map(|choice| choice.nodes))
+    }
+
+    /// Chooses whether `app` goes on the nodes (`None`: as its
+    /// `hostrix.toml` says).
+    pub async fn set_on_nodes(&self, app: AppId, nodes: Option<bool>) -> HostrixResult<()> {
+        self.get(app).await?;
+        let now = self.0.now();
+        self.0
+            .database()
+            .transaction(|tx| {
+                Box::pin(async move {
+                    NodeChoice::delete_many()
+                        .filter(NodeChoice::APP.eq(app))
+                        .execute(tx)
+                        .await?;
+                    if let Some(nodes) = nodes {
+                        let mut choice = NodeChoice {
+                            id: 0,
+                            app,
+                            nodes,
+                            updated_at: now,
+                        };
+                        choice.insert(tx).await?;
+                    }
+                    Ok(())
+                })
+            })
+            .await
+            .map_err(db_error)
+    }
+
     /// Whether `app` may be fetched from its repository with the rights of the
     /// GitHub App.
     pub async fn repository_given(&self, app: &App) -> HostrixResult<bool> {
@@ -693,6 +733,10 @@ impl AppStore<'_> {
                         .await?;
                     StrategyChoice::delete_many()
                         .filter(StrategyChoice::APP.eq(id))
+                        .execute(tx)
+                        .await?;
+                    NodeChoice::delete_many()
+                        .filter(NodeChoice::APP.eq(id))
                         .execute(tx)
                         .await?;
                     // They hold what it said: they go with it.
@@ -1063,7 +1107,40 @@ impl RepairStore<'_> {
 pub struct NodeStore<'a>(&'a Stores);
 
 impl NodeStore<'_> {
-    /// Registers the node `name`, never heard from yet.
+    /// Whether the node `name` can be registered: no node has this name, or
+    /// one had it until it was revoked, and keeps no volume.
+    pub async fn free(&self, name: &str) -> HostrixResult<Option<NodeRecord>> {
+        let found = NodeRecord::query()
+            .filter(NodeRecord::NAME.eq(name))
+            .first(self.0.db())
+            .await
+            .map_err(db_error)?;
+        let Some(before) = found else {
+            return Ok(None);
+        };
+        if before.state != REVOKED {
+            return Err(HostrixError::Conflict(format!(
+                "the node {name} is already registered: revoke it first"
+            )));
+        }
+        // The volumes are on the machine before: found empty on another one,
+        // their applications would start as new.
+        let kept = VolumeHome::query()
+            .filter(VolumeHome::NODE.eq(name))
+            .first(self.0.db())
+            .await
+            .map_err(db_error)?;
+        match kept {
+            None => Ok(Some(before)),
+            Some(home) => Err(HostrixError::Conflict(format!(
+                "the node {name}, revoked, keeps the volume {} of an application: give this machine another name",
+                home.volume
+            ))),
+        }
+    }
+
+    /// Registers the node `name`, never heard from yet. Nothing of one
+    /// revoked, that had this name, is its own.
     pub async fn register(&self, name: &str, by: Option<UserId>) -> HostrixResult<NodeRecord> {
         let mut node = NodeRecord {
             id: 0,
@@ -1077,6 +1154,23 @@ impl NodeStore<'_> {
             last_seen_at: None,
             registered_by: by,
         };
+        if let Some(before) = self.free(name).await? {
+            node.id = before.id;
+            node.update(self.0.db()).await.map_err(db_error)?;
+            let mut settings = self.settings(name).await?;
+            if settings.id != 0 {
+                settings.labels = "{}".to_owned();
+                settings.held = false;
+                settings.reason = None;
+                self.set_settings(settings).await?;
+            }
+            NodeMachine::delete_many()
+                .filter(NodeMachine::NODE.eq(name))
+                .execute(self.0.db())
+                .await
+                .map_err(db_error)?;
+            return Ok(node);
+        }
         match node.insert(self.0.db()).await {
             Ok(()) => Ok(node),
             Err(e) if e.is_unique_violation() => Err(HostrixError::Conflict(format!(

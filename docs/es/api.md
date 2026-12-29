@@ -344,6 +344,8 @@ Sin él, la respuesta es 403, exista o no la aplicación.
 | `PUT /v1/apps/:id/environments/:env/bounds` | deploy |
 | `GET /v1/apps/:id/autoscaling` | view_apps |
 | `PUT /v1/apps/:id/autoscaling` | deploy |
+| `GET /v1/apps/:id/nodes` | view_apps |
+| `PUT /v1/apps/:id/nodes` | manage_apps |
 | `GET /v1/apps/:id/strategy` | view_apps |
 | `PUT /v1/apps/:id/strategy` | manage_apps |
 | `GET /v1/apps/:id/canary` | view_apps |
@@ -356,6 +358,8 @@ Sin él, la respuesta es 403, exista o no la aplicación.
 | `POST /v1/apps/:id/edge/purge` | deploy |
 | `GET /v1/nodes` | manage_settings |
 | `POST /v1/nodes` | manage_settings |
+| `POST /v1/nodes/invitations` | manage_settings |
+| `POST /v1/nodes/join` | público |
 | `DELETE /v1/nodes/:name` | manage_settings |
 | `POST /v1/nodes/:name/drain` | manage_settings |
 | `POST /v1/nodes/:name/reintegrate` | manage_settings |

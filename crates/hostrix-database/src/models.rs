@@ -864,6 +864,23 @@ pub struct StrategyChoice {
     pub updated_at: DateTime<Utc>,
 }
 
+/// Whether an application goes on the nodes, chosen over its
+/// `hostrix.toml`.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "node_choices")]
+pub struct NodeChoice {
+    /// The record.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// The application.
+    #[memoire(unique)]
+    pub app: AppId,
+    /// Whether it does.
+    pub nodes: bool,
+    /// When it was chosen.
+    pub updated_at: DateTime<Utc>,
+}
+
 /// The repository an application may be fetched from with the rights of the
 /// GitHub App, by who could decide it. Another one is fetched as anybody
 /// does: the App reaches repositories not everybody here may read.

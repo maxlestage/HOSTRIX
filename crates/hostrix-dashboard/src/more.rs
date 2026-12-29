@@ -283,6 +283,17 @@ impl Dashboard {
         );
     }
 
+    /// The node `name` is no longer one: refused from now on.
+    pub fn revoke_node(&mut self, name: &str) {
+        self.managing.armed = None;
+        self.ask(
+            Key::NodeChanged,
+            "DELETE",
+            format!("/v1/nodes/{}", model::encode(name)),
+            None,
+        );
+    }
+
     /// Sends a test to every channel of the alerts.
     pub fn test_alerts(&mut self) {
         self.said = None;
@@ -411,6 +422,7 @@ impl Dashboard {
             Key::Address => self.address_data(&answer),
             key @ (Key::ChannelAdded | Key::ChannelRemoved) => self.channel_data(&key, &answer),
             key @ (Key::Supply | Key::SupplyChosen) => self.supply_data(&key, &answer),
+            Key::Invited => self.joining_data(&answer),
             key @ (Key::Destination | Key::DestinationAsked) => {
                 self.destination_data(&key, &answer);
             }

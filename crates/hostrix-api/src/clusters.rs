@@ -14,7 +14,7 @@
 //! - `DELETE /v1/clusters/:cluster/orders/:order`: cancels one not given yet;
 //! - `GET /v1/uplink`: how this server is joined to a global one.
 //!
-//! Without `[cluster] listen`, there is none: `503`. Audited, never with the
+//! Without `[cluster]`, there is none: `503`. Audited, never with the
 //! keys.
 
 use std::time::Duration;

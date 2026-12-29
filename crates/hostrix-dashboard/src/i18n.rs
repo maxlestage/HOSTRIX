@@ -805,10 +805,78 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
     ("Deploy", "Déployer", "Desplegar"),
     ("Nodes", "Nœuds", "Nodos"),
     (
-        "This server runs alone: no node. A cluster starts with [cluster] in its configuration.",
-        "Ce serveur tourne seul : aucun nœud. Un cluster commence par [cluster] dans sa configuration.",
-        "Este servidor funciona solo: ningún nodo. Un clúster empieza con [cluster] en su configuración.",
+        "This server runs alone: no node. Others can run the applications with it, and take over what one of them ran when it stops.",
+        "Ce serveur tourne seul : aucun nœud. D'autres peuvent faire tourner les applications avec lui, et reprendre celles de l'un d'eux quand il s'arrête.",
+        "Este servidor funciona solo: ningún nodo. Otros pueden ejecutar las aplicaciones con él, y retomar las de uno de ellos cuando se detiene.",
     ),
+    ("Have nodes", "Avoir des nœuds", "Tener nodos"),
+    (
+        "No longer have nodes",
+        "Ne plus avoir de nœuds",
+        "Dejar de tener nodos",
+    ),
+    ("Look them up", "Les chercher", "Buscarlas"),
+    (
+        "No longer look them up",
+        "Ne plus les chercher",
+        "Dejar de buscarlas",
+    ),
+    (
+        "Who may change the settings of this server can turn it on here.",
+        "Qui peut changer les réglages de ce serveur peut les activer ici.",
+        "Quien puede cambiar los ajustes de este servidor puede activarlos aquí.",
+    ),
+    ("Where it runs", "Où elle tourne", "Dónde se ejecuta"),
+    (
+        "In a container: those stay on this server.",
+        "Dans un conteneur : ceux-là restent sur ce serveur.",
+        "En un contenedor: esos se quedan en este servidor.",
+    ),
+    (
+        "On the nodes, and on this server when none can take it.",
+        "Sur les nœuds, et sur ce serveur quand aucun ne peut la prendre.",
+        "En los nodos, y en este servidor cuando ninguno puede tomarla.",
+    ),
+    ("On this server.", "Sur ce serveur.", "En este servidor."),
+    (
+        "On the nodes too",
+        "Aussi sur les nœuds",
+        "También en los nodos",
+    ),
+    (
+        "On this server only",
+        "Seulement sur ce serveur",
+        "Solo en este servidor",
+    ),
+    (
+        "As its hostrix.toml says",
+        "Comme le dit son hostrix.toml",
+        "Como dice su hostrix.toml",
+    ),
+    (
+        "It counts from its next deployment.",
+        "Cela compte à son prochain déploiement.",
+        "Cuenta a partir de su próximo despliegue.",
+    ),
+    ("{} is there.", "{} est là.", "{} ya está."),
+    ("Add a machine", "Ajouter une machine", "Añadir una máquina"),
+    (
+        "Another server, new, with the same kind of processor. It opens no port: it calls this one.",
+        "Un autre serveur, neuf, avec le même type de processeur. Il n'ouvre aucun port : c'est lui qui appelle celui-ci.",
+        "Otro servidor, nuevo, con el mismo tipo de procesador. No abre ningún puerto: es él quien llama a este.",
+    ),
+    (
+        "Copies of the databases too",
+        "Copies des bases aussi",
+        "Copias de las bases también",
+    ),
+    ("Give me the line", "Donner la ligne", "Dar la línea"),
+    (
+        "Run this line on the machine that will be {}, as root: in the console of its provider, or as its start-up script when it is made. It works once, within an hour: keep it for yourself.",
+        "Lancez cette ligne sur la machine qui sera {}, en root : dans la console de son fournisseur, ou comme script de démarrage à sa création. Elle marche une fois, pendant une heure : gardez-la pour vous.",
+        "Ejecute esta línea en la máquina que será {}, como root: en la consola de su proveedor, o como script de arranque al crearla. Sirve una vez, durante una hora: guárdela para usted.",
+    ),
+    ("Waiting for it…", "On l'attend…", "Esperándola…"),
     ("never", "jamais", "nunca"),
     (
         "{} instance(s) · last heard {}",
@@ -870,9 +938,9 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
         "Una cada {} horas.",
     ),
     (
-        "The keys of the server do not go with them: without its folder of secrets, they restore nothing. Set passphrase in [backups].",
-        "Les clés du serveur ne partent pas avec elles : sans son dossier de secrets, elles ne restaurent rien. Mettez passphrase dans [backups].",
-        "Las claves del servidor no van con ellas: sin su carpeta de secretos, no restauran nada. Ponga passphrase en [backups].",
+        "The keys of the server do not go with them: without its folder of secrets, they restore nothing. A passphrase would seal them in: it is asked when a bucket is chosen here, or is that of [backups].",
+        "Les clés du serveur ne partent pas avec elles : sans son dossier de secrets, elles ne restaurent rien. Une phrase secrète les y scellerait : elle est demandée quand un bucket est choisi ici, ou c'est celle de [backups].",
+        "Las claves del servidor no van con ellas: sin su carpeta de secretos, no restauran nada. Una frase secreta las sellaría en ellas: se pide al elegir aquí un bucket, o es la de [backups].",
     ),
     (
         "No longer send them there",
@@ -1080,9 +1148,9 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
     ("going on", "en cours", "en curso"),
     ("Notifications", "Notifications", "Notificaciones"),
     (
-        "No channel to show: none is configured ([alerts] in the configuration), or this account may not see them.",
-        "Aucun canal à montrer : aucun n'est configuré ([alerts] dans la configuration), ou ce compte ne peut pas les voir.",
-        "Ningún canal que mostrar: ninguno está configurado ([alerts] en la configuración), o esta cuenta no puede verlos.",
+        "This account may not see who is told.",
+        "Ce compte ne peut pas voir qui est prévenu.",
+        "Esta cuenta no puede ver a quién se avisa.",
     ),
     ("Sent to: {}", "Envoyées à : {}", "Enviadas a: {}"),
     (
@@ -1250,9 +1318,9 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
     ),
     ("Backup", "Sauvegarde", "Copia de seguridad"),
     (
-        "No backup destination is configured ([backups] in the configuration).",
-        "Aucune destination de sauvegarde n'est configurée ([backups] dans la configuration).",
-        "Ningún destino de copia está configurado ([backups] en la configuración).",
+        "The backups go nowhere: the page Backups says where.",
+        "Les sauvegardes ne vont nulle part : la page Sauvegardes dit où.",
+        "Las copias de seguridad no van a ninguna parte: la página Copias de seguridad dice adónde.",
     ),
     (
         "Everything reached it at {}",
@@ -1626,11 +1694,6 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
         "Este servidor no tiene bases de datos.",
     ),
     (
-        "Set enabled = true in [databases] of hostrix.toml, then restart hostrixd.",
-        "Mettez enabled = true dans [databases] de hostrix.toml, puis redémarrez hostrixd.",
-        "Ponga enabled = true en [databases] de hostrix.toml y reinicie hostrixd.",
-    ),
-    (
         "Databases belong to an organisation. An application that asks for one makes both from its settings; or make the organisation from the page Machines.",
         "Les bases de données appartiennent à une organisation. Une application qui en demande une crée les deux depuis ses réglages ; ou créez l'organisation depuis la page Machines.",
         "Las bases de datos pertenecen a una organización. Una aplicación que pide una crea las dos desde sus ajustes; o cree la organización desde la página Máquinas.",
@@ -1693,11 +1756,6 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
         "This server has no buckets.",
         "Ce serveur n'a pas de buckets.",
         "Este servidor no tiene buckets.",
-    ),
-    (
-        "Set enabled = true in [objects] of hostrix.toml, then restart hostrixd.",
-        "Mettez enabled = true dans [objects] de hostrix.toml, puis redémarrez hostrixd.",
-        "Ponga enabled = true en [objects] de hostrix.toml y reinicie hostrixd.",
     ),
     (
         "Buckets belong to an organisation. Make the first one from the page Machines.",
@@ -2346,9 +2404,9 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
     ("Vulnerabilities", "Vulnérabilités", "Vulnerabilidades"),
     ("Security", "Sécurité", "Seguridad"),
     (
-        "This server looks no vulnerability up: its settings say so ([security] vulnerabilities).",
-        "Ce serveur ne cherche aucune vulnérabilité : ses réglages le disent ([security] vulnerabilities).",
-        "Este servidor no busca ninguna vulnerabilidad: así lo dicen sus ajustes ([security] vulnerabilities).",
+        "This server looks no vulnerability up. Turned on, it asks osv.dev about the names and versions of the libraries, nothing else.",
+        "Ce serveur ne cherche aucune vulnérabilité. Activé, il demande à osv.dev ce qui est connu des noms et versions des bibliothèques, rien d'autre.",
+        "Este servidor no busca ninguna vulnerabilidad. Activado, pregunta a osv.dev por los nombres y versiones de las bibliotecas, nada más.",
     ),
     ("Look up now", "Chercher maintenant", "Buscar ahora"),
     (
@@ -2776,9 +2834,9 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
         "Enviada: llega en unos segundos",
     ),
     (
-        "This server sends none: it needs an https:// address of its own (api.public_url in its configuration).",
-        "Ce serveur n'en envoie pas : il lui faut une adresse https:// à lui (api.public_url dans sa configuration).",
-        "Este servidor no envía ninguna: necesita una dirección https:// propia (api.public_url en su configuración).",
+        "This server sends none: it needs an https:// address of its own, that the page Server gives it.",
+        "Ce serveur n'en envoie pas : il lui faut une adresse https:// à lui, que la page Serveur lui donne.",
+        "Este servidor no envía ninguna: necesita una dirección https:// propia, que la página Servidor le da.",
     ),
     ("last one {}", "la dernière {}", "la última {}"),
     (

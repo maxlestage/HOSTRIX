@@ -189,6 +189,20 @@ pub struct Volumes {
     pub volumes: Vec<Volume>,
 }
 
+/// Whether it goes on the nodes.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct OnNodes {
+    /// What was chosen here; none: as its `hostrix.toml` says.
+    #[serde(rename = "override")]
+    pub chosen: Option<bool>,
+    /// Whether what runs may go there.
+    pub running: Option<bool>,
+    /// How it runs.
+    pub mode: Option<String>,
+    /// The nodes there are now.
+    pub online: usize,
+}
+
 /// The tab.
 #[derive(Debug, Clone, Default)]
 pub struct Settings {
@@ -210,6 +224,8 @@ pub struct Settings {
     /// When a database being made was last looked at, by the clock of the
     /// page.
     pub asked_at: f64,
+    /// Whether it goes on the nodes.
+    pub on_nodes: Load<OnNodes>,
     /// Its previews.
     pub previews: Load<Vec<Preview>>,
     /// Its volumes.
@@ -224,6 +240,7 @@ pub(crate) enum Part {
     Autoscale,
     Canary,
     Needs,
+    OnNodes,
     Previews,
     Volumes,
 }
@@ -236,6 +253,7 @@ impl Dashboard {
             (Part::Autoscale, "autoscaling"),
             (Part::Canary, "canary"),
             (Part::Needs, "needs"),
+            (Part::OnNodes, "nodes"),
             (Part::Previews, "previews"),
             (Part::Volumes, "volumes"),
         ] {
@@ -270,6 +288,7 @@ impl Dashboard {
                 };
             }
             Part::Needs => renew(&mut tab.needs, answer),
+            Part::OnNodes => renew(&mut tab.on_nodes, answer),
             Part::Previews => renew(&mut tab.previews, answer),
             Part::Volumes => renew(&mut tab.volumes, answer),
         }
@@ -284,6 +303,12 @@ impl Dashboard {
         self.managing.sending = true;
         let path = format!("/v1/apps/{app}?confirm={app}");
         self.ask(Key::AppDeleted, "DELETE", path, None);
+    }
+
+    /// Whether `app` goes on the nodes; `None`: as its `hostrix.toml` says.
+    pub fn choose_nodes(&mut self, app: &str, nodes: Option<bool>) {
+        let body = serde_json::json!({ "nodes": nodes });
+        self.manage("PUT", format!("/v1/apps/{app}/nodes"), Some(body));
     }
 
     /// Decides `decision` of what `app` asks for as `key`; `None` forgets what
@@ -328,6 +353,7 @@ pub(crate) fn page(d: &mut Dashboard, ui: &mut egui::Ui) {
     canary(d, ui, &app);
     needs(d, ui, &app);
     autoscale(d, ui, &app);
+    where_it_runs(d, ui, &app);
     previews(d, ui);
     volumes(d, ui);
     ui.add_space(16.0);
@@ -373,6 +399,46 @@ fn canary(d: &mut Dashboard, ui: &mut egui::Ui, app: &str) {
         });
     });
     ui.add_space(8.0);
+}
+
+/// On this server, or on the nodes too: said once there are some, or once it
+/// was chosen.
+fn where_it_runs(d: &mut Dashboard, ui: &mut egui::Ui, app: &str) {
+    let Load::Loaded(at) = d.settings.on_nodes.clone() else {
+        return;
+    };
+    if at.online == 0 && at.chosen.is_none() && at.running != Some(true) {
+        return;
+    }
+    ui.add_space(12.0);
+    ui.label(RichText::new(t("Where it runs")).strong());
+    let now = match at.running {
+        _ if at.mode.as_deref() == Some("container") => {
+            t("In a container: those stay on this server.")
+        }
+        Some(true) => t("On the nodes, and on this server when none can take it."),
+        Some(false) => t("On this server."),
+        None => t("Nothing runs yet."),
+    };
+    ui.label(RichText::new(now).color(muted()));
+    let mut asked = None;
+    for (choice, text) in [
+        (Some(true), n("On the nodes too")),
+        (Some(false), n("On this server only")),
+        (None, n("As its hostrix.toml says")),
+    ] {
+        let one = ui.radio(at.chosen == choice, t(text));
+        if one.clicked() && at.chosen != choice && !d.managing.sending {
+            asked = Some(choice);
+        }
+    }
+    if let Some(nodes) = asked {
+        d.choose_nodes(app, nodes);
+    }
+    // Chosen, and not what runs.
+    if at.chosen.is_some() && at.running.is_some() && at.chosen != at.running {
+        ui.label(RichText::new(t("It counts from its next deployment.")).color(amber()));
+    }
 }
 
 /// The database a service asks for: made here, then followed.

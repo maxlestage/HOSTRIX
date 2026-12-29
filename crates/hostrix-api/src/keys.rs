@@ -225,7 +225,7 @@ async fn rotate(req: Request) -> Result<Json<RotatedView>, ApiError> {
             }
         }
         KeyKind::Nodes => {
-            let none = "this server has no nodes (`[cluster] listen`)";
+            let none = "this server has no nodes (`[cluster]`)";
             let nodes = state.nodes.as_ref();
             let nodes = nodes.ok_or_else(|| HostrixError::Unavailable(none.into()))?;
             let before = nodes.authority().await?.active.id;

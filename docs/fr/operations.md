@@ -766,6 +766,7 @@ hostrix provenance --key                      # la clé publique qui le vérifie
   interroge [osv.dev](https://osv.dev) chaque nuit et après chaque déploiement, sur
   ce qui tourne maintenant et pas seulement sur ce qui est construit. Les noms et
   les versions des bibliothèques quittent le serveur, rien d'autre.
+  Se choisit aussi depuis la page *Vulnérabilités* d'une application, par qui gère le serveur.
 - **Chacune est annoncée une fois** par application, à partir de `alert_from`, avec
   la version qui la corrige. Une application qui a la même dans une autre version
   de la bibliothèque n'est pas prévenue de nouveau.

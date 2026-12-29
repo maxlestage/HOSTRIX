@@ -648,8 +648,12 @@ fn an_application_is_set_and_deleted_once_its_name_is_typed() {
         serde_json::json!({ "quota": {"level": "near", "quota": 1_073_741_824, "used": 966_367_641},
             "volumes": [{"name": "uploads", "bytes": 966_367_641, "files": 12, "path": "/data"}] }),
     );
+    let on_nodes = "/v1/apps/shop/nodes";
+    let there = |chosen: serde_json::Value| serde_json::json!({ "override": chosen, "running": false, "mode": "native", "online": 2 });
+    fake.ok(on_nodes, there(serde_json::Value::Null));
     d.open_tab(AppTab::Settings);
     frame(&ctx, &mut d);
+    assert!(matches!(&d.settings.on_nodes, Load::Loaded(at) if at.online == 2));
     assert!(matches!(&d.settings.canary, Load::Loaded(Some(canary)) if canary.version == 9));
     assert!(matches!(&d.settings.volumes, Load::Loaded(kept) if kept.volumes.len() == 1));
     let Load::Loaded(now) = d.settings.autoscale.clone() else {
@@ -671,6 +675,15 @@ fn an_application_is_set_and_deleted_once_its_name_is_typed() {
     assert_eq!(titles[4], "At fixed hours (UTC): clean");
     assert_eq!(titles[5], "Folder of the application in its repository");
     assert_eq!(needs.items[5].choices.len(), 3);
+    // On the nodes too, whatever its repository says.
+    fake.ok(on_nodes, there(true.into()));
+    d.choose_nodes("shop", Some(true));
+    assert_eq!(
+        sent(&fake, "PUT", on_nodes),
+        serde_json::json!({ "nodes": true })
+    );
+    fake.ok(on_nodes, there(true.into()));
+    narrow(&mut d, &ctx);
     // Another value than the one proposed, then the first question again.
     let path = "/v1/apps/shop/needs/env.LOG_LEVEL";
     fake.ok(path, serde_json::json!({}));
@@ -1017,6 +1030,94 @@ fn the_databases_of_a_server_are_turned_on_from_its_page() {
     }
     assert!(d.supply.coming.is_none() && !d.goes_without("databases"));
     assert!(matches!(d.said, Some((true, _))), "{:?}", d.said);
+}
+
+#[test]
+fn a_machine_is_added_to_the_nodes_with_one_line() {
+    let fake = server();
+    let (mut d, ctx) = with_apps(&fake);
+    let (all, nodes) = ("/v1/server/services", "/v1/nodes");
+    let services = |on: bool| {
+        serde_json::json!([
+            { "name": "cluster", "enabled": on, "why_not": null, "room": null }
+        ])
+    };
+    let node = |name: &str| {
+        serde_json::json!({ "name": name, "state": "online", "instances": 0,
+            "held": null, "software": "0.9.0", "last_seen_at": "2026-12-20T18:00:00Z",
+            "labels": {}, "capacity": {}, "protocol": 1,
+            "registered_at": "2026-12-01T00:00:00Z" })
+    };
+    let alone = Failure {
+        status: 503,
+        message: "this server takes no node yet".into(),
+    };
+    fake.answer(nodes, Err(alone));
+    fake.ok(all, services(false));
+    d.open(Screen::Nodes);
+    for _ in 0..4 {
+        narrow(&mut d, &ctx);
+    }
+    assert!(!d.has("cluster"));
+
+    // Turned on: hostrixd starts again with it.
+    let one = "/v1/server/services/cluster";
+    fake.ok(one, serde_json::json!({ "restarts": true }));
+    d.turn_service("cluster", true);
+    assert_eq!(
+        sent(&fake, "PUT", one),
+        serde_json::json!({ "enabled": true })
+    );
+    fake.ok(all, services(true));
+    fake.ok(nodes, serde_json::json!([]));
+    for _ in 0..200 {
+        narrow(&mut d, &ctx);
+        if d.supply.coming.is_none() {
+            break;
+        }
+    }
+    fake.ok(all, services(true));
+    fake.ok(nodes, serde_json::json!([]));
+    for _ in 0..4 {
+        narrow(&mut d, &ctx);
+    }
+    assert!(d.has("cluster"), "{:?}", d.supply);
+
+    // A name first; then the line, that waits for the machine.
+    let asked = "/v1/nodes/invitations";
+    d.joining.name = "Not A Name".into();
+    d.invite_node();
+    assert_eq!(count(&fake, "POST", asked), 0);
+    d.joining.name = "paris-1".into();
+    d.joining.databases = true;
+    let line = format!(
+        "curl -fsSL https://raw.example.com/install.sh | HOSTRIX_DOCKER=1 HOSTRIX_JOIN=hostrix.example.com/hxn_{} bash",
+        "a".repeat(43)
+    );
+    fake.ok(
+        asked,
+        serde_json::json!({ "command": line, "until": "2026-12-29T19:00:00Z" }),
+    );
+    d.invite_node();
+    let body = serde_json::json!({ "name": "paris-1", "databases": true });
+    assert_eq!(sent(&fake, "POST", asked), body);
+    fake.ok(nodes, serde_json::json!([]));
+    narrow(&mut d, &ctx);
+    assert_eq!(d.joining.line, Some(("paris-1".to_owned(), line)));
+    fake.ok(nodes, serde_json::json!([node("paris-1")]));
+    for _ in 0..200 {
+        narrow(&mut d, &ctx);
+        if d.joining.line.is_none() {
+            break;
+        }
+    }
+    assert!(d.joining.line.is_none(), "it is there");
+    assert!(matches!(&d.said, Some((true, said)) if said.contains("paris-1")));
+
+    // No longer a node, for good.
+    fake.ok("/v1/nodes/paris-1", serde_json::json!({}));
+    d.revoke_node("paris-1");
+    assert_eq!(count(&fake, "DELETE", "/v1/nodes/paris-1"), 1);
 }
 
 #[test]

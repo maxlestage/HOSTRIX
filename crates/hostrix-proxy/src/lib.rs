@@ -160,6 +160,21 @@ impl Default for Limits {
     }
 }
 
+/// A TLS connection that said what it wants, and was not answered yet.
+pub type Hello = tokio_rustls::StartHandshake<TcpStream>;
+
+/// Who is reached at the name `name`, beside the visitors.
+struct Aside {
+    name: String,
+    to: Arc<dyn Fn(Hello, SocketAddr) + Send + Sync>,
+}
+
+impl std::fmt::Debug for Aside {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Aside").field(&self.name).finish()
+    }
+}
+
 /// The reverse proxy.
 #[derive(Clone)]
 pub struct HttpProxy {
@@ -175,6 +190,8 @@ pub struct HttpProxy {
     certificates: Option<Resolver>,
     /// The ports it listens on itself: a route to them would go round.
     own_ports: Arc<std::sync::Mutex<std::collections::BTreeSet<u16>>>,
+    /// Who else is reached on the port of HTTPS, by the name asked for.
+    aside: Arc<std::sync::OnceLock<Aside>>,
     tracing: Arc<std::sync::RwLock<Tracing>>,
     /// Where the spans of the requests recorded go.
     spans: Option<Arc<dyn SpanSink>>,
@@ -440,6 +457,7 @@ impl HttpProxy {
             traffic: traffic::Traffic::default(),
             certificates: None,
             own_ports: Arc::default(),
+            aside: Arc::default(),
             tracing: Arc::default(),
             spans: None,
             homes: Arc::default(),
@@ -1477,14 +1495,22 @@ impl HttpProxy {
         grace: Duration,
     ) {
         self.https = true;
-        let acceptor = tokio_rustls::TlsAcceptor::from(config);
-        self.serve_on(listener, Some(acceptor), stop, grace).await;
+        self.serve_on(listener, Some(config), stop, grace).await;
+    }
+
+    /// On the port of HTTPS too, those who ask for `name` are given to `to`,
+    /// that goes on with them; the others are visitors. Once.
+    pub fn set_aside(&self, name: &str, to: impl Fn(Hello, SocketAddr) + Send + Sync + 'static) {
+        let _ = self.aside.set(Aside {
+            name: name.to_owned(),
+            to: Arc::new(to),
+        });
     }
 
     async fn serve_on(
         self,
         listener: TcpListener,
-        tls: Option<tokio_rustls::TlsAcceptor>,
+        tls: Option<Arc<rustls::ServerConfig>>,
         mut stop: tokio::sync::watch::Receiver<bool>,
         grace: Duration,
     ) {
@@ -1542,14 +1568,14 @@ impl HttpProxy {
             tokio::spawn(async move {
                 match tls {
                     None => proxy.connection(&builder, ending, stream, peer).await,
-                    Some(acceptor) => {
+                    Some(config) => {
                         // The handshake within the time given to headers.
-                        let handshake =
-                            tokio::time::timeout(header_timeout, acceptor.accept(stream)).await;
-                        match handshake {
-                            Ok(Ok(stream)) => {
+                        let handshake = proxy.handshake(stream, config, peer);
+                        match tokio::time::timeout(header_timeout, handshake).await {
+                            Ok(Ok(Some(stream))) => {
                                 proxy.connection(&builder, ending, stream, peer).await
                             }
+                            Ok(Ok(None)) => {}
                             Ok(Err(error)) => {
                                 tracing::debug!(%peer, %error, "TLS handshake failed")
                             }
@@ -1571,6 +1597,25 @@ impl HttpProxy {
         }
         ending.send_replace(true);
         let _ = tokio::time::timeout(grace, ending.closed()).await;
+    }
+
+    /// The visitor behind `stream`; `None` when it is for who is aside.
+    async fn handshake(
+        &self,
+        stream: TcpStream,
+        config: Arc<rustls::ServerConfig>,
+        peer: SocketAddr,
+    ) -> std::io::Result<Option<tokio_rustls::server::TlsStream<TcpStream>>> {
+        let hello =
+            tokio_rustls::LazyConfigAcceptor::new(rustls::server::Acceptor::default(), stream)
+                .await?;
+        if let Some(aside) = self.aside.get()
+            && hello.client_hello().server_name() == Some(aside.name.as_str())
+        {
+            (aside.to)(hello, peer);
+            return Ok(None);
+        }
+        hello.into_stream(config).await.map(Some)
     }
 
     /// Serves one client connection, until one of the two ends it, `ending`

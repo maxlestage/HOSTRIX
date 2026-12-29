@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 
 pub use added::{ADDED_CHANNELS, AddedChannel};
 pub use chosen::{
-    CHOSEN, CHOSEN_BACKUPS, Chosen, ChosenBackups, ChosenDatabases, ChosenObjects, fixed,
+    CHOSEN, CHOSEN_BACKUPS, Chosen, ChosenBackups, ChosenDatabases, ChosenService, fixed, variable,
 };
 
 /// The prefix of the environment variables read.
@@ -1229,11 +1229,13 @@ pub struct DomainSettings {
 }
 
 /// The nodes of the cluster, which connect to the Control Plane with mutual
-/// TLS; none without `listen`.
+/// TLS; none unless it is `enabled` or has a `listen`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ClusterSettings {
-    /// Where the nodes connect (`0.0.0.0:7443`); none: no node.
+    /// Whether nodes may join, on the port of HTTPS: no other port is needed.
+    pub enabled: bool,
+    /// Where they connect too (`0.0.0.0:7443`).
     pub listen: Option<std::net::SocketAddr>,
     /// A node not heard from for this many seconds is lost.
     pub heartbeat_timeout_secs: u32,
@@ -1242,9 +1244,17 @@ pub struct ClusterSettings {
 impl Default for ClusterSettings {
     fn default() -> Self {
         Self {
+            enabled: false,
             listen: None,
             heartbeat_timeout_secs: 30,
         }
+    }
+}
+
+impl ClusterSettings {
+    /// Whether this server has nodes, or may.
+    pub fn is_on(&self) -> bool {
+        self.enabled || self.listen.is_some()
     }
 }
 
@@ -2677,6 +2687,13 @@ impl HostrixConfig {
         }
         if self.autoscaling.max_instances == 0 {
             out.push("autoscaling.max_instances must be at least 1".into());
+        }
+        if self.cluster.enabled && self.cluster.listen.is_none() && self.home().is_none() {
+            out.push(
+                "cluster.enabled: the nodes join at the https:// address of HOSTRIX \
+                 (api.public_url, with certificates), and it has none: set it, or cluster.listen"
+                    .into(),
+            );
         }
         if self.cluster.heartbeat_timeout_secs < 5 {
             out.push("cluster.heartbeat_timeout_secs must be at least 5".into());

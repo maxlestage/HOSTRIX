@@ -728,6 +728,7 @@ hostrix provenance --key                      # the public key that checks it
   [osv.dev](https://osv.dev) each night and after each deployment, about what runs
   now and not only about what is built. The names and the versions of the
   libraries leave the server, nothing else.
+  Chosen from the page *Vulnerabilities* of an application too, by who manages the server.
 - **Each is told once** per application, from `alert_from` up, with the version
   that fixes it. An application that has the same in another version of the
   library is not told again.

@@ -11,6 +11,7 @@
 #   the nftables of the system, in a network namespace of its own (that of
 #   the host is not touched), and bans an attacker read in the journal;
 # - the installer runs again (an upgrade): the configuration stays;
+# - a machine becomes a node with the line of its server, and is heard;
 # - the server moves (--move-out, HOSTRIX_MOVE_IN) to an empty one: its owner
 #   signs in there, with the configuration it had;
 # - an archive altered is refused, and so is an update that nobody signed, or
@@ -183,6 +184,46 @@ fi
 FIRST="{\"token\":\"$token\",\"email\":\"max@example.com\",\"name\":\"Max\",\"password\":\"correct horse battery staple\"}"
 answers
 FIRST=
+
+# A machine joins as a node, by the line its server gives: this server, moved
+# aside for the machine to be a new one, at an address of its own authority.
+mkdir -p /srv/control && cp /etc/hostrix/hostrix.toml /srv/control/hostrix.toml
+HTTPS=$((PORT + 300))
+mv /var/lib/hostrix /srv/control/data
+chown -R hostrix:hostrix /srv/control
+rm -rf /etc/hostrix /usr/local/bin/hostrix-node
+clean HOSTRIX_API__LISTEN=127.0.0.1:$PORT HOSTRIX_PROXY__HTTP_PORT=$((PORT + 100)) HOSTRIX_PROXY__HTTPS_PORT=$HTTPS \
+  HOSTRIX_PATHS__DATA_DIR=/srv/control/data HOSTRIX_CLUSTER__ENABLED=true \
+  HOSTRIX_API__PUBLIC_URL=https://127.0.0.1 HOSTRIX_PROXY__CERTIFICATES=local \
+  runuser -u hostrix -- sh -c 'echo $$ > /tmp/control.pid; exec /usr/local/bin/hostrixd --config /srv/control/hostrix.toml' > /tmp/control.log 2>&1 &
+export CURL_CA_BUNDLE=/srv/control/data/ssl/local-authority.pem
+for _ in $(seq 1 60); do curl --noproxy '*' -fsS https://127.0.0.1:$HTTPS/health >/dev/null 2>&1 && break; sleep 1; done
+control() { curl --noproxy '*' -sS "http://127.0.0.1:$PORT$1" -H 'content-type: application/json' "${@:2}"; }
+session=$(control /v1/auth/sign-in -d '{"email":"max@example.com","password":"correct horse battery staple"}' | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
+[ -n "$session" ] || { cat /tmp/control.log >&2; exit 1; }
+control /v1/nodes/invitations -H "authorization: Bearer $session" -d '{"name":"paris-1"}' > /tmp/line
+line=$(sed -n 's/.*HOSTRIX_JOIN=127.0.0.1\/\(hxn_[A-Za-z0-9_-]*\) bash.*/\1/p' /tmp/line)
+[ -n "$line" ] || { cat /tmp/line >&2; exit 1; }
+join() { NO_PROXY='*' HOSTRIX_EMAIL= HOSTRIX_JOIN="127.0.0.1:$HTTPS/$1" bash /src/scripts/install.sh; }
+if join hxn_wrong > /tmp/wrong.log 2>&1; then
+  echo "a machine nobody awaits has joined" >&2; exit 1
+fi
+grep -q "refused: .*no longer works" /tmp/wrong.log || { cat /tmp/wrong.log >&2; exit 1; }
+join "$line" > /tmp/join.log 2>&1 || { cat /tmp/join.log /tmp/control.log >&2; exit 1; }
+[ "$(stat -c '%U:%G %a' /etc/hostrix/node.json)" = "root:hostrix 640" ]
+[ "$(stat -c '%U:%G %a' /var/lib/hostrix-node)" = "hostrix:hostrix 750" ]
+[ ! -e /var/lib/hostrix ] && [ ! -e /etc/hostrix/hostrix.toml ] || { echo "a node has what a server has" >&2; exit 1; }
+grep -q '^ExecStart=/usr/local/bin/hostrix-node' /etc/systemd/system/hostrix-node.service
+# As its service starts it.
+clean runuser -u hostrix -- sh -c 'set -a; . /etc/hostrix/node.env; echo $$ > /tmp/node.pid; exec /usr/local/bin/hostrix-node --data-dir /var/lib/hostrix-node' > /tmp/node.log 2>&1 &
+for _ in $(seq 1 60); do
+  control /v1/nodes -H "authorization: Bearer $session" > /tmp/nodes
+  grep -q '"state":"online"' /tmp/nodes && break
+  sleep 0.5
+done
+grep -q '"state":"online"' /tmp/nodes || { cat /tmp/nodes /tmp/node.log /tmp/control.log >&2; exit 1; }
+kill "$(cat /tmp/node.pid)" "$(cat /tmp/control.pid)"; wait || true
+unset CURL_CA_BUNDLE
 
 # An archive altered is refused.
 mkdir -p /tmp/bad && cp /src/dist/SHA256SUMS /tmp/bad/

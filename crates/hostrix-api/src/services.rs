@@ -24,7 +24,8 @@ use crate::{ApiError, record, state};
 /// A service of this server.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Service {
-    /// `databases`, `objects`: the section of the configuration.
+    /// `databases`, `objects`, `cluster`: the section of the configuration;
+    /// or `vulnerabilities`: whether they are looked up.
     pub name: &'static str,
     /// Whether it is on.
     pub enabled: bool,
@@ -134,11 +135,19 @@ async fn choose(req: Request) -> Result<Response, ApiError> {
         .ok_or_else(|| HostrixError::not_found("service", &name))?;
     let stores = &state(&req).stores;
     if service.enabled && !wanted.enabled {
-        let kind = match service.name {
-            "databases" => ResourceKind::Database,
-            _ => ResourceKind::Bucket,
+        let count = async |kind| {
+            let all = stores.resources().list(&Filter::kind(kind)).await?;
+            Ok::<_, HostrixError>(all.len())
         };
-        let kept = stores.resources().list(&Filter::kind(kind)).await?.len();
+        let kept = match service.name {
+            "databases" => count(ResourceKind::Database).await?,
+            "objects" => count(ResourceKind::Bucket).await?,
+            "cluster" => {
+                let nodes = stores.nodes().list().await?;
+                nodes.iter().filter(|node| node.state != "revoked").count()
+            }
+            _ => 0,
+        };
         if kept > 0 {
             return Err(HostrixError::Conflict(format!(
                 "{kept} of them are on this server: delete them before turning it off"

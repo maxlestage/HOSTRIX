@@ -6,6 +6,11 @@
 //! - `POST /v1/nodes` `{name}`: registers one and answers, once, what it
 //!   needs to join (its certificate, its key, its protocol key): the answer
 //!   is the only copy;
+//! - `POST /v1/nodes/invitations` `{name, databases?}`: the line that makes
+//!   a machine this node, once, within an hour;
+//! - `POST /v1/nodes/join` `{token, arch}`: what that line asks, from the
+//!   machine: the node is registered then, and the answer is that of
+//!   `POST /v1/nodes`;
 //! - `DELETE /v1/nodes/:name`: revokes it, refused from its next
 //!   connection;
 //! - `POST /v1/nodes/:name/drain` and `…/reintegrate`: holds it out of
@@ -17,7 +22,7 @@
 //!   volumes?, constraints?, regions?, countries?, spread?, secrets?}`: where its instances would go, or
 //!   every reason they could not (developers and above; nothing recorded).
 //!
-//! Without `[cluster] listen`, the server has no node: `503`. Audited,
+//! Without `[cluster]`, the server has no node: `503`. Audited,
 //! never with the keys.
 
 use chrono::{DateTime, Utc};
@@ -38,7 +43,10 @@ use crate::{ApiError, record, state};
 
 pub(crate) fn registry(req: &Request) -> Result<Registry, ApiError> {
     state(req).nodes.clone().ok_or_else(|| {
-        HostrixError::Unavailable("this server has no cluster ([cluster] listen)".into()).into()
+        HostrixError::Unavailable(
+            "this server takes no node yet: turn it on in the page Nodes, or in [cluster]".into(),
+        )
+        .into()
     })
 }
 
@@ -106,6 +114,141 @@ async fn register_node(req: Request) -> Result<Response, ApiError> {
     record(
         &req,
         NewEntry::new(Actor::User(who.user.id), "node.register").target(input.name.clone()),
+    )
+    .await;
+    Ok((201, Json(enrollment)).into_response())
+}
+
+/// How long an invitation works.
+const INVITED_MINUTES: i64 = 60;
+/// The most that wait at once.
+const INVITED: usize = 100;
+/// What installs HOSTRIX, a node of it too.
+const INSTALLER: &str =
+    "https://raw.githubusercontent.com/maxlestage/HOSTRIX/master/scripts/install.sh";
+
+/// The machines awaited, by the hash of what they will show. In memory: a
+/// server that starts again forgets them, and others are made.
+#[derive(Debug, Default)]
+pub struct Invited(std::sync::Mutex<BTreeMap<String, Invitation>>);
+
+/// A machine awaited.
+#[derive(Debug, Clone)]
+struct Invitation {
+    node: String,
+    by: UserId,
+    until: DateTime<Utc>,
+}
+
+impl Invited {
+    fn lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, Invitation>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Awaits `one`, and no longer another of the same name.
+    fn add(&self, token: &str, one: Invitation, now: DateTime<Utc>) -> HostrixResult<()> {
+        let mut all = self.lock();
+        all.retain(|_, other| other.until > now && other.node != one.node);
+        if all.len() >= INVITED {
+            return Err(HostrixError::Conflict(
+                "too many machines are awaited already".into(),
+            ));
+        }
+        all.insert(hostrix_auth::token_hash(token), one);
+        Ok(())
+    }
+
+    fn take(&self, token: &str, now: DateTime<Utc>) -> HostrixResult<Invitation> {
+        let taken = self.lock().remove(&hostrix_auth::token_hash(token));
+        taken.filter(|one| one.until > now).ok_or_else(|| {
+            HostrixError::Unauthenticated(
+                "this line no longer works: make another one in the page Nodes".into(),
+            )
+        })
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NewInvitation {
+    name: String,
+    /// Whether it may hold copies of the databases, in containers.
+    #[serde(default)]
+    databases: bool,
+}
+
+#[derive(Serialize)]
+struct InvitationView {
+    /// The line to run on the machine, as root.
+    command: String,
+    until: DateTime<Utc>,
+}
+
+async fn invite_node(req: Request) -> Result<Response, ApiError> {
+    let who = require(&req, Permission::ManageSettings).await?;
+    let registry = registry(&req)?;
+    let input: NewInvitation = body(&req).await?;
+    registry.free(&input.name).await?;
+    let state = state(&req);
+    let home = state.home.as_deref().ok_or_else(|| {
+        HostrixError::Conflict(
+            "a machine joins at the https:// address of HOSTRIX, that has none (api.public_url)"
+                .into(),
+        )
+    })?;
+    let token = hostrix_auth::new_token("hxn_")?;
+    let now = state.stores.now();
+    let until = now + chrono::Duration::minutes(INVITED_MINUTES);
+    let one = Invitation {
+        node: input.name.clone(),
+        by: who.user.id,
+        until,
+    };
+    state.invited.add(&token, one, now)?;
+    record(
+        &req,
+        NewEntry::new(Actor::User(who.user.id), "node.invite").target(input.name),
+    )
+    .await;
+    let docker = if input.databases {
+        "HOSTRIX_DOCKER=1 "
+    } else {
+        ""
+    };
+    let command = format!("curl -fsSL {INSTALLER} | {docker}HOSTRIX_JOIN={home}/{token} bash");
+    Ok((201, Json(InvitationView { command, until })).into_response())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Joining {
+    token: String,
+    /// Its processor, as `uname -m` says it.
+    arch: String,
+}
+
+async fn join_node(req: Request) -> Result<Response, ApiError> {
+    let input: Joining = body(&req).await?;
+    let registry = registry(&req)?;
+    let state = state(&req);
+    // Said before the invitation is used: it still works on another machine.
+    let here = std::env::consts::ARCH;
+    if input.arch != here {
+        return Err(HostrixError::invalid(format!(
+            "this machine is {}, and the server {here}: the nodes run what it builds, so they have its processor",
+            input.arch
+        ))
+        .into());
+    }
+    let one = state.invited.take(&input.token, state.stores.now())?;
+    let enrollment = registry.register(&one.node, Some(one.by)).await?;
+    record(
+        &req,
+        NewEntry::new(Actor::User(one.by), "node.register")
+            .target(one.node)
+            .details(serde_json::json!({ "by": "invitation" })),
     )
     .await;
     Ok((201, Json(enrollment)).into_response())
@@ -247,6 +390,10 @@ pub fn routes(app: &mut App) {
         .doc(operation("GET", "/v1/nodes"));
     app.post("/v1/nodes", register_node)
         .doc(operation("POST", "/v1/nodes"));
+    app.post("/v1/nodes/invitations", invite_node)
+        .doc(operation("POST", "/v1/nodes/invitations"));
+    app.post("/v1/nodes/join", join_node)
+        .doc(operation("POST", "/v1/nodes/join"));
     app.delete("/v1/nodes/:name", revoke_node)
         .doc(operation("DELETE", "/v1/nodes/:name"));
     app.post("/v1/nodes/:name/drain", drain_node)

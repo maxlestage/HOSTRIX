@@ -227,7 +227,7 @@ pub(crate) fn page(d: &mut Dashboard, ui: &mut egui::Ui) {
         ui.label(RichText::new(text).color(muted()));
         if !seen.sealed {
             let text = t(
-                "The keys of the server do not go with them: without its folder of secrets, they restore nothing. Set passphrase in [backups].",
+                "The keys of the server do not go with them: without its folder of secrets, they restore nothing. A passphrase would seal them in: it is asked when a bucket is chosen here, or is that of [backups].",
             );
             ui.label(RichText::new(text).color(amber()));
         }

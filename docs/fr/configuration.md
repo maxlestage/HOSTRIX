@@ -228,7 +228,7 @@ Sur la machine d'un nœud, `hostrix-node` (dans l'archive, avec
 `hostrix-node.service`) tourne avec l'inscription enregistrée dans
 `/etc/hostrix/node.json` et `/etc/hostrix/node.env` qui contient
 `HOSTRIX_NODE_ENROLLMENT=/etc/hostrix/node.json` et
-`HOSTRIX_NODE_CONTROL=<hôte>:7443`. Il lance les instances avec le même
+`HOSTRIX_NODE_CONTROL=<hôte>:443`. Il lance les instances avec le même
 runtime que hostrixd, envoie un battement de cœur toutes les 10 secondes, se
 reconnecte seul, et s'arrête (code 3) quand le Control Plane le refuse.
 Seul, un nœud continue : les instances validées par le Control Plane sont
@@ -248,7 +248,8 @@ ou toutes les raisons pour lesquelles elles ne le peuvent pas.
 
 | Clé | Par défaut | Sens |
 | --- | --- | --- |
-| `listen` | aucune | Où les nœuds se connectent (`0.0.0.0:7443`) ; aucune : pas de grappe |
+| `enabled` | `false` | Des nœuds se connectent, sur le port HTTPS de HOSTRIX : il lui faut une adresse en `https://`. Se choisit aussi dans la page *Nœuds* |
+| `listen` | aucune | Un port à eux, en plus (`0.0.0.0:7443`), pour un serveur sans cette adresse |
 | `heartbeat_timeout_secs` | `30` | Un nœud silencieux depuis ce temps est perdu |
 
 ## `[region]`

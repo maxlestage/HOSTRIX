@@ -235,7 +235,11 @@ async fn cluster(
     let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let listen = free.local_addr().unwrap();
     drop(free);
-    let registry = start_cluster(config, listen, 0, stores, clock, events, stopped.clone())
+    let mut config = config.clone();
+    config.cluster.listen = Some(listen);
+    let config = &config;
+    let proxy = hostrix_proxy::HttpProxy::new();
+    let registry = start_cluster(config, &proxy, 0, stores, clock, events, stopped.clone())
         .await
         .unwrap();
     let enrollment = registry.register("node-1", None).await.unwrap();
@@ -459,17 +463,21 @@ impl Journey {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_push_goes_live_on_a_node_of_the_cluster() {
     let mut j = journey_on(24_600, "", true).await;
-    let there = |j: &Journey| {
+    let there = |j: &Journey, when: &str| {
         let alive: Vec<Instance> = j
             .running()
             .into_iter()
             .filter(|i| i.status.state.is_alive())
             .collect();
         assert_eq!(alive.len(), 1, "{alive:?}");
-        assert_eq!(alive[0].status.handle.as_deref(), Some("node:node-1"));
+        assert_eq!(
+            alive[0].status.handle.as_deref(),
+            Some("node:node-1"),
+            "{when}: {alive:?}"
+        );
         alive[0].clone()
     };
-    let first = there(&j);
+    let first = there(&j, "first");
     let kept = j.dir.path().join("node-1/state/kept.json");
     j.until("the node keeps it", 10, || async {
         std::fs::read_to_string(&kept).is_ok_and(|t| t.contains(&first.id.to_string()))
@@ -478,7 +486,7 @@ async fn a_push_goes_live_on_a_node_of_the_cluster() {
 
     // The next release replaces it there, without the site going down.
     j.goes_live("v2").await;
-    let second = there(&j);
+    let second = there(&j, "the next release");
     assert_ne!(first.id, second.id);
     let logs = j.dir.path().join("logs/instances");
     let said = std::fs::read_to_string(logs.join(format!("{}.log", first.id))).unwrap();
@@ -496,7 +504,7 @@ async fn a_push_goes_live_on_a_node_of_the_cluster() {
         j.page().await.as_deref() == Some("v2")
     })
     .await;
-    there(&j);
+    there(&j, "after a crash");
     j.ends().await;
 }
 

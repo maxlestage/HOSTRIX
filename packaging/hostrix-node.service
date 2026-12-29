@@ -3,7 +3,7 @@
 #
 # It opens no port: it dials out to the Control Plane over mutual TLS. As an
 # edge, it answers on those of the web, given by hostrix-edge.socket.
-# /etc/hostrix/node.env says where (HOSTRIX_NODE_CONTROL=host:7443) and
+# /etc/hostrix/node.env says where (HOSTRIX_NODE_CONTROL=host:443) and
 # with what (HOSTRIX_NODE_ENROLLMENT=/etc/hostrix/node.json, the answer of
 # POST /v1/nodes, readable by the user `hostrix` only). Refused by the
 # Control Plane, it stops with the code 3 and is not restarted.

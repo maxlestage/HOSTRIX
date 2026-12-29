@@ -1,5 +1,6 @@
 //! What this server gives beside the applications, decided from the
-//! dashboard: the databases and the buckets. The choice is kept in the data
+//! dashboard: the databases, the buckets, its nodes, and who is asked about
+//! the vulnerabilities. The choice is kept in the data
 //! of hostrixd ([`hostrix_config::Chosen`]), which starts again with it.
 
 use std::collections::BTreeMap;
@@ -9,7 +10,9 @@ use async_trait::async_trait;
 use hostrix_api::address::Address;
 use hostrix_api::destination::{Kept, NewBucket, ServerBackups};
 use hostrix_api::services::{Room, Service, Services, Wanted};
-use hostrix_config::{Chosen, ChosenBackups, ChosenDatabases, ChosenObjects, HostrixConfig, fixed};
+use hostrix_config::{
+    Chosen, ChosenBackups, ChosenDatabases, ChosenService, HostrixConfig, fixed, variable,
+};
 use hostrix_container::ContainerEngine;
 use hostrix_contracts::prelude::*;
 use hostrix_metrics::{Probe, SystemProbe};
@@ -101,9 +104,14 @@ impl Decided {
             }
             chosen.databases = Some(one);
         } else {
-            chosen.objects = Some(ChosenObjects {
+            let one = Some(ChosenService {
                 enabled: wanted.enabled,
             });
+            match name {
+                "cluster" => chosen.cluster = one,
+                "vulnerabilities" => chosen.vulnerabilities = one,
+                _ => chosen.objects = one,
+            }
         }
         self.file.with(&chosen, &self.vars).validate()?;
         Ok(chosen)
@@ -122,12 +130,32 @@ impl Decided {
         true
     }
 
+    /// Why nodes cannot join here, or that is not decided here.
+    fn no_nodes(&self) -> Option<String> {
+        if self.file.cluster.listen.is_some() {
+            return Some(
+                "decided in the configuration file of this server, in [cluster]".to_owned(),
+            );
+        }
+        if self.config.home().is_some() {
+            return None;
+        }
+        // What is missing for its address is what is missing here.
+        let why = self.placed().why_not;
+        Some(why.unwrap_or_else(|| {
+            "HOSTRIX needs its own https:// address first: the page Server gives it one".to_owned()
+        }))
+    }
+
     async fn why_not(&self, name: &str) -> Option<String> {
         if fixed(&self.vars, name) {
-            let name = name.to_ascii_uppercase();
             return Some(format!(
-                "decided by the variable HOSTRIX_{name}__ENABLED of this server"
+                "decided by the variable {} of this server",
+                variable(name)
             ));
+        }
+        if name == "cluster" {
+            return self.no_nodes();
         }
         let docker = match (self.docker)() {
             Some(docker) => docker.info().await.is_ok(),
@@ -175,6 +203,18 @@ impl Services for Decided {
                 name: "objects",
                 enabled: self.config.objects.enabled,
                 why_not: self.why_not("objects").await,
+                room: None,
+            },
+            Service {
+                name: "cluster",
+                enabled: self.config.cluster.is_on(),
+                why_not: self.why_not("cluster").await,
+                room: None,
+            },
+            Service {
+                name: "vulnerabilities",
+                enabled: self.config.security.vulnerabilities != "off",
+                why_not: self.why_not("vulnerabilities").await,
                 room: None,
             },
         ]

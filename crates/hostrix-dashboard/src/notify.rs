@@ -322,7 +322,7 @@ pub(crate) fn choice(d: &mut Dashboard, ui: &mut egui::Ui) {
     let this = d.this_device();
     if list.key.is_none() {
         let what = t(
-            "This server sends none: it needs an https:// address of its own (api.public_url in its configuration).",
+            "This server sends none: it needs an https:// address of its own, that the page Server gives it.",
         );
         ui.label(RichText::new(what).color(muted()));
     } else {

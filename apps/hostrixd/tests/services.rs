@@ -305,3 +305,77 @@ fn hostrix_is_at_a_name_chosen_from_the_dashboard_and_stays_where_it_was() {
     );
     stop(guard);
 }
+
+#[test]
+fn nodes_join_on_the_port_of_https_once_turned_on_from_the_dashboard() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = server(dir.path(), "data", 24_390, "");
+    let text = std::fs::read_to_string(&config).unwrap();
+    let https = "https_port = 24391\ncertificates = \"local\"\n[log]\n";
+    let nameless = text.replace("[log]\n", https);
+    std::fs::write(&config, &nameless).unwrap();
+    let config = owned(config);
+    let null = Value::Null;
+    let on = json!({ "enabled": true });
+    let start = || {
+        let mut command = hostrixd(&config);
+        command.env("INVOCATION_ID", "0123456789abcdef");
+        start_command(command)
+    };
+
+    // Without an address, there is nowhere to join.
+    let (guard, address) = start();
+    assert_eq!(ask(&address, "GET", "/v1/nodes", &null).0, 503);
+    let (status, said) = services(&address, "PUT", "/cluster", &on);
+    assert_eq!(status, 409, "{said}");
+    stop(guard);
+
+    let named = nameless.replace("[api]\n", "[api]\npublic_url = \"https://127.0.0.1\"\n");
+    std::fs::write(&config, named).unwrap();
+    for service in ["/vulnerabilities", "/cluster"] {
+        let (mut guard, address) = start();
+        let (status, said) = services(&address, "PUT", service, &on);
+        assert_eq!((status, said), (202, json!({ "restarts": true })));
+        assert!(!guard.0.wait().unwrap().success(), "Restart=on-failure");
+    }
+
+    let (guard, address) = start();
+    let (_, all) = services(&address, "GET", "", &null);
+    let of = |name: &str| {
+        let all = all.as_array().unwrap();
+        all.iter().find(|one| one["name"] == name).unwrap()["enabled"].clone()
+    };
+    assert_eq!(
+        (of("vulnerabilities"), of("cluster")),
+        (json!(true), json!(true))
+    );
+    assert_eq!(ask(&address, "GET", "/v1/nodes", &null), (200, json!([])));
+    let asked = json!({ "name": "paris-1" });
+    let (status, line) = ask(&address, "POST", "/v1/nodes/invitations", &asked);
+    assert_eq!(status, 201, "{line}");
+    let line = line["command"].as_str().unwrap();
+    let shown = line.split("HOSTRIX_JOIN=127.0.0.1/").nth(1).unwrap();
+    let token = shown.split(' ').next().unwrap();
+
+    // As the installer does, from the machine: by the port of HTTPS.
+    let root = dir.path().join("data/ssl/local-authority.pem");
+    let body = json!({ "token": token, "arch": std::env::consts::ARCH }).to_string();
+    let joined = eventually("HTTPS answers", Duration::from_secs(20), || {
+        let asked = std::process::Command::new("curl")
+            .args(["--noproxy", "*", "-sS", "--json", &body, "--cacert"])
+            .arg(&root)
+            .arg("https://127.0.0.1:24391/v1/nodes/join")
+            .output()
+            .unwrap();
+        asked.status.success().then_some(asked.stdout)
+    });
+    let joined: Value = serde_json::from_slice(&joined).unwrap();
+    assert_eq!(joined["node"], "paris-1", "{joined}");
+    let (_, nodes) = ask(&address, "GET", "/v1/nodes", &null);
+    assert_eq!(nodes[0]["state"], "registered");
+
+    // Not turned off under a machine that counts on it.
+    let off = json!({ "enabled": false });
+    assert_eq!(services(&address, "PUT", "/cluster", &off).0, 409);
+    stop(guard);
+}

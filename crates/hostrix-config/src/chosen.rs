@@ -1,6 +1,7 @@
 //! What is chosen from the dashboard, over the configuration file: whether
-//! this server runs databases and has buckets, where its backups go and the
-//! name it is at, nothing else. `hostrixd` has no right on `/etc/hostrix`; it keeps the
+//! this server runs databases, has buckets and takes nodes, whether the
+//! vulnerabilities are looked up, where its backups go and the name it is at,
+//! nothing else. `hostrixd` has no right on `/etc/hostrix`; it keeps the
 //! choice in a file of its data, and what is secret in it in `secrets/`.
 //!
 //! A variable (`HOSTRIX_DATABASES__ENABLED`) goes before the choice: it is how
@@ -38,7 +39,13 @@ pub struct Chosen {
     pub databases: Option<ChosenDatabases>,
     /// About `[objects]`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub objects: Option<ChosenObjects>,
+    pub objects: Option<ChosenService>,
+    /// About `[cluster]`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cluster: Option<ChosenService>,
+    /// Whether the vulnerabilities of what runs are looked up.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vulnerabilities: Option<ChosenService>,
     /// The name HOSTRIX itself is at: `api.public_url`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub address: Option<String>,
@@ -119,18 +126,25 @@ pub struct ChosenDatabases {
     pub disk_mib: u64,
 }
 
-/// What was chosen of `[objects]`.
+/// What was chosen of a service that is only on or off.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct ChosenObjects {
-    /// Whether this server has any.
+pub struct ChosenService {
+    /// Whether it is on.
     pub enabled: bool,
 }
 
-/// Whether a variable among `vars` decides of `[section]`.
-pub fn fixed(vars: &BTreeMap<String, String>, section: &str) -> bool {
-    let name = format!("HOSTRIX_{}__ENABLED", section.to_ascii_uppercase());
-    vars.contains_key(&name)
+/// The variable that decides of the service `name`.
+pub fn variable(name: &str) -> String {
+    match name {
+        "vulnerabilities" => "HOSTRIX_SECURITY__VULNERABILITIES".to_owned(),
+        section => format!("HOSTRIX_{}__ENABLED", section.to_ascii_uppercase()),
+    }
+}
+
+/// Whether a variable among `vars` decides of the service `name`.
+pub fn fixed(vars: &BTreeMap<String, String>, name: &str) -> bool {
+    vars.contains_key(&variable(name))
 }
 
 /// Writes `text` in `file`, whole or not at all, for hostrixd alone.
@@ -249,6 +263,16 @@ impl HostrixConfig {
         if let Some(objects) = chosen.objects.filter(|_| !fixed(vars, "objects")) {
             config.objects.enabled = objects.enabled;
         }
+        if let Some(cluster) = chosen.cluster.filter(|_| !fixed(vars, "cluster")) {
+            config.cluster.enabled = cluster.enabled;
+        }
+        if let Some(asked) = chosen
+            .vulnerabilities
+            .filter(|_| !fixed(vars, "vulnerabilities"))
+        {
+            let who = if asked.enabled { "osv" } else { "off" };
+            config.security.vulnerabilities = who.to_owned();
+        }
         if let Some(name) = &chosen.address
             && !vars.contains_key("HOSTRIX_API__PUBLIC_URL")
         {
@@ -292,6 +316,39 @@ mod tests {
             }),
             ..Chosen::default()
         }
+    }
+
+    #[test]
+    fn nodes_and_vulnerabilities_are_on_or_off_as_chosen_unless_a_variable_says() {
+        let one = |enabled| Some(ChosenService { enabled });
+        let chosen = Chosen {
+            cluster: one(true),
+            vulnerabilities: one(true),
+            ..Chosen::default()
+        };
+        let none = BTreeMap::new();
+        let config = HostrixConfig::default().with(&chosen, &none);
+        assert!(config.cluster.is_on());
+        assert_eq!(config.security.vulnerabilities, "osv");
+        // The nodes join at the address of HOSTRIX: it has to have one.
+        let why = config.validate().unwrap_err().to_string();
+        assert!(why.contains("cluster.enabled"), "{why}");
+        let mut named = config;
+        named.api.public_url = Some("https://hostrix.example.com".into());
+        named.proxy.acme_email = Some("max@example.com".into());
+        named.validate().unwrap();
+
+        let vars: BTreeMap<String, String> = ["cluster", "vulnerabilities"]
+            .map(|name| (variable(name), "off".to_owned()))
+            .into();
+        let kept = HostrixConfig::default().with(&chosen, &vars);
+        assert!(!kept.cluster.is_on());
+        assert_eq!(kept.security.vulnerabilities, "off");
+        let off = Chosen {
+            vulnerabilities: one(false),
+            ..Chosen::default()
+        };
+        assert_eq!(named.with(&off, &none).security.vulnerabilities, "off");
     }
 
     #[test]

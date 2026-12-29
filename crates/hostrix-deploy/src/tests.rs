@@ -3454,6 +3454,11 @@ async fn the_standard_strategy_stops_first_and_brings_the_old_back_on_failure() 
         Some(Strategy::Standard)
     );
 
+    // On the nodes, whatever its repository says: here without any, it runs
+    // on this server all the same.
+    let apps = world.stores.apps();
+    apps.set_on_nodes(world.app, Some(true)).await.unwrap();
+
     // Stopped first, then started: never two at once.
     let v2 = deployer
         .deploy(world.app, &first, Trigger::Manual)
@@ -3470,6 +3475,14 @@ async fn the_standard_strategy_stops_first_and_brings_the_old_back_on_failure() 
     assert_eq!(running.len(), 1);
     assert_eq!(running[0].id, v2.instance);
     assert_ne!(v2.instance, v1.instance);
+    let release = world.stores.releases().get(v2.release).await.unwrap();
+    let frozen = hostrix_release::ReleaseConfig::parse(&release.config).unwrap();
+    assert!(frozen.placement.nodes);
+    let apps = world.stores.apps();
+    apps.set_on_nodes(world.app, Some(false)).await.unwrap();
+    assert_eq!(apps.on_nodes(world.app).await.unwrap(), Some(false));
+    apps.set_on_nodes(world.app, None).await.unwrap();
+    assert_eq!(apps.on_nodes(world.app).await.unwrap(), None);
 
     // A release that fails: the one before runs again.
     world.origin.commit(

@@ -474,7 +474,7 @@ pub(crate) fn page(d: &mut Dashboard, ui: &mut egui::Ui) {
     said(d, ui);
     if d.buckets.off || d.goes_without("objects") {
         ui.label(t("This server has no buckets."));
-        let how = t("Set enabled = true in [objects] of hostrix.toml, then restart hostrixd.");
+        let how = t("Who may change the settings of this server can turn it on here.");
         supply::part(d, ui, "objects", how);
         return;
     }

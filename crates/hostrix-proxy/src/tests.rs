@@ -943,6 +943,43 @@ mod https {
     }
 
     #[tokio::test]
+    async fn who_asks_for_the_name_aside_is_given_away_and_visitors_are_not() {
+        let app = instance("app").await;
+        let s = secure().await;
+        let p = &s.running.proxy;
+        p.set_route(route("shop.example.com", &[app]))
+            .await
+            .unwrap();
+        let (given, mut taken) = tokio::sync::mpsc::unbounded_channel();
+        p.set_aside("control.example.internal", move |hello, address| {
+            let name = hello.client_hello().server_name().map(str::to_owned);
+            let _ = given.send((name, address));
+        });
+
+        let tcp = TcpStream::connect(s.running.addr).await.unwrap();
+        let from = tcp.local_addr().unwrap();
+        let name = ServerName::try_from("control.example.internal").unwrap();
+        assert!(s.h1.connect(name, tcp).await.is_err(), "nobody goes on");
+        let who = taken.recv().await.unwrap();
+        assert_eq!(who, (Some("control.example.internal".to_owned()), from));
+
+        let tcp = TcpStream::connect(s.running.addr).await.unwrap();
+        let name = ServerName::try_from("shop.example.com").unwrap();
+        let tls = s.h1.connect(name, tcp).await.unwrap();
+        let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(tls))
+            .await
+            .unwrap();
+        tokio::spawn(connection);
+        let request = Request::builder()
+            .header(header::HOST, "shop.example.com")
+            .body(Full::new(Bytes::new()))
+            .unwrap();
+        let response = sender.send_request(request).await.unwrap();
+        assert_eq!(response.headers()["x-instance"], "app");
+        assert!(taken.try_recv().is_err());
+    }
+
+    #[tokio::test]
     async fn hostrix_itself_is_reached_in_https_only_and_no_application_takes_its_place() {
         let (api, app) = (instance("api").await, instance("app").await);
         let s = secure().await;

@@ -6794,6 +6794,39 @@ fn describe(method: &str, path: &str) -> Operation {
                     .response_json(409, "No canary is under way", schema("Problem")),
             ),
         )),
+        ("GET", "/v1/apps/:id/nodes") => missing(app_id(
+            op.summary("Whether an application goes on the nodes")
+                .description(
+                    "The choice over `hostrix.toml` (`[placement] nodes`), and what production \
+                     runs with. When no node can take its instances, they run on this server.",
+                )
+                .tag("apps")
+                .operation_id("getOnNodes")
+                .response_json(200, "Whether it does", object(&["override", "running", "mode", "online"], json!({
+                    "override": { "type": ["boolean", "null"], "description": "What was chosen over `hostrix.toml`; `null`: as it says." },
+                    "running": { "type": ["boolean", "null"], "description": "Whether the release running in production may go there." },
+                    "mode": { "enum": ["native", "container", null], "description": "How it runs: a container stays on this server." },
+                    "online": { "type": "integer", "description": "The nodes there are now." }
+                }))),
+        )),
+        ("PUT", "/v1/apps/:id/nodes") => missing(invalid(app_id(
+            op.summary("Chooses whether an application goes on the nodes")
+                .description(
+                    "Over `[placement] nodes` of `hostrix.toml`, from its next deployment; \
+                     `null`: as it says. Audited.",
+                )
+                .tag("apps")
+                .operation_id("setOnNodes")
+                .body(body(&["nodes"], json!({
+                    "nodes": { "type": ["boolean", "null"] }
+                })))
+                .response_json(200, "Chosen", object(&["override", "running", "mode", "online"], json!({
+                    "override": { "type": ["boolean", "null"], "description": "What was chosen over `hostrix.toml`; `null`: as it says." },
+                    "running": { "type": ["boolean", "null"], "description": "Whether the release running in production may go there." },
+                    "mode": { "enum": ["native", "container", null], "description": "How it runs: a container stays on this server." },
+                    "online": { "type": "integer", "description": "The nodes there are now." }
+                }))),
+        ))),
         ("GET", "/v1/apps/:id/strategy") => missing(
             app_id(
                 op.summary("How the releases of an application replace each other")
@@ -6937,7 +6970,8 @@ fn describe(method: &str, path: &str) -> Operation {
         ("PUT", "/v1/server/services/:service") => invalid(
             op.summary("Turns a service of the server on or off")
                 .description(
-                    "`databases` or `objects`. hostrixd starts again with it, a few seconds: 409 \
+                    "`databases`, `objects`, `cluster` (other machines may be its nodes) or \
+                     `vulnerabilities` (osv.dev is asked about the libraries). hostrixd starts again with it, a few seconds: 409 \
                      while something is deployed, when it is turned off with something in it, or \
                      when this server cannot (Docker is missing, a variable decides of it). A \
                      choice hostrixd does not start with is taken back. Audited.",
@@ -7138,7 +7172,7 @@ fn describe(method: &str, path: &str) -> Operation {
                     "Each node, its state (`registered`: never heard from, `online`, `lost`: \
                      not heard from for `[cluster] heartbeat_timeout_secs`, `revoked`), what it \
                      said it has free, its instances, when it was last heard from. 503 without \
-                     `[cluster] listen`.",
+                     `[cluster]`.",
                 )
                 .tag("nodes")
                 .operation_id("listNodes")
@@ -7151,7 +7185,7 @@ fn describe(method: &str, path: &str) -> Operation {
                 .description(
                     "Answers, once, what the node needs to join: the certificate of the authority \
                      of the cluster, its own certificate and key (mutual TLS, it connects to \
-                     `[cluster] listen`), and the key of its messages. Nothing keeps a copy: \
+                     HOSTRIX), and the key of its messages. Nothing keeps a copy: \
                      lost, the node is revoked and registered again. 409 when the name is taken. \
                      Audited, without the keys.",
                 )
@@ -7162,6 +7196,41 @@ fn describe(method: &str, path: &str) -> Operation {
                 })))
                 .response_json(201, "What the node needs, once", schema("Enrollment"))
                 .response_json(409, "The name is taken", schema("Problem"))
+                .response_json(503, "No cluster", schema("Problem")),
+        ),
+        ("POST", "/v1/nodes/invitations") => invalid(
+            op.summary("Makes the line that turns a machine into a node")
+                .description(
+                    "Run as root on the machine, once, within an hour: it installs `hostrix-node`, \
+                     that joins at the https:// address of HOSTRIX, without any port of its own. \
+                     Another one for the same name replaces it. 409 when the name is taken, or when \
+                     HOSTRIX has no address. Audited, without the line.",
+                )
+                .tag("nodes")
+                .operation_id("inviteNode")
+                .body(body(&["name"], json!({
+                    "name": { "type": "string", "description": "Lower-case letters, digits and dashes, like `paris-1`." },
+                    "databases": { "type": "boolean", "description": "Whether it may hold copies of the databases, that take their place: Docker is installed there, and they get half of the machine." }
+                })))
+                .response_json(201, "The line, said once", object(&["command", "until"], json!({
+                    "command": { "type": "string" },
+                    "until": { "type": "string", "format": "date-time" }
+                })))
+                .response_json(409, "The name is taken, or HOSTRIX has no address", schema("Problem"))
+                .response_json(503, "No cluster", schema("Problem")),
+        ),
+        ("POST", "/v1/nodes/join") => invalid(
+            op.summary("Joins as a node, with an invitation")
+                .description("What the installer asks from the machine: registers the node, and answers as `POST /v1/nodes`, once. Audited, without the keys.")
+                .tag("nodes")
+                .operation_id("joinAsNode")
+                .body(body(&["token", "arch"], json!({
+                    "token": { "type": "string" },
+                    "arch": { "type": "string", "description": "`x86_64` or `aarch64`: that of the server." }
+                })))
+                .response_json(201, "What the node needs, once", schema("Enrollment"))
+                .response_json(401, "The invitation does not work, or no longer", schema("Problem"))
+                .response_json(409, "The name was taken meanwhile", schema("Problem"))
                 .response_json(503, "No cluster", schema("Problem")),
         ),
         ("DELETE", "/v1/nodes/:name") => missing(ok(
@@ -7586,7 +7655,7 @@ fn describe(method: &str, path: &str) -> Operation {
                 .description(
                     "Each is a server of HOSTRIX of its own, in another region: how it is, whether \
                      it is connected, what its server has free, its nodes. 503 without \
-                     `[cluster] listen`.",
+                     `[cluster]`.",
                 )
                 .tag("regions")
                 .operation_id("listClusters")

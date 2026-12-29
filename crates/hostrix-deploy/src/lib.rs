@@ -817,6 +817,9 @@ impl Deployer {
         if let Some(chosen) = self.stores.apps().strategy(app).await? {
             plan.strategy = chosen;
         }
+        if let Some(chosen) = self.stores.apps().on_nodes(app).await? {
+            plan.placement.nodes = chosen;
+        }
         let bounds = self.stores.environments().bounds(environment).await?;
         let within = environments::within_bounds(plan.instances, &bounds);
         if within != plan.instances {
