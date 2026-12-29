@@ -1144,7 +1144,9 @@ fn deployer(
     let paths = &config.paths;
     let logs = paths.logs().join("instances");
     let artifacts = hostrix_artifacts::ArtifactStore::new(paths.artifacts(), Arc::clone(&clock))
-        .with_retention(retention(&config.deployments));
+        .with_retention(retention(&config.deployments))
+        // A service sees its files read-only.
+        .sealed(config.deployments.native_isolation == "systemd");
     // Each application a service of its own, made by hostrix-agent.
     let mut native = (config.deployments.native_isolation == "systemd").then(|| {
         let agent = hostrix_native::broker::AgentUnits::new(hostrix_native::broker::SOCKET);
@@ -1289,9 +1291,10 @@ impl hostrix_deploy::autoscale::LoadSource for Measured {
             .into_iter()
             .map(|p| hostrix_deploy::autoscale::Load {
                 at: p.at,
-                instances: p.instances,
-                cpu_percent: p.cpu_percent,
-                memory_bytes: p.memory_bytes,
+                instances: p.instances.saturating_sub(p.beside.instances),
+                cpu_percent: (p.cpu_percent - p.beside.cpu_percent).max(0.0),
+                memory_bytes: p.memory_bytes.saturating_sub(p.beside.memory_bytes),
+                beside: p.beside.instances,
             })
             .collect()
     }

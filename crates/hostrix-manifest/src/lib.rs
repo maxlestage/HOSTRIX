@@ -75,8 +75,9 @@ use std::path::{Component, Path};
 
 use hostrix_contracts::execution::{Queue, Trigger, Triggers, Workflow};
 use hostrix_contracts::function::FunctionSpec;
-use hostrix_contracts::model::{ExecutionMode, Stack};
+use hostrix_contracts::model::{ExecutionMode, Stack, is_process_name};
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
+use hostrix_detector::packages::is_package;
 use hostrix_scheduler::Schedule;
 use serde::{Deserialize, Serialize};
 
@@ -109,6 +110,9 @@ pub struct Manifest {
     pub build: BuildSection,
     /// How it runs.
     pub run: RunSection,
+    /// The processes that run beside its web instances: a queue of tasks, a
+    /// scheduler.
+    pub workers: BTreeMap<String, WorkerSection>,
     /// How it is hosted, when it is a function.
     pub function: FunctionSection,
     /// How its health is checked.
@@ -159,6 +163,9 @@ pub struct AppSection {
     pub mode: Option<ExecutionMode>,
     /// The directory of the project, relative to the repository.
     pub root: Option<String>,
+    /// The packages of Debian or Ubuntu it needs around it (`ffmpeg`), in
+    /// place of those found.
+    pub packages: Option<Vec<String>>,
 }
 
 /// `[migrations]`.
@@ -216,6 +223,21 @@ pub struct RunSection {
     /// Persistent volumes: their name and where they are mounted
     /// (containers).
     pub volumes: BTreeMap<String, String>,
+}
+
+/// `[workers.NAME]`: a process that runs beside the web instances, and that
+/// nobody visits.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct WorkerSection {
+    /// The command that starts it, when the `Procfile` does not say it.
+    pub command: Option<String>,
+    /// How many of them run; 0: none.
+    pub instances: Option<u16>,
+    /// The memory of each, in mebibytes; that of the web instances otherwise.
+    pub memory_mib: Option<u32>,
+    /// Thousandths of a CPU for each (1000 = one CPU).
+    pub cpu_millis: Option<u32>,
 }
 
 /// `[function]`: a WebAssembly component that answers HTTP requests.
@@ -354,6 +376,14 @@ impl Manifest {
         if let Some(root) = &self.app.root {
             check_relative("app.root", root, &mut out);
         }
+        for name in self.app.packages.iter().flatten() {
+            // Written in the Dockerfile.
+            if !is_package(name) {
+                out.push(format!(
+                    "app.packages: {name:?} is not the name of a package of Debian or Ubuntu"
+                ));
+            }
+        }
         if let Some(output) = &self.build.output {
             check_relative("build.output", output, &mut out);
         }
@@ -383,11 +413,15 @@ impl Manifest {
                 out.push("run.command: a function is started by HOSTRIX itself".to_owned());
             }
         }
-        for (name, command) in [
+        let workers = self.workers.iter();
+        let workers = workers.map(|(name, w)| (format!("workers.{name}.command"), &w.command));
+        let commands = [
             ("build.command", &self.build.command),
             ("build.test", &self.build.test),
             ("run.command", &self.run.command),
-        ] {
+        ];
+        let commands = commands.map(|(name, command)| (name.to_owned(), command));
+        for (name, command) in commands.into_iter().chain(workers) {
             if let Some(command) = command {
                 if command.trim().is_empty() {
                     out.push(format!("{name} is empty"));
@@ -421,6 +455,30 @@ impl Manifest {
             out.push(format!(
                 "run.port ({port}) must be 1024 or above: applications do not run as root"
             ));
+        }
+        for (name, worker) in &self.workers {
+            if !is_process_name(name) || matches!(name.as_str(), "web" | "release") {
+                out.push(format!(
+                    "workers: {name:?} is not a name for a process (letters, digits, - and _, 32 \
+                     at most, but web and release)"
+                ));
+            }
+            if worker.instances.is_some_and(|n| n > MAX_INSTANCES) {
+                out.push(format!(
+                    "workers.{name}.instances must be at most {MAX_INSTANCES}"
+                ));
+            }
+            for (field, value, least) in [
+                ("memory_mib", worker.memory_mib, 16),
+                ("cpu_millis", worker.cpu_millis, 10),
+            ] {
+                if value.is_some_and(|value| value < least) {
+                    out.push(format!("workers.{name}.{field} must be at least {least}"));
+                }
+            }
+        }
+        if !self.workers.is_empty() && self.function != FunctionSection::default() {
+            out.push("workers: a function has no process beside it".to_owned());
         }
         if let Some(instances) = self.run.instances
             && !(1..=MAX_INSTANCES).contains(&instances)

@@ -238,6 +238,42 @@ PROJECTS = {
                "public/index.php": '<?php echo "Hello ", class_exists("Redis"), function_exists("gd_info");\n'},
         says="Hello 11", modes=("container",)),
     "php": Project(files={"index.php": '<?php echo "Hello PHP";\n'}, says="Hello PHP"),
+    # With programs of the system, that its image has.
+    "programs": Project(
+        files={"requirements.txt": "flask\nweasyprint\npytesseract\npdf2image\npydub\n",
+               "app.py": "import pdf2image\nimport pydub.utils\nimport pytesseract\nimport weasyprint\n"
+                         "from flask import Flask\n\napp = Flask(__name__)\n\n\n"
+                         '@app.route("/")\ndef hello():\n'
+                         '    pdf = weasyprint.HTML(string="<h1>Written</h1>").write_pdf()\n'
+                         "    read = pytesseract.image_to_string(pdf2image.convert_from_bytes(pdf)[0])\n"
+                         '    return "Hello " + read.strip() + " " + str(pydub.utils.which("ffmpeg"))\n'},
+        says="Hello Written /usr/bin/ffmpeg", modes=("container",)),
+    "puppeteer": Project(
+        files={"package.json": '{"name": "app", "scripts": {"start": "node index.js"}, "dependencies": {"puppeteer": "^24"}}\n',
+               "index.js": 'const puppeteer = require("puppeteer");\n'
+                           'require("http").createServer(async (_, response) => {\n'
+                           '  const browser = await puppeteer.launch({ args: ["--no-sandbox"] });\n'
+                           "  const page = await browser.newPage();\n"
+                           '  await page.setContent("<title>Hello browser</title>");\n'
+                           "  response.end(await page.title());\n"
+                           "  await browser.close();\n"
+                           "}).listen(process.env.PORT);\n"},
+        says="Hello browser", modes=("container",)),
+    # A process beside the site, that writes what the site shows.
+    "workers": Project(
+        files={"package.json": '{"name": "app"}\n',
+               "Procfile": "web: node web.js\nworker: node worker.js\n",
+               "hostrix.toml": '[run]\nvolumes = { data = "/data" }\n',
+               "web.js": 'const fs = require("fs");\n'
+                         'const said = "/data/said";\n'
+                         'require("http").createServer((_, response) => {\n'
+                         '  response.end(fs.existsSync(said) ? fs.readFileSync(said) : "nothing yet");\n'
+                         "}).listen(process.env.PORT);\n",
+               # It ends well, and is started again: it writes more the second time.
+               "worker.js": 'const fs = require("fs");\n'
+                            'fs.appendFileSync("/data/said", "Hello from the " + process.env.HOSTRIX_PROCESS + ". ");\n'
+                            "setTimeout(() => {}, fs.statSync(\"/data/said\").size > 30 ? 1e8 : 1000);\n"},
+        says="Hello from the worker. Hello from the worker.", modes=("container",)),
     # Ruby.
     # Its gems come ready for the Ruby of their time only.
     "sinatra-pinned": Project(
@@ -245,7 +281,8 @@ PROJECTS = {
                           'gem "nokogiri", "1.18.3"\n',
                "config.ru": 'require "sinatra"\nrequire "nokogiri"\nget("/") { "Hello nokogiri #{Nokogiri::VERSION}" }\n'
                             "run Sinatra::Application\n"},
-        make="bundle lock --add-platform x86_64-linux", says="Hello nokogiri 1.18.3", modes=("container",)),
+        make="gem install --silent --no-document --install-dir ../gems bundler && "
+             "GEM_HOME=$PWD/../gems ../gems/bin/bundle lock --add-platform x86_64-linux", says="Hello nokogiri 1.18.3", modes=("container",)),
     "rails": Project(
         make="gem install --silent --no-document --install-dir ../gems rails && "
              "GEM_HOME=$PWD/../gems ../gems/bin/rails new . --name=app --minimal --skip-git --skip-bundle --skip-docker "
@@ -394,7 +431,7 @@ class Frameworks(Load):
             if given:
                 said += f"[{table}]\n" + "".join(f"{key} = {json.dumps(value)}\n" for key, value in given.items())
         if said:
-            (folder / "hostrix.toml").write_text(said)
+            (folder / "hostrix.toml").write_text(project.files.get("hostrix.toml", "") + said)
         shutil.rmtree(folder / ".git", ignore_errors=True)
         who = {f"GIT_{role}_{what}": value for role in ("AUTHOR", "COMMITTER")
                for what, value in (("NAME", "Trial"), ("EMAIL", "trial@example.com"))}
@@ -440,12 +477,15 @@ class Frameworks(Load):
                 return f"not deployed in {within} s"
         if said[0]["status"] != "succeeded":
             return self.with_logs(at, f"{said[0]['status']}: {said[0].get('error')}")
-        status, text = self.ask(app, project.path)
         # The trial has no certificate: what depends on HTTPS says `http` here.
         expected = project.says
-        if status != 200 or not any(wanted in text for wanted in (expected, expected.replace("https", "http"))):
-            return self.with_logs(at, f"{project.path} answers {status}: {text[:300]}")
-        return None
+        # What runs beside the site has only just started.
+        for _ in range(20 if "Procfile" in project.files else 1):
+            status, text = self.ask(app, project.path)
+            if status == 200 and any(wanted in text for wanted in (expected, expected.replace("https", "http"))):
+                return None
+            time.sleep(1)
+        return self.with_logs(at, f"{project.path} answers {status}: {text[:300]}")
 
     def with_logs(self, at, why):
         status, lines, _ = self.api.call("GET", f"{at}/logs?limit=30")

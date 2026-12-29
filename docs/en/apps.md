@@ -103,6 +103,29 @@ Rails was made for; PHP, the last that every package of `composer.lock` accepts
 and that Laravel was made for; Rust, 1.79 with a `time` before 0.3.35; Java, the
 last long-term version that the Gradle of the project runs on.
 
+An application may call programs of the system (FFmpeg, Chromium, Tesseract…) or be
+compiled with its libraries (OpenSSL, PostgreSQL, MySQL). HOSTRIX knows what the
+usual dependencies need (Puppeteer, Playwright, `fluent-ffmpeg`, WeasyPrint,
+`mysqlclient`, `image_processing`, `openssl-sys`…); name the others in `app.packages`
+of `hostrix.toml`, or in an `Aptfile`, as packages of Debian; `nixpacks.toml` and
+`railpack.json` are read too. They are installed in the image. HOSTRIX installs
+nothing on the server itself: when it lacks one, the application goes in a
+container, or, without a container engine, the log says what to type
+(`apt-get install ffmpeg`). `packages = []` turns this off. In a container, Chromium
+cannot isolate its own pages: Puppeteer has to be started with `--no-sandbox`, and
+only for pages you trust.
+
+An application may do work that no visitor waits for: Sidekiq, Celery, the queues of
+Laravel, a scheduler. Name these processes in a `Procfile`, or in `[workers.NAME]` of
+`hostrix.toml`. Those of the `Procfile` whose name says so (`worker`, `queue`, `clock`,
+`scheduler`, `sidekiq`, `celery`…) start by themselves; the log of the deployment lists
+the others. They run the same release as the web instances, with the same variables
+and `HOSTRIX_PROCESS`, their name. A deployment stops the old ones, once the new
+release takes the visitors, before it starts the new ones: a scheduler never runs
+twice at once, and each has 30 seconds to end its task. One that stops is started
+again; one that keeps stopping raises an alert, and the site stays up. They always run
+on the server of `hostrixd`, even in a cluster, and go on while the application sleeps.
+
 In a container, PHP 8.2 or later is served by [FrankenPHP](https://frankenphp.dev),
 several visitors at a time, and Laravel Octane uses it; errors go to the log,
 not to the visitors; hidden files (`.env`), `composer.json` and `hostrix.toml`
@@ -187,6 +210,7 @@ Every part is optional; an unknown key is an error, reported with where it is.
 stack = "rust"            # rust, node, python, go, php, ruby, elixir, java, dotnet, rythme, static, docker
 mode = "native"           # or "container"
 root = "services/api"     # where the project is, in a monorepo
+packages = ["ffmpeg"]     # programs of the system it needs, as packages of Debian
 
 [build]
 command = "cargo build --release --locked"
@@ -205,6 +229,12 @@ instances = 2
 memory_mib = 512
 cpu_millis = 500
 volumes = { data = "/var/lib/data" }   # kept across deployments (containers)
+
+[workers.queue]           # a process beside the site; its command may be in the Procfile
+command = "bundle exec sidekiq"
+instances = 1             # 0: not started
+memory_mib = 512          # those of [run] otherwise
+cpu_millis = 500
 
 [health]
 path = "/health"          # or tcp = true, or command = "./healthcheck", run where the
@@ -951,6 +981,11 @@ by hand once nobody needs them.
 A container with a volume runs as the user the volume is of, not root: that of
 hostrixd, which can then measure it, back it up and remove it. An image that
 needs a user of its own to exist cannot keep data here.
+
+A native application has no volume. What it writes in its own folder (a cache, a log)
+stays when it starts again, and goes with the next deployment: keep what matters in a
+database, or run the application in a container. With `native_isolation = "systemd"`, that
+folder is read-only.
 
 ## HOSTRIX's own site
 

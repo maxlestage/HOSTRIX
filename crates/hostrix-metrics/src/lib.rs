@@ -107,6 +107,28 @@ pub struct AppSample {
     pub net_rx_per_sec: Option<u64>,
     /// Bytes sent per second, by its containers.
     pub net_tx_per_sec: Option<u64>,
+    /// What its background processes took of all this.
+    #[serde(skip)]
+    pub beside: Beside,
+}
+
+/// What the background processes of an application take: it says nothing of
+/// how many web instances are needed.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Beside {
+    /// How many of them.
+    pub instances: usize,
+    /// CPU, in percent of one CPU.
+    pub cpu_percent: f64,
+    /// Memory, in bytes.
+    pub memory_bytes: u64,
+}
+
+impl Beside {
+    fn add(&mut self, cpu_percent: f64, memory_bytes: u64) {
+        self.cpu_percent += cpu_percent;
+        self.memory_bytes += memory_bytes;
+    }
 }
 
 /// The requests for an application over a stretch of time, as the proxy
@@ -472,6 +494,11 @@ impl Average for AppSample {
             disk_bytes: g[g.len() - 1].disk_bytes,
             net_rx_per_sec: net(|s| s.net_rx_per_sec),
             net_tx_per_sec: net(|s| s.net_tx_per_sec),
+            beside: Beside {
+                instances: g[g.len() - 1].beside.instances,
+                cpu_percent: mean_f64(g.iter().map(|s| s.beside.cpu_percent)),
+                memory_bytes: mean_u64(g.iter().map(|s| s.beside.memory_bytes)),
+            },
         }
     }
 }
@@ -836,15 +863,26 @@ impl Metrics {
                     .map_or(0, |q| q.used),
                 net_rx_per_sec: None,
                 net_tx_per_sec: None,
+                beside: Beside {
+                    instances: instances.iter().filter(|i| i.process.is_some()).count(),
+                    ..Beside::default()
+                },
             };
             // What each instance took by itself: (release, CPU, memory).
             let mut each = Vec::new();
             for instance in &instances {
+                // How much a web instance takes says how many are needed: a
+                // background process counts for the application alone.
+                let web = instance.process.is_none();
                 // On another machine, which measures it.
                 if let Some((cpu_percent, memory_bytes)) = self.instances.usage(instance.id) {
                     sample.cpu_percent += cpu_percent;
                     sample.memory_bytes += memory_bytes;
-                    each.push((instance.release, cpu_percent, memory_bytes));
+                    if web {
+                        each.push((instance.release, cpu_percent, memory_bytes));
+                    } else {
+                        sample.beside.add(cpu_percent, memory_bytes);
+                    }
                     continue;
                 }
                 let Some(handle) = instance.status.handle.as_deref() else {
@@ -856,7 +894,11 @@ impl Metrics {
                         {
                             sample.cpu_percent += used.cpu_percent;
                             sample.memory_bytes += used.memory_bytes;
-                            each.push((instance.release, used.cpu_percent, used.memory_bytes));
+                            if web {
+                                each.push((instance.release, used.cpu_percent, used.memory_bytes));
+                            } else {
+                                sample.beside.add(used.cpu_percent, used.memory_bytes);
+                            }
                         }
                     }
                     ExecutionMode::Container => {
@@ -866,7 +908,11 @@ impl Metrics {
                         };
                         sample.cpu_percent += stats.cpu_percent;
                         sample.memory_bytes += stats.memory_bytes;
-                        each.push((instance.release, stats.cpu_percent, stats.memory_bytes));
+                        if web {
+                            each.push((instance.release, stats.cpu_percent, stats.memory_bytes));
+                        } else {
+                            sample.beside.add(stats.cpu_percent, stats.memory_bytes);
+                        }
                         let (rx, tx) = self.net_rate(instance.id, stats.rx_bytes, stats.tx_bytes);
                         sample.net_rx_per_sec = Some(sample.net_rx_per_sec.unwrap_or(0) + rx);
                         sample.net_tx_per_sec = Some(sample.net_tx_per_sec.unwrap_or(0) + tx);

@@ -329,7 +329,7 @@ pub fn analyze(dir: &Path, root: Option<&str>) -> HostrixResult<Analysis> {
             }
         }
         candidates.sort_by(order);
-        return with_needs(dir, conclude(candidates, false));
+        return with_needs(dir, root, conclude(candidates, false));
     }
 
     let mut candidates = at(dir, ".")?;
@@ -383,11 +383,12 @@ pub fn analyze(dir: &Path, root: Option<&str>) -> HostrixResult<Analysis> {
         }
     }
     candidates.sort_by(order);
-    with_needs(dir, conclude(candidates, monorepo))
+    with_needs(dir, ".", conclude(candidates, monorepo))
 }
 
-/// Reads what the chosen project needs.
-fn with_needs(dir: &Path, mut analysis: Analysis) -> HostrixResult<Analysis> {
+/// Reads what the chosen project needs; nothing was recognized in `root`
+/// otherwise.
+fn with_needs(dir: &Path, root: &str, mut analysis: Analysis) -> HostrixResult<Analysis> {
     if let Some(chosen) = &analysis.chosen {
         let project = if chosen.root == "." {
             dir.to_path_buf()
@@ -405,6 +406,14 @@ fn with_needs(dir: &Path, mut analysis: Analysis) -> HostrixResult<Analysis> {
             &chosen.finding.hints,
             around.as_ref(),
         )?;
+        // Those named for the whole repository.
+        if chosen.root != "." {
+            crate::packages::asked(dir, &mut analysis.needs.packages)?;
+        }
+    } else {
+        // `hostrix.toml` may say all the rest.
+        analysis.needs.packages = crate::packages::read(&dir.join(root))?;
+        analysis.needs.processes = crate::needs::processes(&dir.join(root))?;
     }
     Ok(analysis)
 }

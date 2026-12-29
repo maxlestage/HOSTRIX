@@ -33,6 +33,7 @@ use hostrix_core::programs;
 const UNIT_APP: &str = "X-HostrixApp=";
 const UNIT_RELEASE: &str = "X-HostrixRelease=";
 const UNIT_PORT: &str = "X-HostrixPort=";
+const UNIT_PROCESS: &str = "X-HostrixProcess=";
 
 /// Where the units of HOSTRIX are written on the server.
 pub const UNIT_DIR: &str = "/etc/systemd/system";
@@ -117,6 +118,7 @@ fn left_by(instance: InstanceId, unit: &str) -> Left {
         app: said(UNIT_APP).and_then(|app| app.parse().ok()),
         release: said(UNIT_RELEASE).and_then(|release| release.parse().ok()),
         port: said(UNIT_PORT).and_then(|port| port.parse().ok()),
+        process: said(UNIT_PROCESS).map(str::to_owned),
     }
 }
 
@@ -199,6 +201,10 @@ pub fn unit(spec: &InstanceSpec, settings: &UnitSettings) -> HostrixResult<Strin
     let _ = writeln!(text, "{UNIT_APP}{}", spec.app);
     let _ = writeln!(text, "{UNIT_RELEASE}{}", spec.release);
     let _ = writeln!(text, "{UNIT_PORT}{}", spec.port);
+    if let Some(process) = spec.process() {
+        one_line("name of a process", process)?;
+        let _ = writeln!(text, "{UNIT_PROCESS}{process}");
+    }
     let _ = writeln!(text, "StartLimitIntervalSec=60");
     let _ = writeln!(text, "StartLimitBurst=5");
     let _ = writeln!(text);

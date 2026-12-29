@@ -63,6 +63,9 @@ pub struct Instance {
     pub mode: ExecutionMode,
     /// The port it listens on.
     pub port: u16,
+    /// The background process it is; `None` for a web instance.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub process: Option<String>,
     /// What its runtime says.
     pub status: InstanceStatus,
 }
@@ -212,6 +215,7 @@ impl Instances {
             release: spec.release,
             mode: spec.artifact.mode,
             port: spec.port,
+            process: spec.process().map(str::to_owned),
             status: InstanceStatus {
                 state: InstanceState::Starting,
                 ..status
@@ -287,6 +291,7 @@ impl Instances {
                 release: spec.release,
                 mode,
                 port: spec.port,
+                process: spec.process().map(str::to_owned),
                 status,
             };
             let (tx, _) = watch::channel(InstanceState::Starting);
@@ -344,10 +349,19 @@ impl Instances {
     /// Asks the runtime again how the instance is (a crash is noticed
     /// here). A runtime only knows whether the process lives: while it
     /// does, the verdict of the health checks (running or unhealthy) stays.
+    /// One that ended without an error, or whose container was removed, while
+    /// nobody asked for it, is no less of a crash.
     pub async fn refresh(&self, id: InstanceId) -> HostrixResult<Instance> {
         let current = self.get(id)?;
         let runtime = self.runtime(current.mode)?;
-        let status = runtime.status(id).await?;
+        let mut status = runtime.status(id).await?;
+        let before = current.status.state;
+        if status.state == InstanceState::Stopped
+            && is_alive(before)
+            && before != InstanceState::Stopping
+        {
+            status.state = InstanceState::Crashed;
+        }
         // On another machine, the health is checked there: its verdict is
         // the one of the status.
         let kept = !runtime.elsewhere(id)

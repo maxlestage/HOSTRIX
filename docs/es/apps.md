@@ -109,6 +109,30 @@ para el que se hizo Rails; PHP, el último que aceptan todos los paquetes de
 0.3.35; Java, la última versión de largo plazo con la que funciona el Gradle del
 proyecto.
 
+Una aplicación puede llamar a programas del sistema (FFmpeg, Chromium,
+Tesseract…) o compilarse con sus bibliotecas (OpenSSL, PostgreSQL, MySQL). HOSTRIX
+sabe lo que piden las dependencias habituales (Puppeteer, Playwright,
+`fluent-ffmpeg`, WeasyPrint, `mysqlclient`, `image_processing`, `openssl-sys`…); nombre
+las demás en `app.packages` de `hostrix.toml`, o en un `Aptfile`, por su nombre de
+paquete de Debian; también se leen `nixpacks.toml` y `railpack.json`. Se instalan en
+la imagen. HOSTRIX no instala nada en el propio servidor: si le falta uno, la
+aplicación va en un contenedor o, sin motor de contenedores, el registro dice qué
+escribir (`apt-get install ffmpeg`). `packages = []` lo desactiva. En un contenedor,
+Chromium no puede aislar sus propias páginas: Puppeteer debe arrancarse con
+`--no-sandbox`, y solo para páginas de confianza.
+
+Una aplicación puede hacer un trabajo que ningún visitante espera: Sidekiq, Celery, las
+colas de Laravel, un planificador. Nombre esos procesos en un `Procfile`, o en
+`[workers.NOMBRE]` de `hostrix.toml`. Los del `Procfile` cuyo nombre lo dice (`worker`,
+`queue`, `clock`, `scheduler`, `sidekiq`, `celery`…) arrancan solos; el registro del
+despliegue cita los demás. Ejecutan la misma versión que las instancias web, con las
+mismas variables y `HOSTRIX_PROCESS`, su nombre. Un despliegue detiene los antiguos, una
+vez que los visitantes pasan a la nueva versión, antes de arrancar los nuevos: un
+planificador nunca se ejecuta dos veces a la vez, y cada uno tiene 30 segundos para
+terminar su tarea. El que se detiene se vuelve a arrancar; el que se detiene sin parar
+lanza una alerta, y el sitio sigue en línea. Siempre se ejecutan en el servidor de
+`hostrixd`, incluso en un clúster, y continúan mientras la aplicación duerme.
+
 En un contenedor, PHP 8.2 o posterior lo sirve
 [FrankenPHP](https://frankenphp.dev), a varios visitantes a la vez, y Laravel
 Octane lo usa; los errores van al registro, no a los visitantes; los archivos
@@ -199,6 +223,7 @@ con su ubicación.
 stack = "rust"            # rust, node, python, go, php, ruby, elixir, java, dotnet, rythme, static, docker
 mode = "native"           # o "container"
 root = "services/api"     # dónde está el proyecto, en un monorrepositorio
+packages = ["ffmpeg"]     # programas del sistema que necesita, como paquetes de Debian
 
 [build]
 command = "cargo build --release --locked"
@@ -217,6 +242,12 @@ instances = 2
 memory_mib = 512
 cpu_millis = 500
 volumes = { data = "/var/lib/data" }   # conservados entre despliegues (contenedores)
+
+[workers.queue]           # un proceso junto al sitio; su orden puede estar en el Procfile
+command = "bundle exec sidekiq"
+instances = 1             # 0: no se arranca
+memory_mib = 512          # los de [run] si no
+cpu_millis = 500
 
 [health]
 path = "/health"          # o tcp = true, o command = "./healthcheck", lanzada donde corre
@@ -977,6 +1008,11 @@ mano cuando nadie los necesite.
 Un contenedor con un volumen se ejecuta como el usuario dueño del volumen, nunca
 root: el de hostrixd, que así puede medirlo, copiarlo y quitarlo. Una imagen que
 necesita un usuario concreto no puede guardar datos aquí.
+
+Una aplicación nativa no tiene volumen. Lo que escribe en su propia carpeta (una caché,
+un registro) sigue ahí cuando vuelve a arrancar, y desaparece en el siguiente
+despliegue: guarde lo importante en una base de datos, o ponga la aplicación en un
+contenedor. Con `native_isolation = "systemd"`, esa carpeta es de solo lectura.
 
 ## El sitio de HOSTRIX
 

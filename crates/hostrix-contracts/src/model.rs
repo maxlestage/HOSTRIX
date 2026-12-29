@@ -206,6 +206,13 @@ pub struct InstanceSpec {
     pub placement: Placement,
 }
 
+impl InstanceSpec {
+    /// The background process it is; `None` for a web instance.
+    pub fn process(&self) -> Option<&str> {
+        self.env.get(PROCESS_VARIABLE).map(String::as_str)
+    }
+}
+
 /// Its variables are printed, the values of its secrets are not.
 impl std::fmt::Debug for InstanceSpec {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -254,6 +261,30 @@ pub struct ResourceLimits {
     pub memory_mib: Option<u32>,
     /// Maximum duration, in seconds (builds).
     pub timeout_secs: Option<u32>,
+}
+
+/// The variable that names the background process an instance is; its web
+/// instances do not have it.
+pub const PROCESS_VARIABLE: &str = "HOSTRIX_PROCESS";
+
+/// A process of an application that runs beside its web instances and that
+/// nobody visits: a queue of tasks, a scheduler.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Worker {
+    /// The command that starts it.
+    pub command: String,
+    /// How many of them run.
+    pub instances: u16,
+    /// The limits of each.
+    pub limits: ResourceLimits,
+}
+
+/// Whether `name` may name a background process.
+pub fn is_process_name(name: &str) -> bool {
+    (1..=32).contains(&name.len())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
 /// The state of an instance.

@@ -783,7 +783,10 @@ impl Advisor {
         };
         let mut nodes: BTreeMap<String, u16> = BTreeMap::new();
         for one in instances.of_app(app.id) {
-            if one.release == release && hostrix_runtime::is_alive(one.status.state) {
+            if one.release == release
+                && one.process.is_none()
+                && hostrix_runtime::is_alive(one.status.state)
+            {
                 let node = instances.machine(one.id);
                 if node.is_some() || self.nodes.is_none() {
                     *nodes

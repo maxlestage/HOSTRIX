@@ -154,6 +154,12 @@ fn dependencies(dir: &Path, pyproject: Option<&toml::Table>) -> HostrixResult<Ve
     Ok(found)
 }
 
+/// Every dependency the project in `dir` declares, normalized.
+pub(crate) fn packages(dir: &Path) -> HostrixResult<Vec<String>> {
+    let pyproject = read_text(dir, "pyproject.toml")?.and_then(|text| text.parse().ok());
+    dependencies(dir, pyproject.as_ref())
+}
+
 fn tool(dir: &Path, pyproject: Option<&toml::Table>) -> (Tool, &'static str) {
     let section = |name: &str| {
         pyproject
@@ -249,6 +255,9 @@ fn install(
 const PKG_RESOURCES: &str = "{ python3 -c 'import pkg_resources' 2>/dev/null || \
      ! grep -rqE --include='*.py' '^(import|from) pkg_resources' . || \
      pip install --user 'setuptools<81'; }";
+
+/// What pydub imports, that Python no longer has from 3.13.
+const AUDIOOP: &str = "pip install --user 'audioop-lts; python_version >= \"3.13\"'";
 
 /// Whether the project asks for packages at the versions of a time that may be
 /// far; uv came after them.
@@ -524,6 +533,16 @@ pub fn detect(dir: &Path) -> HostrixResult<Option<Finding>> {
     }
     let server = server.or(added);
     let mut build = install(dir, tool, pyproject, added);
+    if deps.iter().any(|d| d == "pydub")
+        && let Some(build) = &mut build
+    {
+        *build = format!("{build} && {AUDIOOP}");
+    }
+    if deps.iter().any(|d| d == "playwright")
+        && let Some(build) = &mut build
+    {
+        *build = format!("{build} && {}", crate::packages::PLAYWRIGHT);
+    }
     let bind = "0.0.0.0";
 
     let run = if let Some(web) = procfile {

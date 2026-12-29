@@ -2344,6 +2344,23 @@ mod choice {
     use hostrix_contracts::model::ExecutionMode;
 
     use crate::choice::*;
+
+    #[test]
+    fn the_packages_the_server_lacks() {
+        let listing = "ii \tffmpeg\t\nii \tlibvips42t64\tlibvips42 (= 8.16.1-1), other\n\
+                       rc \tpandoc\t\n";
+        let names = |names: &[&str]| names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
+        let asked = names(&[
+            "ffmpeg",
+            "ffmpeg=7:7.1",
+            "ffmpeg:amd64",
+            "libvips42",
+            "pandoc",
+            "jq",
+        ]);
+        assert_eq!(not_in(listing, &asked), names(&["pandoc", "jq"]));
+        assert_eq!(not_in("", &asked), asked);
+    }
     use crate::{Runtime, RuntimeRequest, Version};
 
     fn request(runtime: Runtime, text: &str) -> RuntimeRequest {

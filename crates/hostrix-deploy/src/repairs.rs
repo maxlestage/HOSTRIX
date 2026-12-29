@@ -105,7 +105,7 @@ impl Deployer {
             let sound = match self.artifacts.get(app, frozen.artifact.build).await {
                 Ok(stored) => {
                     stored.sha256 == frozen.artifact.sha256
-                        && self.artifacts.verify(&stored).await.is_ok()
+                        && self.artifacts.verify_to_run(&stored).await.is_ok()
                 }
                 Err(_) => false,
             };
@@ -136,7 +136,7 @@ impl Deployer {
         }
         if of_production
             .iter()
-            .any(|i| i.status.state == InstanceState::Running)
+            .any(|i| i.process.is_none() && i.status.state == InstanceState::Running)
         {
             return Err(HostrixError::Conflict(
                 "an instance of it is well: it is not stopped".into(),

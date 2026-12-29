@@ -133,6 +133,9 @@ pub struct Left {
     /// The port it listens on.
     #[serde(default)]
     pub port: Option<u16>,
+    /// The background process it is; `None` for a web instance.
+    #[serde(default)]
+    pub process: Option<String>,
 }
 
 /// What a health check that is a command gave ([`Runtime::command_check`]).

@@ -81,7 +81,8 @@ impl Platform for Here {
 
     fn running(&self, app: AppId) -> usize {
         let all = self.deployer.node.instances_of(app).into_iter();
-        all.filter(|one| one.status.state.is_alive()).count()
+        all.filter(|one| one.process.is_none() && one.status.state.is_alive())
+            .count()
     }
 
     async fn forget(&self, app: AppId) -> HostrixResult<()> {

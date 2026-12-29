@@ -50,6 +50,11 @@ pub struct Capabilities {
 pub trait Probe: Send + Sync + std::fmt::Debug {
     /// What the server has now.
     async fn capabilities(&self) -> HostrixResult<Capabilities>;
+
+    /// Which of these packages of Debian or Ubuntu the server lacks.
+    async fn lacking(&self, _packages: &[String]) -> HostrixResult<Vec<String>> {
+        Ok(Vec::new())
+    }
 }
 
 /// A server described in advance (tests, simulation).
@@ -313,8 +318,97 @@ async fn said(command: &mut tokio::process::Command) -> Option<String> {
     })
 }
 
+/// What a package is there for: a server may have it from elsewhere, or under
+/// another name.
+enum Gives {
+    /// A program of the `PATH`.
+    Program(&'static str),
+    /// This file.
+    File(&'static str),
+    /// A library that `pkg-config` knows.
+    Library(&'static str),
+}
+
+const GIVES: &[(&str, Gives)] = &[
+    ("chromium", Gives::File("/usr/bin/chromium")),
+    ("chromium-driver", Gives::Program("chromedriver")),
+    ("ffmpeg", Gives::Program("ffmpeg")),
+    ("git", Gives::Program("git")),
+    ("graphicsmagick", Gives::Program("gm")),
+    ("ghostscript", Gives::Program("gs")),
+    ("graphviz", Gives::Program("dot")),
+    ("imagemagick", Gives::Program("convert")),
+    ("pandoc", Gives::Program("pandoc")),
+    ("poppler-utils", Gives::Program("pdftotext")),
+    ("tesseract-ocr", Gives::Program("tesseract")),
+    ("build-essential", Gives::Program("g++")),
+    ("gcc", Gives::Program("gcc")),
+    ("libc6-dev", Gives::File("/usr/include/stdio.h")),
+    ("pkg-config", Gives::Program("pkg-config")),
+    ("protobuf-compiler", Gives::Program("protoc")),
+    ("python3", Gives::Program("python3")),
+    ("default-libmysqlclient-dev", Gives::Library("libmariadb")),
+    ("libmagickwand-dev", Gives::Library("MagickWand")),
+    ("libpq-dev", Gives::Library("libpq")),
+    ("libssl-dev", Gives::Library("openssl")),
+    ("libvips-dev", Gives::Library("vips")),
+];
+
+/// The name of a package, without the version or the architecture asked for.
+fn bare(package: &str) -> &str {
+    package.split([':', '=']).next().unwrap_or(package)
+}
+
+/// Those of `packages` that `listing` does not have: a line for each package
+/// installed, its state, its name and what it provides, between tabs.
+pub(crate) fn not_in(listing: &str, packages: &[String]) -> Vec<String> {
+    let mut there = std::collections::BTreeSet::new();
+    for line in listing.lines() {
+        let mut fields = line.split('\t');
+        if !fields.next().is_some_and(|state| state.starts_with("ii")) {
+            continue;
+        }
+        there.extend(fields.next());
+        // `libvips (= 8.16), libvips42 (= 8.16)`.
+        let provided = fields.next().unwrap_or_default().split(',');
+        there.extend(provided.filter_map(|one| one.split_whitespace().next()));
+    }
+    packages
+        .iter()
+        .filter(|package| !there.contains(bare(package)))
+        .cloned()
+        .collect()
+}
+
 #[async_trait]
 impl Probe for SystemProbe {
+    async fn lacking(&self, packages: &[String]) -> HostrixResult<Vec<String>> {
+        if packages.is_empty() {
+            return Ok(Vec::new());
+        }
+        let format = "${db:Status-Abbrev}\t${Package}\t${Provides}\n";
+        let listing = output_of("dpkg-query", &["-W", "-f", format]).await;
+        let mut lacking = Vec::new();
+        for package in not_in(&listing.unwrap_or_default(), packages) {
+            let gives = GIVES.iter().find(|(name, _)| *name == bare(&package));
+            let there = match gives {
+                Some((_, Gives::File(path))) => std::path::Path::new(path).exists(),
+                Some((_, Gives::Program(name))) => {
+                    let path = std::env::var_os("PATH").unwrap_or_default();
+                    std::env::split_paths(&path).any(|folder| folder.join(name).is_file())
+                }
+                Some((_, Gives::Library(name))) => {
+                    output_of("pkg-config", &["--exists", name]).await.is_some()
+                }
+                None => false,
+            };
+            if !there {
+                lacking.push(package);
+            }
+        }
+        Ok(lacking)
+    }
+
     async fn capabilities(&self) -> HostrixResult<Capabilities> {
         let mut capabilities = Capabilities {
             cgroups_v2: std::path::Path::new("/sys/fs/cgroup/cgroup.controllers").is_file(),

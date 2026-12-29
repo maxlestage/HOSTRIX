@@ -491,6 +491,46 @@ mod images {
     }
 
     #[test]
+    fn the_packages_of_the_system_are_in_the_image() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |name: &str, text: &str| std::fs::write(dir.path().join(name), text).unwrap();
+        write(
+            "package.json",
+            r#"{"dependencies": {"puppeteer": "^24"}, "scripts": {"start": "node ."}}"#,
+        );
+        let text = || {
+            let plan = hostrix_manifest::plan_for(dir.path()).unwrap();
+            generate(&plan, &requests(dir.path(), plan.stack)).unwrap()
+        };
+        let made = text();
+        assert!(
+            made.contains("set -- ; for one in chromium fonts-liberation; do"),
+            "{made}"
+        );
+        assert!(
+            made.contains("apt-get install -y --no-install-recommends \"$@\""),
+            "{made}"
+        );
+        // Before its packages, that would fetch another one.
+        let browser = made.find("PUPPETEER_SKIP_DOWNLOAD=true").unwrap();
+        assert!(browser < made.find("COPY --chown").unwrap(), "{made}");
+
+        write("hostrix.toml", "[app]\npackages = [\"jq\", \"curl\"]\n");
+        let made = text();
+        assert!(
+            made.contains("apt-get install -y --no-install-recommends jq curl &&"),
+            "{made}"
+        );
+        assert!(!made.contains("chromium"), "{made}");
+
+        write("hostrix.toml", "[app]\npackages = []\n");
+        assert!(!text().contains("apt-get"));
+
+        write("hostrix.toml", "[app]\npackages = [\"jq; reboot\"]\n");
+        assert!(hostrix_manifest::plan_for(dir.path()).is_err());
+    }
+
+    #[test]
     fn a_dockerfile_is_written_from_the_plan() {
         let dir = project(&[
             (
@@ -1248,7 +1288,9 @@ async fn what_a_container_writes_is_kept_until_it_is_gone() {
 async fn a_container_that_never_stopped_is_taken_back() {
     let engine = MemoryEngine::new();
     let runtime = || ContainerRuntime::new(engine.clone(), Arc::new(ManualClock::default()));
-    let spec = spec("ghcr.io/acme/shop:v3", 41063);
+    let mut spec = spec("ghcr.io/acme/shop:v3", 41063);
+    let name = hostrix_contracts::model::PROCESS_VARIABLE.to_owned();
+    spec.env.insert(name, "queue".into());
     let first = runtime().start(&spec, &NullLogs).await.unwrap();
 
     let next = runtime();
@@ -1258,6 +1300,7 @@ async fn a_container_that_never_stopped_is_taken_back() {
         app: Some(spec.app),
         release: Some(spec.release),
         port: Some(41063),
+        process: Some("queue".into()),
     };
     assert_eq!(next.left().await.unwrap(), [left]);
     // Its variables are those it started with, and none is in its labels.

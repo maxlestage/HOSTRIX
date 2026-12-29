@@ -819,6 +819,10 @@ async fn what_is_kept_is_read_again() {
     let server = files.join("server");
     std::fs::remove_file(&server).unwrap();
     std::fs::write(&server, "two").unwrap();
+    // Nobody wrote it: the disk goes bad.
+    let long_ago = std::time::SystemTime::UNIX_EPOCH;
+    let written = std::fs::File::options().write(true).open(&server);
+    written.unwrap().set_modified(long_ago).unwrap();
     monitor.read_again().await;
     let report = monitor.check().await.unwrap();
     assert_eq!(level_of(&report, "integrity"), Level::Ok, "the server is");

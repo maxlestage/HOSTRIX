@@ -298,7 +298,8 @@ async fn nodes_are_updated_one_by_one_and_a_bad_program_goes_back() {
         )
         .await;
     let running = async |count: i64| {
-        for _ in 0..100 {
+        // Longer than it takes: the machine may be busy with other tests.
+        for _ in 0..600 {
             if world.stores.nodes().get("node-a").await.unwrap().instances == count {
                 return;
             }

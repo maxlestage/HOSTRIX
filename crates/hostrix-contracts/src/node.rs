@@ -73,6 +73,9 @@ pub struct NodeInstance {
     pub port: u16,
     /// Its state.
     pub status: InstanceStatus,
+    /// The background process it is; `None` for a web instance.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub process: Option<String>,
 }
 
 /// What the Control Plane asks a node. Each call either does what it says or
@@ -132,6 +135,12 @@ pub trait DataPlane: Send + Sync {
     /// Keeps a live instance: its health checked all along, and restarted if
     /// it crashes.
     fn keep(&self, spec: InstanceSpec, watch: HealthWatch);
+
+    /// Keeps a background process, that answers nobody: restarted when it
+    /// stops.
+    fn keep_process(&self, spec: InstanceSpec) {
+        let _ = spec;
+    }
 
     /// Checks the health of a live instance all along, as [`DataPlane::keep`]
     /// does, but does not restart it: who asks does.

@@ -62,6 +62,8 @@ pub const LABEL_INSTANCE: &str = "dev.hostrix.instance";
 pub const LABEL_RELEASE: &str = "dev.hostrix.release";
 /// The label holding the port of the instance.
 pub const LABEL_PORT: &str = "dev.hostrix.port";
+/// The label that names the background process it is.
+pub const LABEL_PROCESS: &str = "dev.hostrix.process";
 /// The label holding how the container was made, its variables apart: the next
 /// hostrixd keeps those it would make the same.
 pub const LABEL_MADE: &str = "dev.hostrix.made";
@@ -1750,6 +1752,10 @@ impl ContainerRuntime {
             // The server, for the service ports of the other applications.
             extra_hosts: vec!["host.docker.internal:host-gateway".to_owned()],
         };
+        if let Some(process) = spec.process() {
+            let label = (LABEL_PROCESS.to_owned(), process.to_owned());
+            container.labels.extend([label]);
+        }
         if let (Some(_), Some(_), Some((folder, _))) =
             (&self.user, &self.storage, container.volumes.first())
             && let Some(owner) = owner(folder)?
@@ -1987,6 +1993,7 @@ impl Runtime for ContainerRuntime {
                     app: said(LABEL_APP).and_then(|app| app.parse().ok()),
                     release: said(LABEL_RELEASE).and_then(|release| release.parse().ok()),
                     port: said(LABEL_PORT).and_then(|port| port.parse().ok()),
+                    process: said(LABEL_PROCESS).cloned(),
                 })
             })
             .collect())

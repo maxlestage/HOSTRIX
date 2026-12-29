@@ -301,7 +301,7 @@ impl Integrity {
                             "its artifact is not the one it was made with".into(),
                         ))
                     }
-                    Ok(stored) => self.artifacts.verify(&stored).await,
+                    Ok(stored) => self.artifacts.verify_to_run(&stored).await.map(drop),
                     Err(error) => Err(error),
                 };
                 if let Err(error) = read {

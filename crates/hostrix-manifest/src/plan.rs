@@ -19,8 +19,9 @@ use std::path::Path;
 
 use hostrix_contracts::execution::Triggers;
 use hostrix_contracts::function::FunctionSpec;
-use hostrix_contracts::model::{ExecutionMode, HealthCheck, ResourceLimits, Stack};
+use hostrix_contracts::model::{ExecutionMode, HealthCheck, ResourceLimits, Stack, Worker};
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
+use hostrix_detector::packages::{BROWSERS, PackageNeed};
 use hostrix_detector::{Analysis, Candidate, Hints};
 use serde::{Deserialize, Serialize};
 
@@ -141,6 +142,12 @@ pub struct Plan {
     pub volumes: Vec<hostrix_contracts::model::VolumeMount>,
     /// The version of the runtime the project asks for.
     pub runtime_version: Option<String>,
+    /// The processes that run beside its web instances.
+    #[serde(default)]
+    pub workers: BTreeMap<String, Worker>,
+    /// The programs and libraries of the system it needs.
+    #[serde(default)]
+    pub packages: Vec<PackageNeed>,
     /// Plain variables for the build and the run.
     pub env: BTreeMap<String, String>,
     /// Plain variables for the build only.
@@ -397,6 +404,18 @@ pub fn plan(manifest: Option<&Manifest>, analysis: &Analysis) -> HostrixResult<P
         ));
     }
 
+    let packages = packages(m, candidate, analysis);
+    // Nothing of the project runs, or HOSTRIX runs it itself.
+    let workers = match serve_static || function.is_some() {
+        true => BTreeMap::new(),
+        false => workers(
+            m,
+            &analysis.needs.processes,
+            member.as_deref(),
+            &mut warnings,
+        )?,
+    };
+
     if m.placement.nodes && mode == ExecutionMode::Container {
         warnings.push(
             "placement.nodes is for native applications: a container runs on this server, where \
@@ -448,6 +467,8 @@ pub fn plan(manifest: Option<&Manifest>, analysis: &Analysis) -> HostrixResult<P
             })
             .collect(),
         runtime_version: hints.runtime_version.clone(),
+        workers,
+        packages,
         env: m.env.clone(),
         build_env: m.build.env.clone(),
         expected_env: std::collections::BTreeSet::new(),
@@ -466,6 +487,86 @@ pub fn plan(manifest: Option<&Manifest>, analysis: &Analysis) -> HostrixResult<P
         confidence,
         warnings,
     })
+}
+
+/// What the usual processes of a `Procfile` are called, beside the web one.
+/// The others are often there to be started by hand (`console`, `test`).
+const USUAL: &[&str] = &[
+    "worker", "job", "queue", "sched", "clock", "cron", "beat", "sidekiq", "celery", "resque",
+    "horizon", "consumer",
+];
+
+/// The processes that run beside the web instances: those `m` names, and
+/// those of the `Procfile` (`named`).
+fn workers(
+    m: &Manifest,
+    named: &BTreeMap<String, String>,
+    member: Option<&str>,
+    warnings: &mut Vec<String>,
+) -> HostrixResult<BTreeMap<String, Worker>> {
+    let mut workers = BTreeMap::new();
+    let nothing = crate::WorkerSection::default();
+    let usual = named.keys().filter(|name| {
+        let lower = name.to_ascii_lowercase();
+        USUAL.iter().any(|usual| lower.contains(usual))
+    });
+    let all: std::collections::BTreeSet<&String> = m.workers.keys().chain(usual).collect();
+    for name in &all {
+        let said = m.workers.get(*name).unwrap_or(&nothing);
+        let instances = said.instances.unwrap_or(1);
+        if instances == 0 {
+            continue;
+        }
+        let Some(command) = said.command.as_ref().or_else(|| named.get(*name)) else {
+            return Err(HostrixError::invalid(format!(
+                "workers.{name}.command: nothing says how to start it"
+            )));
+        };
+        let worker = Worker {
+            command: match member {
+                Some(member) => hostrix_detector::workspace::start_in(member, command),
+                None => command.clone(),
+            },
+            instances,
+            limits: ResourceLimits {
+                cpu_millis: said.cpu_millis.or(m.run.cpu_millis),
+                memory_mib: said.memory_mib.or(m.run.memory_mib),
+                timeout_secs: None,
+            },
+        };
+        workers.insert((*name).clone(), worker);
+    }
+    for name in named.keys().filter(|name| !all.contains(name)) {
+        // Run once at each release, elsewhere: it is no process.
+        if name == "release" {
+            warnings.push("the `release` command of the Procfile is not run".to_owned());
+            continue;
+        }
+        warnings.push(format!(
+            "the Procfile names {name} too: [workers.{name}] in hostrix.toml starts it"
+        ));
+    }
+    Ok(workers)
+}
+
+/// The packages of the system it needs: those `m` names, else those found
+/// where the candidate chosen is.
+fn packages(m: &Manifest, candidate: Option<&Candidate>, analysis: &Analysis) -> Vec<PackageNeed> {
+    let Some(named) = &m.app.packages else {
+        // What was read is that of the project chosen.
+        return match candidate.map(|c| &c.root) == analysis.chosen.as_ref().map(|c| &c.root) {
+            true => analysis.needs.packages.clone(),
+            false => Vec::new(),
+        };
+    };
+    named
+        .iter()
+        .map(|name| PackageNeed {
+            name: name.clone(),
+            reason: "hostrix.toml".to_owned(),
+            asked: true,
+        })
+        .collect()
 }
 
 /// What is done before the instances of `m`: its data stays in the
@@ -554,6 +655,21 @@ impl Plan {
             Stack::Elixir => &[("MIX_ENV", "prod")],
             Stack::Php if self.framework.as_deref() == Some("symfony") => &[("APP_ENV", "prod")],
             _ => &[],
+        }
+    }
+
+    /// What tells the libraries that drive a browser where it is, for the
+    /// build and the run; `there`: whether the system has it.
+    pub fn browser(&self, there: bool) -> &'static [(&'static str, &'static str)] {
+        const THERE: &[(&str, &str)] = &[
+            BROWSERS,
+            ("PUPPETEER_EXECUTABLE_PATH", "/usr/bin/chromium"),
+            ("PUPPETEER_SKIP_DOWNLOAD", "true"),
+        ];
+        match self.packages.iter().any(|p| p.name == "chromium") {
+            true if there => THERE,
+            true => &[BROWSERS],
+            false => &[],
         }
     }
 
@@ -667,6 +783,13 @@ impl Plan {
                 self.origin("health")
             );
         }
+        for (name, worker) in &self.workers {
+            let _ = writeln!(
+                text,
+                "Beside it: {name}, {} ({}).",
+                worker.command, worker.instances
+            );
+        }
         if self.instances > 1 {
             let _ = writeln!(text, "Instances: {}.", self.instances);
         }
@@ -691,6 +814,14 @@ impl Plan {
         }
         if let Some(version) = &self.runtime_version {
             let _ = writeln!(text, "Version: {version}.");
+        }
+        if !self.packages.is_empty() {
+            let packages: Vec<String> = self
+                .packages
+                .iter()
+                .map(|p| format!("{} ({})", p.name, p.reason))
+                .collect();
+            let _ = writeln!(text, "Packages of the system: {}.", packages.join(", "));
         }
         if let Some(memory) = self.run_limits.memory_mib {
             let _ = writeln!(text, "Memory: {memory} MiB ({}).", self.origin("memory"));

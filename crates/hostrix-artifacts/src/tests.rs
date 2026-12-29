@@ -117,6 +117,41 @@ async fn an_altered_artifact_is_refused() {
 }
 
 #[tokio::test]
+async fn an_application_that_writes_in_its_folder_runs_again() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (store, _) = store(tmp.path());
+    let files = [("bin/api", "genuine"), ("db", "empty")];
+    let dir = packaged(tmp.path(), "a", &files);
+    let (app, build) = (AppId::new(), BuildId::new());
+    let adopted = store.adopt(app, build, &dir, ExecutionMode::Native, None);
+    let artifact = adopted.await.unwrap();
+    assert!(store.verify_to_run(&artifact).await.unwrap().is_empty());
+
+    let files = store.files(&artifact);
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+    let write = |name: &str, at: std::time::SystemTime| {
+        std::fs::create_dir_all(files.join(name).parent().unwrap()).unwrap();
+        std::fs::write(files.join(name), "something else").unwrap();
+        let file = std::fs::File::options().write(true).open(files.join(name));
+        file.unwrap().set_modified(at).unwrap();
+    };
+    write("db", later);
+    write("cache/pages/1", later);
+    let written = store.verify_to_run(&artifact).await.unwrap();
+    assert_eq!(written, [Path::new("cache/pages/1"), Path::new("db")]);
+    // What may only be read did not change by itself.
+    let sealed = store.clone().sealed(true);
+    let error = sealed.verify_to_run(&artifact).await.unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Conflict);
+
+    // Nobody wrote it: the disk goes bad.
+    let long_ago = std::time::SystemTime::UNIX_EPOCH;
+    std::fs::remove_dir_all(files.join("cache")).unwrap();
+    write("db", long_ago);
+    assert!(store.verify_to_run(&artifact).await.is_err());
+}
+
+#[tokio::test]
 async fn the_cleanup_keeps_the_newest_and_those_in_use() {
     let tmp = tempfile::tempdir().unwrap();
     let (store, _) = store(tmp.path());

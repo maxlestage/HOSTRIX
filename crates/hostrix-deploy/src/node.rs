@@ -105,6 +105,7 @@ fn seen(instance: Instance) -> NodeInstance {
         release: instance.release,
         port: instance.port,
         status: instance.status,
+        process: instance.process,
     }
 }
 
@@ -237,6 +238,14 @@ impl DataPlane for LocalNode {
             self.watch(spec.instance, spec.port, watch);
         }
         // From now on, a crash is restarted.
+        if let Some(supervisor) = &self.supervisor {
+            supervisor.watch(spec);
+        }
+    }
+
+    fn keep_process(&self, spec: InstanceSpec) {
+        // It is well as long as it runs.
+        let _ = self.instances.health(spec.instance, true);
         if let Some(supervisor) = &self.supervisor {
             supervisor.watch(spec);
         }

@@ -469,10 +469,60 @@ mod modes {
     );
 
     #[test]
+    fn what_the_server_lacks_is_in_a_container() {
+        let (_d, plan, requests) = plan_of(&[APP, ("requirements.txt", "pytesseract\n")]);
+        let lacking = ["tesseract-ocr".to_owned()];
+        let choose = |plan: &Plan, engine, lacking: &[String]| {
+            let server = server(engine, true);
+            select(None, plan, false, &requests, &server, lacking, |_| {
+                Err(None)
+            })
+        };
+        let chosen = choose(&plan, true, &[]).unwrap();
+        assert_eq!(chosen.mode, ExecutionMode::Native);
+
+        let chosen = choose(&plan, true, &lacking).unwrap();
+        assert_eq!(chosen.mode, ExecutionMode::Container);
+        assert!(chosen.base_image.is_some());
+        let why = chosen.reasons.last().unwrap();
+        assert!(
+            why.contains("tesseract-ocr (pytesseract in the packages of Python)"),
+            "{why}"
+        );
+
+        // It is only thought to need it.
+        let chosen = choose(&plan, false, &lacking).unwrap();
+        assert_eq!(chosen.mode, ExecutionMode::Native);
+        let why = chosen.reasons.last().unwrap();
+        assert!(why.contains("`apt-get install tesseract-ocr`"), "{why}");
+
+        // Its processes are on the other servers.
+        let mut spread = plan.clone();
+        spread.placement.nodes = true;
+        let chosen = choose(&spread, true, &lacking).unwrap();
+        assert_eq!(chosen.mode, ExecutionMode::Native);
+
+        // It says it needs it.
+        let (_d, asked, _) = plan_of(&[APP, ("Aptfile", "tesseract-ocr\n")]);
+        let error = choose(&asked, false, &lacking).unwrap_err().to_string();
+        assert!(error.contains("`apt-get install tesseract-ocr`"), "{error}");
+        assert!(choose(&asked, true, &lacking).is_ok());
+    }
+
+    #[test]
     fn the_first_that_speaks_decides() {
         let (_d, plan, requests) = plan_of(&[APP]);
         let none = |_: &_| Err(None);
-        let chosen = select(None, &plan, false, &requests, &server(true, true), none).unwrap();
+        let chosen = select(
+            None,
+            &plan,
+            false,
+            &requests,
+            &server(true, true),
+            &[],
+            none,
+        )
+        .unwrap();
         assert_eq!(
             (chosen.mode, chosen.decided_by),
             (ExecutionMode::Native, Decider::Server)
@@ -484,7 +534,16 @@ mod modes {
                 .any(|r| r.contains("python 3.13.9 is on the server"))
         );
 
-        let chosen = select(None, &plan, false, &requests, &server(true, false), none).unwrap();
+        let chosen = select(
+            None,
+            &plan,
+            false,
+            &requests,
+            &server(true, false),
+            &[],
+            none,
+        )
+        .unwrap();
         assert_eq!(
             (chosen.mode, chosen.decided_by),
             (ExecutionMode::Container, Decider::Server)
@@ -494,7 +553,7 @@ mod modes {
             Some("docker.io/library/python:latest")
         );
 
-        let chosen = select(None, &plan, true, &requests, &server(true, true), none).unwrap();
+        let chosen = select(None, &plan, true, &requests, &server(true, true), &[], none).unwrap();
         assert_eq!(
             (chosen.mode, chosen.decided_by),
             (ExecutionMode::Container, Decider::Project)
@@ -506,6 +565,7 @@ mod modes {
             true,
             &requests,
             &server(true, true),
+            &[],
             none,
         )
         .unwrap();
@@ -519,16 +579,43 @@ mod modes {
             "hostrix.toml",
             "[app]\nstack = \"python\"\nmode = \"container\"\n[run]\ncommand = \"python3 app.py\"\n",
         )]);
-        let chosen = select(None, &plan, false, &requests, &server(true, true), none).unwrap();
+        let chosen = select(
+            None,
+            &plan,
+            false,
+            &requests,
+            &server(true, true),
+            &[],
+            none,
+        )
+        .unwrap();
         assert_eq!(
             (chosen.mode, chosen.decided_by),
             (ExecutionMode::Container, Decider::Manifest)
         );
 
-        let error = select(None, &plan, false, &requests, &server(false, true), none).unwrap_err();
+        let error = select(
+            None,
+            &plan,
+            false,
+            &requests,
+            &server(false, true),
+            &[],
+            none,
+        )
+        .unwrap_err();
         assert!(error.to_string().contains("no container engine"), "{error}");
         let (_d, plan, requests) = plan_of(&[APP]);
-        let error = select(None, &plan, false, &requests, &server(false, false), none).unwrap_err();
+        let error = select(
+            None,
+            &plan,
+            false,
+            &requests,
+            &server(false, false),
+            &[],
+            none,
+        )
+        .unwrap_err();
         assert!(
             error.to_string().contains("no container engine"),
             "nothing can run it: {error}"
@@ -3154,6 +3241,7 @@ impl crate::autoscale::LoadSource for Busy {
                 instances: 1,
                 cpu_percent: each,
                 memory_bytes: 64 * 1024 * 1024,
+                beside: 0,
             })
             .collect()
     }
@@ -3445,6 +3533,107 @@ async fn blue_green_keeps_the_release_before_ready_to_switch_back_at_once() {
         .stop_app(world.app, Duration::from_secs(5))
         .await
         .unwrap();
+}
+
+/// The background processes of `world` that run: their name and release.
+fn beside(world: &World) -> Vec<(String, ReleaseId)> {
+    let mut found: Vec<_> = live(world)
+        .into_iter()
+        .filter_map(|i| Some((i.process?, i.release)))
+        .collect();
+    found.sort();
+    found
+}
+
+#[tokio::test]
+async fn background_processes_follow_the_release_that_serves() {
+    use hostrix_contracts::model::Strategy;
+
+    let mut world = world_with(|deployer, _| {
+        deployer.blue_green = crate::bluegreen::BlueGreen::new(Duration::from_secs(60));
+    })
+    .await;
+    let deployer = world.deployer.clone();
+    let manifest = format!(
+        "{MANIFEST}\n[workers.queue]\ninstances = 2\n\n[workers.broken]\n\
+         command = \"exec ./not-there\"\n\n[workers.clock]\ninstances = 0\n"
+    );
+    world.origin.commit("hostrix.toml", &manifest);
+    let said = world._dir.path().join("said.txt");
+    let procfile = format!(
+        "web: false\nqueue: echo \"$HOSTRIX_PROCESS of $HOSTRIX_RELEASE\" >> {}; \
+         exec sleep 600\nclock: exec sleep 600\nconsole: exec sleep 600\n",
+        said.display()
+    );
+    world.origin.commit("Procfile", &procfile);
+    let deploy = async |world: &World| {
+        let commit = world.origin.commits.last().unwrap();
+        let deployed = deployer.deploy(world.app, commit, Trigger::Manual).await;
+        deployed.unwrap()
+    };
+    let v1 = deploy(&world).await;
+    // Its web instances alone take the traffic.
+    assert_eq!(v1.instances.len(), 1);
+    let queues = |release| vec![("queue".to_owned(), release); 2];
+    // The one that cannot start does not undo the rest; it stops a moment
+    // later.
+    let settle = async |world: &World| {
+        for _ in 0..100 {
+            deployer.node.refresh().await;
+            if beside(world).iter().all(|(name, _)| name == "queue") {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        beside(world)
+    };
+    assert_eq!(settle(&world).await, queues(v1.release));
+    let web = world.instances.get(v1.instance).unwrap();
+    assert_eq!(web.process, None);
+    let said = std::fs::read_to_string(said).unwrap();
+    assert_eq!(said, "queue of v1\n".repeat(2));
+
+    // Those of the release before are gone.
+    world.origin.commit("VERSION", "2");
+    let v2 = deploy(&world).await;
+    assert_eq!(settle(&world).await, queues(v2.release));
+    // More visitors, no more of them.
+    let production = world.stores.environments().production(world.app).await;
+    let production = production.unwrap().id;
+    let scale = Scale {
+        instances: Some(2),
+        ..Default::default()
+    };
+    let v3 = deployer.scale(world.app, production, scale).await.unwrap();
+    let v3 = v3.unwrap();
+    assert_eq!(v3.instances.len(), 2);
+    assert_eq!(settle(&world).await, queues(v3.release));
+
+    // Started again, no more of them either: others.
+    let ids = |world: &World| -> std::collections::BTreeSet<InstanceId> {
+        let all = live(world).into_iter().filter(|i| i.process.is_some());
+        all.map(|i| i.id).collect()
+    };
+    let before = ids(&world);
+    let v3 = deployer.restart(world.app).await.unwrap();
+    assert_eq!(settle(&world).await, queues(v3.release));
+    assert!(before.is_disjoint(&ids(&world)));
+
+    // The release kept ready answers nobody, and does nothing either.
+    let stores = world.stores.apps();
+    stores
+        .set_strategy(world.app, Some(Strategy::BlueGreen))
+        .await
+        .unwrap();
+    world.origin.commit("VERSION", "4");
+    let v4 = deploy(&world).await;
+    assert_eq!(settle(&world).await, queues(v4.release));
+    let back = deployer.rollback(world.app, None).await.unwrap();
+    assert_eq!(back.instances, v3.instances, "kept ready");
+    assert_eq!(settle(&world).await, queues(v3.release));
+
+    deployer.retire_app(world.app).await.unwrap();
+    assert!(live(&world).is_empty());
 }
 
 /// An application whose answers say its version, and fail when it is `bad`.
@@ -4216,6 +4405,17 @@ async fn a_damaged_artifact_is_built_again() {
     let good = std::fs::read_to_string(&file).unwrap();
     std::fs::remove_file(&file).unwrap();
     std::fs::write(&file, "something else").unwrap();
+    // Written by the application itself, it is not damaged: it starts again.
+    assert!(
+        (deployer.rebuild_damaged(world.app).await.unwrap()).is_empty(),
+        "written"
+    );
+    deployer.restart(world.app).await.unwrap();
+    assert_eq!(artifact_of(&world, "production").await, damaged);
+    let long_ago = std::time::SystemTime::UNIX_EPOCH;
+    let written = std::fs::File::options().write(true).open(&file);
+    written.unwrap().set_modified(long_ago).unwrap();
+    assert!(deployer.restart(world.app).await.is_err(), "not as built");
     assert_eq!(
         deployer.rebuild_damaged(world.app).await.unwrap(),
         ["production"]

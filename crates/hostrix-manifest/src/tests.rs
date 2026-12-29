@@ -624,6 +624,79 @@ fn its_dockerfile_says_the_port_and_the_page() {
     assert_eq!(said, (Some(8080), page("/ok")));
 }
 
+mod workers {
+    use super::*;
+
+    fn planned(files: &[(&str, &[u8])]) -> HostrixResult<Plan> {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, content) in files {
+            let path = dir.path().join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, content).unwrap();
+        }
+        plan_for(dir.path())
+    }
+
+    const PROJECT: (&str, &[u8]) = ("requirements.txt", b"flask\ngunicorn\n");
+    const PROCFILE: (&str, &[u8]) = (
+        "Procfile",
+        b"web: gunicorn app:app\nCeleryBeat: celery beat\nworker: celery worker\n\
+          release: ./migrate\nconsole: python\n",
+    );
+
+    #[test]
+    fn those_of_the_procfile_run_when_their_name_says_so() {
+        let plan = planned(&[PROJECT, PROCFILE]).unwrap();
+        let names: Vec<&String> = plan.workers.keys().collect();
+        assert_eq!(names, ["CeleryBeat", "worker"]);
+        let worker = &plan.workers["worker"];
+        assert_eq!(worker.command, "celery worker");
+        assert_eq!(worker.instances, 1);
+        let said = plan.warnings.join("\n");
+        assert!(said.contains("[workers.console]"), "{said}");
+        assert!(plan.explain().contains("worker, celery worker (1)"));
+    }
+
+    #[test]
+    fn the_manifest_has_the_last_word() {
+        let manifest = b"[run]\nmemory_mib = 512\n[workers.console]\n\
+            [workers.worker]\ncommand = \"celery worker -c 2\"\ninstances = 3\nmemory_mib = 128\n\
+            [workers.CeleryBeat]\ninstances = 0\n";
+        let plan = planned(&[PROJECT, PROCFILE, ("hostrix.toml", manifest)]).unwrap();
+        let names: Vec<&String> = plan.workers.keys().collect();
+        assert_eq!(names, ["console", "worker"]);
+        let worker = &plan.workers["worker"];
+        assert_eq!(worker.command, "celery worker -c 2");
+        assert_eq!((worker.instances, worker.limits.memory_mib), (3, Some(128)));
+        assert_eq!(plan.workers["console"].limits.memory_mib, Some(512));
+    }
+
+    #[test]
+    fn what_cannot_run_is_said() {
+        let error = planned(&[
+            PROJECT,
+            (
+                "hostrix.toml",
+                b"[run]\ncommand = \"./web\"\n[workers.queue]\n",
+            ),
+        ])
+        .unwrap_err();
+        let error = error.to_string();
+        assert!(error.contains("workers.queue.command"), "{error}");
+        for (text, said) in [
+            ("[workers.web]\ncommand = \"a\"", "not a name"),
+            ("[workers.\"a b\"]\ncommand = \"a\"", "not a name"),
+            ("[workers.a]\ncommand = \" \"", "workers.a.command"),
+            ("[workers.a]\ninstances = 33", "at most 32"),
+            ("[workers.a]\nmemory_mib = 4", "at least 16"),
+            ("[function]\nmemory_mib = 64\n[workers.a]", "a function"),
+        ] {
+            let problems = problems_of(text);
+            assert!(problems.contains(said), "{text}: {problems}");
+        }
+    }
+}
+
 mod functions {
     use super::*;
     use hostrix_contracts::function::FunctionSpec;
