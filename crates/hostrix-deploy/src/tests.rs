@@ -3590,8 +3590,17 @@ async fn background_processes_follow_the_release_that_serves() {
     assert_eq!(settle(&world).await, queues(v1.release));
     let web = world.instances.get(v1.instance).unwrap();
     assert_eq!(web.process, None);
-    let said = std::fs::read_to_string(said).unwrap();
-    assert_eq!(said, "queue of v1\n".repeat(2));
+    // Started is not yet written.
+    let both = "queue of v1\n".repeat(2);
+    let mut read = String::new();
+    for _ in 0..200 {
+        read = std::fs::read_to_string(&said).unwrap_or_default();
+        if read == both {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(read, both);
 
     // Those of the release before are gone.
     world.origin.commit("VERSION", "2");
