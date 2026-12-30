@@ -857,7 +857,7 @@ curl -X POST …/v1/apps/shop/secrets/API_TOKEN/restore -d '{"version": 2}'
   (set, restored, revoked, deleted, by whom): it stays when the versions are
   gone. `POST …/restore` `{"version": 2}` sets an earlier value again, as a new
   version, without it leaving the server.
-- **Revocation.** `POST …/revoke` erases versions for good: `{"version": 2}`,
+- **Revocation.** In the tab *Secrets*, or `POST …/revoke`. It erases versions for good: `{"version": 2}`,
   `{"older": true}` (all that was replaced), or `{"all": true}` (the current
   one too). A revoked value is given to nothing and cannot be restored; a
   secret whose current version is revoked is given to nothing until it is set
@@ -1019,7 +1019,8 @@ crosses.
 What the proxy did of each request recorded is a **span**: method, host,
 path (without what follows `?`), status, time until the answer started, the
 instance that answered. The newest are kept in memory (`[tracing] keep`,
-10000 by default, for the whole server):
+10000 by default, for the whole server); the tab *Requests* of the application shows them, the
+failed and the slow ones apart, each with what the application wrote about it:
 
 - `GET /v1/apps/:id/traces` answers the newest of an application, the newest
   first; `?failed=true` only those answered 5xx or not answered,
@@ -1059,9 +1060,13 @@ What an application in a container declares in `[run] volumes` is kept across it
 them; `DELETE /v1/apps/:id/volumes/:name` removes one (and what it holds), and
 is kept to the roles allowed to delete applications.
 
-Deleting an application removes what was built of it and its images, never its
-volumes: they stay in `data_dir/volumes/<id of the application>`, to be deleted
-by hand once nobody needs them.
+Deleting an application removes its built versions and its images. Its volumes are set
+aside for `storage.keep_deleted_days` (30 days), then deleted: a deletion one regrets loses
+nothing. Create the application again, then touch *Take them back* in its settings, or choose
+who gets them on the page *Backups* of the dashboard (`GET /v1/volumes/deleted`,
+`POST /v1/volumes/deleted/:id/give`). What the application had under the same names is set
+aside in turn. `DELETE /v1/volumes/deleted/:id` deletes them at once. On a [node](servers.md),
+the volumes stay in its data, to be deleted by hand.
 
 A container with a volume runs as the user the volume is of, not root: that of
 hostrixd, which can then measure it, back it up and remove it. An image that

@@ -207,7 +207,7 @@ pub(crate) fn page(d: &mut Dashboard, ui: &mut egui::Ui, name: &str) {
                     .small()
                     .color(muted()),
             );
-            if order.state == "waiting" && ui.small_button(t("Cancel")).clicked() {
+            if order.state == "waiting" && ui.button(t("Cancel")).clicked() {
                 let path = format!("/v1/clusters/{}/orders/{}", encode(&one.name), order.id);
                 d.manage("DELETE", path, None);
             }

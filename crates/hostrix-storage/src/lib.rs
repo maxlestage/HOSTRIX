@@ -5,7 +5,8 @@
 //! - a volume is a folder of the server, `data_dir/volumes/<app>/<name>`,
 //!   mounted where the manifest says (`[run] volumes = { data =
 //!   "/var/lib/data" }`); it outlives the releases, the rollbacks and the
-//!   restarts, and goes only when it is deleted, or with its application;
+//!   restarts, and goes only when it is deleted; the volumes of an
+//!   application deleted are set aside for a while ([`Storage::set_aside`]);
 //! - its folder belongs to the user the containers run as (when the
 //!   server can give it), readable by no one else;
 //! - each application has a **quota** for all its volumes together: the
@@ -16,13 +17,20 @@
 //! Measuring walks the folders (symbolic links are not followed): kernel
 //! quotas need a file system prepared for them, which a VPS rarely has.
 
+mod deleted;
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use chrono::{DateTime, Utc};
+pub use deleted::Deleted;
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::id::AppId;
 use serde::{Deserialize, Serialize};
+
+/// How long the volumes of a deleted application are kept, unless said.
+pub const KEEP_DELETED_DAYS: u32 = 30;
 
 /// The share of the quota past which an application is warned.
 pub const WARN_AT: f64 = 0.9;
@@ -105,6 +113,7 @@ fn measure(dir: &Path) -> HostrixResult<(u64, u64)> {
 pub struct Storage {
     root: PathBuf,
     quota: u64,
+    keep_deleted: u32,
     owner: Option<(u32, u32)>,
     levels: Arc<Mutex<HashMap<AppId, Level>>>,
 }
@@ -115,6 +124,7 @@ impl Storage {
         Storage {
             root: root.into(),
             quota,
+            keep_deleted: KEEP_DELETED_DAYS,
             owner: None,
             levels: Arc::default(),
         }
@@ -125,6 +135,17 @@ impl Storage {
     pub fn owned_by(mut self, uid: u32, gid: u32) -> Self {
         self.owner = Some((uid, gid));
         self
+    }
+
+    /// The same, what a deleted application had kept for `days`.
+    pub fn keeping_deleted(mut self, days: u32) -> Self {
+        self.keep_deleted = days;
+        self
+    }
+
+    /// Until when what is set aside at `now` stays.
+    pub fn until(&self, now: DateTime<Utc>) -> DateTime<Utc> {
+        now + chrono::Duration::days(i64::from(self.keep_deleted))
     }
 
     /// Where the volumes are.
@@ -370,8 +391,9 @@ impl Storage {
         Ok(true)
     }
 
-    /// Deletes every volume of `app` (it is deleted).
+    /// Deletes every volume of `app`, those set aside too, for good.
     pub fn remove_app(&self, app: AppId) -> HostrixResult<()> {
+        self.delete_asides_of(app)?;
         let dir = self.root.join(app.to_string());
         if dir.exists() {
             std::fs::remove_dir_all(dir)?;

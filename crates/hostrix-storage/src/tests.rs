@@ -1,3 +1,4 @@
+use chrono::TimeZone as _;
 use hostrix_core::ErrorKind;
 
 use super::*;
@@ -194,4 +195,71 @@ fn a_volume_is_replaced_at_once_or_not_at_all() {
     assert_eq!(read(), "two");
     assert_eq!(storage.names(app), ["data"]);
     assert!(storage.replace(app, "../x", write("no")).is_err());
+}
+
+#[test]
+fn the_volumes_of_a_deleted_application_are_set_aside_then_given_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let storage = Storage::new(dir.path().join("volumes"), 1000);
+    let at = |day: u32| {
+        chrono::Utc
+            .with_ymd_and_hms(2026, 12, day, 8, 0, 0)
+            .unwrap()
+    };
+    let [old, new, other] = [AppId::new(), AppId::new(), AppId::new()];
+    assert!(!storage.set_aside(old, "shop", at(1), None).unwrap());
+    write(&storage.ensure(old, "data").unwrap().join("orders"), 10);
+    write(&storage.ensure(old, "files").unwrap().join("photo"), 20);
+    write(&storage.ensure(other, "data").unwrap().join("notes"), 5);
+    assert!(storage.set_aside(old, "shop", at(1), Some(at(20))).unwrap());
+    assert!(
+        !storage.set_aside(old, "shop", at(2), None).unwrap(),
+        "done"
+    );
+    assert!(storage.usage(old).unwrap().is_empty());
+    assert!(storage.check().unwrap().is_empty());
+    assert_eq!(storage.apps(), [other]);
+    let aside = storage.deleted().unwrap();
+    assert_eq!(aside.len(), 1);
+    assert_eq!((aside[0].app, aside[0].name.as_str()), (old, "shop"));
+    assert_eq!((aside[0].deleted_at, aside[0].until), (at(1), Some(at(20))));
+    let held: Vec<_> = aside[0].volumes.iter().map(|v| v.bytes).collect();
+    assert_eq!(held, [10, 20]);
+
+    // Made again, it has started on nothing: what it wrote is not lost.
+    write(&storage.ensure(new, "data").unwrap().join("empty"), 1);
+    let to = (new, "shop");
+    let given = storage.give(&aside[0].id, to, at(3), Some(at(21))).unwrap();
+    assert_eq!(given, ["data", "files"]);
+    assert!(storage.path(new, "data").unwrap().join("orders").exists());
+    assert!(storage.path(new, "files").unwrap().join("photo").exists());
+    let again = storage.give(&aside[0].id, to, at(3), None).unwrap_err();
+    assert_eq!(again.kind(), ErrorKind::NotFound);
+    let left = storage.deleted().unwrap();
+    assert_eq!(
+        (left.len(), left[0].app, left[0].volumes[0].bytes),
+        (1, new, 1)
+    );
+
+    // They go when their time has come, unless they are kept.
+    storage
+        .set_aside(other, "blog", at(3), Some(at(21)))
+        .unwrap();
+    storage.keep_aside(other).unwrap();
+    assert_eq!(storage.delete_due(at(20)).unwrap(), 0);
+    assert_eq!(storage.delete_due(at(21)).unwrap(), 1);
+    let kept = storage.deleted().unwrap();
+    assert_eq!((kept.len(), kept[0].app, kept[0].until), (1, other, None));
+    for bad in ["", "..", "../volumes", "a/b", "nothing"] {
+        let error = storage.delete_aside(bad).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::NotFound, "{bad}");
+    }
+    storage.delete_aside(&kept[0].id).unwrap();
+    assert!(storage.deleted().unwrap().is_empty());
+
+    // For good: those set aside too.
+    storage.ensure(other, "data").unwrap();
+    storage.set_aside(other, "blog", at(4), None).unwrap();
+    storage.remove_app(other).unwrap();
+    assert!(storage.deleted().unwrap().is_empty());
 }

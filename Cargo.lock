@@ -5279,9 +5279,11 @@ dependencies = [
 name = "hostrix-storage"
 version = "0.2.0"
 dependencies = [
+ "chrono",
  "hostrix-contracts",
  "hostrix-core",
  "serde",
+ "serde_json",
  "tempfile",
  "tracing",
 ]

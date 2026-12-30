@@ -321,13 +321,35 @@ it publishes it as a GitHub release of this repository only when
   `[builds] network = "none"` holds for images too.
 - **Deleting an application frees the disk**: what was built of it and its images stayed there for
   ever, on the server and on its nodes. Those left by the deletions before go with the next
-  cleaning of the server, but the images. Volumes are never deleted: they are data.
+  cleaning of the server, but the images.
 - **Any Git repository**: GitLab, Codeberg, Bitbucket or a server of your own, and GitHub without
   its App. Its address is pasted on the page *GitHub*; a private one is read with a token of its
   server. HOSTRIX looks at the branches every two minutes, which also catches up on a push missed
   while it was away (`deployments.look_every_secs`). `GET /v1/repositories/look`,
   `PUT /v1/repositories/token`, `GET /v1/repositories/servers`,
   `DELETE /v1/repositories/servers/:server`.
+- **What failed, and why, from the phone**: the tab *Requests* of an application shows its last
+  requests, the failed and the slow ones apart, each with the lines its logs have about it.
+- **A secret that leaked is revoked from the phone**: once its new value is set, the old ones are
+  erased for good, and the environments that still hold one are named. `GET /v1/apps/:id/secrets`
+  says how many replaced values remain (`replaced`).
+- **More room on a phone**: one line is above the pages of the dashboard; the search, the
+  language, the colours and one's account are under *Menu*.
+- **A deletion one regrets loses nothing**: the volumes of a deleted application, erased at once
+  until now, are set aside for 30 days (`storage.keep_deleted_days`) and given back from its page
+  once made again, or to another application from the page *Backups*. A service uninstalled with
+  its data kept lost its volumes all the same: they stay until somebody deletes them.
+  `GET /v1/volumes/deleted`, `POST /v1/volumes/deleted/:id/give`,
+  `DELETE /v1/volumes/deleted/:id`. A volume nothing uses any more is deleted from the settings of
+  its application; one of an environment other than production is refused while it is used.
+- **A stop always ends**: what does not finish within 40 seconds (an engine that no longer
+  answers) is left there, and taken up again at the next start, instead of having the system kill
+  HOSTRIX before its last backup. An image that no longer arrives for five minutes is asked for
+  again.
+- **Every button of the dashboard is high enough for a finger**: *Refresh*, *Change*, *Remove* and a
+  few others were not.
+- **The first organisation is made from the page that needs one** (Databases, Buckets, Services,
+  Billing), not from Machines only.
 - **Nx 24.2 is built on the server again**: it refused every folder for its sockets, for the root
   of the system had an owner unknown in the sandbox of the builds. The build has a root of its
   own now; the system is still read-only in it.

@@ -402,17 +402,29 @@ impl TaskQueue {
     }
 
     /// Stops taking tasks, lets the running ones finish, and returns when the workers are done.
+    ///
+    /// Given up before that, it stops them where they are: the next start
+    /// takes their tasks up again, as after a power cut.
     pub async fn shutdown(&self) {
         self.inner.state().stopping = true;
         self.inner.wake.notify_waiters();
-        let workers: Vec<_> = self
-            .workers
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .drain(..)
-            .collect();
-        for worker in workers {
+        let mut workers = {
+            let mut all = self.workers.lock().unwrap_or_else(PoisonError::into_inner);
+            Ending(std::mem::take(&mut *all))
+        };
+        for worker in &mut workers.0 {
             let _ = worker.await;
+        }
+    }
+}
+
+/// The workers waited for: stopped when nobody waits any more.
+struct Ending(Vec<JoinHandle<()>>);
+
+impl Drop for Ending {
+    fn drop(&mut self) {
+        for worker in &self.0 {
+            worker.abort();
         }
     }
 }
@@ -572,10 +584,10 @@ mod tests {
         while first.get(interrupted).unwrap().state != TaskState::Running {
             tokio::task::yield_now().await;
         }
-        // hostrixd stops abruptly: the workers vanish, the store remains.
-        for w in first.workers.lock().unwrap().drain(..) {
-            w.abort();
-        }
+        // It does not end in time: it is stopped there, and the store remains.
+        let time = std::time::Duration::from_millis(50);
+        let ended = tokio::time::timeout(time, first.shutdown()).await;
+        assert!(ended.is_err());
         drop(first);
 
         let recorder = Recorder::default();

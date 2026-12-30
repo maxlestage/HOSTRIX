@@ -4,6 +4,7 @@
 use egui::{Color32, RichText};
 
 use crate::i18n::{fill, n, t, tw};
+use crate::manage::sure;
 use crate::model::bytes;
 use crate::ui::{accent, amber, level_color, loading, muted, red, said};
 use crate::{Dashboard, Load};
@@ -47,7 +48,7 @@ pub(crate) fn title(ui: &mut egui::Ui, text: &str) -> bool {
     let mut refresh = false;
     ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new(text).size(18.0).strong());
-        refresh = ui.small_button(t("Refresh")).clicked();
+        refresh = ui.button(t("Refresh")).clicked();
     });
     refresh
 }
@@ -323,10 +324,10 @@ pub(crate) fn domains(d: &mut Dashboard, ui: &mut egui::Ui) {
                 ui.label(RichText::new(tls).color(color));
             });
             ui.horizontal_wrapped(|ui| {
-                if ui.small_button(t("Check the DNS")).clicked() {
+                if ui.button(t("Check the DNS")).clicked() {
                     verify = Some(domain.hostname.clone());
                 }
-                if ui.small_button(t("Remove")).clicked() {
+                if ui.button(t("Remove")).clicked() {
                     remove = Some(domain.hostname.clone());
                 }
             });
@@ -372,27 +373,43 @@ pub(crate) fn secrets(d: &mut Dashboard, ui: &mut egui::Ui) {
     if loading(ui, &d.secrets) {
         return;
     }
-    let Load::Loaded(list) = &d.secrets else {
+    let Load::Loaded(list) = d.secrets.clone() else {
         return;
     };
     if list.is_empty() {
         ui.label(RichText::new(t("No secret yet.")).color(muted()));
     }
-    let mut delete = None;
-    for secret in list {
+    for secret in &list {
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(&secret.name).monospace().strong());
             ui.label(RichText::new(crate::model::secret_line(secret)).color(muted()));
             if secret.revoked {
                 ui.label(RichText::new(t("revoked: set it again")).color(red()));
             }
-            if ui.small_button(t("Delete")).clicked() {
-                delete = Some(secret.name.clone());
+            let id = format!("revoke {}", secret.name);
+            // A new one is there: the old ones go, it stays.
+            let replaced = secret.replaced > 0;
+            let label = if replaced {
+                t("Revoke the old ones")
+            } else {
+                t("Revoke")
+            };
+            if (replaced || !secret.revoked) && sure(ui, &mut d.managing, &id, label) {
+                d.managing.armed = None;
+                d.revoke_secret(&secret.name, replaced);
+            }
+            let id = format!("delete {}", secret.name);
+            if sure(ui, &mut d.managing, &id, t("Delete")) {
+                d.managing.armed = None;
+                d.delete_secret(&secret.name);
             }
         });
     }
-    if let Some(name) = delete {
-        d.delete_secret(&name);
+    if !list.is_empty() {
+        let text = t(
+            "One leaked? Set its new value, start the application again, then revoke the old ones: erased for good. Revoke it where it was made too.",
+        );
+        ui.label(RichText::new(text).small().color(muted()));
     }
 }
 
@@ -478,7 +495,7 @@ fn one_user(d: &mut Dashboard, ui: &mut egui::Ui, user: &crate::model::User) {
             ui.label(RichText::new(t("no second factor")).small().color(amber()));
         }
         // One's own account is on its own page.
-        if !me && role.is_none() && ui.small_button(t("Change")).clicked() {
+        if !me && role.is_none() && ui.button(t("Change")).clicked() {
             d.user_changed = Some((user.id.clone(), user.role.clone()));
         }
     });

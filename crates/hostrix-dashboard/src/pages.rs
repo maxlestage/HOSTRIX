@@ -1,8 +1,18 @@
 //! The pages beyond the overview: logs, monitoring, domains and their
 //! certificates, secrets, the server, the users.
 
+use serde::Deserialize;
+
+use crate::i18n::{fill, t};
 use crate::model::{self, encode};
 use crate::{Answer, AppTab, Dashboard, Key, Load, Message, Screen, parse, problem};
+
+/// What the server says of a secret revoked.
+#[derive(Deserialize)]
+struct Revoked {
+    /// The environments that still hold it.
+    held_by: Vec<String>,
+}
 
 impl Dashboard {
     /// Asks `path`, the answer kept for `key`.
@@ -36,6 +46,7 @@ impl Dashboard {
                 self.ask_settings(&name);
             }
             AppTab::Logs => self.search_logs(),
+            AppTab::Requests => self.ask_requests(),
             AppTab::Metrics => {
                 self.app_metrics = Load::Loading;
                 self.ask(
@@ -190,6 +201,18 @@ impl Dashboard {
         );
     }
 
+    /// Erases for good the values of `secret` that were replaced, or the one
+    /// given now.
+    pub fn revoke_secret(&mut self, secret: &str, replaced: bool) {
+        let Some(name) = self.shown_app() else { return };
+        self.ask(
+            Key::SecretChanged(name.clone()),
+            "POST",
+            format!("/v1/apps/{name}/secrets/{secret}/revoke"),
+            Some(serde_json::json!({ (if replaced { "older" } else { "all" }): true }).to_string()),
+        );
+    }
+
     /// Creates the user of the form; the password leaves it at once.
     pub fn create_user(&mut self) {
         let form = &mut self.user_form;
@@ -279,8 +302,19 @@ impl Dashboard {
                     return;
                 }
                 self.secret_form.0.clear();
-                if here(&name, self) {
-                    self.open_tab(AppTab::Secrets);
+                if !here(&name, self) {
+                    return;
+                }
+                self.open_tab(AppTab::Secrets);
+                // Revoked: what runs keeps what it was given.
+                if let Load::Loaded(revoked) = parse::<Revoked>(&answer) {
+                    let held = revoked.held_by.join(", ");
+                    self.said = Some(if held.is_empty() {
+                        (true, t("Done.").to_owned())
+                    } else {
+                        let text = t("Revoked, but what runs still has it: start {} again.");
+                        (false, fill(text, &[&held]))
+                    });
                 }
             }
             Key::Users => self.users = parse(&answer),

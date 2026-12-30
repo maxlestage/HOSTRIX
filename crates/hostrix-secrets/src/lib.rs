@@ -440,6 +440,9 @@ pub struct SecretInfo {
     pub updated_by: Option<UserId>,
     /// How many versions are kept.
     pub versions: usize,
+    /// How many of those that were replaced can still be restored: not
+    /// revoked.
+    pub replaced: usize,
     /// When it is given.
     pub at: Vec<Stage>,
     /// Whether its newest version was revoked: it is given to nothing
@@ -804,7 +807,10 @@ impl Vault {
         let mut infos: Vec<SecretInfo> = Vec::new();
         for record in records {
             match infos.last_mut() {
-                Some(info) if info.name == record.name => info.versions += 1,
+                Some(info) if info.name == record.name => {
+                    info.versions += 1;
+                    info.replaced += usize::from(!record.revoked());
+                }
                 _ => infos.push(SecretInfo {
                     at: uses.get(&record.name).copied().unwrap_or_default().stages(),
                     revoked: record.revoked(),
@@ -813,6 +819,7 @@ impl Vault {
                     updated_at: record.created_at,
                     updated_by: record.created_by,
                     versions: 1,
+                    replaced: 0,
                 }),
             }
         }

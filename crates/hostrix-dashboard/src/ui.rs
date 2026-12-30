@@ -213,7 +213,10 @@ pub(crate) fn draw(d: &mut Dashboard, ui: &mut egui::Ui) {
                                     Screen::Bills => crate::bills::page(d, ui),
                                     Screen::Advice => crate::advice::page(d, ui),
                                     Screen::Buckets => crate::buckets::page(d, ui),
-                                    Screen::Backups => crate::destination::page(d, ui),
+                                    Screen::Backups => {
+                                        crate::destination::page(d, ui);
+                                        crate::gone::part(d, ui);
+                                    }
                                     Screen::Regions => crate::regions::page(d, ui),
                                     Screen::Github => crate::github::page(d, ui),
                                     Screen::Approvals => crate::approvals::page(d, ui),
@@ -239,7 +242,11 @@ pub(crate) fn draw(d: &mut Dashboard, ui: &mut egui::Ui) {
     said_below(d, ui);
 }
 
+/// What is above every page. On a phone, one line: the rest is a touch away,
+/// under Menu.
 fn header(d: &mut Dashboard, ui: &mut egui::Ui) {
+    let inside = d.signed_in() || d.offline.reading();
+    let folded = inside && ui.available_width() < WIDE;
     ui.horizontal_wrapped(|ui| {
         ui.heading(RichText::new("HOSTRIX").color(accent()).strong());
         if let Load::Loaded(info) = &d.info {
@@ -253,12 +260,31 @@ fn header(d: &mut Dashboard, ui: &mut egui::Ui) {
             };
             ui.label(RichText::new(format!("● {text}")).small().color(dot));
         }
+        if folded {
+            let button = egui::Button::new(t("Menu")).selected(d.menu_open);
+            if ui.add(button).clicked() {
+                d.menu_open = !d.menu_open;
+            }
+        }
     });
-    crate::ui_more::preferences(d, ui);
-    if !d.signed_in() && !d.offline.reading() {
+    let open = !folded || d.menu_open;
+    if open {
+        crate::ui_more::preferences(d, ui);
+    }
+    if !inside {
         return;
     }
     crate::offline::banner(d, ui);
+    let waiting = d.approvals.count();
+    if !open && waiting > 0 && d.screen != Screen::Approvals {
+        let text = format!("{} ({waiting})", t("To approve"));
+        if ui.button(RichText::new(text).color(amber())).clicked() {
+            d.open(Screen::Approvals);
+        }
+    }
+    if !open {
+        return;
+    }
     menu(d, ui);
     ui.horizontal_wrapped(|ui| {
         if let Load::Loaded(me) = &d.me {
@@ -274,8 +300,8 @@ fn header(d: &mut Dashboard, ui: &mut egui::Ui) {
     });
 }
 
-/// How wide the page must be for its menu to stay open.
-const WIDE: f32 = 600.0;
+/// How wide the page must be for all of that to stay open.
+pub(crate) const WIDE: f32 = 600.0;
 
 /// Whether `screen` is a page of the menu, or one under it.
 fn within(page: &Screen, screen: &Screen) -> bool {
@@ -288,48 +314,24 @@ fn within(page: &Screen, screen: &Screen) -> bool {
         )
 }
 
-/// The pages: all of them on a wide screen; on a phone, the one shown and
-/// what waits, the others at a touch.
+/// The pages.
 fn menu(d: &mut Dashboard, ui: &mut egui::Ui) {
-    let folded = ui.available_width() < WIDE;
     let waiting = d.approvals.count();
     let mut chosen = None;
-    if folded {
-        ui.horizontal_wrapped(|ui| {
-            let button = egui::Button::new(t("Menu")).selected(d.menu_open);
-            if ui.add(button).clicked() {
-                d.menu_open = !d.menu_open;
+    ui.horizontal_wrapped(|ui| {
+        for (page, title) in crate::more::PAGES {
+            let on = within(&page, &d.screen);
+            let mut title = RichText::new(t(title));
+            if page == Screen::Approvals && waiting > 0 {
+                title = RichText::new(format!("{} ({waiting})", title.text()))
+                    .color(amber())
+                    .strong();
             }
-            let shown = crate::more::PAGES
-                .iter()
-                .find(|(page, _)| within(page, &d.screen));
-            if let Some((page, title)) = shown {
-                ui.label(RichText::new(t(title)).color(accent()).strong());
-                if waiting > 0 && *page != Screen::Approvals {
-                    let text = format!("{} ({waiting})", t("To approve"));
-                    if ui.button(RichText::new(text).color(amber())).clicked() {
-                        chosen = Some(Screen::Approvals);
-                    }
-                }
+            if ui.selectable_label(on, title).clicked() {
+                chosen = Some(page);
             }
-        });
-    }
-    if !folded || d.menu_open {
-        ui.horizontal_wrapped(|ui| {
-            for (page, title) in crate::more::PAGES {
-                let on = within(&page, &d.screen);
-                let mut title = RichText::new(t(title));
-                if page == Screen::Approvals && waiting > 0 {
-                    title = RichText::new(format!("{} ({waiting})", title.text()))
-                        .color(amber())
-                        .strong();
-                }
-                if ui.selectable_label(on, title).clicked() {
-                    chosen = Some(page);
-                }
-            }
-        });
-    }
+        }
+    });
     if let Some(page) = chosen {
         d.open(page);
     }
@@ -448,7 +450,7 @@ pub(crate) fn loading<T>(ui: &mut egui::Ui, load: &Load<T>) -> bool {
 fn overview(d: &mut Dashboard, ui: &mut egui::Ui) {
     ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new(t("The server")).size(18.0).strong());
-        if ui.small_button(t("Refresh")).clicked() {
+        if ui.button(t("Refresh")).clicked() {
             d.open(Screen::Overview);
         }
     });
@@ -537,6 +539,7 @@ fn app(d: &mut Dashboard, ui: &mut egui::Ui, name: &str) {
         for (tab, label) in [
             (AppTab::Overview, n("Overview")),
             (AppTab::Logs, n("Logs")),
+            (AppTab::Requests, crate::requests::TAB),
             (AppTab::Metrics, n("Monitoring")),
             (AppTab::Domains, n("Domains & SSL")),
             (AppTab::Variables, n("Variables")),
@@ -556,6 +559,7 @@ fn app(d: &mut Dashboard, ui: &mut egui::Ui, name: &str) {
     match d.app_tab {
         AppTab::Overview => {}
         AppTab::Logs => return crate::ui_pages::logs(d, ui),
+        AppTab::Requests => return crate::requests::page(d, ui),
         AppTab::Metrics => return crate::ui_pages::app_metrics(d, ui),
         AppTab::Domains => return crate::ui_pages::domains(d, ui),
         AppTab::Variables => return crate::variables::page(d, ui),

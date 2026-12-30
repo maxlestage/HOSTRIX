@@ -37,6 +37,7 @@ mod provider;
 mod quorum;
 mod repair;
 mod services;
+mod stopping;
 mod told;
 
 use clap::Parser;
@@ -332,7 +333,10 @@ fn main() -> ExitCode {
     };
     // Taken before any thread starts: the variables are read then removed.
     let inherited = inherited_listeners();
-    match runtime.block_on(run(config, path, inherited)) {
+    let ended = runtime.block_on(run(config, path, inherited));
+    // A thread that still waits for something does not keep it here.
+    runtime.shutdown_timeout(std::time::Duration::from_secs(1));
+    match ended {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             tracing::error!(error = %e, "hostrixd stopped on an error");
@@ -778,7 +782,7 @@ const INCIDENTS_KEPT_DAYS: i64 = 365;
 /// stop).
 const AUDIT_COPY_EVERY: std::time::Duration = std::time::Duration::from_secs(300);
 /// How long the last copy may take to be sent away at a stop.
-const AUDIT_COPY_AT_STOP: std::time::Duration = std::time::Duration::from_secs(30);
+const AUDIT_COPY_AT_STOP: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Every day at 04:17 UTC.
 const CLEANUP_SCHEDULE: &str = "17 4 * * *";
@@ -1983,6 +1987,7 @@ fn storage_of(config: &HostrixConfig) -> hostrix_storage::Storage {
         config.paths.data_dir.join("volumes"),
         config.storage.volume_quota_mib * 1024 * 1024,
     )
+    .keeping_deleted(config.storage.keep_deleted_days)
     .owned_by(10001, 10001)
 }
 
@@ -2510,18 +2515,19 @@ async fn looking(
 }
 
 /// Checks the volumes against their quota every ten minutes (an alert
-/// when an application nears or passes it), and deletes the volumes and the
-/// logs of the applications deleted.
+/// when an application nears or passes it), sets aside the volumes of the
+/// applications deleted until their time has come, and deletes their logs.
 async fn watch_storage(
+    stores: Stores,
     storage: hostrix_storage::Storage,
     logs: hostrix_logs::LogStore,
     metrics: Option<Arc<hostrix_metrics::Metrics>>,
     traces: hostrix_traces::Traces,
     events: Arc<EventBus>,
-    clock: SharedClock,
     mut stop: watch::Receiver<bool>,
 ) {
     use hostrix_contracts::events::{Event, EventKind, Severity};
+    let clock = stores.clock().clone();
     let mut deleted = events.every(hostrix_events::Filter::all().kind("app_deleted"));
     let mut tick = tokio::time::interval(std::time::Duration::from_secs(600));
     enum Next {
@@ -2539,9 +2545,8 @@ async fn watch_storage(
             Next::Stop => break,
             Next::Deleted(None) => {}
             Next::Deleted(Some(app)) => {
-                if let Err(error) = storage.remove_app(app) {
-                    tracing::warn!(%app, %error, "volumes of a deleted application not removed");
-                }
+                // Set aside already, under its name, by who deleted it.
+                volumes_aside(&storage, &[app], clock.now());
                 if let Err(error) = logs.remove_app(app) {
                     tracing::warn!(%app, %error, "logs of a deleted application not removed");
                 }
@@ -2552,6 +2557,17 @@ async fn watch_storage(
             }
             Next::Check => match storage.check() {
                 Ok(worse) => {
+                    // What a stop kept from being set aside. The folders
+                    // first: one made meanwhile is of an application made
+                    // before the list was read.
+                    let mut left = storage.apps();
+                    match stores.apps().list().await {
+                        Ok(apps) => {
+                            left.retain(|app| apps.iter().all(|one| one.id != *app));
+                            volumes_aside(&storage, &left, clock.now());
+                        }
+                        Err(error) => tracing::warn!(%error, "the applications were not read"),
+                    }
                     for (app, state) in worse {
                         let over = state.level == hostrix_storage::Level::Over;
                         events.publish(Event::new(
@@ -2576,6 +2592,24 @@ async fn watch_storage(
                 Err(error) => tracing::warn!(%error, "volumes not measured"),
             },
         }
+    }
+}
+
+/// Sets aside the volumes of `apps`, which are no more, and deletes those
+/// whose time has come.
+fn volumes_aside(
+    storage: &hostrix_storage::Storage,
+    apps: &[AppId],
+    now: chrono::DateTime<chrono::Utc>,
+) {
+    for app in apps {
+        let until = Some(storage.until(now));
+        if let Err(error) = storage.set_aside(*app, &app.to_string(), now, until) {
+            tracing::warn!(%app, %error, "volumes of a deleted application not set aside");
+        }
+    }
+    if let Err(error) = storage.delete_due(now) {
+        tracing::warn!(%error, "volumes whose time has come are still there");
     }
 }
 
@@ -3502,12 +3536,12 @@ async fn run(
         );
     }
     tokio::spawn(watch_storage(
+        stores.clone(),
         storage.clone(),
         logs.clone(),
         metrics,
         traces.clone(),
         Arc::clone(&events),
-        Arc::clone(&clock),
         stopped.clone(),
     ));
     // Crashed instances start again, crash loops are left alone.
@@ -3801,40 +3835,40 @@ async fn run(
     };
     tracing::info!(signal, "stopping: the running tasks finish first");
     stop.send_replace(true);
-    match api.await {
-        Ok(Ok(())) => {}
-        Ok(Err(e)) => tracing::error!(error = %e, "the API stopped on an error"),
-        Err(e) => tracing::error!(error = %e, "the API stopped"),
+    let stopping = stopping::Stopping::within(stopping::TIME);
+    if let Some(Err(error)) = stopping.end("the API", api).await {
+        tracing::error!(%error, "the API stopped on an error");
     }
     if let Some(giving) = giving_objects
-        && let Ok(Err(error)) = giving.await
+        && let Some(Err(error)) = stopping.end("the buckets", giving).await
     {
         tracing::error!(%error, "the buckets stopped on an error");
     }
-    tasks.shutdown().await;
-    let _ = scheduling.await;
+    // The ones not ended are taken up again at the next start.
+    stopping.done("the tasks", tasks.shutdown()).await;
+    stopping.end("the schedules", scheduling).await;
     if let Some(looking_after) = looking_after {
-        let _ = looking_after.await;
+        stopping.end("the machines", looking_after).await;
     }
     if let Some(supervising) = supervising {
-        let _ = supervising.await;
+        stopping.end("the applications", supervising).await;
     }
     for proxying in proxying {
-        let _ = proxying.await;
+        stopping.end("the proxy", proxying).await;
     }
     if let Some(certifying) = certifying {
-        let _ = certifying.await;
+        stopping.end("the certificates", certifying).await;
     }
     // The hours of use measured since the last writing are written.
     if let Some(measuring) = measuring {
-        let _ = measuring.await;
+        stopping.end("the measures", measuring).await;
     }
     // The spans not sent yet are sent.
     if let Some(exporting) = exporting {
-        let _ = exporting.await;
+        stopping.end("the traces", exporting).await;
     }
     // What the plugins did today is written before the last entry.
-    let _ = following_plugins.await;
+    stopping.end("the plugins", following_plugins).await;
     stores
         .audit()
         .record(

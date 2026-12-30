@@ -43,6 +43,7 @@ pub mod edge;
 pub mod executions;
 pub mod extensions;
 pub mod github;
+pub mod gone;
 pub mod i18n;
 pub mod identities;
 pub mod incident;
@@ -62,6 +63,7 @@ pub mod people;
 pub mod places;
 pub mod provider;
 pub mod regions;
+pub mod requests;
 pub mod restore;
 pub mod security;
 pub mod services;
@@ -362,6 +364,8 @@ pub enum AppTab {
     Overview,
     /// Its logs.
     Logs,
+    /// The last requests for it.
+    Requests,
     /// What it uses.
     Metrics,
     /// Its domains and certificates.
@@ -384,6 +388,8 @@ pub enum AppTab {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Key {
     Logs(String),
+    Requests(String),
+    Request(String),
     Follow(String),
     AppMetrics(String),
     AppTraffic(String),
@@ -567,6 +573,7 @@ pub(crate) enum Key {
     RepositoryFound,
     /// The servers whose private repositories are read.
     RepositoryServers,
+    Gone,
     /// The token of one was given.
     RepositoryToken,
     GithubBegun,
@@ -812,6 +819,10 @@ pub struct Dashboard {
     pub joining: joining::Form,
     /// The backups of the server.
     pub destination: destination::Destination,
+    /// The last requests of the application shown.
+    pub requests: requests::Requests,
+    /// What the applications deleted had.
+    pub gone: gone::Aside,
     /// The incidents, the newest first.
     pub incidents: Load<Vec<model::Incident>>,
     /// The one shown whole.
@@ -933,6 +944,8 @@ impl Dashboard {
             said_since: None,
             provider: provider::SignIn::default(),
             destination: destination::Destination::default(),
+            gone: gone::Aside::default(),
+            requests: requests::Requests::default(),
             incidents: Load::NotAsked,
             incident: incident::Shown::default(),
             approvals: approvals::Approvals::default(),
@@ -1261,6 +1274,8 @@ impl Dashboard {
         self.joining = joining::Form::default();
         self.provider = provider::SignIn::default();
         self.destination = destination::Destination::default();
+        self.gone = gone::Aside::default();
+        self.requests = requests::Requests::default();
         self.incidents = Load::NotAsked;
         self.incident = incident::Shown::default();
         self.approvals = approvals::Approvals::default();
@@ -1389,6 +1404,8 @@ impl Dashboard {
             Screen::Backups => {
                 self.said = None;
                 self.ask_destination();
+                self.gone = gone::Aside::default();
+                self.ask_gone();
             }
             Screen::Buckets => {
                 self.said = None;
@@ -1424,6 +1441,7 @@ impl Dashboard {
                 self.said = None;
                 self.acting = deploy::Acting::default();
                 self.settings = settings::Settings::default();
+                self.requests = requests::Requests::default();
                 self.app = Load::Loading;
                 self.deployments = Load::Loading;
                 let shown = name.clone();

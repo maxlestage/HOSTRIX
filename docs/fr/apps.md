@@ -903,7 +903,7 @@ curl -X POST …/v1/apps/shop/secrets/API_TOKEN/restore -d '{"version": 2}'
   reste quand les versions ont disparu. `POST …/restore` `{"version": 2}`
   redéfinit une valeur antérieure, comme nouvelle version, sans qu'elle quitte
   le serveur.
-- **Révocation.** `POST …/revoke` efface des versions pour de bon :
+- **Révocation.** Dans l'onglet *Secrets*, ou `POST …/revoke`. Elle efface des versions pour de bon :
   `{"version": 2}`, `{"older": true}` (tout ce qui a été remplacé), ou
   `{"all": true}` (la version courante aussi). Une valeur révoquée n'est donnée
   à rien et ne peut pas être restaurée ; un secret dont la version courante est
@@ -1070,7 +1070,9 @@ traverse.
 Ce que le proxy a fait de chaque requête enregistrée est un **span** :
 méthode, hôte, chemin (sans ce qui suit `?`), statut, temps jusqu'au début de
 la réponse, instance qui a répondu. Les plus récents sont gardés en mémoire
-(`[tracing] keep`, 10000 par défaut, pour tout le serveur) :
+(`[tracing] keep`, 10000 par défaut, pour tout le serveur) ; l'onglet *Requêtes*
+de l'application les montre, les échecs et les lentes à part, chacune avec ce que
+l'application en a écrit :
 
 - `GET /v1/apps/:id/traces` répond les plus récents d'une application, le
   plus récent d'abord ; `?failed=true` seulement ceux qui ont reçu un 5xx ou
@@ -1113,9 +1115,14 @@ version à l'autre, dans `data_dir`, dans la limite de
 `DELETE /v1/apps/:id/volumes/:name` en supprime un (et son contenu), réservé
 aux rôles qui peuvent supprimer des applications.
 
-Supprimer une application retire ses versions construites et ses images, jamais
-ses volumes : ils restent dans `data_dir/volumes/<id de l'application>`, à
-effacer à la main quand plus personne n'en a besoin.
+Supprimer une application retire ses versions construites et ses images. Ses volumes sont
+mis de côté pendant `storage.keep_deleted_days` (30 jours), puis effacés : une suppression
+regrettée ne perd rien. Créez l'application de nouveau, puis touchez *Les reprendre* dans ses
+réglages, ou choisissez à qui les donner sur la page *Sauvegardes* du tableau de bord
+(`GET /v1/volumes/deleted`, `POST /v1/volumes/deleted/:id/give`). Ce que l'application avait
+sous les mêmes noms est mis de côté à son tour. `DELETE /v1/volumes/deleted/:id` les efface
+tout de suite. Sur un [nœud](servers.md), les volumes restent dans ses données, à effacer à la
+main.
 
 Un conteneur avec un volume tourne sous l'utilisateur à qui est le volume, jamais
 root : celui de hostrixd, qui peut alors le mesurer, le sauvegarder et le retirer.

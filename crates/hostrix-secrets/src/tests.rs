@@ -575,6 +575,8 @@ async fn a_revoked_version_is_erased_and_given_to_nothing() {
         .await
         .unwrap();
 
+    let listed = vault.list(api).await.unwrap();
+    assert!(listed.iter().any(|s| s.name == "TOKEN" && s.replaced == 2));
     // What was replaced is revoked: erased, the current value still given.
     let revoked = vault
         .revoke(api, "TOKEN", Revoke::Older, None)
@@ -582,6 +584,9 @@ async fn a_revoked_version_is_erased_and_given_to_nothing() {
         .unwrap();
     assert_eq!(revoked.versions, [2, 1]);
     assert_eq!(revoked.held_by, ["production"]);
+    let listed = vault.list(api).await.unwrap();
+    let one = listed.iter().find(|s| s.name == "TOKEN").unwrap();
+    assert_eq!((one.versions, one.replaced, one.revoked), (3, 0, false));
     for record in stores.secrets().versions(api, "TOKEN").await.unwrap() {
         let erased = record.ciphertext.is_empty() && record.wrapped_key.is_empty();
         assert_eq!(erased, record.version < 3, "version {}", record.version);

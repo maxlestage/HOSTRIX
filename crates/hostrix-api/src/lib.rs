@@ -843,6 +843,21 @@ pub const ROUTES: &[RouteSpec] = &[
     ),
     route(
         "GET",
+        "/v1/volumes/deleted",
+        Access::Needs(Permission::DeleteApps),
+    ),
+    route(
+        "POST",
+        "/v1/volumes/deleted/:id/give",
+        Access::Needs(Permission::DeleteApps),
+    ),
+    route(
+        "DELETE",
+        "/v1/volumes/deleted/:id",
+        Access::Needs(Permission::DeleteApps),
+    ),
+    route(
+        "GET",
         "/v1/apps/:id/backups",
         Access::Needs(Permission::ViewApps),
     ),

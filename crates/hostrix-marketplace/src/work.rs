@@ -344,6 +344,23 @@ impl Marketplace {
             .map(drop)
     }
 
+    /// Its volumes stay, set aside until somebody deletes them, when its
+    /// data is left.
+    pub(crate) async fn leaves_volumes(&self, one: &Installation) -> HostrixResult<()> {
+        let Some(storage) = self.0.parts.storage.clone().filter(|_| one.keeps_data) else {
+            return Ok(());
+        };
+        let (app, name, now) = (one.app, one.name.clone(), self.stores().clock().now());
+        let aside = tokio::task::spawn_blocking(move || {
+            storage.set_aside(app, &name, now, None)?;
+            // By who saw it go before.
+            storage.keep_aside(app)
+        });
+        aside
+            .await
+            .map_err(|e| HostrixError::other(e.to_string()))?
+    }
+
     /// Takes away what is left of it, once nothing of it runs.
     async fn clear(&self, one: Installation) -> HostrixResult<()> {
         let app = one.app;
@@ -351,6 +368,7 @@ impl Marketplace {
             // HOSTRIX stopped between the two.
             Ok(_) => {
                 self.stores().apps().delete(app).await?;
+                self.leaves_volumes(&one).await?;
                 self.publish(app, EventKind::AppDeleted);
                 return Ok(());
             }
@@ -362,6 +380,7 @@ impl Marketplace {
         }
         let databases = databases_of(&one)?;
         if one.keeps_data {
+            self.leaves_volumes(&one).await?;
             for database in &databases {
                 let back = Ask::TakeBack(app);
                 let key = format!("{app} leaves");

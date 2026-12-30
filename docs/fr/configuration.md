@@ -145,6 +145,7 @@ Utilisé par hostrix-agent. Voir [Exploitation](operations.md#mises-à-jour).
 | Clé | Par défaut | Sens |
 | --- | --- | --- |
 | `volume_quota_mib` | `10240` | Ce que tous les volumes d'une application peuvent contenir ; une alerte à 90 % |
+| `keep_deleted_days` | `30` | Jours pendant lesquels les volumes d'une application supprimée sont gardés de côté ; `0` : effacés avec elle |
 
 ## `[metrics]`
 

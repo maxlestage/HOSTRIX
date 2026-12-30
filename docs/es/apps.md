@@ -880,7 +880,7 @@ curl -X POST …/v1/apps/shop/secrets/API_TOKEN/restore -d '{"version": 2}'
   (definido, restaurado, revocado, borrado, por quién): permanece cuando las
   versiones han desaparecido. `POST …/restore` `{"version": 2}` vuelve a
   definir un valor anterior, como nueva versión, sin que salga del servidor.
-- **Revocación.** `POST …/revoke` borra versiones para siempre:
+- **Revocación.** En la pestaña *Secretos*, o `POST …/revoke`. Borra versiones para siempre:
   `{"version": 2}`, `{"older": true}` (todo lo sustituido), o `{"all": true}`
   (la versión actual también). Un valor revocado no se da a nada y no se puede
   restaurar; un secreto cuya versión actual está revocada no se da a nada hasta
@@ -1044,7 +1044,9 @@ atraviesa.
 Lo que el proxy hizo de cada petición registrada es un **span**: método,
 host, ruta (sin lo que sigue a `?`), estado, tiempo hasta que empezó la
 respuesta, instancia que respondió. Los más recientes se guardan en memoria
-(`[tracing] keep`, 10000 por defecto, para todo el servidor):
+(`[tracing] keep`, 10000 por defecto, para todo el servidor); la pestaña
+*Peticiones* de la aplicación las muestra, las fallidas y las lentas aparte, cada una
+con lo que la aplicación escribió sobre ella:
 
 - `GET /v1/apps/:id/traces` responde los más recientes de una aplicación, el
   más reciente primero; `?failed=true` solo los que recibieron un 5xx o
@@ -1085,9 +1087,13 @@ entre sus versiones, en `data_dir`, dentro de `storage.volume_quota_mib`.
 `GET /v1/apps/:id/volumes` los lista; `DELETE /v1/apps/:id/volumes/:name` borra
 uno (y su contenido), reservado a los roles que pueden borrar aplicaciones.
 
-Borrar una aplicación quita lo que se construyó de ella y sus imágenes, nunca sus
-volúmenes: se quedan en `data_dir/volumes/<id de la aplicación>`, para borrarlos a
-mano cuando nadie los necesite.
+Borrar una aplicación quita sus versiones construidas y sus imágenes. Sus volúmenes se
+guardan aparte durante `storage.keep_deleted_days` (30 días) y luego se borran: una eliminación
+lamentada no pierde nada. Cree la aplicación de nuevo y toque *Recuperarlos* en sus ajustes, o
+elija a quién darlos en la página *Copias de seguridad* del panel (`GET /v1/volumes/deleted`,
+`POST /v1/volumes/deleted/:id/give`). Lo que la aplicación tenía con los mismos nombres se guarda
+aparte a su vez. `DELETE /v1/volumes/deleted/:id` los borra enseguida. En un
+[nodo](servers.md), los volúmenes se quedan en sus datos, para borrarlos a mano.
 
 Un contenedor con un volumen se ejecuta como el usuario dueño del volumen, nunca
 root: el de hostrixd, que así puede medirlo, copiarlo y quitarlo. Una imagen que

@@ -868,10 +868,13 @@ impl Marketplace {
         now.error = None;
         let app = now.app;
         // Written first: a restart goes on with it.
-        self.moved(now, InstallationState::Removing).await?;
+        self.moved(now.clone(), InstallationState::Removing).await?;
         match self.stores().apps().delete(app).await {
             Err(e) if e.kind() != ErrorKind::NotFound => return Err(e),
-            _ => self.publish(app, EventKind::AppDeleted),
+            _ => {
+                self.leaves_volumes(&now).await?;
+                self.publish(app, EventKind::AppDeleted);
+            }
         }
         Ok(())
     }

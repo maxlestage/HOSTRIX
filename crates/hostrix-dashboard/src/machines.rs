@@ -225,8 +225,6 @@ pub struct MachineForm {
     pub resizing: Option<(String, Typed)>,
     /// The machine about to be removed.
     pub removing: Option<String>,
-    /// The name of a first organisation.
-    pub organization: String,
     /// Something was sent, and is not answered.
     pub sending: bool,
     /// When the machines were last asked for, on the clock of the page.
@@ -499,12 +497,6 @@ impl Dashboard {
         }
     }
 
-    /// Makes the first organisation.
-    pub fn create_organization(&mut self) {
-        let body = serde_json::json!({ "name": self.machines.form.organization.trim() });
-        self.change_machine("POST", "/v1/organizations".into(), Some(body.to_string()));
-    }
-
     /// The answers of this page.
     pub(crate) fn machines_data(&mut self, key: &Key, answer: &Answer) {
         match key {
@@ -555,7 +547,6 @@ impl Dashboard {
                         form.name.clear();
                         // What costs money is chosen each time.
                         form.host = None;
-                        form.organization.clear();
                         form.resizing = None;
                         form.removing = None;
                         self.machines.disk = DiskForm::default();
@@ -644,7 +635,8 @@ pub(crate) fn page(d: &mut Dashboard, ui: &mut egui::Ui) {
         return;
     };
     if organizations.is_empty() {
-        first_organization(d, ui);
+        let why = t("Machines belong to an organisation. Make the first one.");
+        crate::organizations::first(d, ui, why);
         return;
     }
     if organizations.len() > 1 {
@@ -695,20 +687,6 @@ pub(crate) fn page(d: &mut Dashboard, ui: &mut egui::Ui) {
     disks::part(d, ui, &names);
     networks::part(d, ui, &names);
     copies::part(d, ui, &["machine", "disk"]);
-}
-
-fn first_organization(d: &mut Dashboard, ui: &mut egui::Ui) {
-    let width = ui.available_width();
-    ui.label(t("Machines belong to an organisation. Make the first one."));
-    ui.label(t("Name, in lowercase letters"));
-    let name = &mut d.machines.form.organization;
-    ui.add(crate::ui::field(name).desired_width(width));
-    ui.add_space(6.0);
-    let ready = !name.trim().is_empty() && !d.machines.form.sending;
-    let button = egui::Button::new(t("Create the organisation")).min_size(egui::vec2(width, 40.0));
-    if ui.add_enabled(ready, button).clicked() {
-        d.create_organization();
-    }
 }
 
 /// How a machine is, in its color.

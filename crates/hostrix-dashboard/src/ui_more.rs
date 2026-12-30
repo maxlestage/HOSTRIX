@@ -31,8 +31,13 @@ pub(crate) fn preferences(d: &mut Dashboard, ui: &mut egui::Ui) {
     });
 }
 
-/// The field that searches everything; `true` while it holds something.
+/// The field that searches everything, under Menu on a phone; `true` while it
+/// holds something.
 pub(crate) fn search(d: &mut Dashboard, ui: &mut egui::Ui) -> bool {
+    let folded = ui.available_width() < crate::ui::WIDE && !d.menu_open;
+    if folded && d.search.trim().is_empty() {
+        return false;
+    }
     let width = ui.available_width().min(320.0);
     let typed = ui.add(
         crate::ui::field(&mut d.search)
@@ -88,6 +93,9 @@ pub(crate) fn apps(d: &mut Dashboard, ui: &mut egui::Ui) {
         return;
     }
     if apps.is_empty() {
+        if ui.button(t("Install a ready-made service")).clicked() {
+            d.open(Screen::Services);
+        }
         return;
     }
     several(d, ui, apps.len());

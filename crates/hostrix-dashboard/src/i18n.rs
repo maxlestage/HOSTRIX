@@ -1059,6 +1059,11 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
         "Se leen los repositorios privados de {}.",
     ),
     ("Forget its token", "Oublier son jeton", "Olvidar su token"),
+    (
+        "Install a ready-made service",
+        "Installer un service prêt à l'emploi",
+        "Instalar un servicio listo para usar",
+    ),
     ("Deploy it", "Le déployer", "Desplegarlo"),
     ("branch", "branche", "rama"),
     (
@@ -1672,6 +1677,30 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
     ("CPU, by day", "CPU, par jour", "CPU, por día"),
     ("Memory, by day", "Mémoire, par jour", "Memoria, por día"),
     ("Requests", "Requêtes", "Peticiones"),
+    ("All", "Toutes", "Todas"),
+    ("Failed", "En échec", "Fallidas"),
+    ("Slow", "Lentes", "Lentas"),
+    ("no answer", "aucune réponse", "sin respuesta"),
+    (
+        "Address, like /cart",
+        "Adresse, comme /panier",
+        "Dirección, como /carrito",
+    ),
+    (
+        "None among the last ones: only some are kept, and they go when HOSTRIX stops.",
+        "Aucune parmi les dernières : seule une partie est gardée, jusqu'à l'arrêt de HOSTRIX.",
+        "Ninguna entre las últimas: solo se guarda una parte, hasta que HOSTRIX se detiene.",
+    ),
+    (
+        "What the application wrote about it",
+        "Ce que l'application en a écrit",
+        "Lo que la aplicación escribió sobre ella",
+    ),
+    (
+        "Nothing: a line is found here when it holds the header X-Request-Id or traceparent of the request. This one is {}.",
+        "Rien : une ligne se trouve ici quand elle contient l'en-tête X-Request-Id ou traceparent de la requête. Celle-ci est {}.",
+        "Nada: una línea aparece aquí cuando contiene la cabecera X-Request-Id o traceparent de la petición. Esta es {}.",
+    ),
     (
         "No request came for it yet.",
         "Aucune requête n'est encore arrivée pour elle.",
@@ -2011,9 +2040,9 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
         "Este servidor no tiene bases de datos.",
     ),
     (
-        "Databases belong to an organisation. An application that asks for one makes both from its settings; or make the organisation from the page Machines.",
-        "Les bases de données appartiennent à une organisation. Une application qui en demande une crée les deux depuis ses réglages ; ou créez l'organisation depuis la page Machines.",
-        "Las bases de datos pertenecen a una organización. Una aplicación que pide una crea las dos desde sus ajustes; o cree la organización desde la página Máquinas.",
+        "Databases belong to an organisation. An application that asks for one makes both from its settings; or make the first one.",
+        "Les bases de données appartiennent à une organisation. Une application qui en demande une crée les deux depuis ses réglages ; ou créez la première.",
+        "Las bases de datos pertenecen a una organización. Una aplicación que pide una crea las dos desde sus ajustes; o cree la primera.",
     ),
     (
         "No database yet.",
@@ -2075,9 +2104,9 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
         "Este servidor no tiene buckets.",
     ),
     (
-        "Buckets belong to an organisation. Make the first one from the page Machines.",
-        "Les buckets appartiennent à une organisation. Créez la première depuis la page Machines.",
-        "Los buckets pertenecen a una organización. Cree la primera desde la página Máquinas.",
+        "Buckets belong to an organisation. Make the first one.",
+        "Les buckets appartiennent à une organisation. Créez la première.",
+        "Los buckets pertenecen a una organización. Cree la primera.",
     ),
     (
         "No bucket yet.",
@@ -2153,6 +2182,21 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
     ("reads and writes", "lit et écrit", "lee y escribe"),
     ("reads", "lit", "lee"),
     ("Revoke", "Révoquer", "Revocar"),
+    (
+        "Revoked, but what runs still has it: start {} again.",
+        "Révoqué, mais ce qui tourne l'a encore : redémarrez {}.",
+        "Revocado, pero lo que funciona aún lo tiene: reinicie {}.",
+    ),
+    (
+        "One leaked? Set its new value, start the application again, then revoke the old ones: erased for good. Revoke it where it was made too.",
+        "L'un d'eux a fui ? Mettez sa nouvelle valeur, redémarrez l'application, puis révoquez les anciennes : effacées pour toujours. Révoquez-le aussi là où il a été créé.",
+        "¿Uno se filtró? Ponga su nuevo valor, reinicie la aplicación y revoque los antiguos: borrados para siempre. Revóquelo también donde se creó.",
+    ),
+    (
+        "Revoke the old ones",
+        "Révoquer les anciennes valeurs",
+        "Revocar los valores antiguos",
+    ),
     (
         "What a new key is for",
         "À quoi sert la nouvelle clé",
@@ -2450,9 +2494,9 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
     ("Answered", "Répondu", "Respondido"),
     ("Billing", "Facturation", "Facturación"),
     (
-        "Bills are those of an organisation. Make the first one from the page Machines.",
-        "Les factures sont celles d'une organisation. Créez la première depuis la page Machines.",
-        "Las facturas son de una organización. Cree la primera desde la página Máquinas.",
+        "Bills are those of an organisation. Make the first one.",
+        "Les factures sont celles d'une organisation. Créez la première.",
+        "Las facturas son de una organización. Cree la primera.",
     ),
     (
         "Invoice {} of {} (UTC)",
@@ -2618,9 +2662,9 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
     ),
     ("Services", "Services", "Servicios"),
     (
-        "Services belong to an organisation. Make the first one from the page Machines.",
-        "Les services appartiennent à une organisation. Créez la première depuis la page Machines.",
-        "Los servicios pertenecen a una organización. Cree la primera desde la página Máquinas.",
+        "Services belong to an organisation. Make the first one.",
+        "Les services appartiennent à une organisation. Créez la première.",
+        "Los servicios pertenecen a una organización. Cree la primera.",
     ),
     (
         "Nothing is installed yet.",
@@ -3094,9 +3138,56 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
         "Será dueña de todo aquí: guarde bien su contraseña.",
     ),
     (
-        "Its environments, domains, secrets and volumes go with it. Type its name:",
-        "Ses environnements, domaines, secrets et volumes partent avec elle. Tapez son nom :",
-        "Sus entornos, dominios, secretos y volúmenes desaparecen con ella. Escriba su nombre:",
+        "Its environments, domains and secrets go with it. Its volumes are kept for a while, on the page Backups. Type its name:",
+        "Ses environnements, domaines et secrets partent avec elle. Ses volumes sont gardés un temps, à la page Sauvegardes. Tapez son nom :",
+        "Sus entornos, dominios y secretos desaparecen con ella. Sus volúmenes se guardan un tiempo, en la página Copias de seguridad. Escriba su nombre:",
+    ),
+    (
+        "Data of the applications deleted",
+        "Données des applications supprimées",
+        "Datos de las aplicaciones eliminadas",
+    ),
+    (
+        "Deleted {} (UTC)",
+        "Supprimée le {} (UTC)",
+        "Eliminada el {} (UTC)",
+    ),
+    (
+        "kept until {} (UTC)",
+        "gardées jusqu'au {} (UTC)",
+        "guardados hasta el {} (UTC)",
+    ),
+    (
+        "kept until you delete them",
+        "gardées jusqu'à ce que vous les effaciez",
+        "guardados hasta que usted los borre",
+    ),
+    (
+        "The application takes them and starts again. What it had under the same names is set aside in their place.",
+        "L'application les reprend et redémarre. Ce qu'elle avait sous les mêmes noms est mis de côté à leur place.",
+        "La aplicación los recupera y se reinicia. Lo que tenía con los mismos nombres se guarda aparte en su lugar.",
+    ),
+    ("Give them", "Les donner", "Darlos"),
+    (
+        "Give them to an application",
+        "Les donner à une application",
+        "Darlos a una aplicación",
+    ),
+    (
+        "Data of an application of this name, deleted {} (UTC):",
+        "Données d'une application de ce nom, supprimée le {} (UTC) :",
+        "Datos de una aplicación con este nombre, eliminada el {} (UTC):",
+    ),
+    ("Take them back", "Les reprendre", "Recuperarlos"),
+    (
+        "Nothing that runs uses it.",
+        "Rien de ce qui tourne ne l'utilise.",
+        "Nada de lo que funciona lo usa.",
+    ),
+    (
+        "Delete it and its data",
+        "L'effacer avec ses données",
+        "Borrarlo con sus datos",
     ),
     ("Join", "Rejoindre", "Unirse"),
     ("Journal", "Journal", "Registro"),

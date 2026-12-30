@@ -80,7 +80,7 @@ const HOME = 'https://hostrix.example.test', PATIENCE = Number(process.env.PATIE
     await write('The password again', PASSWORD);
     await shot('account');
     await touch('Make the account');
-    await find(/^Max · /);
+    await find('Menu');
     await shot('signed-in');
     await touch('Menu');
     await touch('GitHub');
@@ -95,7 +95,7 @@ const HOME = 'https://hostrix.example.test', PATIENCE = Number(process.env.PATIE
     await write('E-mail', EMAIL);
     await write('Password', PASSWORD);
     await touch('Sign in', { last: true });
-    await find(/^Max · /);
+    await find('Menu');
     await page.goto(`${HOME}/#open=app/shop`);
     await shot('shop');
     await touch('Go back');

@@ -74,6 +74,12 @@ impl Dashboard {
             Screen::Cluster(name) => self.ask_cluster(&name),
             Screen::Me => self.ask_tokens(),
             Screen::Github => self.ask_github(),
+            Screen::Backups => self.ask_gone(),
+            Screen::Machines => self.ask_machines(),
+            Screen::Services => self.ask_services(),
+            Screen::Bills => self.ask_bills(),
+            Screen::Databases => self.ask_databases(),
+            Screen::Buckets => self.ask_buckets(),
             Screen::App(name) => {
                 self.ask_app(&name);
                 self.ask_settings(&name);

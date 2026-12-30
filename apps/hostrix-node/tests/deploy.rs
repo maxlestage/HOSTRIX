@@ -319,11 +319,11 @@ fn alive(pid: &str) -> bool {
 
 #[tokio::test]
 async fn a_deployment_runs_on_the_nodes_and_outlives_one() {
-    let world = world(&["node-a", "node-b"], 32_500..=32_549).await;
+    let world = world(&["node-a", "node-b"], 32_700..=32_749).await;
     let app = AppId::new();
     let artifact = world.artifact(app).await;
-    let first = Node::start(&world, "node-a", 32_400);
-    let second = Node::start(&world, "node-b", 32_450);
+    let first = Node::start(&world, "node-a", 32_600);
+    let second = Node::start(&world, "node-b", 32_650);
     let mut programs = [("node-a", Some(first)), ("node-b", Some(second))];
     world.online("node-a").await;
     world.online("node-b").await;
