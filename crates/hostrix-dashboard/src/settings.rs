@@ -490,6 +490,7 @@ pub(crate) fn page(d: &mut Dashboard, ui: &mut egui::Ui) {
     needs(d, ui, &app);
     crate::places::source(d, ui, &app);
     crate::places::others(d, ui, &app);
+    crate::places::hooks(d, ui, &app);
     crate::closed::password(d, ui, &app);
     crate::closed::section(d, ui, &app);
     autoscale(d, ui, &app);

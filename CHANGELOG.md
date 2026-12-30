@@ -330,6 +330,10 @@ it publishes it as a GitHub release of this repository only when
   `DELETE /v1/repositories/servers/:server`.
 - **What failed, and why, from the phone**: the tab *Requests* of an application shows its last
   requests, the failed and the slow ones apart, each with the lines its logs have about it.
+- **A site whose texts are written elsewhere** (Contentful, Strapi, Sanity…) is built again when
+  they change: that service calls an address given in the settings of the application, by
+  `hostrix hook` or `PUT /v1/apps/:id/environments/:env/hook`. *Build everything again*, by hand,
+  from the phone or with `hostrix deploy --rebuild`.
 - **A site that comes from Netlify, Cloudflare Pages or Vercel has nothing to change**: its
   `_redirects`, `_headers`, `netlify.toml` and `vercel.json` are read: addresses that lead
   elsewhere, pages shown at another address, another server that answers for `/api/*`, headers.

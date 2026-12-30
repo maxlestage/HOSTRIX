@@ -1333,6 +1333,7 @@ fn deployer(
                 ))),
                 cgroups: cgroups.clone(),
                 offline: config.builds.network == "none",
+                fresh: false,
             },
         },
     )?;
@@ -1342,6 +1343,7 @@ fn deployer(
         cache: Some(dependencies(config)),
         artifacts: paths.builds().join("packaged"),
         build_timeout: std::time::Duration::from_secs(u64::from(config.builds.timeout_secs)),
+        fresh: false,
         build_cache: Some(hostrix_buildpacks::BuildCache::new(
             paths.builds().join("compiled"),
         )),

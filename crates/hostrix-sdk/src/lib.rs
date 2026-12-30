@@ -9,7 +9,7 @@
 //! for app in hostrix.apps().await? {
 //!     println!("{} ({})", app.name, app.id);
 //! }
-//! hostrix.deploy("shop", "production", None).await?;
+//! hostrix.deploy("shop", "production", None, false).await?;
 //! # Ok(())
 //! # }
 //! ```
@@ -1052,11 +1052,12 @@ impl Client {
         app: &str,
         environment: &str,
         commit: Option<&str>,
+        rebuild: bool,
     ) -> Result<Deploying> {
-        let body = match commit {
-            Some(commit) => serde_json::json!({ "commit": commit }),
-            None => serde_json::json!({}),
-        };
+        let mut body = serde_json::json!({ "rebuild": rebuild });
+        if let Some(commit) = commit {
+            body["commit"] = commit.into();
+        }
         self.call(
             Method::POST,
             &["v1", "apps", app, "environments", environment, "deploy"],
@@ -1160,6 +1161,25 @@ impl Client {
     /// Asks them for none any more.
     pub async fn unlock_site(&self, app: &str, environment: &str) -> Result<()> {
         let path = ["v1", "apps", app, "environments", environment, "password"];
+        self.send(Method::DELETE, &path, &[], NOTHING)
+            .await
+            .map(drop)
+    }
+
+    /// Gives the address another service calls to have an environment built
+    /// and deployed again; the one before leads nowhere any more.
+    pub async fn add_deploy_hook(
+        &self,
+        app: &str,
+        environment: &str,
+    ) -> Result<models::DeployHook> {
+        let path = ["v1", "apps", app, "environments", environment, "hook"];
+        self.call(Method::PUT, &path, &[], NOTHING).await
+    }
+
+    /// Takes it back.
+    pub async fn remove_deploy_hook(&self, app: &str, environment: &str) -> Result<()> {
+        let path = ["v1", "apps", app, "environments", environment, "hook"];
         self.send(Method::DELETE, &path, &[], NOTHING)
             .await
             .map(drop)

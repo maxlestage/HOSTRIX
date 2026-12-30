@@ -3846,6 +3846,28 @@
         ],
         "type": "object"
       },
+      "DeployAsked": {
+        "properties": {
+          "commit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "environment": {
+            "type": "string"
+          },
+          "rebuild": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "environment",
+          "commit",
+          "rebuild"
+        ],
+        "type": "object"
+      },
       "DeployStrategy": {
         "properties": {
           "override": {
@@ -3940,7 +3962,8 @@
               "push",
               "manual",
               "rollback",
-              "recovery"
+              "recovery",
+              "hook"
             ],
             "type": "string"
           }
@@ -4498,6 +4521,33 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "hook": {
+            "oneOf": [
+              {
+                "properties": {
+                  "since": {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "used_at": {
+                    "format": "date-time",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "since",
+                  "used_at"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "id": {
@@ -19025,7 +19075,7 @@
     },
     "/v1/apps/{id}/environments/{env}/deploy": {
       "post": {
-        "description": "`commit`, or the tip of the branch the environment follows (its own, else that of the application). Answered at once (202); follow it with the `deployment_*` events. The other environments keep running. Audited.",
+        "description": "`commit`, or the tip of the branch the environment follows (its own, else that of the application); `rebuild`: built again from the start, even when nothing changed in its files. Answered at once (202); follow it with the `deployment_*` events. The other environments keep running. Audited.",
         "operationId": "deployEnvironment",
         "parameters": [
           {
@@ -19056,6 +19106,10 @@
                   "commit": {
                     "description": "40 hexadecimal digits.",
                     "type": "string"
+                  },
+                  "rebuild": {
+                    "default": false,
+                    "type": "boolean"
                   }
                 },
                 "required": [],
@@ -19070,22 +19124,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "commit": {
-                      "type": [
-                        "string",
-                        "null"
-                      ]
-                    },
-                    "environment": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "environment",
-                    "commit"
-                  ],
-                  "type": "object"
+                  "$ref": "#/components/schemas/DeployAsked"
                 }
               }
             },
@@ -19428,6 +19467,221 @@
           "developer",
           "operator",
           "security",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/apps/{id}/environments/{env}/hook": {
+      "delete": {
+        "description": "It leads nowhere any more. There was none: nothing changes. Audited.",
+        "operationId": "removeDeployHook",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The environment, like `staging`",
+            "in": "path",
+            "name": "env",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Taken back"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Takes back the address that deploys an environment",
+        "tags": [
+          "apps"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "deploy",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "operator",
+          "admin",
+          "owner"
+        ]
+      },
+      "put": {
+        "description": "Another service (a CMS, a clock) calls it with a `POST`: the environment is built again from the tip of its branch, even when nothing changed in its files, and deployed. What is secret in it is said once; the address before leads nowhere any more. Audited.",
+        "operationId": "addDeployHook",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The environment, like `staging`",
+            "in": "path",
+            "name": "env",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "since": {
+                      "format": "date-time",
+                      "type": "string"
+                    },
+                    "token": {
+                      "description": "What follows `/v1/hooks/`; said once.",
+                      "type": "string"
+                    },
+                    "url": {
+                      "description": "Whole, when `api.public_url` is set.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "token",
+                    "url",
+                    "since"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The address"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Gives the address that deploys an environment",
+        "tags": [
+          "apps"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "deploy",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "operator",
           "admin",
           "owner"
         ]
@@ -31028,6 +31282,81 @@
           "admin",
           "owner"
         ]
+      }
+    },
+    "/v1/hooks/{key}": {
+      "post": {
+        "description": "The address made by `PUT /v1/apps/:id/environments/:env/hook`: whoever has it can only have this environment built again from the tip of its branch, and deployed. What is sent is not read. Called while a deployment runs, one more follows it, however many times it was called. Audited.",
+        "operationId": "callDeployHook",
+        "parameters": [
+          {
+            "description": "What is secret in the address",
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeployAsked"
+                }
+              }
+            },
+            "description": "Asked for"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "security": [],
+        "summary": "Deploys the environment of this address",
+        "tags": [
+          "apps"
+        ],
+        "x-hostrix-audit": "always"
       }
     },
     "/v1/incidents": {

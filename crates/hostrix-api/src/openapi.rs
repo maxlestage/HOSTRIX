@@ -2124,6 +2124,17 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ),
     )
     .schema(
+        "DeployAsked",
+        object(
+            &["environment", "commit", "rebuild"],
+            json!({
+                "environment": { "type": "string" },
+                "commit": { "type": ["string", "null"] },
+                "rebuild": { "type": "boolean" }
+            }),
+        ),
+    )
+    .schema(
         "EnvironmentDetail",
         object(
             &["id", "name", "current_release", "created_at", "settings", "bounds"],
@@ -2135,7 +2146,11 @@ fn schemas(spec: OpenApi) -> OpenApi {
                 "settings": schema("EnvironmentSettings"),
                 "bounds": schema("ScaleBounds"),
                 "closed": closed_or_not(),
-                "locked_since": nullable_date()
+                "locked_since": nullable_date(),
+                "hook": { "oneOf": [
+                    object(&["since", "used_at"], json!({ "since": date(), "used_at": nullable_date() })),
+                    { "type": "null" }
+                ] }
             }),
         ),
     )
@@ -2401,7 +2416,7 @@ fn schemas(spec: OpenApi) -> OpenApi {
                 "id": { "type": "string" },
                 "environment": { "type": ["string", "null"], "description": "The name of its environment; null: it was deleted." },
                 "commit": { "type": "string" },
-                "trigger": { "type": "string", "enum": ["push", "manual", "rollback", "recovery"] },
+                "trigger": { "type": "string", "enum": ["push", "manual", "rollback", "recovery", "hook"] },
                 "status": { "type": "string", "enum": ["queued", "running", "succeeded", "failed", "cancelled"] },
                 "step": { "type": "integer", "description": "The step reached, 1 to 19." },
                 "release": { "type": ["string", "null"] },
@@ -6780,18 +6795,17 @@ fn describe(method: &str, path: &str) -> Operation {
                 op.summary("Deploys an environment")
                     .description(
                         "`commit`, or the tip of the branch the environment follows (its own, else \
-                         that of the application). Answered at once (202); follow it with the \
+                         that of the application); `rebuild`: built again from the start, even \
+                         when nothing changed in its files. Answered at once (202); follow it with the \
                          `deployment_*` events. The other environments keep running. Audited.",
                     )
                     .tag("apps")
                     .operation_id("deployEnvironment")
                     .body(body(&[], json!({
-                        "commit": { "type": "string", "description": "40 hexadecimal digits." }
+                        "commit": { "type": "string", "description": "40 hexadecimal digits." },
+                        "rebuild": { "type": "boolean", "default": false }
                     })))
-                    .response_json(202, "Asked for", object(&["environment", "commit"], json!({
-                        "environment": { "type": "string" },
-                        "commit": { "type": ["string", "null"] }
-                    }))),
+                    .response_json(202, "Asked for", schema("DeployAsked")),
             )),
         )),
         ("POST", "/v1/apps/:id/environments/:env/scale") => missing(invalid(
@@ -6929,6 +6943,46 @@ fn describe(method: &str, path: &str) -> Operation {
                     .response(204, "Not asked for any more"),
             )),
         ),
+        ("PUT", "/v1/apps/:id/environments/:env/hook") => missing(
+            env_name(app_id(
+                op.summary("Gives the address that deploys an environment")
+                    .description(
+                        "Another service (a CMS, a clock) calls it with a `POST`: the environment is \
+                         built again from the tip of its branch, even when nothing changed in its \
+                         files, and deployed. What is secret in it is said once; the address before \
+                         leads nowhere any more. Audited.",
+                    )
+                    .tag("apps")
+                    .operation_id("addDeployHook")
+                    .response_json(201, "The address", object(&["token", "url", "since"], json!({
+                        "token": { "type": "string", "description": "What follows `/v1/hooks/`; said once." },
+                        "url": { "type": ["string", "null"], "description": "Whole, when `api.public_url` is set." },
+                        "since": date()
+                    }))),
+            )),
+        ),
+        ("DELETE", "/v1/apps/:id/environments/:env/hook") => missing(
+            env_name(app_id(
+                op.summary("Takes back the address that deploys an environment")
+                    .description("It leads nowhere any more. There was none: nothing changes. Audited.")
+                    .tag("apps")
+                    .operation_id("removeDeployHook")
+                    .response(204, "Taken back"),
+            )),
+        ),
+        ("POST", "/v1/hooks/:key") => missing(invalid(
+            op.summary("Deploys the environment of this address")
+                .description(
+                    "The address made by `PUT /v1/apps/:id/environments/:env/hook`: whoever has it \
+                     can only have this environment built again from the tip of its branch, and \
+                     deployed. What is sent is not read. Called while a deployment runs, one more \
+                     follows it, however many times it was called. Audited.",
+                )
+                .tag("apps")
+                .operation_id("callDeployHook")
+                .path_param("key", "What is secret in the address", json!({ "type": "string" }))
+                .response_json(202, "Asked for", schema("DeployAsked")),
+        )),
         ("GET", "/v1/apps/:id/autoscaling") => missing(
             app_id(
                 op.summary("How production scales by itself")

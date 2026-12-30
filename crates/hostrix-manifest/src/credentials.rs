@@ -23,6 +23,7 @@ const PREFIXES: &[(&str, usize, &str)] = &[
     ("hxs_", 20, "a HOSTRIX session"),
     ("hxt_", 20, "a HOSTRIX token"),
     ("hxi_", 20, "a HOSTRIX invitation"),
+    ("hxd_", 20, "the address of a deployment"),
 ];
 
 fn token_char(c: char) -> bool {

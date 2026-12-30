@@ -209,6 +209,12 @@ pub enum EventKind {
         /// The commit; `None`: the tip of the branch the environment
         /// follows.
         commit: Option<String>,
+        /// Built again, even when nothing changed in its files.
+        #[serde(default)]
+        rebuild: bool,
+        /// Another service asked for it, at the address given to it.
+        #[serde(default)]
+        hook: bool,
     },
     /// An environment was deleted: its instances stop.
     EnvironmentDeleted {
@@ -560,6 +566,8 @@ mod tests {
             EventKind::DeployRequested {
                 environment: "staging".into(),
                 commit: None,
+                rebuild: true,
+                hook: false,
             },
             EventKind::EnvironmentDeleted {
                 environment: hostrix_core::id::EnvironmentId::new(),

@@ -2757,6 +2757,44 @@ async fn the_same_files_with_the_same_settings_are_built_once() {
             .contains("built from 1")
     );
 
+    // What it reads elsewhere may have changed: built again when it is asked.
+    // Asked three times while another goes on, once; three times at once, too.
+    let turn = world.deployer.turn_of(world.app);
+    let going = turn.lock().await;
+    let mut asked = Vec::new();
+    for _ in 0..3 {
+        let deployer = world.deployer.clone();
+        let (app, commit) = (world.app, first_commit.clone());
+        asked.push(tokio::spawn(async move {
+            deployer
+                .rebuild_requested(app, "production", Some(&commit), Trigger::Hook)
+                .await
+        }));
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    drop(going);
+    let mut done = Vec::new();
+    for one in asked {
+        done.extend(one.await.unwrap().unwrap());
+    }
+    assert_eq!(done.len(), 1);
+    assert_eq!(step(&done[0], 7).status, StepStatus::Succeeded);
+    let release = world.stores.releases().get(done[0].release).await.unwrap();
+    assert_ne!(release.build, first_build);
+    let deployments = world.stores.deployments();
+    let last = deployments.recent(world.app, 1).await.unwrap().remove(0);
+    assert_eq!(last.trigger, Trigger::Hook);
+    let ask = || {
+        let deployer = &world.deployer;
+        deployer.rebuild_requested(world.app, "production", None, Trigger::Hook)
+    };
+    let (one, two, three) = tokio::join!(ask(), ask(), ask());
+    let done = [one, two, three].map(|asked| asked.unwrap());
+    let done: Vec<Deployed> = done.into_iter().flatten().collect();
+    assert_eq!(done.len(), 1);
+    let release = world.stores.releases().get(done[0].release).await.unwrap();
+    let first_build = release.build;
+
     // Another commit with the same files (a change, then its revert): reused.
     world.origin.commit("VERSION", "2");
     let back = world.origin.commit("VERSION", "1");

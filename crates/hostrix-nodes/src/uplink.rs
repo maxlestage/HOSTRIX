@@ -648,6 +648,8 @@ impl ThisRegion {
                     EventKind::DeployRequested {
                         environment: name.to_owned(),
                         commit: commit.clone(),
+                        rebuild: false,
+                        hook: false,
                     },
                     format!("the deployment of {} to {name} was asked", app.name),
                 )

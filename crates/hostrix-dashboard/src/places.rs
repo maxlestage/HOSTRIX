@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::i18n::{fill, t};
 use crate::manage::sure;
-use crate::model::encode;
+use crate::model::{day_time, encode};
 use crate::settings::Part;
 use crate::ui::{field, muted};
 use crate::{Dashboard, Key, Load};
@@ -33,6 +33,18 @@ pub struct Place {
     pub current_release: Option<String>,
     /// What it changes.
     pub settings: Changes,
+    /// The address that deploys it.
+    #[serde(default)]
+    pub hook: Option<Hook>,
+}
+
+/// The address another service calls to deploy an environment.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Hook {
+    /// Since when.
+    pub since: String,
+    /// When it was called for the last time.
+    pub used_at: Option<String>,
 }
 
 /// What is typed about a branch.
@@ -57,6 +69,8 @@ pub struct Places {
     pub changed: Option<Typed>,
     /// A new one.
     pub new: Typed,
+    /// The one to give an address that deploys it.
+    pub hooked: String,
 }
 
 impl Dashboard {
@@ -127,6 +141,83 @@ impl Dashboard {
         let path = format!("/v1/apps/{app}/environments/{}", encode(&place.name));
         self.manage("PUT", path, serde_json::to_value(next).ok());
     }
+}
+
+impl Dashboard {
+    /// Makes the address that deploys `place`; the one before leads nowhere.
+    pub fn hang(&mut self, app: &str, place: &str) {
+        self.manage("PUT", hook(app, place), None);
+    }
+
+    /// Asks when the addresses that deploy `app` were called, if it has some.
+    pub(crate) fn ask_called(&mut self, app: &str) {
+        let Load::Loaded(all) = &self.settings.places.all else {
+            return;
+        };
+        if all.iter().any(|place| place.hook.is_some()) {
+            let key = Key::Settings(app.to_owned(), Part::Places);
+            self.ask(key, "GET", format!("/v1/apps/{app}/environments"), None);
+        }
+    }
+
+    /// Takes it back.
+    pub fn unhang(&mut self, app: &str, place: &str) {
+        self.manage("DELETE", hook(app, place), None);
+    }
+}
+
+fn hook(app: &str, place: &str) -> String {
+    format!("/v1/apps/{app}/environments/{}/hook", encode(place))
+}
+
+/// The address another service calls to have it deployed.
+pub(crate) fn hooks(d: &mut Dashboard, ui: &mut egui::Ui, app: &str) {
+    let Load::Loaded(all) = d.settings.places.all.clone() else {
+        return;
+    };
+    ui.label(RichText::new(t("An address that deploys it")).strong());
+    let text = t(
+        "For a site whose texts are written elsewhere (Contentful, Strapi, Sanity…): that service calls it, and the site is built again and put online.",
+    );
+    ui.label(RichText::new(text).small().color(muted()));
+    let address = d.platform.address().unwrap_or_default();
+    let what = t("Give this address to the other service: it is shown only now.");
+    crate::manage::given(d, ui, what, |token| format!("{address}/v1/hooks/{token}"));
+    for place in &all {
+        let Some(hook) = &place.hook else { continue };
+        ui.horizontal_wrapped(|ui| {
+            let since = day_time(&hook.since);
+            let text = match &hook.used_at {
+                Some(at) => fill(t("{}: called on {}"), &[&place.name, &day_time(at)]),
+                None => fill(t("{}: made on {}, never called"), &[&place.name, &since]),
+            };
+            ui.label(text);
+            let id = format!("unhang {}", place.name);
+            if sure(ui, &mut d.managing, &id, t("Take it back")) {
+                d.unhang(app, &place.name);
+            }
+        });
+    }
+    let names: Vec<String> = all.iter().map(|place| place.name.clone()).collect();
+    let hooked = &mut d.settings.places.hooked;
+    crate::closed::which(ui, &names, hooked);
+    let name = hooked.clone();
+    let has = all
+        .iter()
+        .any(|place| place.name == name && place.hook.is_some());
+    let made = match has {
+        true => sure(ui, &mut d.managing, "hang", t("Another address")),
+        false => ui
+            .add_enabled(
+                !d.managing.sending && !name.is_empty(),
+                egui::Button::new(t("Make the address")),
+            )
+            .clicked(),
+    };
+    if made {
+        d.hang(app, &name);
+    }
+    ui.add_space(8.0);
 }
 
 /// Where the code comes from.

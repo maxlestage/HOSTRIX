@@ -237,6 +237,9 @@ enum Command {
         /// when not said.
         #[arg(long)]
         commit: Option<String>,
+        /// Builds it again from the start, even when nothing changed.
+        #[arg(long)]
+        rebuild: bool,
         /// Waits for the deployment to end; exits with 1 when it fails.
         #[arg(long)]
         wait: bool,
@@ -456,6 +459,19 @@ enum Command {
         /// The environment.
         #[arg(long, default_value = "production")]
         env: String,
+    },
+    /// Gives the address another service (a CMS, a clock) calls to have an
+    /// environment built and deployed again; it is shown once, and the one
+    /// before leads nowhere any more.
+    Hook {
+        /// The application.
+        app: String,
+        /// The environment.
+        #[arg(long, default_value = "production")]
+        env: String,
+        /// Takes it back instead: it leads nowhere any more.
+        #[arg(long)]
+        remove: bool,
     },
     /// Asks the visitors of a site for no password any more.
     Unlock {
@@ -1450,15 +1466,16 @@ async fn served(session: &Session, command: Command) -> Done {
             app,
             env,
             commit,
+            rebuild,
             wait,
             timeout,
         } => {
             deploy(
                 &hostrix,
                 out,
-                &app,
-                &env,
+                (&app, &env),
                 commit.as_deref(),
+                rebuild,
                 wait.then_some(timeout),
             )
             .await
@@ -1555,6 +1572,24 @@ async fn served(session: &Session, command: Command) -> Done {
                 format!(
                     "{app} ({env}) asks its visitors for this password: `hostrix unlock {app}` \
                      to ask for none\n"
+                )
+            })
+        }
+        Command::Hook { app, env, remove } => {
+            if remove {
+                hostrix.remove_deploy_hook(&app, &env).await?;
+                return out.show(&serde_json::json!({ "hook": false }), |_| {
+                    format!("no address deploys {app} ({env}) any more\n")
+                });
+            }
+            let hook = hostrix.add_deploy_hook(&app, &env).await?;
+            let base = hostrix.address().trim_end_matches('/');
+            out.show(&hook, |hook| {
+                let here = format!("{base}/v1/hooks/{}", hook.token);
+                format!(
+                    "{}\nA POST there builds {app} ({env}) again and deploys it. It is not shown \
+                     again.\n",
+                    hook.url.as_ref().unwrap_or(&here)
                 )
             })
         }
@@ -1776,9 +1811,9 @@ async fn served(session: &Session, command: Command) -> Done {
 async fn deploy(
     hostrix: &Client,
     out: &Out,
-    app: &str,
-    env: &str,
+    (app, env): (&str, &str),
     commit: Option<&str>,
+    rebuild: bool,
     wait: Option<u64>,
 ) -> Done {
     // What was last, to tell the new one apart.
@@ -1786,7 +1821,7 @@ async fn deploy(
         Some(_) => hostrix.deployments(app, Some(1)).await?.into_iter().next(),
         None => None,
     };
-    let queued = hostrix.deploy(app, env, commit).await?;
+    let queued = hostrix.deploy(app, env, commit, rebuild).await?;
     let Some(timeout) = wait else {
         return out.show(&queued, |_| {
             format!("{app} ({env}) is queued for deployment; follow it with `hostrix deployments {app}`\n")

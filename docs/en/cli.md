@@ -15,6 +15,7 @@ hostrix logs shop -f --grep error
 hostrix rollback shop
 hostrix call shop /report                   # asked, without waiting
 hostrix run shop python manage.py migrate   # once, and says what it wrote
+hostrix hook shop                           # an address another service calls to deploy it
 hostrix lock shop                           # whoever has its password comes in; `hostrix unlock shop`
 hostrix close shop                          # its visitors read a message; `hostrix open shop`
 hostrix status                              # exits with 1 when something is critical

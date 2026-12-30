@@ -761,3 +761,8 @@
 55 site_passwords.environment Uuid, unique
 55 site_passwords.hash Text
 55 site_passwords.since TimestampTz
+56 deploy_hooks.id BigInt, key, counted
+56 deploy_hooks.environment Uuid, unique
+56 deploy_hooks.hash Text, unique
+56 deploy_hooks.since TimestampTz
+56 deploy_hooks.used_at TimestampTz, or nothing

@@ -116,6 +116,8 @@ impl Deployer {
             running: None,
             records: Vec::new(),
             quiet: true,
+            fresh: false,
+            waits: None,
         };
         self.go_back(&mut quiet, place.id, &release, &frozen)
             .await?;

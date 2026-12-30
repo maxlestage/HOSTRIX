@@ -1114,6 +1114,38 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
         "{}: cerrado por obras desde el {}",
     ),
     (
+        "Build everything again, even if nothing changed",
+        "Tout reconstruire, même si rien n'a changé",
+        "Construirlo todo de nuevo, aunque nada haya cambiado",
+    ),
+    (
+        "An address that deploys it",
+        "Une adresse qui la déploie",
+        "Una dirección que la despliega",
+    ),
+    (
+        "For a site whose texts are written elsewhere (Contentful, Strapi, Sanity…): that service calls it, and the site is built again and put online.",
+        "Pour un site dont les textes s'écrivent ailleurs (Contentful, Strapi, Sanity…) : ce service l'appelle, et le site est reconstruit puis mis en ligne.",
+        "Para un sitio cuyos textos se escriben en otra parte (Contentful, Strapi, Sanity…): ese servicio la llama, y el sitio se construye de nuevo y se pone en línea.",
+    ),
+    (
+        "Give this address to the other service: it is shown only now.",
+        "Donnez cette adresse à l'autre service : elle n'est montrée que maintenant.",
+        "Dé esta dirección al otro servicio: solo se muestra ahora.",
+    ),
+    (
+        "{}: called on {}",
+        "{} : appelée le {}",
+        "{}: llamada el {}",
+    ),
+    (
+        "{}: made on {}, never called",
+        "{} : faite le {}, jamais appelée",
+        "{}: hecha el {}, nunca llamada",
+    ),
+    ("Another address", "Une autre adresse", "Otra dirección"),
+    ("Make the address", "Faire l'adresse", "Crear la dirección"),
+    (
         "A password for its visitors",
         "Un mot de passe pour ses visiteurs",
         "Una contraseña para sus visitantes",
@@ -3797,6 +3829,7 @@ pub(crate) static WORDS: &[(&str, &str, &str)] = &[
     ("passed", "réussie", "correcta"),
     ("skipped", "remise à plus tard", "aplazada"),
     ("manual", "manuel", "manual"),
+    ("hook", "par son adresse", "por su dirección"),
     ("rollback", "retour en arrière", "vuelta atrás"),
     ("asked", "demandée", "pedida"),
     ("queue", "file", "cola"),

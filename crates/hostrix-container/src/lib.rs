@@ -288,16 +288,18 @@ pub trait ContainerEngine: Send + Sync + std::fmt::Debug {
         logs: &dyn LogSink,
     ) -> HostrixResult<()>;
     /// The same, within `limits` too: what the project asks for, when it is
-    /// less than what the engine allows.
+    /// less than what the engine allows; `fresh`, every command is run again
+    /// even when nothing changed.
     async fn build_within(
         &self,
         context: Vec<u8>,
         dockerfile: &str,
         tag: &str,
         limits: hostrix_contracts::model::ResourceLimits,
+        fresh: bool,
         logs: &dyn LogSink,
     ) -> HostrixResult<()> {
-        let _ = limits;
+        let _ = (limits, fresh);
         self.build(context, dockerfile, tag, logs).await
     }
     /// Adds the instructions `more` to the image `tag`, that is there.
@@ -399,6 +401,8 @@ pub struct BuildLimits {
     pub cgroups: Option<std::path::PathBuf>,
     /// Its commands reach no network.
     pub offline: bool,
+    /// Every command is run again, even when nothing changed.
+    pub fresh: bool,
 }
 
 impl BuildLimits {
@@ -431,6 +435,7 @@ impl DockerEngine {
             .t(tag)
             .rm(true)
             .forcerm(true)
+            .nocache(self.builds.fresh)
             .pull(if pull { "true" } else { "false" });
         if let Some(mib) = self.builds.memory_mib {
             // No swap besides.
@@ -1147,10 +1152,12 @@ impl ContainerEngine for DockerEngine {
         dockerfile: &str,
         tag: &str,
         limits: hostrix_contracts::model::ResourceLimits,
+        fresh: bool,
         logs: &dyn LogSink,
     ) -> HostrixResult<()> {
         let mut less = self.clone();
         less.builds = less.builds.within(limits);
+        less.builds.fresh = fresh;
         less.build(context, dockerfile, tag, logs).await
     }
 

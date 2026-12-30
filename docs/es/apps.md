@@ -670,6 +670,22 @@ su dirección y su salud. Se va al cerrarse la pull request, o
 Con la App de GitHub, su dirección se dice en la pull request, en un solo
 comentario al día.
 
+### Una dirección que lo despliega
+
+Un sitio cuyos textos se escriben en otra parte (Contentful, Strapi, Sanity, WordPress…) los lee
+cuando se construye: nada en su repositorio dice que han cambiado. Dele una dirección que lo
+despliega, en la pestaña «Ajustes» de la aplicación o con `hostrix hook shop`, y péguela donde el
+otro servicio tiene sus *webhooks*: a cada `POST`, el sitio se construye de nuevo desde la punta de
+su rama y se pone en línea.
+
+La dirección solo se muestra una vez: otra la reemplaza, `hostrix hook shop --remove` la retira.
+Quien la tiene solo puede hacer construir de nuevo este entorno; lo que se envía con la llamada no
+se lee. Llamada diez veces durante un despliegue, uno solo lo sigue.
+
+Una construcción así empieza de cero: no se reutilizan ni el artefacto de los mismos archivos, ni
+lo que guardó el compilador o el empaquetador, ni las capas de la imagen. «Construirlo todo de
+nuevo», junto a *Desplegar*, o `hostrix deploy shop --rebuild`, hace lo mismo a mano.
+
 ## Lo que necesita el proyecto
 
 En cada despliegue, HOSTRIX lee lo que el proyecto parece necesitar y lo

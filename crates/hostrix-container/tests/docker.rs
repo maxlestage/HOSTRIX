@@ -111,6 +111,7 @@ async fn an_image_made_for_root_runs_without_it() {
             &plan,
             &[],
             &image,
+            false,
             &NullLogs,
         )
         .await
@@ -281,6 +282,7 @@ async fn a_build_by_buildkit_is_held_in_the_unit() {
         timeout: Some(Duration::from_secs(300)),
         cgroups: Some(delegated.root().to_path_buf()),
         offline: true,
+        fresh: false,
     };
     let engine = DockerEngine::connect(DOCKER_SOCKET)
         .unwrap()

@@ -719,6 +719,10 @@ impl AppStore<'_> {
                             .filter(SitePassword::ENVIRONMENT.eq(environment))
                             .execute(tx)
                             .await?;
+                        DeployHook::delete_many()
+                            .filter(DeployHook::ENVIRONMENT.eq(environment))
+                            .execute(tx)
+                            .await?;
                         AutoscalePolicy::delete_many()
                             .filter(AutoscalePolicy::ENVIRONMENT.eq(environment))
                             .execute(tx)
@@ -1750,6 +1754,61 @@ impl EnvironmentStore<'_> {
         Ok(gone > 0)
     }
 
+    /// The address that deploys `id`; `None`: it has none.
+    pub async fn hook(&self, id: EnvironmentId) -> HostrixResult<Option<DeployHook>> {
+        DeployHook::query()
+            .filter(DeployHook::ENVIRONMENT.eq(id))
+            .first(self.0.db())
+            .await
+            .map_err(db_error)
+    }
+
+    /// `id` is deployed by the address whose secret has this `hash`; the one
+    /// before leads nowhere any more.
+    pub async fn hang(&self, id: EnvironmentId, hash: String) -> HostrixResult<DeployHook> {
+        self.get(id).await?;
+        let mut hook = DeployHook {
+            id: 0,
+            environment: id,
+            hash,
+            since: self.0.now(),
+            used_at: None,
+        };
+        if let Some(before) = self.hook(id).await? {
+            hook.id = before.id;
+            hook.update(self.0.db()).await.map_err(db_error)?;
+        } else {
+            hook.insert(self.0.db()).await.map_err(db_error)?;
+        }
+        Ok(hook)
+    }
+
+    /// No address deploys `id` any more; `false`: none did.
+    pub async fn unhang(&self, id: EnvironmentId) -> HostrixResult<bool> {
+        let gone = DeployHook::delete_many()
+            .filter(DeployHook::ENVIRONMENT.eq(id))
+            .execute(self.0.db())
+            .await
+            .map_err(db_error)?;
+        Ok(gone > 0)
+    }
+
+    /// The environment that the address whose secret has this `hash` deploys;
+    /// it was called now.
+    pub async fn called(&self, hash: &str) -> HostrixResult<Option<Environment>> {
+        let hook = DeployHook::query()
+            .filter(DeployHook::HASH.eq(hash))
+            .first(self.0.db())
+            .await
+            .map_err(db_error)?;
+        let Some(mut hook) = hook else {
+            return Ok(None);
+        };
+        hook.used_at = Some(self.0.now());
+        hook.update(self.0.db()).await.map_err(db_error)?;
+        self.get(hook.environment).await.map(Some)
+    }
+
     /// The fewest and the most instances of `id`; 1 and
     /// [`MAX_SCALE`] when nothing was said.
     pub async fn bounds(&self, id: EnvironmentId) -> HostrixResult<ScaleBounds> {
@@ -1962,6 +2021,10 @@ impl EnvironmentStore<'_> {
                         .await?;
                     SitePassword::delete_many()
                         .filter(SitePassword::ENVIRONMENT.eq(id))
+                        .execute(tx)
+                        .await?;
+                    DeployHook::delete_many()
+                        .filter(DeployHook::ENVIRONMENT.eq(id))
                         .execute(tx)
                         .await?;
                     AutoscalePolicy::delete_many()

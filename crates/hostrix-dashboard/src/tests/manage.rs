@@ -885,6 +885,29 @@ fn an_application_is_set_and_deleted_once_its_name_is_typed() {
     d.unlock_site("shop", "production");
     assert_eq!(count(&fake, "DELETE", &lock), 1);
     frame(&ctx, &mut d);
+    // The address that deploys it, shown once, then taken back.
+    let hook = format!("{places}/production/hook");
+    let token = "hxd_0123";
+    let made = serde_json::json!({ "token": token, "url": null, "since": since });
+    fake.ok(&hook, made);
+    d.hang("shop", "production");
+    assert_eq!(count(&fake, "PUT", &hook), 1);
+    frame(&ctx, &mut d);
+    assert_eq!(d.managing.given.as_ref().unwrap().1, token);
+    d.settings.places.all = Load::Loaded(vec![crate::places::Place {
+        name: "production".into(),
+        current_release: None,
+        settings: Default::default(),
+        hook: Some(crate::places::Hook {
+            since: since.into(),
+            used_at: None,
+        }),
+    }]);
+    narrow(&mut d, &ctx);
+    fake.answer(&hook, Ok(String::new()));
+    d.unhang("shop", "production");
+    assert_eq!(count(&fake, "DELETE", &hook), 1);
+    frame(&ctx, &mut d);
     // In a container: confirmed first. Little by little, at the next version.
     let (mode, strategy) = ("/v1/apps/shop/mode", "/v1/apps/shop/strategy");
     d.settings.mode_wanted = Some(Some("container".into()));

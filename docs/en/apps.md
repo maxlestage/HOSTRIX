@@ -650,6 +650,22 @@ its address and health. It goes when the pull request is closed, or
 With the GitHub App, its address is said in the pull request, in one comment
 kept up to date.
 
+### An address that deploys it
+
+A site whose texts are written elsewhere (Contentful, Strapi, Sanity, WordPress…) reads them when
+it is built: nothing in its repository says that they changed. Give it an address that deploys it,
+in the “Settings” tab of the application or with `hostrix hook shop`, and paste it where the other
+service has its *webhooks*: at each `POST`, the site is built again from the tip of its branch and
+put online.
+
+The address is shown once: another one replaces it, `hostrix hook shop --remove` takes it back.
+Whoever has it can only have this environment built again; what is sent with the call is not read.
+Called ten times while a deployment runs, one follows it.
+
+Such a build starts over: neither the artifact of the same files, nor what the compiler or the
+bundler kept, nor the layers of the image are used again. “Build everything again”, next to
+*Deploy*, or `hostrix deploy shop --rebuild`, does the same by hand.
+
 ## What the project needs
 
 At each deployment, HOSTRIX reads what the project seems to need and proposes

@@ -330,7 +330,7 @@ pub struct Deployment {
     pub status: String,
     /// The step it is at.
     pub step: i64,
-    /// `push`, `manual`, `rollback` or `recovery`.
+    /// `push`, `manual`, `rollback`, `recovery` or `hook`.
     pub trigger: String,
     /// The release it made.
     pub release: Option<String>,
@@ -379,6 +379,20 @@ pub struct Deploying {
     pub environment: String,
     /// The commit asked for; none: the head of the branch.
     pub commit: Option<String>,
+    /// Built again, even when nothing changed.
+    #[serde(default)]
+    pub rebuild: bool,
+}
+
+/// The address another service calls to have an environment deployed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeployHook {
+    /// What follows `/v1/hooks/` in it: said once.
+    pub token: String,
+    /// The address, when the server knows its own.
+    pub url: Option<String>,
+    /// Since when.
+    pub since: DateTime<Utc>,
 }
 
 /// `POST /v1/apps/:id/rollback`: what it goes back to.

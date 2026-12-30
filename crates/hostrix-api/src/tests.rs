@@ -5643,8 +5643,31 @@ async fn environments_are_added_changed_deployed_and_deleted() {
     assert_eq!(asked.len(), 2);
     assert!(matches!(
         &asked[1].kind,
-        EventKind::DeployRequested { environment, commit: Some(_) } if environment == "staging"
+        EventKind::DeployRequested { environment, commit: Some(_), .. } if environment == "staging"
     ));
+
+    // By the address another service has: all of it built again.
+    let made: Value = client
+        .put("/v1/apps/shop/environments/staging/hook")
+        .header("authorization", &token)
+        .await
+        .json();
+    let at = format!("/v1/hooks/{}", made["token"].as_str().unwrap());
+    // Whatever that service says of it, in its own way.
+    let called = client
+        .post(&at)
+        .header("content-type", "application/vnd.cms.v1+json")
+        .body("../../<script> not json ".repeat(100_000))
+        .await;
+    assert_eq!(called.status(), 202, "{}", called.text());
+    let asked = bus.history(&Filter::all().app(app_id).kind("deploy_requested"));
+    let last = EventKind::DeployRequested {
+        environment: "staging".into(),
+        commit: None,
+        rebuild: true,
+        hook: true,
+    };
+    assert_eq!(asked[2].kind, last);
 
     // Bounds, then scaled within them.
     let bounds = client
@@ -7697,6 +7720,31 @@ mod organizations {
         assert_eq!(w.status("DELETE", lock, ana, none).await, 204);
         let (_, seen) = w.get("/v1/apps/store", ana).await;
         assert_eq!(seen["environments"][0]["locked_since"], Value::Null);
+
+        // The address that deploys it: shown once, another replaces it, and
+        // whoever has it does nothing else.
+        let hook = "/v1/apps/store/environments/production/hook";
+        let none = serde_json::json!({});
+        let (status, first) = w.call("PUT", hook, ana, none.clone()).await;
+        assert_eq!(status, 201, "{first}");
+        let (_, second) = w.call("PUT", hook, ana, none.clone()).await;
+        let at = |made: &Value| format!("/v1/hooks/{}", made["token"].as_str().unwrap());
+        for (path, status) in [
+            (at(&first), 404),
+            ("/v1/hooks/hxd_nothing".to_owned(), 404),
+            // It has no repository yet, and says so.
+            (at(&second), 400),
+        ] {
+            let called = w.client.post(&path).body("not { json").await;
+            assert_eq!(called.status(), status, "{path}");
+        }
+        let (_, seen) = w.get("/v1/apps/store/environments", ana).await;
+        assert_eq!(seen[0]["hook"]["since"], second["since"]);
+        assert!(seen[0]["hook"]["used_at"].is_string(), "{seen}");
+        assert!(!seen.to_string().contains("hxd_"), "{seen}");
+        assert_eq!(w.status("DELETE", hook, ana, none.clone()).await, 204);
+        assert_eq!(w.status("DELETE", hook, ana, none).await, 204);
+        assert_eq!(w.client.post(&at(&second)).await.status(), 404);
 
         // No environment of its applications above two instances.
         let bounds = "/v1/apps/store/environments/production/bounds";

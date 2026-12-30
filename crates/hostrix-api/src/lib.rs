@@ -93,6 +93,7 @@ pub mod environments;
 pub mod events;
 pub mod executions;
 pub mod github;
+pub mod hooks;
 pub mod identities;
 pub mod incidents;
 pub mod inventory;
@@ -961,6 +962,17 @@ pub const ROUTES: &[RouteSpec] = &[
         "/v1/apps/:id/environments/:env/password",
         Access::Needs(Permission::Deploy),
     ),
+    route(
+        "PUT",
+        "/v1/apps/:id/environments/:env/hook",
+        Access::Needs(Permission::Deploy),
+    ),
+    route(
+        "DELETE",
+        "/v1/apps/:id/environments/:env/hook",
+        Access::Needs(Permission::Deploy),
+    ),
+    route("POST", "/v1/hooks/:key", Access::Public),
     route(
         "GET",
         "/v1/apps/:id/autoscaling",
@@ -2389,6 +2401,7 @@ pub fn app(state: ApiState) -> App {
     // The dashboard sends one form: that which makes the App, to GitHub.
     let form_to = state.github_link.as_ref().map(|link| link.web().to_owned());
     app.state(state);
+    app.middleware(hooks::Unread);
     app.middleware(
         ShieldBuilder::api()
             .client_ip(client_ip)
@@ -2487,6 +2500,7 @@ pub fn app(state: ApiState) -> App {
     alerts::routes(&mut app);
     push::routes(&mut app);
     events::routes(&mut app);
+    hooks::routes(&mut app);
     webhooks::routes(&mut app);
     github::routes(&mut app);
     repositories::routes(&mut app);

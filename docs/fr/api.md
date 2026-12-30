@@ -94,7 +94,7 @@ use hostrix_sdk::{Client, models::{LogQuery, NewApp}};
 let mut hostrix = Client::new("https://hostrix.example.com")?;
 hostrix.sign_in("you@example.com", "…", None).await?;   // ou .with_token("…")
 let app = hostrix.create_app(&NewApp::named("shop")).await?;
-hostrix.deploy("shop", "production", None).await?;
+hostrix.deploy("shop", "production", None, false).await?;
 for line in hostrix.logs("shop", &LogQuery::default()).await? {
     println!("{}", line.line);
 }
@@ -354,6 +354,8 @@ existe ou non.
 | `DELETE /v1/apps/:id/environments/:env/closed` | deploy |
 | `PUT /v1/apps/:id/environments/:env/password` | deploy |
 | `DELETE /v1/apps/:id/environments/:env/password` | deploy |
+| `PUT /v1/apps/:id/environments/:env/hook` | deploy |
+| `DELETE /v1/apps/:id/environments/:env/hook` | deploy |
 | `GET /v1/apps/:id/autoscaling` | view_apps |
 | `PUT /v1/apps/:id/autoscaling` | deploy |
 | `GET /v1/apps/:id/nodes` | view_apps |
@@ -532,6 +534,7 @@ existe ou non.
 | `DELETE /v1/alerts/channels/:channel` | manage_settings |
 | `POST /v1/events/ticket` | view_apps |
 | `GET /v1/events` | view_apps |
+| `POST /v1/hooks/:key` | public (qui a l'adresse) |
 | `POST /v1/webhooks/github` | public (signé par GitHub) |
 | `GET /v1/github` | manage_apps |
 | `POST /v1/github/connect` | manage_settings |

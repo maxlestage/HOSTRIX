@@ -230,6 +230,8 @@ impl Marketplace {
                 EventKind::DeployRequested {
                     environment: "production".into(),
                     commit: Some(commit.to_owned()),
+                    rebuild: false,
+                    hook: false,
                 },
             );
         }

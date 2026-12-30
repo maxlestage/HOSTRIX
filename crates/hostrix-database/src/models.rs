@@ -346,6 +346,8 @@ pub enum Trigger {
     Rollback,
     /// The recovery engine.
     Recovery,
+    /// Another service, at the address given to it.
+    Hook,
 }
 
 /// A deployment of a commit to an environment.
@@ -931,6 +933,26 @@ pub struct SitePassword {
     pub hash: String,
     /// Since when.
     pub since: DateTime<Utc>,
+}
+
+/// The address another service calls to have an environment built and
+/// deployed again: what is published elsewhere shows in the site.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "deploy_hooks")]
+pub struct DeployHook {
+    /// The record.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// The environment.
+    #[memoire(unique)]
+    pub environment: EnvironmentId,
+    /// The SHA-256 of what is secret in it.
+    #[memoire(unique)]
+    pub hash: String,
+    /// Since when.
+    pub since: DateTime<Utc>,
+    /// Called for the last time.
+    pub used_at: Option<DateTime<Utc>>,
 }
 
 /// The repository an application may be fetched from with the rights of the

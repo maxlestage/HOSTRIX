@@ -451,6 +451,10 @@ struct Tracker<'a> {
     records: Vec<StepRecord>,
     /// No deployment follows it: nothing is written nor said.
     quiet: bool,
+    /// Built again from the start, even when nothing changed.
+    fresh: bool,
+    /// Until its turn comes, the next to ask for the same has nothing to do.
+    waits: Option<cache::Again>,
 }
 
 impl Tracker<'_> {
@@ -561,6 +565,20 @@ impl Deployer {
         commit: &str,
         trigger: Trigger,
     ) -> HostrixResult<Deployed> {
+        self.deploy_with(app, environment, commit, trigger, None)
+            .await
+    }
+
+    /// The same; when it was awaited to be built again (`waits`), nothing of
+    /// what was built before is used.
+    async fn deploy_with(
+        &self,
+        app: AppId,
+        environment: &str,
+        commit: &str,
+        trigger: Trigger,
+        waits: Option<cache::Again>,
+    ) -> HostrixResult<Deployed> {
         let environment = self.stores.environments().named(app, environment).await?;
         let deployment = self
             .stores
@@ -582,6 +600,8 @@ impl Deployer {
             running: None,
             records: Vec::new(),
             quiet: false,
+            fresh: waits.is_some(),
+            waits,
         };
         let result = self
             .run(&mut tracker, environment.id, &deployment.commit)
@@ -745,6 +765,8 @@ impl Deployer {
         t.begin().await?;
         let turn = self.turn_of(app);
         let _turn = turn.lock().await;
+        // What is asked for from now on is asked of another one.
+        t.waits = None;
         let record = self.stores.apps().get(app).await?;
         t.done();
 
@@ -963,7 +985,7 @@ impl Deployer {
                 &versions,
             )
         };
-        let reused = if checkout.tree.is_empty() {
+        let reused = if t.fresh || checkout.tree.is_empty() {
             None
         } else {
             self.reusable(app, &fingerprint, native).await?
@@ -1094,7 +1116,10 @@ impl Deployer {
                 previews::caches_of(app, &place.name),
                 &plan,
                 Vec::new(),
-                &self.toolbox,
+                &Toolbox {
+                    fresh: t.fresh,
+                    ..self.toolbox.clone()
+                },
             )?;
             let report = steps
                 .run(
@@ -1124,8 +1149,16 @@ impl Deployer {
             let engine = self.engine.as_ref().ok_or_else(|| {
                 HostrixError::Unavailable("no container engine is configured on this server".into())
             })?;
-            if let Err(error) =
-                image::build(engine.as_ref(), &project, &plan, &requests, &tag, &log).await
+            if let Err(error) = image::build(
+                engine.as_ref(),
+                &project,
+                &plan,
+                &requests,
+                &tag,
+                t.fresh,
+                &log,
+            )
+            .await
             {
                 self.stores
                     .builds()
@@ -1621,7 +1654,42 @@ impl Deployer {
         environment: &str,
         commit: Option<&str>,
     ) -> HostrixResult<Deployed> {
-        let commit = match commit {
+        let commit = self.commit_asked(app, environment, commit).await?;
+        self.deploy_to(app, environment, &commit, Trigger::Manual)
+            .await
+    }
+
+    /// The same, built again even when nothing changed in its files: what it
+    /// reads elsewhere may have. Asked for several times while a deployment of
+    /// the application runs, one follows it: `None` for the others.
+    pub async fn rebuild_requested(
+        &self,
+        app: AppId,
+        environment: &str,
+        commit: Option<&str>,
+        trigger: Trigger,
+    ) -> HostrixResult<Option<Deployed>> {
+        let place = self.stores.environments().named(app, environment).await?;
+        let Some(waits) = self.caches.again(place.id) else {
+            return Ok(None);
+        };
+        // What is deployed meanwhile says which commit is the last.
+        let turn = self.turn_of(app);
+        drop(turn.lock().await);
+        let commit = self.commit_asked(app, environment, commit).await?;
+        self.deploy_with(app, environment, &commit, trigger, Some(waits))
+            .await
+            .map(Some)
+    }
+
+    /// `commit`, else the tip of the branch `environment` follows.
+    async fn commit_asked(
+        &self,
+        app: AppId,
+        environment: &str,
+        commit: Option<&str>,
+    ) -> HostrixResult<String> {
+        Ok(match commit {
             Some(commit) => commit.to_owned(),
             None => {
                 let record = self.stores.apps().get(app).await?;
@@ -1639,9 +1707,7 @@ impl Deployer {
                     None => self.edition_of(&record, None).await?.commit,
                 }
             }
-        };
-        self.deploy_to(app, environment, &commit, Trigger::Manual)
-            .await
+        })
     }
 
     /// Stops the instances of the environment `environment` of `app` (it
@@ -3022,6 +3088,8 @@ impl Deployer {
             running: None,
             records: Vec::new(),
             quiet: false,
+            fresh: false,
+            waits: None,
         };
         let result = self
             .switch_back_steps(&mut tracker, environment, &release, standby.clone())
@@ -3189,6 +3257,8 @@ impl Deployer {
             running: None,
             records: Vec::new(),
             quiet: false,
+            fresh: false,
+            waits: None,
         };
         let result = self
             .go_back(&mut tracker, environment, release, frozen)
@@ -3391,6 +3461,8 @@ impl Deployer {
             running: None,
             records: Vec::new(),
             quiet: false,
+            fresh: false,
+            waits: None,
         };
         let result = self
             .go_back(&mut tracker, environment.id, &release, &frozen)
@@ -3678,16 +3750,33 @@ impl Deployer {
                     EventKind::DeployRequested {
                         environment,
                         commit,
+                        rebuild,
+                        hook,
                     },
                 ) = (event.app, &event.kind)
                 {
                     let deployer = self.clone();
                     let (environment, commit) = (environment.clone(), commit.clone());
+                    let (rebuild, trigger) = (
+                        *rebuild,
+                        match hook {
+                            true => Trigger::Hook,
+                            false => Trigger::Manual,
+                        },
+                    );
                     tokio::spawn(async move {
-                        if let Err(error) = deployer
-                            .deploy_requested(app, &environment, commit.as_deref())
-                            .await
-                        {
+                        let (place, commit) = (environment.as_str(), commit.as_deref());
+                        let done = match rebuild {
+                            true => deployer
+                                .rebuild_requested(app, place, commit, trigger)
+                                .await
+                                .map(drop),
+                            false => deployer
+                                .deploy_requested(app, place, commit)
+                                .await
+                                .map(drop),
+                        };
+                        if let Err(error) = done {
                             tracing::warn!(%app, %environment, %error, "the deployment failed");
                         }
                     });

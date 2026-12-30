@@ -688,6 +688,22 @@ son adresse et sa santé. Il part quand la pull request est fermée, ou
 Avec l'App GitHub, son adresse est dite dans la pull request, dans un seul
 commentaire tenu à jour.
 
+### Une adresse qui le déploie
+
+Un site dont les textes s'écrivent ailleurs (Contentful, Strapi, Sanity, WordPress…) les lit quand
+il est construit : rien, dans son dépôt, ne dit qu'ils ont changé. Donnez-lui une adresse qui le
+déploie, dans l'onglet « Réglages » de l'application ou avec `hostrix hook shop`, et collez-la là où
+l'autre service a ses *webhooks* : à chaque `POST`, le site est reconstruit depuis le bout de sa
+branche, puis mis en ligne.
+
+L'adresse n'est montrée qu'une fois : une autre la remplace, `hostrix hook shop --remove` la
+reprend. Qui l'a peut seulement faire reconstruire cet environnement ; ce qui est envoyé avec
+l'appel n'est pas lu. Appelée dix fois pendant un déploiement, un seul le suit.
+
+Une telle construction repart de zéro : ni l'artefact des mêmes fichiers, ni ce que le compilateur
+ou l'empaqueteur a gardé, ni les couches de l'image ne resservent. « Tout reconstruire », à côté de
+*Déployer*, ou `hostrix deploy shop --rebuild`, fait de même à la main.
+
 ## Ce dont le projet a besoin
 
 À chaque déploiement, HOSTRIX lit ce dont le projet semble avoir besoin et le

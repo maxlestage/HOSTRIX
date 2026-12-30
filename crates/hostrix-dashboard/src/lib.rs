@@ -1655,6 +1655,7 @@ impl Dashboard {
         {
             // The list says how it ended.
             self.ask_deployments(&name);
+            self.ask_called(&name);
         }
     }
 

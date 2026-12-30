@@ -382,6 +382,14 @@ async fn a_person_works_on_a_server_from_a_terminal() {
     assert_ne!(run(&["close", "shop", "--env", "nowhere"]).await.code, 0);
     assert!(ok!("unlock", "shop").out.contains("no password"));
 
+    // The address that deploys it, then none.
+    let hook = ok!("hook", "shop").out;
+    assert!(
+        hook.starts_with("http") && hook.contains("/v1/hooks/hxd_"),
+        "{hook}"
+    );
+    assert!(ok!("hook", "shop", "--remove").out.contains("any more"));
+
     // Logs, read and followed.
     let app: AppId = json[0]["id"].as_str().unwrap().parse().unwrap();
     served

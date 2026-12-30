@@ -464,6 +464,8 @@ async fn apply(req: &Request, app: &AppModel, environment: &Environment) -> Host
         EventKind::DeployRequested {
             environment: environment.name.clone(),
             commit,
+            rebuild: false,
+            hook: false,
         },
     ));
     Ok(())
