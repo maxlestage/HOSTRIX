@@ -203,6 +203,11 @@ impl Paths {
         self.data_dir.join("artifacts")
     }
 
+    /// The files sent for the applications that have no repository.
+    pub fn sent(&self) -> PathBuf {
+        self.data_dir.join("sent")
+    }
+
     /// The logs of the applications.
     pub fn logs(&self) -> PathBuf {
         self.data_dir.join("logs")

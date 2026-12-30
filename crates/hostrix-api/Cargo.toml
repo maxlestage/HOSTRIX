@@ -18,6 +18,7 @@ hostrix-compute = { workspace = true }
 hostrix-contracts = { workspace = true }
 hostrix-agent-protocol = { workspace = true }
 hostrix-alerts = { workspace = true }
+hostrix-artifacts = { workspace = true }
 hostrix-core = { workspace = true }
 hostrix-auth = { workspace = true }
 hostrix-backup = { workspace = true }
@@ -55,7 +56,7 @@ hostrix-github = { workspace = true }
 hostrix-marketplace = { workspace = true }
 hostrix-update = { workspace = true }
 hostrix-webhooks = { workspace = true }
-paquets = { workspace = true }
+paquets = { workspace = true, features = ["multipart"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true }

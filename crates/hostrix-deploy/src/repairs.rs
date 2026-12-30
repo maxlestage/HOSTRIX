@@ -217,7 +217,9 @@ impl Deployer {
             }
         }
         // Of an application deleted while hostrixd could not follow.
-        for artifact in self.artifacts.every().await? {
+        let mut left = self.artifacts.every().await?;
+        left.extend(self.sent.store().every().await?);
+        for artifact in left {
             let app = artifact.app;
             if !matches!(
                 self.stores.apps().get(app).await,

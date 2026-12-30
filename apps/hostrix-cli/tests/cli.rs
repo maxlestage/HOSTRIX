@@ -1519,6 +1519,64 @@ async fn a_file_goes_to_a_bucket_and_comes_back() {
     assert!(keys.contains("site") && !keys.contains("writes"), "{keys}");
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_folder_is_sent_without_a_repository() {
+    use hostrix_artifacts::{ArtifactStore, sent::Sent};
+
+    let served = served_with(|dir, mut state| async move {
+        let clock = state.stores.clock().clone();
+        state.sent = Some(Sent::new(ArtifactStore::new(dir.join("sent"), clock)));
+        state
+    })
+    .await;
+    let kept = Sent::new(ArtifactStore::new(
+        served.dir.path().join("sent"),
+        served.stores.clock().clone(),
+    ));
+    let config = served.dir.path().join("cli.toml");
+    let mut login = hostrix(&config);
+    login
+        .args(["login", &served.address, "--email", "owner@example.com"])
+        .env("HOSTRIX_PASSWORD", PASSWORD);
+    assert_eq!(ran(login, None).await.code, 0);
+    let project = served.dir.path().join("my shop");
+    std::fs::create_dir_all(project.join("src")).unwrap();
+    for (file, text) in [
+        ("package.json", "{}"),
+        ("src/index.js", "1"),
+        (".env", "KEY=1"),
+    ] {
+        std::fs::write(project.join(file), text).unwrap();
+    }
+    let run = async |args: &[&str]| {
+        let mut command = hostrix(&config);
+        command.current_dir(&project).args(args);
+        ran(command, None).await
+    };
+
+    // There is no application of this name, then one.
+    let none = run(&["send", "shop", "--no-deploy"]).await;
+    assert_eq!(none.code, 4, "{}", none.err);
+    let done = run(&["send", "shop", "--create", "--no-deploy"]).await;
+    assert_eq!(done.code, 0, "{}", done.err);
+    assert!(done.err.contains("shop is made"), "{}", done.err);
+    assert!(done.out.contains("2 file(s)"), "{}", done.out);
+    let app = served.stores.apps().by_name("shop").await.unwrap();
+    let app = app.id;
+    assert_eq!(kept.store().list(app).await.unwrap().len(), 1);
+
+    // Then deployed: a page alone.
+    let page = project.join("page.html");
+    std::fs::write(&page, "<h1>Hello</h1>").unwrap();
+    let done = run(&["send", "shop", "page.html"]).await;
+    assert!(done.err.contains("sent, 1 file(s)"), "{}", done.err);
+    assert_eq!(done.code, 0, "{}", done.err);
+    assert_eq!(kept.store().list(app).await.unwrap().len(), 2);
+    let sent = served.stores.installations().files_of(app).await.unwrap();
+    assert_eq!(sent.unwrap().name, "page.html");
+    assert_eq!(run(&["send", "shop", "nothing.zip"]).await.code, 2);
+}
+
 /// Nobody there.
 struct Away;
 

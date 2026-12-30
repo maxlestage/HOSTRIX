@@ -17,7 +17,7 @@ use tokio::net::TcpListener;
 use tokio::sync::Mutex;
 
 use crate::channel::{Channel, Reply, Request};
-use crate::copies;
+use crate::copies::{self, What};
 use crate::kinds::{Bytes, Peer};
 use crate::member::{Lead, Member, MemberView, Rhythm, Role, Standing};
 use crate::replica::{Files, Keeper, has_state, rebuild};
@@ -45,6 +45,9 @@ pub struct Settings {
     pub rhythm: Rhythm,
     /// The artifacts of the builds, copied from the server that leads.
     pub artifacts: Option<ArtifactStore>,
+    /// The files sent for the applications without a repository, copied the
+    /// same way.
+    pub sent: Option<ArtifactStore>,
 }
 
 /// The ticket a server keeps.
@@ -193,6 +196,9 @@ impl Quorum {
         if let Some(artifacts) = &settings.artifacts {
             member.share(artifacts.clone());
         }
+        if let Some(sent) = &settings.sent {
+            member.share_sent(sent.clone());
+        }
         let answering = member.clone();
         tokio::spawn(serve(listener, answering, credentials));
         if kept.founder && !member.is_founded().await? {
@@ -239,10 +245,17 @@ impl Quorum {
         Ok(fence(generation, lead.term()))
     }
 
-    /// Copies the artifacts of the server that leads, for as long as this one
-    /// waits.
+    /// Copies the artifacts of the server that leads and the files sent for the
+    /// applications, for as long as this one waits.
     pub async fn follow_artifacts(&self) {
-        let Some(store) = &self.settings.artifacts else {
+        tokio::join!(
+            self.follow(What::Artifacts, self.settings.artifacts.as_ref()),
+            self.follow(What::Sent, self.settings.sent.as_ref()),
+        );
+    }
+
+    async fn follow(&self, what: What, store: Option<&ArtifactStore>) {
+        let Some(store) = store else {
             return;
         };
         let mut said = false;
@@ -257,16 +270,16 @@ impl Quorum {
                 address: leader.address,
             };
             let channel = Arc::clone(&self.channel) as Arc<dyn Channel>;
-            match copies::follow(store, channel, leader.id, peer).await {
+            match copies::follow((what, store), channel, leader.id, peer).await {
                 Ok(came) => {
                     said = false;
                     if came > 0 {
-                        tracing::info!(came, "artifacts copied from the server that leads");
+                        tracing::info!(came, ?what, "artifacts copied from the server that leads");
                     }
                 }
                 Err(error) if !said => {
                     said = true;
-                    tracing::warn!(%error, "the artifacts of the server that leads are not copied");
+                    tracing::warn!(%error, ?what, "the artifacts of the server that leads are not copied");
                 }
                 Err(_) => {}
             }

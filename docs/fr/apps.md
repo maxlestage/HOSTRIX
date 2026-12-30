@@ -643,7 +643,8 @@ programme reçoit une ligne de texte, comme avant.
 
 Chaque application a `production`, et autant d'autres environnements que voulu
 (`development`, `staging`, `preview-42`…) : `POST /v1/apps/:id/environments`
-avec `{"name": "staging", "branch": "develop", "auto_deploy": true}`. Chacun a
+avec `{"name": "staging", "branch": "develop", "auto_deploy": true}` ; avec
+`"from": "production"`, il a ses variables et sa taille là où vous ne dites rien. Chacun a
 ses versions et ses instances (en déployer un n'arrête jamais un autre), ses
 domaines (`"environment": "staging"` à l'ajout), ses secrets (`API_KEY@staging`
 y remplace `API_KEY`), ses volumes (hors production, `staging_data` pour

@@ -295,6 +295,7 @@ exists or not.
 | `PUT /v1/apps/:id/repository` | manage_apps |
 | `DELETE /v1/apps/:id/repository` | manage_apps |
 | `PUT /v1/apps/:id/image` | manage_apps |
+| `POST /v1/files/:id` | manage_apps |
 | `GET /v1/apps/:id/releases` | view_apps |
 | `GET /v1/apps/:id/deployments` | view_apps |
 | `POST /v1/apps/:id/rollback` | deploy |
@@ -450,6 +451,7 @@ exists or not.
 | `GET /v1/organizations/:org/databases/:database/backups` | view_apps |
 | `POST /v1/organizations/:org/databases/:database/backups` | manage_apps |
 | `POST /v1/organizations/:org/databases/:database/restore` | delete_apps |
+| `POST /v1/organizations/:org/databases/:database/copy` | manage_apps |
 | `POST /v1/organizations/:org/databases/:database/import` | manage_apps |
 | `POST /v1/organizations/:org/databases/:database/export` | manage_secrets |
 | `POST /v1/organizations/:org/databases/:database/export/link` | manage_secrets |

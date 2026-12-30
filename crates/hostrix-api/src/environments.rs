@@ -5,9 +5,9 @@
 //!
 //! - `GET /v1/apps/:id/environments`: each one, its release and its
 //!   settings (viewers and above);
-//! - `POST /v1/apps/:id/environments` `{name, branch?, auto_deploy?,
-//!   instances?, memory_mib?, cpu_millis?, env?}`: adds one (developers and
-//!   above);
+//! - `POST /v1/apps/:id/environments` `{name, from?, branch?, auto_deploy?,
+//!   instances?, memory_mib?, cpu_millis?, env?}`: adds one, like `from`
+//!   where nothing is said (developers and above);
 //! - `PUT /v1/apps/:id/environments/:env` `{branch?, …}`: replaces its
 //!   settings, from its next deployment;
 //! - `DELETE /v1/apps/:id/environments/:env`: deletes one but production,
@@ -206,6 +206,9 @@ async fn list_environments(req: Request) -> Result<Json<Vec<EnvironmentView>>, A
 #[serde(deny_unknown_fields)]
 struct NewEnvironment {
     name: String,
+    /// Another one, whose settings it takes where they are not said.
+    #[serde(default)]
+    from: Option<String>,
     #[serde(default)]
     branch: Option<String>,
     #[serde(default)]
@@ -224,14 +227,23 @@ async fn create_environment(req: Request) -> Result<Response, ApiError> {
     let (who, app) = on_app(&req, Permission::ManageApps).await?;
     let input: NewEnvironment = body(&req).await?;
     let stores = &state(&req).stores;
+    let like = match &input.from {
+        Some(other) => {
+            let other = stores.environments().named(app.id, other).await?;
+            Settings::of(&stores.environments().settings(other.id).await?)
+        }
+        None => Settings::default(),
+    };
     let environment = stores.environments().create(app.id, &input.name).await?;
+    let mut env = like.env;
+    env.extend(input.env);
     let settings = Settings {
-        branch: input.branch,
+        branch: input.branch.or(like.branch),
         auto_deploy: input.auto_deploy,
-        instances: input.instances,
-        memory_mib: input.memory_mib,
-        cpu_millis: input.cpu_millis,
-        env: input.env,
+        instances: input.instances.or(like.instances),
+        memory_mib: input.memory_mib.or(like.memory_mib),
+        cpu_millis: input.cpu_millis.or(like.cpu_millis),
+        env,
     };
     let record = settings.into_record(stores.environments().settings(environment.id).await?)?;
     if let Err(error) = stores.environments().set_settings(record).await {

@@ -16,7 +16,8 @@
 //!   (the running release, the one to roll back to) are always kept;
 //! - [`peer`]: artifacts shared between nodes, behind an interface
 //!   ([`peer::ArtifactPeer`]): a node that lacks one fetches it from
-//!   another, as a bundle whose digest it checks before keeping it.
+//!   another, as a bundle whose digest it checks before keeping it;
+//! - [`sent`]: the files of the applications that have no repository.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -549,6 +550,7 @@ fn copy_tree(from: &Path, to: &Path) -> HostrixResult<()> {
 }
 
 pub mod peer;
+pub mod sent;
 
 #[cfg(test)]
 mod tests;

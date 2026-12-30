@@ -69,6 +69,7 @@ use hostrix_core::clock::Clock;
 use hostrix_core::id::{AppId, DeploymentId, EnvironmentId, InstanceId, ReleaseId};
 use hostrix_database::models::{App, AppEdition, RunStatus, Trigger};
 use hostrix_database::stores::Stores;
+use hostrix_database::stores::installations::sent_in;
 use hostrix_dependency::Probe;
 use hostrix_events::{EventBus, Filter};
 use hostrix_git::FetchRequest;
@@ -200,6 +201,8 @@ pub struct Deployer {
     /// What reads the private images an application is made from, when it
     /// was given its repository by who manages the installation.
     pub registries: Option<Arc<Registries>>,
+    /// The files sent for the applications that have no repository.
+    pub sent: hostrix_artifacts::sent::Sent,
     /// The reverse proxy, once there is one (phase 14).
     pub proxy: Option<Arc<dyn Proxy>>,
     /// One deployment at a time per application.
@@ -827,11 +830,7 @@ impl Deployer {
             }
             (None, edition) => {
                 let edition = edition.ok_or_else(|| no_repository(&record.name))?;
-                let files = hostrix_templates::service::Edition::parse(&edition.content)?;
-                match self.written_image(app, &files, &workspace).await? {
-                    true => fetched(edition.commit, workspace.clone()),
-                    false => written(files, edition.commit, workspace.clone()).await?,
-                }
+                self.brought(app, edition, workspace.clone()).await?
             }
         };
         t.done();
@@ -1496,6 +1495,8 @@ impl Deployer {
             in_use.push(self.stores.releases().get(previous).await?.build);
         }
         let cleaned = self.artifacts.clean(app, &in_use).await?;
+        let files = self.stores.installations().files_in_use(app).await?;
+        self.sent.clean(app, &files).await?;
         // The images of the builds no release keeps go too.
         if let Some(engine) = &self.engine {
             let keep = self.images_kept(app, &in_use).await?;
@@ -1699,6 +1700,25 @@ impl Deployer {
         found.ok_or_else(|| no_repository(&app.name))
     }
 
+    /// Writes in `workspace` what the edition `edition` of `app` is: files that
+    /// were sent, an image, or what was installed from the catalogue.
+    async fn brought(
+        &self,
+        app: AppId,
+        edition: AppEdition,
+        workspace: PathBuf,
+    ) -> HostrixResult<hostrix_contracts::model::Checkout> {
+        if let Some(sha256) = sent_in(&edition.content) {
+            self.sent.write(app, &sha256, &workspace).await?;
+            return Ok(fetched(edition.commit, workspace));
+        }
+        let files = hostrix_templates::service::Edition::parse(&edition.content)?;
+        match self.written_image(app, &files, &workspace).await? {
+            true => Ok(fetched(edition.commit, workspace)),
+            false => written(files, edition.commit, workspace).await,
+        }
+    }
+
     /// What fetches `app`: with the rights of the GitHub App when it was given
     /// its repository, otherwise as anybody does; and which it is.
     async fn fetching(&self, app: &App) -> HostrixResult<(RepositoryCache, bool)> {
@@ -1769,10 +1789,16 @@ impl Deployer {
                             .await
                             .map_err(|error| not_given(error, repository, given))?
                     }
-                    None => match self.stores.installations().image_of(app).await? {
-                        Some(image) => self.newest_image(&image).await?,
-                        None => self.edition_of(&record, None).await?.commit,
-                    },
+                    None => {
+                        let installations = self.stores.installations();
+                        if let Some(files) = installations.files_of(app).await? {
+                            files.commit
+                        } else if let Some(image) = installations.image_of(app).await? {
+                            self.newest_image(&image).await?
+                        } else {
+                            self.edition_of(&record, None).await?.commit
+                        }
+                    }
                 }
             }
         })
@@ -1836,6 +1862,7 @@ impl Deployer {
     /// stay: they are data.
     pub(crate) async fn forget_builds(&self, app: AppId) -> HostrixResult<()> {
         self.artifacts.forget(app).await?;
+        self.sent.store().forget(app).await?;
         if let Some(engine) = &self.engine {
             hostrix_container::clean_images(engine.as_ref(), app, &[]).await?;
         }

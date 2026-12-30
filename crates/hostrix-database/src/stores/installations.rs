@@ -5,7 +5,10 @@ use memoire_orm::prelude::*;
 
 use super::{Stores, missing};
 use crate::db_error;
-use crate::models::{App, AppEdition, AppImage, Installation};
+use crate::models::{App, AppEdition, AppFiles, AppImage, Installation};
+
+/// The file of an edition that says which files were sent.
+const SENT: &str = "sent";
 
 /// What is installed.
 #[derive(Debug, Clone, Copy)]
@@ -14,6 +17,14 @@ pub struct InstallationStore<'a>(pub(super) &'a Stores);
 /// What stands for the commit of the edition `digest`.
 pub fn commit_of(digest: &str) -> &str {
     digest.get(..40).unwrap_or(digest)
+}
+
+/// The digest of the files that were sent, when `content` is that of an
+/// edition of them.
+pub fn sent_in(content: &str) -> Option<String> {
+    let read: serde_json::Value = serde_json::from_str(content).ok()?;
+    let read = read.as_object().filter(|read| read.len() == 1)?;
+    Some(read.get(SENT)?.as_str()?.to_owned())
 }
 
 impl InstallationStore<'_> {
@@ -82,15 +93,70 @@ impl InstallationStore<'_> {
             None => image.insert(self.0.db()).await.map(drop),
         };
         done.map_err(db_error)?;
+        self.forget_files(image.app).await?;
         Ok(image)
     }
 
+    /// The files `app` is deployed from, when they were sent; a repository
+    /// goes before.
+    pub async fn files_of(&self, app: AppId) -> HostrixResult<Option<AppFiles>> {
+        AppFiles::find(self.0.db(), app).await.map_err(db_error)
+    }
+
+    /// Deploys an application from `files`, in place of what it had: what
+    /// stands for their commit is written in them.
+    pub async fn set_files(&self, mut files: AppFiles) -> HostrixResult<AppFiles> {
+        let content = serde_json::json!({ SENT: files.sha256 }).to_string();
+        // Not that of an edition of the catalogue nor of an image, whatever
+        // the files are.
+        let digest = files.sha256.clone();
+        self.keep(files.app, &digest, &content).await?;
+        files.commit = commit_of(&digest).to_owned();
+        files.updated_at = self.0.now();
+        let done = match self.files_of(files.app).await? {
+            Some(_) => files.update(self.0.db()).await.map(drop),
+            None => files.insert(self.0.db()).await.map(drop),
+        };
+        done.map_err(db_error)?;
+        AppImage::delete_by_key(self.0.db(), files.app)
+            .await
+            .map_err(db_error)?;
+        Ok(files)
+    }
+
+    /// Does not deploy `app` from the files that were sent any more.
+    pub async fn forget_files(&self, app: AppId) -> HostrixResult<()> {
+        AppFiles::delete_by_key(self.0.db(), app)
+            .await
+            .map_err(db_error)?;
+        Ok(())
+    }
+
+    /// The digests of the files `app` runs from now, in each environment, and
+    /// of those sent last.
+    pub async fn files_in_use(&self, app: AppId) -> HostrixResult<Vec<String>> {
+        let mut found: Vec<String> = Vec::new();
+        found.extend(self.files_of(app).await?.map(|its| its.sha256));
+        for environment in self.0.environments().of_app(app).await? {
+            let Some(release) = environment.current_release else {
+                continue;
+            };
+            let release = self.0.releases().get(release).await?;
+            let build = self.0.builds().get(release.build).await?;
+            if let Some(edition) = self.edition(app, &build.commit).await? {
+                found.extend(sent_in(&edition.content));
+            }
+        }
+        Ok(found)
+    }
+
     /// Refuses `app` when there is nothing to deploy it from: no repository,
-    /// no image, and it was not installed from the catalogue.
+    /// no image, no files, and it was not installed from the catalogue.
     pub async fn deployable(&self, app: &App) -> HostrixResult<()> {
         if app.repository.is_none()
             && self.of_app(app.id).await?.is_none()
             && self.image_of(app.id).await?.is_none()
+            && self.files_of(app.id).await?.is_none()
         {
             return Err(HostrixError::invalid(format!(
                 "the application {} has no repository to deploy from",

@@ -44,7 +44,23 @@ pub fn settings(config: &HostrixConfig) -> UnitSettings {
         stop_timeout_secs: 30,
         // Everything HOSTRIX keeps but the artifacts (mounted read-only).
         hidden: [
-            "db", "secrets", "cluster", "region", "backups", "repos", "builds", "volumes",
+            "db",
+            "secrets",
+            "cluster",
+            "region",
+            "backups",
+            "repos",
+            "builds",
+            "volumes",
+            "sent",
+            "ssl",
+            "network",
+            "objects",
+            "databases",
+            "machines",
+            "snapshots",
+            "copies",
+            "quorum",
         ]
         .iter()
         .map(|d| data.join(d))

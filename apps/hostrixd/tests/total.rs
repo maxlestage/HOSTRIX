@@ -35,6 +35,7 @@ const FILES: &[(&str, &str)] = &[
     ("ssl", "in the backup"),
     ("network", "in the backup"),
     ("chosen.toml", "in the backup"),
+    ("sent", "in the backup"),
     (
         "plugins",
         "in the backup, but for what waits to be approved",

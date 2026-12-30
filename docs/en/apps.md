@@ -609,7 +609,8 @@ text, as before.
 
 Each application has `production`, and as many other environments as wanted
 (`development`, `staging`, `preview-42`…): `POST /v1/apps/:id/environments`
-with `{"name": "staging", "branch": "develop", "auto_deploy": true}`. Each has
+with `{"name": "staging", "branch": "develop", "auto_deploy": true}`; with
+`"from": "production"`, it has its variables and its size where you say nothing. Each has
 its own releases and instances (deploying one never stops another), its
 domains (`"environment": "staging"` when adding one), its secrets
 (`API_KEY@staging` replaces `API_KEY` there), its volumes (outside production,

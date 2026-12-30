@@ -288,6 +288,10 @@ async fn a_server_is_invited_joins_and_is_sent_away() {
                 dir.join("artifacts"),
                 Arc::new(ManualClock::default()),
             )),
+            sent: Some(ArtifactStore::new(
+                dir.join("sent"),
+                Arc::new(ManualClock::default()),
+            )),
         }
     };
     let dirs: Vec<_> = (0..2).map(|_| tempfile::tempdir().unwrap()).collect();
@@ -394,6 +398,21 @@ async fn a_server_is_invited_joins_and_is_sent_away() {
         tokio::time::sleep(Duration::from_secs(3)).await;
         assert_eq!(copy.every().await.unwrap(), std::slice::from_ref(&next));
     }
+    // So are the files sent for the applications.
+    let (mine, copy) = (one.sent.unwrap(), two.sent.clone().unwrap());
+    let packaged = root.join("packed");
+    std::fs::create_dir_all(&packaged).unwrap();
+    std::fs::write(packaged.join("files.tar.gz"), "sent").unwrap();
+    let id = hostrix_core::id::BuildId::new();
+    let mode = hostrix_contracts::model::ExecutionMode::Native;
+    let sent = mine.adopt(app, id, &packaged, mode, None).await.unwrap();
+    for _ in 0..400 {
+        if copy.get(app, id).await.is_ok() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(copy.every().await.unwrap(), [sent]);
     following.abort();
 
     assert!(leading.dismiss("cloud-1").await.is_err(), "it leads");

@@ -61,6 +61,10 @@ enum Action {
         /// The secret; `DATABASE_URL`, or `REDIS_URL`, unless said.
         #[arg(long)]
         secret: Option<String>,
+        /// The only environment that has it (`staging`), the others keeping
+        /// theirs.
+        #[arg(long)]
+        environment: Option<String>,
     },
     /// Takes a database back from an application.
     TakeBack {
@@ -145,6 +149,14 @@ enum Action {
         /// The file to write; `NAME.sql.gz`, or `NAME.rdb`, here.
         #[arg(long, value_name = "FILE")]
         to: Option<std::path::PathBuf>,
+    },
+    /// Makes a copy of it, another database that holds what it holds now: to
+    /// try things on.
+    Copy {
+        /// The database.
+        name: String,
+        /// The name of the new one.
+        copy: String,
     },
     /// Has it, empty, take what another one holds, hosted elsewhere: its
     /// address is asked, or read from the input.
@@ -249,14 +261,22 @@ pub async fn run(hostrix: &Client, out: &Out, asked: Databases) -> Done {
             };
             let made = hostrix.create_database(&org, &new).await?;
             match app {
-                Some(app) => hostrix.give_database(&org, &made.name, &app, None).await?,
+                Some(app) => {
+                    hostrix
+                        .give_database(&org, &made.name, &app, None, None)
+                        .await?
+                }
                 None => made,
             }
         }
-        Some(Action::Give { name, app, secret }) => {
-            hostrix
-                .give_database(&org, &name, &app, secret.as_deref())
-                .await?
+        Some(Action::Give {
+            name,
+            app,
+            secret,
+            environment,
+        }) => {
+            let (secret, of) = (secret.as_deref(), environment.as_deref());
+            hostrix.give_database(&org, &name, &app, secret, of).await?
         }
         Some(Action::TakeBack { name, app }) => {
             hostrix.take_database_back(&org, &name, &app).await?
@@ -293,6 +313,7 @@ pub async fn run(hostrix: &Client, out: &Out, asked: Databases) -> Done {
         Some(Action::Export { name, to }) => {
             return export(hostrix, out, &org, &name, to).await;
         }
+        Some(Action::Copy { name, copy }) => hostrix.copy_database(&org, &name, &copy).await?,
         Some(Action::Import { name }) => {
             let asked = "Address (postgresql://user:password@host:5432/name)";
             let from = crate::ask(asked, true)?;

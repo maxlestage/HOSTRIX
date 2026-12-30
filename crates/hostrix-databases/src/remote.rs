@@ -164,6 +164,11 @@ pub enum Call {
         nth: u64,
         from: Option<Address>,
     },
+    Copy {
+        plan: Plan,
+        nth: u64,
+        from: ResourceId,
+    },
     Update {
         plan: Plan,
     },
@@ -209,6 +214,7 @@ impl Call {
             | Self::Export { .. }
             | Self::Restore { .. }
             | Self::Import { .. }
+            | Self::Copy { .. }
             | Self::Update { .. }
             | Self::Follow { .. }
             | Self::Promote { .. } => LONG,
@@ -231,6 +237,7 @@ impl Call {
             | Self::GivePassword { plan }
             | Self::Restore { plan, .. }
             | Self::Import { plan, .. }
+            | Self::Copy { plan, .. }
             | Self::Update { plan }
             | Self::Follow { plan, .. }
             | Self::Promote { plan } => Some((plan.id, Kind::Changes)),
@@ -413,6 +420,16 @@ impl DatabaseHost for Remote {
         self.ask(Call::Import { plan, nth, from }).await
     }
 
+    async fn copy(
+        &self,
+        plan: &DatabasePlan,
+        nth: u64,
+        from: ResourceId,
+    ) -> HostrixResult<DatabaseArrived> {
+        let plan = plan.into();
+        self.ask(Call::Copy { plan, nth, from }).await
+    }
+
     async fn update(&self, plan: &DatabasePlan) -> HostrixResult<()> {
         self.ask(Call::Update { plan: plan.into() }).await
     }
@@ -586,6 +603,7 @@ impl Served {
                 let from = from.map(|from| Secret::new(from.0));
                 written(host.import(&plan.into(), nth, from.as_ref()).await?)
             }
+            Call::Copy { plan, nth, from } => written(host.copy(&plan.into(), nth, from).await?),
             Call::Update { plan } => written(host.update(&plan.into()).await?),
             Call::Lead { plan } => written(host.lead(&plan.into()).await?),
             Call::Follow {

@@ -741,6 +741,16 @@
                 },
                 "type": "array"
               },
+              "files": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/AppFiles"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "image": {
                 "oneOf": [
                   {
@@ -769,6 +779,7 @@
               "organization",
               "project",
               "image",
+              "files",
               "environments",
               "domains"
             ],
@@ -815,6 +826,39 @@
           "policy",
           "here",
           "regions"
+        ],
+        "type": "object"
+      },
+      "AppFiles": {
+        "properties": {
+          "bytes": {
+            "description": "What they weigh, packed.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "commit": {
+            "description": "What stands for their commit: `POST /v1/apps/{id}/deploy` takes it.",
+            "type": "string"
+          },
+          "files": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "name": {
+            "description": "What was sent: `shop.zip`.",
+            "type": "string"
+          },
+          "sent_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "commit",
+          "files",
+          "bytes",
+          "sent_at"
         ],
         "type": "object"
       },
@@ -5096,6 +5140,28 @@
           "answer"
         ],
         "type": "object"
+      },
+      "FilesReceived": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/AppFiles"
+          },
+          {
+            "properties": {
+              "left_out": {
+                "description": "The names that were not kept: the tools of a computer (`node_modules`, `.git`) and the files of secrets (`.env`).",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "left_out"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "Fits": {
         "properties": {
@@ -18571,6 +18637,13 @@
                     },
                     "type": "object"
                   },
+                  "from": {
+                    "description": "Another environment (`production`), whose branch, size and plain variables it takes where they are not said here. Its secrets are not taken: those of production are given to every environment already.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
                   "instances": {
                     "type": [
                       "integer",
@@ -31889,6 +31962,169 @@
         ]
       }
     },
+    "/v1/files/{id}": {
+      "post": {
+        "description": "Without a repository: one archive (`.zip`, `.tar.gz`), whose only folder is taken off, or the files one by one, 200 at most; a page alone becomes the `index.html`. They replace the image it had, and nothing is deployed yet. They weigh 100 MiB at most, 500 once unpacked. The last 5 versions are kept, and those that run. Audited.",
+        "operationId": "sendFiles",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "properties": {
+                  "file": {
+                    "items": {
+                      "format": "binary",
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "file"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FilesReceived"
+                }
+              }
+            },
+            "description": "The files kept"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "It follows a repository, or is a service of the catalogue"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "They weigh too much"
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not a form"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This HOSTRIX does not receive files"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Sends the files of an application",
+        "tags": [
+          "apps"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "admin",
+          "owner"
+        ]
+      }
+    },
     "/v1/github": {
       "delete": {
         "description": "Its key is deleted here; on GitHub, its owner deletes it. The applications keep running and stay connected to their repository. Audited.",
@@ -39790,6 +40026,13 @@
             "application/json": {
               "schema": {
                 "properties": {
+                  "environment": {
+                    "description": "The only environment that has it (`staging`), the others keeping theirs; without it, or `production`: every environment that has none of its own.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
                   "secret": {
                     "description": "The name of the secret; without it, `DATABASE_URL`, or `REDIS_URL` for Valkey and Redis.",
                     "type": [
@@ -40128,6 +40371,157 @@
           }
         },
         "summary": "Copies a database whole now",
+        "tags": [
+          "databases"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/organizations/{org}/databases/{database}/copy": {
+      "post": {
+        "description": "Another database, of its version and of its size, on the same server, that holds what this one holds when the copy begins; this one goes on meanwhile. What is written in one after is not in the other. `imported` of the new one says when it is there. PostgreSQL, MariaDB and MySQL. Audited.",
+        "operationId": "copyDatabase",
+        "parameters": [
+          {
+            "description": "The organisation: its id or its name",
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Its name or its identifier",
+            "in": "path",
+            "name": "database",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "name": {
+                    "description": "The name of the new one.",
+                    "maxLength": 40,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ManagedDatabase"
+                }
+              }
+            },
+            "description": "The database, as it is now"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "It changed in the meantime, or cannot"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server runs no databases"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Makes a copy of a database, to try things on",
         "tags": [
           "databases"
         ],

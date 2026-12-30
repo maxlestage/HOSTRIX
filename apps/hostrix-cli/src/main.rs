@@ -40,6 +40,7 @@ mod networks;
 mod plugins;
 mod quorum;
 mod security;
+mod sending;
 mod services;
 mod taken;
 
@@ -273,6 +274,8 @@ enum Command {
         #[arg(long, default_value_t = 1800, requires = "wait")]
         timeout: u64,
     },
+    /// Sends a folder of this computer and deploys it, without a repository.
+    Send(sending::Sending),
     /// The last deployments of an application.
     Deployments {
         /// The application.
@@ -1610,6 +1613,7 @@ async fn served(session: &Session, command: Command) -> Done {
             )
             .await
         }
+        Command::Send(asked) => sending::run(&hostrix, out, asked).await,
         Command::Deployments { app, limit } => {
             out.show(&hostrix.deployments(&app, limit).await?, |deployments| {
                 let rows: Vec<Vec<String>> = deployments

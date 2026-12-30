@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use hostrix_artifacts::ArtifactStore;
 use hostrix_contracts::prelude::*;
+use hostrix_core::id::{AppId, BuildId};
 use openraft::Instant as _;
 use openraft::errors::{ClientWriteError, ForwardToLeader, RaftError};
 use openraft::{ChangeMembers, Config, Raft, ReadPolicy, ServerState, SnapshotPolicy};
@@ -101,6 +102,11 @@ pub struct Standing {
     pub members: Vec<MemberView>,
 }
 
+fn on(shelf: &OnceLock<Shelf>) -> HostrixResult<&Shelf> {
+    let shelf = shelf.get();
+    shelf.ok_or_else(|| HostrixError::Unavailable("no artifact is shared here".into()))
+}
+
 /// A member of the quorum. A clone is the same one.
 #[derive(Clone)]
 pub struct Member {
@@ -111,6 +117,8 @@ pub struct Member {
     arrivals: Arc<Arrivals>,
     /// The artifacts given to the others.
     shelf: Arc<OnceLock<Shelf>>,
+    /// The files sent for the applications, given to them too.
+    sent: Arc<OnceLock<Shelf>>,
     /// The last term this member stopped leading for.
     ended: Arc<AtomicU64>,
 }
@@ -185,6 +193,7 @@ impl Member {
             rhythm,
             arrivals: Arc::default(),
             shelf: Arc::default(),
+            sent: Arc::default(),
             ended: Arc::default(),
         };
         // Alone, it has nobody to wait for.
@@ -409,9 +418,26 @@ impl Member {
         let _ = self.shelf.set(Shelf::new(store));
     }
 
-    fn shelf(&self) -> HostrixResult<&Shelf> {
-        let shelf = self.shelf.get();
-        shelf.ok_or_else(|| HostrixError::Unavailable("no artifact is shared here".into()))
+    /// Gives the files sent for the applications, those of `store`, to the
+    /// members that ask for them.
+    pub fn share_sent(&self, store: ArtifactStore) {
+        let _ = self.sent.set(Shelf::new(store));
+    }
+
+    async fn shelf(of: &OnceLock<Shelf>) -> Reply {
+        let listed = async { on(of)?.list().await };
+        match listed.await {
+            Ok(artifacts) => Reply::Artifacts(artifacts),
+            Err(e) => Reply::Failed(e.to_string()),
+        }
+    }
+
+    async fn piece(of: &OnceLock<Shelf>, to: u64, app: AppId, build: BuildId, at: u64) -> Reply {
+        let packed = async { on(of)?.piece(to, app, build, at).await };
+        match packed.await {
+            Ok((piece, last)) => Reply::Bundle { piece, last },
+            Err(e) => Reply::Failed(e.to_string()),
+        }
     }
 
     /// Answers what the member `from` asks.
@@ -457,19 +483,13 @@ impl Member {
                 Ok(answer) => Reply::Lead(answer),
                 Err(e) => failed(&e),
             },
-            Request::Artifacts => {
-                let listed = async { self.shelf()?.list().await };
-                match listed.await {
-                    Ok(artifacts) => Reply::Artifacts(artifacts),
-                    Err(e) => failed(&e),
-                }
-            }
+            Request::Artifacts => Self::shelf(&self.shelf).await,
+            Request::Sent => Self::shelf(&self.sent).await,
             Request::Bundle { app, build, at } => {
-                let packed = async { self.shelf()?.piece(from, app, build, at).await };
-                match packed.await {
-                    Ok((piece, last)) => Reply::Bundle { piece, last },
-                    Err(e) => failed(&e),
-                }
+                Self::piece(&self.shelf, from, app, build, at).await
+            }
+            Request::SentBundle { app, build, at } => {
+                Self::piece(&self.sent, from, app, build, at).await
             }
         }
     }

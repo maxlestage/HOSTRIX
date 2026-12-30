@@ -378,6 +378,7 @@ impl Dashboard {
             Key::Gone => self.gone_data(&answer),
             Key::Registries => self.registry_form.known = parse(&answer),
             Key::RegistryKept => self.registry_kept(&answer),
+            Key::FilesSent(app) => self.files_sent(app, &answer),
             key @ (Key::Github
             | Key::Repositories
             | Key::RepositoryFound

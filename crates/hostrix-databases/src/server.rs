@@ -450,6 +450,53 @@ impl Server {
         self.arrived_with(id, &about, left_out).await
     }
 
+    /// Brings here what `from`, of this server, holds.
+    async fn duplicate(
+        &self,
+        plan: &DatabasePlan,
+        nth: u64,
+        from: ResourceId,
+    ) -> HostrixResult<DatabaseArrived> {
+        let (id, engine) = (plan.id, plan.engine);
+        let (about, source) = (self.known(id)?, self.known(from)?);
+        let said = self.done(id, &import::count(engine, &plan.name)).await?;
+        if import::read_count(&said)?.1 > 0 {
+            return Err(HostrixError::invalid(format!(
+                "`{}` is not empty: a copy is made in a new database",
+                plan.name
+            )));
+        }
+        let mut with = Vec::new();
+        if engine == Engine::Postgresql {
+            let said = self.done(from, &import::extensions(&source.name)).await?;
+            let all = said.lines().filter_map(|line| line.split_once('/'));
+            with = all.map(|(at, name)| (at.into(), name.into())).collect();
+        }
+        // Written beside the data of the other, whose container sees no more
+        // than its own folder, then given to this one.
+        let beside = format!("copy-{id}");
+        let written = self.folder(from).join("archive").join(&beside);
+        empty(&written)?;
+        let file = format!("{ARCHIVE}/{beside}/all");
+        let fetch = import::fetch_here(engine, &source.name, source.port, &file);
+        let mine = self.folder(id).join("archive").join(import::FOLDER);
+        let moved = match self.done(from, &fetch).await {
+            Ok(_) => empty(&mine)
+                .and_then(|()| Ok(std::fs::rename(written.join("all"), mine.join("all"))?)),
+            Err(error) => Err(error),
+        };
+        std::fs::remove_dir_all(&written)?;
+        moved?;
+        self.imports(id, Some(Import { nth, whole: false }))?;
+        let load = import::load(engine, &plan.name, &with);
+        if let Err(error) = self.done(id, &load).await {
+            self.clear(id, &about).await?;
+            return Err(HostrixError::Unavailable(error.to_string()));
+        }
+        self.imports(id, Some(Import { nth, whole: true }))?;
+        self.arrived_with(id, &about, Vec::new()).await
+    }
+
     /// A port no other database has.
     fn free_port(&self, all: &[(ResourceId, About)]) -> HostrixResult<u16> {
         let taken = |port: &u16| all.iter().any(|(_, about)| about.port == *port);
@@ -1147,6 +1194,34 @@ impl DatabaseHost for Server {
         }
         let _importing = Importing(self, plan.id);
         self.bring(plan, nth, &origin).await
+    }
+
+    async fn copy(
+        &self,
+        plan: &DatabasePlan,
+        nth: u64,
+        from: ResourceId,
+    ) -> HostrixResult<DatabaseArrived> {
+        let about = self.known(plan.id)?;
+        if about.import == Some(Import { nth, whole: true }) {
+            return self.arrived_with(plan.id, &about, Vec::new()).await;
+        }
+        let source = self.known(from)?;
+        if source.engine != plan.engine {
+            return Err(HostrixError::invalid("they are not of the same engine"));
+        }
+        for one in [&about, &source] {
+            if !one.made || one.restoring.is_some() || one.follows.is_some() {
+                return Err(HostrixError::Conflict("it does not answer yet".into()));
+            }
+        }
+        if !crate::lock(&self.importing).insert(plan.id) {
+            return Err(HostrixError::Conflict(
+                "it takes another one already".into(),
+            ));
+        }
+        let _importing = Importing(self, plan.id);
+        self.duplicate(plan, nth, from).await
     }
 
     async fn update(&self, plan: &DatabasePlan) -> HostrixResult<()> {

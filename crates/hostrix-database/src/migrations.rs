@@ -29,7 +29,7 @@ use memoire_orm::{Migration, Migrator, TableSchema};
 use crate::audit::AuditEntry;
 use crate::models::{
     AccessRuleRecord, AddressToProve, AnomalyRecord, ApiToken, App, AppBackup, AppEdition,
-    AppImage, AppLink, AppProject, AppRepository, AppUsage, AuditCursor, AutoscalePolicy,
+    AppFiles, AppImage, AppLink, AppProject, AppRepository, AppUsage, AuditCursor, AutoscalePolicy,
     BackupCheck, BackupPolicy, BillingSettings, BudgetRecord, Build, BuildFingerprint, BuildParts,
     ClosedSite, ClusterEvent, ClusterOrder, ClusterRecord, CollectedAudit, CollectedEntry,
     ComplianceRecord, ContainmentRecord, CreditRecord, DataKey, DeployHook, Deployment, Device,
@@ -285,6 +285,7 @@ pub fn changes() -> Vec<Change> {
         Change::expand(57, "project_variables").create_table::<ProjectVariables>(),
         Change::expand(58, "app_images").create_table::<AppImage>(),
         Change::expand(59, "status_pages").create_table::<StatusPage>(),
+        Change::expand(60, "app_files").create_table::<AppFiles>(),
     ]
 }
 

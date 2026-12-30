@@ -33,7 +33,7 @@ const SHARED: &[&str] = &[
 ];
 
 /// What a backup has of it: a server that comes back is the one its nodes and
-/// its regions know. Its keys are sealed apart; a quorum begins again with it.
+/// its regions know, that deploys again the files that were sent. Its keys are sealed apart; a quorum begins again with it.
 pub const SAVED: &[&str] = &[
     "cluster",
     "region",
@@ -41,6 +41,7 @@ pub const SAVED: &[&str] = &[
     "network",
     "plugins/installed",
     "plugins/state.json",
+    "sent",
     hostrix_config::CHOSEN,
     hostrix_config::CHOSEN_BACKUPS,
     hostrix_config::ADDED_CHANNELS,
@@ -67,6 +68,10 @@ fn settings(config: &HostrixConfig) -> HostrixResult<Option<Settings>> {
         rhythm: Rhythm::default(),
         artifacts: Some(ArtifactStore::new(
             config.paths.artifacts(),
+            Arc::new(SystemClock),
+        )),
+        sent: Some(ArtifactStore::new(
+            config.paths.sent(),
             Arc::new(SystemClock),
         )),
     }))

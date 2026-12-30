@@ -867,6 +867,7 @@ fn an_application_is_set_and_deleted_once_its_name_is_typed() {
         what: what.into(),
         branch: branch.into(),
         auto,
+        bare: false,
     };
     let app = "/v1/apps/shop";
     let had = detail.app.repository.clone().unwrap_or_default();
@@ -892,7 +893,7 @@ fn an_application_is_set_and_deleted_once_its_name_is_typed() {
     d.add_place("shop");
     assert_eq!(
         sent(&fake, "POST", &places),
-        serde_json::json!({ "name": "qa", "auto_deploy": true })
+        serde_json::json!({ "name": "qa", "auto_deploy": true, "from": "production" })
     );
     frame(&ctx, &mut d);
     d.settings.places.changed = Some(typed("staging", "develop", true));

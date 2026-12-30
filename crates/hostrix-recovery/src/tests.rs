@@ -135,6 +135,10 @@ impl Server {
             secrets: None,
             auto_rollback: true,
             registries: None,
+            sent: hostrix_artifacts::sent::Sent::new(ArtifactStore::new(
+                root.join("sent"),
+                Arc::new(SystemClock),
+            )),
             network: None,
             room: None,
             compliance: None,

@@ -952,7 +952,10 @@ mod https {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let (stop, stopped) = tokio::sync::watch::channel(false);
-        let proxy = HttpProxy::new();
+        let proxy = HttpProxy::with_limits(Limits {
+            max_body: 4000,
+            ..Limits::default()
+        });
         let served = tokio::spawn(proxy.clone().serve_tls(
             listener,
             resolver.server_config().unwrap(),
@@ -1056,6 +1059,15 @@ mod https {
         let body = String::from_utf8_lossy(&body);
         assert!(body.contains("for=127.0.0.1 proto=https"), "{body}");
         assert!(body.contains("proof=the-proof"), "{body}");
+        // The files of a project weigh more than a page; the rest does not.
+        for (path, status) in [("/v1/files/shop", 200), ("/v1/apps", 413)] {
+            let request = Request::post(path)
+                .header(header::HOST, "shop.example.com")
+                .body(Full::new(Bytes::from(vec![7; 5000])))
+                .unwrap();
+            let response = sender.send_request(request).await.unwrap();
+            assert_eq!(response.status(), status, "{path}");
+        }
         // No application's: neither listed nor counted.
         assert_eq!(p.routes().await.unwrap().len(), 1);
         assert!(p.traffic().await.unwrap().unwrap().is_empty());

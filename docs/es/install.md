@@ -214,6 +214,21 @@ esa rama despliega.
 - Conectar y olvidar requieren un administrador (`manage_settings`); `[github]` en
   `hostrix.toml` da una App en su lugar.
 
+### Sus archivos, sin repositorio
+
+En la página **GitHub**, en **Los archivos de este dispositivo**: elija un `.zip` o un
+`.tar.gz` del proyecto, o una página sola (`.html`), desde un teléfono o un ordenador. En
+una terminal, `hostrix send shop --create` empaqueta la carpeta en la que está y la
+envía: lo que git ignora allí se queda.
+
+- El proyecto se construye como el de un repositorio. Otros los sustituyen, en los
+  **Ajustes** de la aplicación o con `hostrix send shop`; volver atrás pone de nuevo en
+  línea los de antes (se guardan los cinco últimos, y los que sirven).
+- `.git`, `node_modules` y los archivos de secretos (`.env`) se dejan fuera, y se dice:
+  un secreto va en los [secretos](operations.md).
+- 100 MiB como máximo, 500 MiB una vez desempaquetados. Van en las copias de HOSTRIX.
+- Si después se le da un repositorio, la aplicación lo sigue en su lugar.
+
 ### Una imagen ya construida
 
 `ghost:5`, `ghcr.io/usted/shop:1`…, sin repositorio: en la página **GitHub**, en

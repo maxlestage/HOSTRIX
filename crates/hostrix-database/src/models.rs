@@ -2207,6 +2207,30 @@ pub struct AppImage {
     pub updated_at: DateTime<Utc>,
 }
 
+/// The files an application is deployed from, when they were sent instead of
+/// being in a repository.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "app_files")]
+pub struct AppFiles {
+    /// The application.
+    #[memoire(primary_key)]
+    pub app: AppId,
+    /// The digest of the files sent last.
+    pub sha256: String,
+    /// What stands for the commit they are.
+    pub commit: String,
+    /// The name of what was sent (`shop.zip`).
+    pub name: String,
+    /// How many files there are.
+    pub files: i64,
+    /// What they weigh.
+    pub bytes: i64,
+    /// Who sent them.
+    pub sent_by: Option<UserId>,
+    /// When they were sent.
+    pub updated_at: DateTime<Utc>,
+}
+
 /// What an API token may not go beyond. Without one, it does what its user
 /// may.
 #[derive(Model, Debug, Clone, PartialEq)]

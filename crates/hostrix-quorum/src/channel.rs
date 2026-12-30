@@ -69,6 +69,17 @@ pub enum Request {
         /// How much was received.
         at: u64,
     },
+    /// Which files sent for the applications it has.
+    Sent,
+    /// One of them, as [`Request::Bundle`].
+    SentBundle {
+        /// Its application.
+        app: AppId,
+        /// Its number.
+        build: BuildId,
+        /// How much was received.
+        at: u64,
+    },
 }
 
 /// A piece of a copy of the objects.
@@ -102,9 +113,9 @@ pub enum Reply {
     Installed(SnapshotResponse<Kinds>),
     /// To [`Request::Lead`].
     Lead(TransferLeaderResponse<Kinds>),
-    /// To [`Request::Artifacts`].
+    /// To [`Request::Artifacts`] and [`Request::Sent`].
     Artifacts(Vec<StoredArtifact>),
-    /// To [`Request::Bundle`].
+    /// To [`Request::Bundle`] and [`Request::SentBundle`].
     Bundle {
         /// What comes next.
         piece: Bytes,

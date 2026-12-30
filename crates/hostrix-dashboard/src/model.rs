@@ -159,6 +159,9 @@ pub struct AppDetail {
     /// The image it is, when it has no repository.
     #[serde(default)]
     pub image: Option<crate::images::AppImage>,
+    /// The files it is, when they were sent.
+    #[serde(default)]
+    pub files: Option<crate::files::AppFiles>,
 }
 
 /// An environment of an application.
