@@ -65,6 +65,8 @@ pub struct Places {
     pub all: Load<Vec<Place>>,
     /// Another repository or branch for its production.
     pub source: Option<Typed>,
+    /// Another image.
+    pub image: Option<crate::images::ImageForm>,
     /// One being changed.
     pub changed: Option<Typed>,
     /// A new one.

@@ -10,6 +10,7 @@ signed in.
 hostrix login https://hostrix.example.com   # asks the e-mail address and the password
 hostrix apps
 hostrix create shop --repository you/shop --branch main
+hostrix create blog --image ghost:5           # an image already built, without a repository; `hostrix image blog ghost:6`
 hostrix deploy shop --wait                  # exits with 1 when the deployment fails
 hostrix logs shop -f --grep error
 hostrix rollback shop
@@ -78,6 +79,7 @@ server; `--server` wins over them.
 | `backups <app> [now\|policy\|off]` | The backups an application has of its own: its policy and those kept; one now; how often, what is kept and where |
 | `backups <app> check [<name>]` | One of them (the last one) restored aside, to know that it can be |
 | `backups <app> restorable`, `backups <app> restore <name> --confirm <app>` | The backups it can be restored from; its volumes brought back, or one (`--volume`), what they replace backed up first |
+| `volumes <app> [take NAME [--to FILE]]` | Its [volumes](apps.md#volumes) and what they hold; `take` writes all that one holds in one file, `APP-NAME.tar.gz` here unless said |
 | `recovery [<app>] [--rpo <hours>] [--rto <minutes>]` | What would be lost and how long a restore takes, measured against the objectives; sets those of an application (`--as-server` forgets them) |
 | `tokens [create NAME [--role ROLE] [--app APP] [--env ENV] [--org ORG] [--project PROJECT] [--days N] \| revoke ID]` | Your API tokens, [limited](operations.md#programs-limited-tokens-rules-of-access) if you say so |
 | `service-accounts [create \| show \| set \| delete \| add-key \| revoke-key \| trust \| distrust]` | The [programs](operations.md#programs-limited-tokens-rules-of-access) that act by themselves, their keys, and those that need none |

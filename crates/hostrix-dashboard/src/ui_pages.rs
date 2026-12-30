@@ -387,10 +387,30 @@ pub(crate) fn domains(d: &mut Dashboard, ui: &mut egui::Ui) {
 pub(crate) fn secrets(d: &mut Dashboard, ui: &mut egui::Ui) {
     ui.label(
         RichText::new(t(
-            "Values never come back: set a new one to change it. A secret goes to the instances; the API gives it to the builds.",
+            "Values never come back: set a new one to change it. A secret goes to the instances; tick the builds for one they need (the token of a private registry).",
         ))
         .color(muted()),
     );
+    let project = match &d.app {
+        Load::Loaded(app) => app
+            .project
+            .clone()
+            .map(|project| (app.app.name.clone(), project)),
+        _ => None,
+    };
+    if let Some((app, project)) = project {
+        ui.horizontal_wrapped(|ui| {
+            for (whole, label) in [
+                (false, app),
+                (true, fill(t("the whole project {}"), &[&project])),
+            ] {
+                let here = d.secrets_of_project == whole;
+                if ui.selectable_label(here, label).clicked() && !here {
+                    d.show_secrets_of(whole);
+                }
+            }
+        });
+    }
     let width = ui.available_width();
     ui.add(
         crate::ui::field(&mut d.secret_form.0)
@@ -429,6 +449,15 @@ pub(crate) fn secrets(d: &mut Dashboard, ui: &mut egui::Ui) {
             if secret.revoked {
                 ui.label(RichText::new(t("revoked: set it again")).color(red()));
             }
+            for (stage, label) in [("build", t("the builds")), ("run", t("the instances"))] {
+                let mut given = secret.at.iter().any(|at| at == stage);
+                // It is given to one of them at least.
+                let free = !(secret.at.is_empty() || given && secret.at.len() == 1);
+                let tick = egui::Checkbox::new(&mut given, label);
+                if ui.add_enabled(free, tick).changed() {
+                    d.give_secret(secret, stage, given);
+                }
+            }
             let id = format!("revoke {}", secret.name);
             // A new one is there: the old ones go, it stays.
             let replaced = secret.replaced > 0;
@@ -440,6 +469,11 @@ pub(crate) fn secrets(d: &mut Dashboard, ui: &mut egui::Ui) {
             if (replaced || !secret.revoked) && sure(ui, &mut d.managing, &id, label) {
                 d.managing.armed = None;
                 d.revoke_secret(&secret.name, replaced);
+            }
+            let id = format!("value before {}", secret.name);
+            if replaced && sure(ui, &mut d.managing, &id, t("Back to its value before")) {
+                d.managing.armed = None;
+                d.bring_secret_back(&secret.name);
             }
             let id = format!("delete {}", secret.name);
             if sure(ui, &mut d.managing, &id, t("Delete")) {

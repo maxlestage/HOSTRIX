@@ -35,6 +35,7 @@ mod objects;
 mod plugins;
 mod provider;
 mod quorum;
+mod registries;
 mod repair;
 mod services;
 mod stopping;
@@ -1378,6 +1379,12 @@ fn deployer(
         clock,
         default_grace: std::time::Duration::from_secs(60),
         probe: Arc::new(hostrix_dependency::choice::SystemProbe),
+        registries: match &engine {
+            Some(_) => Some(Arc::new(hostrix_container::registries::Registries::open(
+                &paths.secrets(),
+            )?)),
+            None => None,
+        },
         engine,
         // Its routes and its purges go to the edges too.
         proxy: Some(match edges {
@@ -2547,10 +2554,19 @@ async fn looking(
     // Not at once: what runs is being started again.
     tick.tick().await;
     let mut tips = hostrix_deploy::branches::Tips::default();
+    // The registries count what they are asked: once an hour is enough.
+    const IMAGES: std::time::Duration = std::time::Duration::from_secs(3600);
+    let mut images = std::time::Instant::now();
     loop {
         tokio::select! {
             _ = tick.tick() => {}
             _ = stop.wait_for(|s| *s) => break,
+        }
+        if images.elapsed() >= IMAGES {
+            images = std::time::Instant::now();
+            if let Err(error) = deployer.look_at_images().await {
+                tracing::warn!(%error, "the images were not looked at: the next time will");
+            }
         }
         if let Err(error) = deployer.look_at_branches(&bus, &mut tips).await {
             tracing::warn!(%error, "the branches were not looked at: the next time will");
@@ -3737,6 +3753,7 @@ async fn run(
             }
         });
     }
+    let registries = registries::accounts(&deployer);
     tokio::spawn(deployer.follow(&events));
     // What hostrix-agent asks before it replaces hostrixd.
     let mut rollout = hostrix_nodes::rollout::Rollout::new(
@@ -3766,6 +3783,7 @@ async fn run(
         github: config.github.url.clone(),
         readers,
     });
+    api_state.registries = registries;
     api_state.github_link = github_link.map(Arc::new);
     if let Some(link) = api_state.github_link.clone() {
         let (data, clock) = (config.paths.data_dir.clone(), Arc::clone(&clock));

@@ -478,6 +478,17 @@ mise en ligne (`deployment`), ou rien de fait (`by_itself`). De retour en moins 
 cinq minutes, c'est le même incident. Les incidents sont gardés un an, ou jusqu'à
 la suppression de leur application.
 
+### Une page pour tout le monde
+
+Dans *Organisations*, *Pages d'état* fait une page que n'importe qui lit sans compte, à
+`/status/<nom>` de l'adresse de HOSTRIX : les applications choisies, comment va chacune, ses 30
+derniers jours, ses incidents passés, et ce que vous voulez dire (des travaux à venir, ce qui est
+en réparation). Elle est en anglais, en français ou en espagnol selon qui la lit, et dit quand un
+incident a eu lieu et sa gravité, jamais ce qui a été vu. « En ligne » est le temps sans incident
+critique, tel que HOSTRIX le voit depuis ce serveur : si tout le serveur est en panne, la page
+l'est aussi. Avec l'API : `PUT /v1/organizations/:org/status-pages/:page`
+`{"apps": [{"app": "shop", "title": "La boutique"}]}`.
+
 ## Utilisateurs et sécurité
 
 | Rôle | Peut |

@@ -649,3 +649,12 @@ Objectif : prouver, puis publier.
 - [x] 48.90 Les journaux envoyés ailleurs au fur et à mesure (OpenTelemetry : Grafana, Datadog, un collecteur…), ceux d’une application ou de toutes, choisis depuis le téléphone ; ils se lisent sans relire tout ce qui a été écrit
 - [x] 48.91 Emporter tout ce que contient une base dans un seul fichier, lisible par n’importe quel serveur de son moteur, depuis le téléphone ou un terminal
 - [x] 48.92 Un champ ne commence plus par ce qui a été tapé dans le précédent, sur un téléphone, quand la page bouge pendant qu’on la touche
+- [x] 48.93 Télécharger tout ce que contient un volume, dans un seul fichier, depuis le téléphone ou un terminal
+- [x] 48.94 L’aperçu d’une demande de fusion demande le mot de passe des visiteurs de la production, au lieu d’être ouvert à tous
+- [x] 48.95 Les secrets donnés aux constructions servent aussi à celles des images (un registre privé, par exemple), sans rester dans aucune couche
+- [x] 48.96 Choisir depuis le téléphone si un secret sert aux constructions, aux instances ou aux deux ; ceux partagés par un projet aussi, avec révocation et retour en arrière
+- [x] 48.97 Construire à partir d'images privées (`ghcr.io`, GitLab, Docker Hub…) : un compte par registre, essayé avant d'être gardé, donné depuis le téléphone
+- [x] 48.98 Créer une application depuis une image déjà construite (`ghost:5`, `ghcr.io/…`), sans dépôt : port et dossiers lus dans l'image, empreinte épinglée à chaque déploiement, retour en arrière sur l'image exacte
+- [x] 48.99 Une application faite d’une image peut suivre ses nouvelles versions toute seule (cherchées chaque heure), au choix ; une version qui ne répond pas n’est pas mise en ligne
+- [x] 48.100 Revenir à la valeur qu’avait un secret avant la dernière, depuis le téléphone, sans qu’elle sorte du serveur
+- [x] 48.101 Une page d’état publique (`/status/nom`), lisible sans compte : les applications choisies, leurs 30 derniers jours, leurs incidents et un mot aux visiteurs, faite depuis le téléphone

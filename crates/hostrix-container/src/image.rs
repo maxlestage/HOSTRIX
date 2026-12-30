@@ -25,7 +25,7 @@ use hostrix_dependency::{Runtime, RuntimeRequest};
 use hostrix_manifest::Plan;
 
 use crate::buildkit::{text_of, with_text};
-use crate::{ContainerEngine, DEFAULT_USER};
+use crate::{BuildAsked, ContainerEngine, DEFAULT_USER};
 
 /// The name the generated Dockerfile takes in the context.
 pub const GENERATED: &str = "Dockerfile.hostrix";
@@ -460,8 +460,50 @@ fn php(frankenphp: bool, folder: Option<&str>) -> String {
     text
 }
 
+/// The command `build`, given `secrets` while it runs: they are files of
+/// that command alone, in no layer of the image. An image never holds a
+/// secret: one found in `folders` afterwards refuses it. The engine does not
+/// see that a value changed and would keep what the one before made: the
+/// version is in the command.
+pub(crate) fn given(build: &str, secrets: &[(&str, i64)], folders: &str) -> (String, String) {
+    let (mut mounts, mut before, mut after) = (String::new(), String::new(), String::new());
+    for (name, version) in secrets {
+        let _ = write!(mounts, "--mount=type=secret,id={name},mode=0444 ");
+        let _ = write!(
+            before,
+            ": {name} {version}; export {name}=\"$(cat /run/secrets/{name})\"; "
+        );
+        // By its longest line: the first one of a key is that of all keys.
+        let _ = write!(
+            after,
+            "; line=\"$(printf '%s\\n' \"${name}\" | \
+             awk 'length > n {{ n = length; l = $0 }} END {{ print l }}')\"; \
+             if [ ${{#line}} -ge 8 ] && \
+             found=\"$(grep -rlF -e \"$line\" {folders} | head -n 1)\" && [ -n \"$found\" ]; \
+             then echo \"the build wrote the secret {name} into $found: an image never holds a \
+             secret. Read it when the application starts instead (give it to the instances), or \
+             keep it out of the files the build makes\" >&2; exit 1; fi"
+        );
+    }
+    let build = match secrets.is_empty() {
+        true => build.to_owned(),
+        // Apart: an `exit` of its own does not skip what follows.
+        false => format!("{before}( {build} ) || exit $?{after}"),
+    };
+    (mounts, build)
+}
+
 /// A Dockerfile for `plan`, with the runtimes of `requests`.
 pub fn generate(plan: &Plan, requests: &[RuntimeRequest]) -> HostrixResult<String> {
+    generate_with(plan, requests, &[])
+}
+
+/// The same, whose build is given these `secrets`.
+pub fn generate_with(
+    plan: &Plan,
+    requests: &[RuntimeRequest],
+    secrets: &[(&str, i64)],
+) -> HostrixResult<String> {
     let port = plan.port.unwrap_or(DEFAULT_PORT);
     let mut text = String::from("# Written by HOSTRIX from the plan of the application.\n");
     if plan.serve_static {
@@ -472,11 +514,12 @@ pub fn generate(plan: &Plan, requests: &[RuntimeRequest]) -> HostrixResult<Strin
                     .first()
                     .and_then(image_of)
                     .unwrap_or_else(|| "docker.io/library/node:lts-slim".to_owned());
+                let (mounts, command) = given(build, secrets, &format!("/app/{output}"));
                 let _ = writeln!(
                     text,
                     "FROM {builder} AS build\n{}{}WORKDIR /app\nCOPY . .\n\
                      ENV PATH=/app/{PYTHON}/bin:/app/node_modules/.bin:$PATH \
-                     PYTHONUSERBASE=/app/{PYTHON}\nRUN {build}\n",
+                     PYTHONUSERBASE=/app/{PYTHON}\nRUN {mounts}{command}\n",
                     packages(plan),
                     beside(build, requests)
                 );
@@ -569,9 +612,10 @@ pub fn generate(plan: &Plan, requests: &[RuntimeRequest]) -> HostrixResult<Strin
     if let Some(build) = &plan.build {
         // Given to it in the same layer: the files are in the image once.
         // Its group writes there too: with a volume, the user is another.
+        let (mounts, build) = given(build, secrets, &format!("/app {HOME}"));
         let _ = writeln!(
             text,
-            "RUN trap 'chown -Rh {DEFAULT_USER} /app {HOME}; chmod -R g+rwX /app {HOME}' EXIT; \
+            "RUN {mounts}trap 'chown -Rh {DEFAULT_USER} /app {HOME}; chmod -R g+rwX /app {HOME}' EXIT; \
              {build}"
         );
     }
@@ -615,15 +659,14 @@ pub fn own_dockerfile(dir: &Path) -> Option<&'static str> {
 }
 
 /// Builds the image of the project in `dir` and tags it `image`: from its
-/// own Dockerfile, else from one generated from `plan` and `requests`; when it
-/// is `fresh`, every command is run again even when nothing changed.
+/// own Dockerfile, else from one generated from `plan` and `requests`.
 pub async fn build(
     engine: &dyn ContainerEngine,
     dir: &Path,
     plan: &Plan,
     requests: &[RuntimeRequest],
     image: &str,
-    fresh: bool,
+    asked: &BuildAsked,
     logs: &dyn LogSink,
 ) -> HostrixResult<()> {
     let own = match &plan.dockerfile {
@@ -652,7 +695,10 @@ pub async fn build(
             (name.to_owned(), None)
         }
         None => {
-            let text = generate(plan, requests)?;
+            let version = |name: &String| asked.versions.get(name).copied().unwrap_or_default();
+            let names = asked.secrets.0.keys();
+            let names: Vec<_> = names.map(|name| (name.as_str(), version(name))).collect();
+            let text = generate_with(plan, requests, &names)?;
             logs.line("building from a Dockerfile written by HOSTRIX:");
             for line in text.lines() {
                 logs.line(&format!("  {line}"));
@@ -671,7 +717,7 @@ pub async fn build(
     .map_err(|e| HostrixError::other(e.to_string()))??;
     logs.line(&format!("sending a context of {} KiB", tar.len() / 1024));
     engine
-        .build_within(tar, &dockerfile, image, plan.build_limits, fresh, logs)
+        .build_within(tar, &dockerfile, image, asked, logs)
         .await?;
     if own && engine.user_of(image).await?.is_none() {
         logs.line(&format!(

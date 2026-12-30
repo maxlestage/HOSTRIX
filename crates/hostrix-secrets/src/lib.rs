@@ -36,7 +36,7 @@ use chacha20poly1305::{KeyInit, XChaCha20Poly1305, XNonce};
 use chrono::{DateTime, Utc};
 use hostrix_contracts::cloud::password_in;
 use hostrix_contracts::prelude::{ErrorKind, HostrixError, HostrixResult};
-use hostrix_core::id::{AppId, UserId};
+use hostrix_core::id::{AppId, ProjectId, UserId};
 use hostrix_core::secret::{Masks, Secret};
 use hostrix_database::stores::{SealedSecret, Stores};
 use serde::{Deserialize, Serialize};
@@ -481,7 +481,7 @@ pub struct HistoryEntry {
 /// The instances of an environment hold a version of a secret.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Held {
-    /// The environment.
+    /// The environment; `shop/production` for a secret of a project.
     pub environment: String,
     /// The version its instances were last started with.
     pub version: i64,
@@ -897,26 +897,45 @@ impl Vault {
         })
     }
 
-    /// The environments whose instances hold `name`, those still there.
+    /// The environments whose instances hold `name`, those still there; for a
+    /// secret of a project, those of all its applications
+    /// (`shop/production`).
     async fn held(
+        &self,
+        holder: AppId,
+        name: &str,
+        versions: &[hostrix_database::models::SecretRecord],
+    ) -> HostrixResult<Vec<Held>> {
+        // Of the application, or of a project: a vault is one or the other.
+        let project = ProjectId::from_uuid(*holder.as_uuid());
+        let homes = self.stores.organizations().apps_of_project(project).await?;
+        let mut held = Vec::new();
+        if homes.is_empty() {
+            held = self.held_in(holder, name, versions).await?;
+        }
+        for home in homes {
+            let app = self.stores.apps().get(home.app).await?.name;
+            let given = format!("{OF_PROJECT}{name}");
+            for mut one in self.held_in(home.app, &given, versions).await? {
+                one.environment = format!("{app}/{}", one.environment);
+                held.push(one);
+            }
+        }
+        held.sort_by(|a, b| a.environment.cmp(&b.environment));
+        Ok(held)
+    }
+
+    /// The environments of `app` whose instances were given `name`.
+    async fn held_in(
         &self,
         app: AppId,
         name: &str,
         versions: &[hostrix_database::models::SecretRecord],
     ) -> HostrixResult<Vec<Held>> {
-        let environments: BTreeSet<String> = self
-            .stores
-            .environments()
-            .of_app(app)
-            .await?
-            .into_iter()
-            .map(|e| e.name)
-            .collect();
-        let mut held: Vec<Held> = self
-            .stores
-            .secrets()
-            .given(app)
-            .await?
+        let environments = self.stores.environments().of_app(app).await?;
+        let environments: BTreeSet<String> = environments.into_iter().map(|e| e.name).collect();
+        let given = self.stores.secrets().given(app).await?;
+        Ok(given
             .into_iter()
             .filter(|given| given.name == name && environments.contains(&given.environment))
             .map(|given| Held {
@@ -930,9 +949,20 @@ impl Vault {
                 version: given.version,
                 since: given.at,
             })
-            .collect();
-        held.sort_by(|a, b| a.environment.cmp(&b.environment));
-        Ok(held)
+            .collect())
+    }
+
+    /// The version `name` had before the newest one, whose value is still kept.
+    pub async fn before(&self, app: AppId, name: &str) -> HostrixResult<i64> {
+        let versions = self.stores.secrets().versions(app, name).await?;
+        if versions.is_empty() {
+            return Err(HostrixError::not_found("secret", name));
+        }
+        let mut older = versions.iter().skip(1);
+        let kept = older.find(|record| !record.revoked());
+        kept.map(|record| record.version).ok_or_else(|| {
+            HostrixError::Conflict(format!("no earlier value of {name} is kept: set it again"))
+        })
     }
 
     /// Sets `name` to the value its `version` had: a new version, the

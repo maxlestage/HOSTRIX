@@ -50,6 +50,7 @@ pub(crate) fn of_the_api(path: &str) -> bool {
         || path.starts_with("/v1/")
         || path == "/api"
         || path.starts_with("/api/")
+        || path.starts_with("/status/")
 }
 
 impl Middleware for DashboardFiles {

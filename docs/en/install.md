@@ -210,6 +210,37 @@ deploys from then on.
 - Connecting and forgetting take an administrator (`manage_settings`); `[github]`
   in `hostrix.toml` gives an App instead.
 
+### An image already built
+
+`ghost:5`, `ghcr.io/you/shop:1`…, without a repository: on the page **GitHub**,
+under **An image already built**, give its name (or `hostrix create blog --image
+ghost:5`).
+
+- The port and the folders it keeps are those the image says; both may be given
+  beside. The folders are volumes, as those of any application.
+- Each deployment takes what the image is then in its registry, by its digest:
+  going back starts the very image that ran before. A service that publishes one
+  may call the [address that deploys](operations.md) the application.
+- **Put online when a new one is published** (or `hostrix set blog --auto-deploy true`):
+  what the image is, is looked for every hour; one that does not answer is not put online,
+  and going back stays.
+- Another version (`ghost:6`): in its **Settings**, or `hostrix image blog ghost:6`,
+  then deploy.
+
+### Private images
+
+A Dockerfile that starts from an image not everybody reads (`FROM
+ghcr.io/acme/base:1`), in a container: on the page **GitHub**, under **Private
+images**, give the name of the image, and an account of its registry with a token
+that only reads the images (Docker Hub too: `docker.io`, that then allows more
+downloads).
+
+- Tried on this image first, it is kept in `secrets/registry-logins.json`, for
+  `hostrixd` alone, and goes in the sealed backups. There is one for each registry,
+  given by an administrator (`PUT /v1/registries`); **Forget its token** deletes it.
+- It serves the applications whose repository was given by who manages the
+  installation. The engine alone sees it: no command of a build does, nor the image.
+
 ### A repository elsewhere
 
 Without the GitHub App, or elsewhere than on GitHub (GitLab, Codeberg, Bitbucket,

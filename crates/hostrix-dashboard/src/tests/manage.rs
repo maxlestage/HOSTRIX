@@ -511,6 +511,13 @@ fn an_organisation_its_people_and_its_limits_are_managed() {
             serde_json::json!([member.clone()]),
         );
     }
+    let pages = "/v1/organizations/acme/status-pages";
+    let page = serde_json::json!({ "name": "acme", "title": "Acme", "path": "/status/acme",
+        "apps": [{ "app": "shop", "title": "" }], "notice": null, "noticed_at": null });
+    let pages_now = serde_json::json!({ "pages": [page], "apps": ["blog", "shop"] });
+    for _ in 0..8 {
+        fake.ok(pages, pages_now.clone());
+    }
     let invitations = "/v1/organizations/acme/invitations";
     fake.ok(invitations, serde_json::json!([invitation.clone()]));
     d.open(Screen::Organizations);
@@ -536,6 +543,41 @@ fn an_organisation_its_people_and_its_limits_are_managed() {
     let given = d.managing.given.clone();
     assert_eq!(given, Some((Screen::Organizations, "hxi_new".into())));
     narrow(&mut d, &ctx);
+    // The page that everybody reads, written; closed once it is there.
+    let shown = |app: &str| crate::status_pages::Shown {
+        app: app.into(),
+        title: String::new(),
+    };
+    d.organizations.writing = Some(crate::status_pages::Writing {
+        page: crate::status_pages::Page {
+            name: "acme".into(),
+            title: "Acme".into(),
+            path: "/status/acme".into(),
+            apps: vec![shown("shop")],
+            notice: None,
+        },
+        there: false,
+        sent: false,
+    });
+    narrow(&mut d, &ctx);
+    if let Some(typed) = &mut d.organizations.writing {
+        typed.page.apps.push(shown("blog"));
+    }
+    narrow(&mut d, &ctx);
+    fake.ok(
+        "/v1/organizations/acme/status-pages/acme",
+        pages_now.clone(),
+    );
+    d.write_status_page();
+    assert_eq!(
+        sent(&fake, "PUT", "/v1/organizations/acme/status-pages/acme"),
+        serde_json::json!({ "title": "Acme", "notice": null, "apps": [
+            { "app": "shop", "title": "" }, { "app": "blog", "title": "" }
+        ] })
+    );
+    assert!(d.organizations.writing.is_some());
+    frame(&ctx, &mut d);
+    assert_eq!(d.organizations.writing, None);
     // Answered once one is elsewhere: nothing of it is shown there.
     fake.answer("/v1/organizations/acme/members/usr_2", Ok(String::new()));
     let path = "/v1/organizations/acme/members/usr_2".to_owned();
@@ -747,6 +789,20 @@ fn an_application_is_set_and_deleted_once_its_name_is_typed() {
     let port = "env.PAYMENT_WEBHOOK_SECRET_OF_THE_SHOP";
     d.settings.typed = Some((port.into(), "a value".into()));
     narrow(&mut d, &ctx);
+    // All a volume holds: a file, at an address of its own.
+    let link = "/v1/apps/shop/volumes/uploads/link";
+    fake.ok(
+        link,
+        serde_json::json!({
+            "path": "/v1/downloads/hxf_2", "url": null, "name": "shop-uploads.tar.gz",
+            "until": "2026-12-30T06:00:00Z",
+        }),
+    );
+    d.take_volume("shop", "uploads");
+    d.receive();
+    let at = d.to_open.take().unwrap();
+    assert!(at.ends_with("/v1/downloads/hxf_2"), "{at}");
+    assert_eq!(count(&fake, "POST", link), 1);
     assert!(d.settings.typed.is_some(), "what is typed stays");
     let Load::Loaded(needs) = &d.settings.needs else {
         panic!("{:?}", d.settings.needs);

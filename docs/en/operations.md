@@ -455,6 +455,16 @@ apart: a repair of HOSTRIX (`repair`), a release that went live (`deployment`), 
 nothing done (`by_itself`). Back within five minutes, it is the same incident.
 Incidents are kept a year, or until their application is deleted.
 
+### A page for everybody
+
+In *Organisations*, *Status pages* makes a page that anybody reads without an account, at
+`/status/<name>` of the address of HOSTRIX: the applications chosen, how each goes, its last 30
+days, its past incidents, and what you want to say (works that are coming, what is being
+repaired). It is in English, French or Spanish as the reader prefers, and says when an incident
+was and how bad, never what was seen. "Up" is the time without a critical incident, as HOSTRIX
+sees it from this server: when the whole server is down, so is the page. With the API:
+`PUT /v1/organizations/:org/status-pages/:page` `{"apps": [{"app": "shop", "title": "The shop"}]}`.
+
 ## Users and security
 
 | Role | May |

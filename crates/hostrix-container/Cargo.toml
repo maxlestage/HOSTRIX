@@ -15,6 +15,7 @@ hostrix-storage = { workspace = true }
 hostrix-build-isolation = { workspace = true }
 bollard = { workspace = true }
 async-trait = { workspace = true }
+base64 = { workspace = true }
 futures-util = { workspace = true }
 serde = { workspace = true }
 hostrix-dependency = { workspace = true }

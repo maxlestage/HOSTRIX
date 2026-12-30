@@ -45,7 +45,7 @@ use serde_json::Value;
 pub mod models;
 
 use models::{
-    AccessAsked, AccessRule, Anomaly, App, AppBackups, AppChange, AppDetail, AppEdge,
+    AccessAsked, AccessRule, Anomaly, App, AppBackups, AppChange, AppDetail, AppEdge, AppImage,
     AppVulnerabilities, Approval, AuditCollection, AuditEntry, BackupPolicy, BroughtPlugin, Bucket,
     BucketListing, BucketSettings, Catalog, CatalogEdition, Cluster, ClusterDetail,
     ClusterEnrollment, ClusterOrder, ClusterWork, CollectedEntry, ComplianceRule, CopiesOf,
@@ -61,8 +61,8 @@ use models::{
     QuorumState, QuorumTicket, Recovery, RecoveryOverview, Region, Release, Restarting, Restorable,
     RollingBack, RotatedKey, Scale, SecurityIncident, ServerKey, ServiceAccount, SignedIn,
     StartExecution, Status, Token, TokenLimits, Triggers, Trust, Updates, Uplink, Variables,
-    VariablesChange, VariablesChanged, VirtualMachine, VulnerabilityCount, VulnerabilityWaiver,
-    WholeExecution, WholeInstallation,
+    VariablesChange, VariablesChanged, VirtualMachine, Volumes, VulnerabilityCount,
+    VulnerabilityWaiver, WholeExecution, WholeInstallation,
 };
 
 /// How long an answer is waited for, unless said otherwise.
@@ -845,6 +845,12 @@ impl Client {
     /// Makes an application.
     pub async fn create_app(&self, new: &NewApp) -> Result<App> {
         self.call(Method::POST, &["v1", "apps"], &[], Some(new))
+            .await
+    }
+
+    /// Deploys an application from `image` from now on.
+    pub async fn set_image(&self, app: &str, image: &AppImage) -> Result<App> {
+        self.call(Method::PUT, &["v1", "apps", app, "image"], &[], Some(image))
             .await
     }
 
@@ -2409,6 +2415,19 @@ impl Client {
         let path = ["v1", "organizations", organization, "databases", name];
         let path = [&path[..], &["export", "link"]].concat();
         self.call(Method::POST, &path, &[], NOTHING).await
+    }
+
+    /// The address of all a volume of an application holds, in one file,
+    /// for an hour.
+    pub async fn take_volume(&self, app: &str, name: &str) -> Result<Download> {
+        let path = ["v1", "apps", app, "volumes", name, "link"];
+        self.call(Method::POST, &path, &[], NOTHING).await
+    }
+
+    /// The volumes of an application, and what they may hold.
+    pub async fn volumes(&self, app: &str) -> Result<Volumes> {
+        let path = ["v1", "apps", app, "volumes"];
+        self.call(Method::GET, &path, &[], NOTHING).await
     }
 
     /// Takes the file of an address made by this server, given to `write`

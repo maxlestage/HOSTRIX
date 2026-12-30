@@ -111,7 +111,7 @@ async fn an_image_made_for_root_runs_without_it() {
             &plan,
             &[],
             &image,
-            false,
+            &hostrix_container::BuildAsked::default(),
             &NullLogs,
         )
         .await
@@ -343,4 +343,183 @@ impl hostrix_contracts::ports::LogSink for Lines {
     fn line(&self, text: &str) {
         self.0.lock().unwrap().push(text.to_owned());
     }
+}
+
+/// The secret of a build is there while the command that asks for it runs, and
+/// nowhere in the image.
+#[tokio::test]
+async fn an_image_is_built_with_a_secret_it_does_not_hold() {
+    if std::env::var("HOSTRIX_DOCKER").as_deref() != Ok("1") {
+        return;
+    }
+    let engine = DockerEngine::connect(DOCKER_SOCKET).unwrap();
+    let asked = hostrix_container::BuildAsked {
+        fresh: true,
+        secrets: hostrix_container::BuildSecrets(
+            [(
+                "NPM_TOKEN".to_owned(),
+                "npm_0123456789_of_a_trial".to_owned(),
+            )]
+            .into(),
+        ),
+        ..hostrix_container::BuildAsked::default()
+    };
+    let own = "FROM docker.io/library/busybox:stable\n\
+               RUN --mount=type=secret,id=NPM_TOKEN test $(wc -c < /run/secrets/NPM_TOKEN) = 25 && \
+               echo built > /made\nCMD [\"cat\", \"/made\"]\n";
+    let ours = |build: &str| {
+        format!(
+            "[app]\nstack = \"python\"\n[build]\ncommand = \"{build}\"\n\
+             [run]\ncommand = \"python3 -m http.server $PORT\"\n"
+        )
+    };
+    let good = ours("test ${#NPM_TOKEN} = 25 && echo built > made");
+    let bad = ours("echo $NPM_TOKEN > made");
+    for (file, text, fine) in [
+        ("Dockerfile", own.to_owned(), true),
+        ("hostrix.toml", good, true),
+        ("hostrix.toml", bad, false),
+    ] {
+        let project = tempfile::tempdir().unwrap();
+        std::fs::write(project.path().join(file), text).unwrap();
+        let plan = hostrix_manifest::plan_for(project.path()).unwrap();
+        let requests = hostrix_dependency::requests(project.path(), plan.stack).unwrap();
+        let image = image::tag(AppId::new(), hostrix_core::id::BuildId::new());
+        let built = image::build(
+            &engine,
+            project.path(),
+            &plan,
+            &requests,
+            &image,
+            &asked,
+            &NullLogs,
+        );
+        let built = built.await;
+        assert_eq!(built.is_ok(), fine, "{built:?}");
+        if !fine {
+            continue;
+        }
+        let docker = |args: &[&str]| {
+            let ran = std::process::Command::new("docker").args(args).output();
+            let ran = ran.unwrap();
+            assert!(ran.status.success(), "{args:?}: {ran:?}");
+            String::from_utf8_lossy(&ran.stdout).into_owned()
+        };
+        let history = docker(&["history", "--no-trunc", &image]);
+        assert!(!history.contains("npm_0123456789"), "{history}");
+        let look = "test ! -s /run/secrets/NPM_TOKEN; grep -rsF npm_0123456789 /made /app /root \
+                    /tmp /etc /home /var || echo nothing";
+        let run = ["run", "--rm", "--entrypoint", "sh", &image, "-c", look];
+        assert_eq!(docker(&run).trim(), "nothing");
+        assert!(engine.remove_image(&image).await.unwrap());
+    }
+}
+
+/// A private image is read with the account of its registry, by what builds
+/// with BuildKit and without, and by nobody else.
+#[tokio::test]
+async fn a_private_image_is_read_with_an_account() {
+    use hostrix_container::registries::{Accounts, Login, Registries};
+    use hostrix_core::secret::Secret;
+
+    if std::env::var("HOSTRIX_DOCKER").as_deref() != Ok("1") {
+        return;
+    }
+    let ran = |args: &[&str]| {
+        let ran = std::process::Command::new("docker").args(args).output();
+        ran.unwrap()
+    };
+    let docker = |args: &[&str]| {
+        let ran = ran(args);
+        assert!(ran.status.success(), "{args:?}: {ran:?}");
+        String::from_utf8_lossy(&ran.stdout).trim().to_owned()
+    };
+    let engine = Arc::new(DockerEngine::connect(DOCKER_SOCKET).unwrap());
+    engine.pull("docker.io/library/registry:3").await.unwrap();
+    engine
+        .pull("docker.io/library/busybox:stable")
+        .await
+        .unwrap();
+    let people = tempfile::tempdir().unwrap();
+    // Of a trial: the password is written below.
+    let hash = "ada:$2b$05$abcdefghijklmnopqrstuuDE9CZ3XvEBpJnNalXS9IVQbqB4vgMFy\n"; // pragma: allowlist secret (bcrypt of a trial)
+    std::fs::write(people.path().join("people"), hash).unwrap();
+    let name = format!("hostrix-registry-{}", std::process::id());
+    ran(&["rm", "-f", &name]);
+    let shared = format!("{}:/people:ro", people.path().display());
+    docker(&[
+        "run",
+        "-d",
+        "--name",
+        &name,
+        "-p",
+        "127.0.0.1:0:5000",
+        "-v",
+        &shared,
+        "-e",
+        "REGISTRY_AUTH=htpasswd",
+        "-e",
+        "REGISTRY_AUTH_HTPASSWD_REALM=trial",
+        "-e",
+        "REGISTRY_AUTH_HTPASSWD_PATH=/people/people",
+        "docker.io/library/registry:3",
+    ]);
+    let port = docker(&["port", &name, "5000/tcp"]);
+    let registry = format!("localhost:{}", port.rsplit(':').next().unwrap());
+    let base = format!("{registry}/acme/base:1");
+    let settings = tempfile::tempdir().unwrap();
+    let config = settings.path().display().to_string();
+    docker(&["tag", "busybox:stable", &base]);
+    let word = "ghp_of_the_trial";
+    let sign_in = [
+        "--config", &config, "login", "-u", "ada", "-p", word, &registry,
+    ];
+    let mut signed = false;
+    for _ in 0..50 {
+        signed = ran(&sign_in).status.success();
+        if signed {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    assert!(signed, "{:?}", ran(&["logs", &name]));
+    docker(&["--config", &config, "push", &base]);
+    docker(&["rmi", &base]);
+
+    let keys = tempfile::tempdir().unwrap();
+    let accounts = Accounts {
+        kept: Arc::new(Registries::open(keys.path()).unwrap()),
+        engine: engine.clone(),
+    };
+    let login = |password: &str| Login::new("ada", &Secret::new(password.to_owned())).unwrap();
+    assert!(engine.look(&base, None).await.is_err());
+    let refused = accounts.keep(&base, login("another")).await;
+    let refused = refused.unwrap_err().to_string();
+    assert!(refused.contains("does not read"), "{refused}");
+    assert!(accounts.kept.known().is_empty());
+    let kept = accounts.keep(&base, login(word)).await;
+    assert_eq!(kept.unwrap(), (registry.clone(), false));
+
+    let plain = format!("FROM {base}\nRUN echo built > /made\n");
+    let mounts = format!("FROM {base}\nRUN --mount=type=cache,target=/kept echo built > /made\n");
+    for text in [plain, mounts] {
+        let project = tempfile::tempdir().unwrap();
+        std::fs::write(project.path().join("Dockerfile"), &text).unwrap();
+        let plan = hostrix_manifest::plan_for(project.path()).unwrap();
+        let image = image::tag(AppId::new(), BuildId::new());
+        for logins in [Default::default(), accounts.kept.logins()] {
+            let reads = !logins.is_empty();
+            let asked = hostrix_container::BuildAsked {
+                logins,
+                ..Default::default()
+            };
+            let dir = project.path();
+            let built = image::build(engine.as_ref(), dir, &plan, &[], &image, &asked, &NullLogs);
+            let built = built.await;
+            assert_eq!(built.is_ok(), reads, "{text}: {built:?}");
+        }
+        assert!(engine.remove_image(&image).await.unwrap());
+        let _ = engine.remove_image(&base).await;
+    }
+    docker(&["rm", "-fv", &name]);
 }

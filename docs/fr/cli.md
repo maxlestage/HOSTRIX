@@ -10,6 +10,7 @@ compte connecté.
 hostrix login https://hostrix.example.com   # demande l'adresse e-mail et le mot de passe
 hostrix apps
 hostrix create shop --repository you/shop --branch main
+hostrix create blog --image ghost:5           # une image déjà construite, sans dépôt; `hostrix image blog ghost:6`
 hostrix deploy shop --wait                  # sort avec 1 si le déploiement échoue
 hostrix logs shop -f --grep error
 hostrix rollback shop
@@ -79,6 +80,7 @@ le serveur ; `--server` l'emporte sur eux.
 | `backups <app> [now\|policy\|off]` | Les sauvegardes propres à une application : sa politique et celles gardées ; une maintenant ; la fréquence, ce qui est gardé et où |
 | `backups <app> check [<nom>]` | L'une d'elles (la dernière) restaurée à part, pour savoir qu'elle peut l'être |
 | `backups <app> restorable`, `backups <app> restore <nom> --confirm <app>` | Les sauvegardes dont elle peut être restaurée ; ses volumes ramenés, ou un seul (`--volume`), ce qu'ils remplacent étant d'abord sauvegardé |
+| `volumes <app> [take NOM [--to FICHIER]]` | Ses [volumes](apps.md#volumes) et ce qu'ils contiennent ; `take` écrit tout ce que l'un contient dans un seul fichier, `APP-NOM.tar.gz` ici sauf si vous dites où |
 | `recovery [<app>] [--rpo <heures>] [--rto <minutes>]` | Ce qui serait perdu et le temps d'une restauration, mesurés face aux objectifs ; règle ceux d'une application (`--as-server` les oublie) |
 | `tokens [create NOM [--role RÔLE] [--app APP] [--env ENV] [--org ORG] [--project PROJET] [--days N] \| revoke ID]` | Vos jetons d'API, [limités](operations.md#programmes-jetons-limités-règles-daccès) si vous le dites |
 | `service-accounts [create \| show \| set \| delete \| add-key \| revoke-key \| trust \| distrust]` | Les [programmes](operations.md#programmes-jetons-limités-règles-daccès) qui agissent seuls, leurs clés, et ceux qui n'en ont pas besoin |

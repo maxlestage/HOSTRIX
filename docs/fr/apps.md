@@ -593,7 +593,8 @@ pour ses visiteurs*, dans l'onglet « Réglages » de l'application, `hostrix lo
 leur langue ; qui le tape entre pour trente jours (`access.session_hours`, quand le projet le dit).
 `hostrix unlock shop` rouvre le site.
 
-- C'est pour un environnement : la production avant son ouverture, un essai, un aperçu.
+- C'est pour un environnement : la production avant son ouverture, un essai. Les aperçus de ses
+  demandes de fusion demandent celui de la production, sauf si vous leur donnez le leur.
 - Les siens entrent toujours sous leur nom, par le lien sous la page, et les programmes avec une clé.
 - Un autre mot de passe : il est redemandé à tout le monde, en quelques secondes. Il est gardé haché :
   personne ne le relit, même pas vous. Dix faux depuis une adresse, et elle attend.
@@ -962,13 +963,24 @@ curl -X POST …/v1/apps/shop/secrets/API_TOKEN/restore -d '{"version": 2}'
 
 - **Donnés seulement là où il faut.** Un secret va aux instances, et n'est
   déchiffré qu'à leur démarrage, pas avant. Les commandes d'une construction
-  n'en reçoivent aucun sauf si vous le dites : `"at": ["build"]` (le jeton d'un
+  n'en reçoivent aucun sauf si vous le dites, en
+  cochant *les constructions* ou par `"at": ["build"]` (le jeton d'un
   registre privé), ou `["build", "run"]` pour les deux. Un secret des seules
   instances ne change rien à ce qui est construit : l'artefact est réutilisé.
   `NOM@staging` remplace `NOM` dans cet environnement.
-- **Jamais dans ce qui est construit.** La construction d'une image ne reçoit
-  aucun secret. Un artefact qui contient la valeur d'un secret donné à sa
-  construction est refusé, en nommant le secret et le fichier. Une version
+- **Partagés par un projet** (écrits dans *Variables*, *tout le projet*) : la
+  même chose, dans *Secrets*, *tout le projet*, ou à
+  `/v1/organizations/:org/projects/:project/secrets`. Les environnements qui en
+  tiennent un sont ceux de toutes ses applications (`shop/production`).
+- **Jamais dans ce qui est construit.** Un artefact qui
+  contient la valeur d'un secret donné à sa construction est refusé, en
+  nommant le secret et le fichier. Une image dont HOSTRIX écrit le Dockerfile
+  aussi : les secrets sont des fichiers qui existent pendant que ses commandes
+  tournent, dans aucune couche. Votre propre Dockerfile en demande un là où il
+  en a besoin, et nulle part ailleurs :
+  `RUN --mount=type=secret,id=NPM_TOKEN NPM_TOKEN=$(cat /run/secrets/NPM_TOKEN) npm ci`
+  (ce que cette commande écrit reste dans l'image ; un `ARG` aussi, et il ne
+  reçoit rien). Il y faut le greffon `buildx` de Docker. Une version
   enregistre les noms de ses secrets, jamais leurs valeurs.
 - **Jamais dans les journaux.** Le journal de construction remplace les valeurs
   par `***` ; les journaux de l'application aussi, pour ce que ses instances
@@ -988,7 +1000,8 @@ curl -X POST …/v1/apps/shop/secrets/API_TOKEN/restore -d '{"version": 2}'
   et ce qui lui est arrivé (défini, restauré, révoqué, supprimé, par qui) : il
   reste quand les versions ont disparu. `POST …/restore` `{"version": 2}`
   redéfinit une valeur antérieure, comme nouvelle version, sans qu'elle quitte
-  le serveur.
+  le serveur ; `{}`, ou **Revenir à sa valeur d'avant** dans l'onglet *Secrets*, celle
+  d'avant.
 - **Révocation.** Dans l'onglet *Secrets*, ou `POST …/revoke`. Elle efface des versions pour de bon :
   `{"version": 2}`, `{"older": true}` (tout ce qui a été remplacé), ou
   `{"all": true}` (la version courante aussi). Une valeur révoquée n'est donnée
@@ -1220,6 +1233,12 @@ version à l'autre, dans `data_dir`, dans la limite de
 `storage.volume_quota_mib`. `GET /v1/apps/:id/volumes` les liste ;
 `DELETE /v1/apps/:id/volumes/:name` en supprime un (et son contenu), réservé
 aux rôles qui peuvent supprimer des applications.
+
+Tout ce que l'un contient part avec vous dans un seul fichier : **Télécharger**, à côté de lui dans
+les réglages de l'application, depuis un téléphone aussi, ou `hostrix volumes shop take data`.
+C'est une archive (`.tar.gz`) faite pendant que vous la prenez : l'application continue, et ce
+qu'elle écrit pendant ce temps y est ou non (arrêtez-la d'abord pour un fichier qui doit être d'un
+seul instant, comme SQLite). L'adresse du fichier vaut une heure : qui l'a lit tout.
 
 Supprimer une application retire ses versions construites et ses images. Ses volumes sont
 mis de côté pendant `storage.keep_deleted_days` (30 jours), puis effacés : une suppression

@@ -5,7 +5,7 @@ use memoire_orm::prelude::*;
 
 use super::{Stores, missing};
 use crate::db_error;
-use crate::models::{App, AppEdition, Installation};
+use crate::models::{App, AppEdition, AppImage, Installation};
 
 /// What is installed.
 #[derive(Debug, Clone, Copy)]
@@ -69,10 +69,29 @@ impl InstallationStore<'_> {
         Ok(())
     }
 
+    /// The image `app` is deployed from, when it is; a repository goes before.
+    pub async fn image_of(&self, app: AppId) -> HostrixResult<Option<AppImage>> {
+        AppImage::find(self.0.db(), app).await.map_err(db_error)
+    }
+
+    /// Deploys an application from `image`, in place of the one it had.
+    pub async fn set_image(&self, mut image: AppImage) -> HostrixResult<AppImage> {
+        image.updated_at = self.0.now();
+        let done = match self.image_of(image.app).await? {
+            Some(_) => image.update(self.0.db()).await.map(drop),
+            None => image.insert(self.0.db()).await.map(drop),
+        };
+        done.map_err(db_error)?;
+        Ok(image)
+    }
+
     /// Refuses `app` when there is nothing to deploy it from: no repository,
-    /// and it was not installed from the catalogue.
+    /// no image, and it was not installed from the catalogue.
     pub async fn deployable(&self, app: &App) -> HostrixResult<()> {
-        if app.repository.is_none() && self.of_app(app.id).await?.is_none() {
+        if app.repository.is_none()
+            && self.of_app(app.id).await?.is_none()
+            && self.image_of(app.id).await?.is_none()
+        {
             return Err(HostrixError::invalid(format!(
                 "the application {} has no repository to deploy from",
                 app.name

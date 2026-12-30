@@ -263,3 +263,76 @@ fn the_volumes_of_a_deleted_application_are_set_aside_then_given_back() {
     storage.remove_app(other).unwrap();
     assert!(storage.deleted().unwrap().is_empty());
 }
+
+#[cfg(unix)]
+#[test]
+fn all_a_volume_holds_is_one_file() {
+    use std::io::Read as _;
+    use std::os::unix::fs::{PermissionsExt as _, symlink};
+
+    let dir = tempfile::tempdir().unwrap();
+    let storage = Storage::new(dir.path().join("volumes"), 1 << 20);
+    let app = AppId::new();
+    let data = storage.ensure(app, "data").unwrap();
+    std::fs::write(dir.path().join("secret"), "of another").unwrap();
+    std::fs::create_dir_all(data.join("a/b")).unwrap();
+    std::fs::create_dir(data.join("empty")).unwrap();
+    std::fs::write(data.join("a/b/été.txt"), "hot").unwrap();
+    std::fs::write(data.join("x".repeat(150)), "long").unwrap();
+    std::fs::set_permissions(
+        data.join("a/b/été.txt"),
+        std::os::unix::fs::PermissionsExt::from_mode(0o640),
+    )
+    .unwrap();
+    symlink("../../../secret", data.join("link")).unwrap();
+    symlink(dir.path(), data.join("folder")).unwrap();
+    // Made by a short name: that of a socket has 107 bytes at most.
+    let short = tempfile::tempdir_in("/tmp").unwrap();
+    let _pipe = std::os::unix::net::UnixListener::bind(short.path().join("s")).unwrap();
+    std::fs::rename(short.path().join("s"), data.join("socket")).unwrap();
+
+    let mut file = Vec::new();
+    storage.archive(app, "data", &mut file).unwrap();
+    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(&file[..]));
+    let mut found: Vec<(String, String)> = archive
+        .entries()
+        .unwrap()
+        .map(|entry| {
+            let mut entry = entry.unwrap();
+            let name = entry.path().unwrap().display().to_string();
+            let mut held = String::new();
+            entry.read_to_string(&mut held).unwrap();
+            if let Some(to) = entry.link_name().unwrap() {
+                held = format!("-> {}", to.display());
+            }
+            (name.trim_end_matches('/').to_owned(), held)
+        })
+        .collect();
+    found.sort();
+    let outside = format!("-> {}", dir.path().display());
+    let wanted = [
+        ("a", ""),
+        ("a/b", ""),
+        ("a/b/été.txt", "hot"),
+        ("empty", ""),
+        ("folder", outside.as_str()),
+        ("link", "-> ../../../secret"),
+        (&"x".repeat(150), "long"),
+    ];
+    let wanted = wanted.map(|(name, held)| (name.to_owned(), held.to_owned()));
+    assert_eq!(found, wanted);
+    // Put somewhere else by who took it.
+    let back = tempfile::tempdir().unwrap();
+    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(&file[..]));
+    archive.unpack(back.path()).unwrap();
+    let mode = std::fs::metadata(back.path().join("a/b/été.txt")).unwrap();
+    assert_eq!(mode.permissions().mode() & 0o777, 0o640);
+
+    // The volume itself made a link by hand: nothing is followed.
+    std::fs::remove_dir_all(&data).unwrap();
+    symlink(dir.path(), &data).unwrap();
+    assert!(storage.archive(app, "data", Vec::new()).is_err());
+    assert!(storage.archive(app, "none", Vec::new()).is_err());
+    let unread = storage.unreadable_in(app, "none").unwrap();
+    assert!(unread.is_empty(), "{unread:?}");
+}

@@ -47,6 +47,7 @@ pub mod github;
 pub mod gone;
 pub mod i18n;
 pub mod identities;
+pub mod images;
 pub mod incident;
 pub mod joining;
 pub mod journal;
@@ -64,12 +65,14 @@ pub mod people;
 pub mod places;
 pub mod provider;
 pub mod regions;
+pub mod registries;
 pub mod requests;
 pub mod restore;
 pub mod security;
 pub mod sending;
 pub mod services;
 pub mod settings;
+pub mod status_pages;
 pub mod supply;
 mod ui;
 mod ui_more;
@@ -399,7 +402,8 @@ pub(crate) enum Key {
     HostMetrics,
     Domains(String),
     DomainChanged(String),
-    Secrets(String),
+    /// Of an application, or of its project.
+    Secrets(String, bool),
     SecretChanged(String),
     /// Those of an application, in an environment.
     Variables(String, String),
@@ -509,7 +513,7 @@ pub(crate) enum Key {
     /// Of that database.
     DatabaseAddress(String),
     DatabaseChanged,
-    DatabaseFile,
+    FileToTake,
     BucketOrganizations,
     /// Those of an organisation.
     Buckets(String),
@@ -581,6 +585,10 @@ pub(crate) enum Key {
     RepositoryFound,
     /// The servers whose private repositories are read.
     RepositoryServers,
+    /// The registries whose private images are read.
+    Registries,
+    /// The account of one was given.
+    RegistryKept,
     Gone,
     /// The token of one was given.
     RepositoryToken,
@@ -764,6 +772,12 @@ pub struct Dashboard {
     pub domain_env: String,
     /// A secret being set: its name, its value (gone once sent).
     pub secret_form: (String, String),
+    /// The image of a new application.
+    pub image_form: images::ImageForm,
+    /// The accounts of the registries.
+    pub registry_form: registries::RegistryForm,
+    /// Those of the whole project of the application are shown.
+    pub secrets_of_project: bool,
     /// Its variables, in the environment shown.
     pub variables: Load<variables::Variables>,
     /// The environment they are of.
@@ -1040,6 +1054,9 @@ impl Dashboard {
             new_domain: String::new(),
             domain_env: "production".to_owned(),
             secret_form: (String::new(), String::new()),
+            image_form: images::ImageForm::default(),
+            registry_form: registries::RegistryForm::default(),
+            secrets_of_project: false,
             variables: Load::NotAsked,
             variables_env: "production".to_owned(),
             variable_form: variables::VariableForm::default(),
@@ -1279,6 +1296,8 @@ impl Dashboard {
         self.variables = Load::NotAsked;
         self.variable_form = variables::VariableForm::default();
         self.secrets = Load::NotAsked;
+        self.image_form = images::ImageForm::default();
+        self.registry_form = registries::RegistryForm::default();
         self.secret_form = (String::new(), String::new());
         self.users = Load::NotAsked;
         self.user_changed = None;
@@ -1469,6 +1488,7 @@ impl Dashboard {
             Screen::App(name) => {
                 self.app_tab = AppTab::Overview;
                 "production".clone_into(&mut self.variables_env);
+                self.secrets_of_project = false;
                 "production".clone_into(&mut self.domain_env);
                 self.variable_form = variables::VariableForm::default();
                 self.following = false;

@@ -156,6 +156,9 @@ pub struct AppDetail {
     /// Its project.
     #[serde(default)]
     pub project: Option<String>,
+    /// The image it is, when it has no repository.
+    #[serde(default)]
+    pub image: Option<crate::images::AppImage>,
 }
 
 /// An environment of an application.
@@ -564,15 +567,10 @@ pub struct SecretInfo {
 
 /// `v3 · 2 kept · build, run`.
 pub fn secret_line(secret: &SecretInfo) -> String {
-    let mut line = fill(
+    fill(
         t("v{} · {} kept"),
         &[&secret.version.to_string(), &secret.versions.to_string()],
-    );
-    if !secret.at.is_empty() {
-        line.push_str(" · ");
-        line.push_str(&secret.at.join(", "));
-    }
-    line
+    )
 }
 
 /// `1.5 GiB`, `320 MiB`, `12 KiB`, `800 B`.

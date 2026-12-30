@@ -2164,6 +2164,49 @@ pub struct AppEdition {
     pub created_at: DateTime<Utc>,
 }
 
+/// A page that says to everybody how some applications of an organisation go.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "status_pages")]
+pub struct StatusPage {
+    /// Its name, in its address.
+    #[memoire(primary_key)]
+    pub name: String,
+    /// The organisation.
+    #[memoire(index)]
+    pub organization: OrganizationId,
+    /// What it is called.
+    pub title: String,
+    /// The applications shown and how each is called there, as JSON.
+    pub apps: String,
+    /// What is said to everybody now.
+    pub notice: Option<String>,
+    /// Since when it is.
+    pub noticed_at: Option<DateTime<Utc>>,
+    /// When it changed.
+    pub updated_at: DateTime<Utc>,
+}
+
+/// The image an application is, when it is deployed from one that is already
+/// built instead of a repository.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "app_images")]
+pub struct AppImage {
+    /// The application.
+    #[memoire(primary_key)]
+    pub app: AppId,
+    /// The image (`ghost:5`): what it is now is looked for at each deployment.
+    pub image: String,
+    /// The port it listens on; without one, that it says.
+    pub port: Option<i64>,
+    /// The folders kept across its deployments beside those it says, as JSON.
+    pub folders: String,
+    /// Whether it is read with the account of its registry: chosen by who
+    /// manages the installation.
+    pub given: bool,
+    /// When it was chosen.
+    pub updated_at: DateTime<Utc>,
+}
+
 /// What an API token may not go beyond. Without one, it does what its user
 /// may.
 #[derive(Model, Debug, Clone, PartialEq)]

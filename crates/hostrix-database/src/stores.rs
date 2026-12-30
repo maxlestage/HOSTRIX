@@ -786,6 +786,7 @@ impl AppStore<'_> {
                         .filter(Execution::APP.eq(id))
                         .execute(tx)
                         .await?;
+                    AppImage::delete_by_key(tx, id).await?;
                     AppEdition::delete_many()
                         .filter(AppEdition::APP.eq(id))
                         .execute(tx)
@@ -981,6 +982,26 @@ impl IncidentStore<'_> {
             .into_iter()
             .filter(|incident| incident.ended_at.is_none_or(|ended| ended >= since))
             .collect())
+    }
+
+    /// Those of `apps` that were going on at some time since `since`, the
+    /// oldest first.
+    pub async fn of_apps(
+        &self,
+        apps: &[AppId],
+        since: DateTime<Utc>,
+    ) -> HostrixResult<Vec<IncidentRecord>> {
+        if apps.is_empty() {
+            return Ok(Vec::new());
+        }
+        let going_on = IncidentRecord::ENDED_AT.is_null();
+        IncidentRecord::query()
+            .filter(IncidentRecord::APP.is_in(apps.to_vec()))
+            .filter(going_on.or(IncidentRecord::ENDED_AT.ge(since)))
+            .order_by(IncidentRecord::ID.asc())
+            .all(self.0.db())
+            .await
+            .map_err(db_error)
     }
 
     /// What was done and said of these `incidents`, the oldest first.
@@ -1728,6 +1749,24 @@ impl EnvironmentStore<'_> {
             .first(self.0.db())
             .await
             .map_err(db_error)
+    }
+
+    /// The password the visitors of `id` are asked for: its own, or, for
+    /// the preview of a pull request, that of production. What is not to be
+    /// seen yet is not to be seen there either.
+    pub async fn asked(&self, id: EnvironmentId) -> HostrixResult<Option<SitePassword>> {
+        if let Some(own) = self.password(id).await? {
+            return Ok(Some(own));
+        }
+        let previews = PreviewStore(self.0);
+        let Some(preview) = previews.of_environment(id).await? else {
+            return Ok(None);
+        };
+        match self.production(preview.app).await {
+            Ok(production) => self.password(production.id).await,
+            Err(HostrixError::NotFound { .. }) => Ok(None),
+            Err(error) => Err(error),
+        }
     }
 
     /// `id` asks its visitors for the password of this `hash`, instead of the

@@ -88,6 +88,8 @@ impl Fake {
             ("/v1/me/push/test", "PushTested"),
             ("/v1/organizations/acme/members", "Member"),
             ("/v1/organizations/acme/invitations", "Invitation"),
+            ("/v1/organizations/acme/status-pages", "StatusPages"),
+            ("/v1/organizations/acme/status-pages/acme", "StatusPages"),
             ("/v1/audit?limit=50", "AuditEntry"),
             ("/v1/audit/integrity", "AuditIntegrity"),
             ("/v1/plugins", "Plugins"),
@@ -1595,6 +1597,14 @@ fn variables_are_written_here() {
     assert_eq!(d.variables, Load::NotAsked);
 }
 
+/// The first secret shown.
+fn listed_now(d: &Dashboard) -> model::SecretInfo {
+    let Load::Loaded(listed) = &d.secrets else {
+        panic!("not loaded: {:?}", d.secrets);
+    };
+    listed[0].clone()
+}
+
 #[test]
 fn secrets_are_set_and_their_value_is_not_kept() {
     let fake = server();
@@ -1621,11 +1631,9 @@ fn secrets_are_set_and_their_value_is_not_kept() {
         ("PUT", Some(r#"{"value":"tok-123"}"#))
     );
     assert!(matches!(&d.secrets, Load::Loaded(l) if l[0].name == "API_TOKEN"));
-    let Load::Loaded(listed) = &d.secrets else {
-        panic!("not loaded");
-    };
-    assert!(listed[0].revoked);
-    assert_eq!(model::secret_line(&listed[0]), "v1 · 1 kept · build, run");
+    let first = listed_now(&d);
+    assert!(first.revoked);
+    assert_eq!(model::secret_line(&first), "v1 · 1 kept");
     // An older server says neither: nothing is added.
     let older: model::SecretInfo =
         serde_json::from_value(serde_json::json!({"name": "A", "version": 2, "versions": 2}))
@@ -1643,6 +1651,41 @@ fn secrets_are_set_and_their_value_is_not_kept() {
     let sent = (sent.method, sent.body.as_deref().map(str::to_owned));
     assert_eq!(sent, ("POST", Some(r#"{"older":true}"#.to_owned())));
     assert!(matches!(&d.said, Some((false, text)) if text.contains("production")));
+    // A wrong value was set: the one before comes back.
+    fake.ok(
+        "/v1/apps/shop/secrets/API_TOKEN/restore",
+        serde_json::json!({"name": "API_TOKEN", "version": 2, "at": ["run"]}),
+    );
+    d.bring_secret_back("API_TOKEN");
+    let back = last_call(&fake, "/v1/apps/shop/secrets/API_TOKEN/restore");
+    assert_eq!((back.method, back.body.as_deref()), ("POST", Some("{}")));
+    frame(&ctx, &mut d);
+    // For the instances alone; then those that the project gives to all.
+    d.give_secret(&first, "build", false);
+    let sent = last_call(&fake, "/v1/apps/shop/secrets/API_TOKEN").body;
+    assert_eq!(sent.as_deref(), Some(r#"{"at":["run"]}"#));
+    let Load::Loaded(detail) = &mut d.app else {
+        panic!("not loaded")
+    };
+    (detail.organization, detail.project) = (Some("acme".into()), Some("a-long-name".into()));
+    let project = "/v1/organizations/acme/projects/a-long-name/secrets";
+    let theirs = serde_json::json!([{"name": "THE_TOKEN_OF_A_PRIVATE_REGISTRY", "version": 3,
+        "versions": 3, "replaced": 2, "updated_at": "2026-12-20T18:00:00Z", "updated_by": null,
+        "at": ["run"], "revoked": false}]);
+    fake.ok(project, theirs);
+    d.show_secrets_of(true);
+    frame(&ctx, &mut d);
+    let one = listed_now(&d);
+    d.give_secret(&one, "build", true);
+    let sent = last_call(&fake, &format!("{project}/{}", one.name));
+    assert_eq!(sent.body.as_deref(), Some(r#"{"at":["run","build"]}"#));
+    for lang in Lang::ALL {
+        d.set_lang(lang);
+        frame_at(&ctx, &mut d, 320.0);
+        let used = frame_at(&ctx, &mut d, 320.0);
+        assert!(used.max.x <= 320.5, "{lang:?}: {used:?}");
+    }
+    d.set_lang(Lang::En);
     // Nothing to send without a value.
     d.secret_form = ("OTHER".into(), String::new());
     let before = fake.asked.lock().unwrap().len();
@@ -1856,6 +1899,9 @@ fn every_text_has_its_french_and_its_spanish() {
         include_str!("buckets.rs"),
         include_str!("databases.rs"),
         include_str!("regions.rs"),
+        include_str!("registries.rs"),
+        include_str!("images.rs"),
+        include_str!("status_pages.rs"),
         include_str!("services.rs"),
         include_str!("approvals.rs"),
         include_str!("cluster.rs"),
@@ -3734,6 +3780,8 @@ fn github_is_connected_then_a_repository_deployed_from_a_phone() {
     fake.kept.lock().unwrap().replace("hxs_secret".into());
     fake.ok("/v1/github", none);
     fake.ok("/v1/repositories/servers", serde_json::json!([]));
+    let hub = serde_json::json!({ "registry": "docker.io", "user": "acme" });
+    fake.ok("/v1/registries", serde_json::json!([hub]));
     let mut dashboard = Dashboard::new(fake.clone());
     frame(&ctx, &mut dashboard);
     dashboard.open(Screen::Github);
@@ -3784,6 +3832,46 @@ fn github_is_connected_then_a_repository_deployed_from_a_phone() {
     dashboard.github_form.new_app = None;
     let used = frame_at(&ctx, &mut dashboard, 320.0);
     assert!(used.max.x <= 320.5, "{used:?}");
+    // An image already built, named after it.
+    dashboard.image_form.image = " ghcr.io/acme/My_Shop:1 ".into();
+    dashboard.image_form.folders = "/data /files".into();
+    dashboard.image_form.port = "8080".into();
+    fake.answer(
+        "/v1/apps",
+        Err(Failure {
+            status: 400,
+            message: serde_json::json!({ "detail": "not found" }).to_string(),
+        }),
+    );
+    dashboard.create_app_of_image();
+    frame_at(&ctx, &mut dashboard, 320.0);
+    let asked = serde_json::json!({ "name": "my-shop", "image": {
+        "image": "ghcr.io/acme/My_Shop:1", "folders": ["/data", "/files"], "port": 8080
+    }, "auto_deploy": false });
+    assert_eq!(sent(&fake, "/v1/apps"), asked);
+    assert!(!dashboard.image_form.image.is_empty() && !dashboard.github_form.sending);
+    // The account that reads the images of a registry.
+    let form = &mut dashboard.registry_form;
+    assert!(matches!(&form.known, Load::Loaded(known) if known.len() == 1));
+    let typed = [" ghcr.io/acme/base:1", "ada ", " ghp_1 "].map(str::to_owned);
+    [form.image, form.user, form.token] = typed;
+    let ours = serde_json::json!({ "registry": "ghcr.io", "user": "ada" });
+    fake.ok("/v1/registries", serde_json::json!([hub, ours]));
+    dashboard.give_registry_account();
+    assert!(dashboard.registry_form.token.is_empty());
+    frame_at(&ctx, &mut dashboard, 320.0);
+    assert_eq!(
+        sent(&fake, "/v1/registries"),
+        serde_json::json!({ "image": "ghcr.io/acme/base:1", "user": "ada", "token": "ghp_1" })
+    );
+    assert!(dashboard.registry_form.image.is_empty());
+    for lang in Lang::ALL {
+        dashboard.set_lang(lang);
+        frame_at(&ctx, &mut dashboard, 320.0);
+        let used = frame_at(&ctx, &mut dashboard, 320.0);
+        assert!(used.max.x <= 320.5, "{lang:?}: {used:?}");
+    }
+    dashboard.set_lang(Lang::En);
 
     // Back with the code: connected, and its page is shown first.
     let fake = server();

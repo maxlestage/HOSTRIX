@@ -531,6 +531,62 @@ mod images {
     }
 
     #[test]
+    fn a_build_is_given_its_secrets_and_leaves_none() {
+        let dir = project(&[
+            (
+                "package.json",
+                r#"{"scripts":{"build":"tsc","start":"node ."}}"#,
+            ),
+            ("package-lock.json", "{}"),
+        ]);
+        let plan = plan_for(dir.path()).unwrap();
+        let requests = requests(dir.path(), plan.stack);
+        let without = generate(&plan, &requests).unwrap();
+        assert!(!without.contains("--mount"), "{without}");
+        let text = crate::image::generate_with(&plan, &requests, &[("NPM_TOKEN", 3)]).unwrap();
+        let run = text.lines().find(|line| line.contains("npm ci")).unwrap();
+        assert!(
+            run.starts_with("RUN --mount=type=secret,id=NPM_TOKEN,mode=0444 trap "),
+            "{run}"
+        );
+        assert!(run.contains(": NPM_TOKEN 3; "), "{run}");
+
+        // Its commands, as a shell runs them.
+        let folder = tempfile::tempdir().unwrap();
+        let at = folder.path().display().to_string();
+        std::fs::write(
+            folder.path().join("KEY"),
+            "-----BEGIN-----\nabcdefghijklmnopqrst\n-----\n",
+        )
+        .unwrap();
+        std::fs::create_dir(folder.path().join("made")).unwrap();
+        let shell = |build: &str| {
+            let (_, command) = crate::image::given(build, &[("KEY", 1)], &format!("{at}/made"));
+            let command = command.replace("/run/secrets", &at);
+            let mut shell = std::process::Command::new("sh");
+            shell.args(["-c", &command]).current_dir(&at);
+            let done = shell.output().unwrap();
+            let said = String::from_utf8(done.stderr).unwrap();
+            (done.status.code(), said)
+        };
+        assert_eq!(
+            shell("test -n \"$KEY\" && echo '-----BEGIN-----' > made/a"),
+            (Some(0), String::new())
+        );
+        assert_eq!(shell("exit 7").0, Some(7));
+        assert_eq!(shell("false").0, Some(1));
+        assert_eq!(shell("true;").0, Some(0));
+        for writes in ["echo \"$KEY\" > made/b", "echo \"$KEY\" > made/b; exit 0"] {
+            let (code, said) = shell(writes);
+            assert!(
+                code == Some(1) && said.contains("the secret KEY into"),
+                "{said}"
+            );
+            assert!(!said.contains("abcdefghijkl"), "{said}");
+        }
+    }
+
+    #[test]
     fn a_dockerfile_is_written_from_the_plan() {
         let dir = project(&[
             (
@@ -779,7 +835,7 @@ mod images {
                 &plan,
                 &[],
                 "hostrix/a:1",
-                false,
+                &BuildAsked::default(),
                 &NullLogs,
             )
             .await?;
@@ -827,7 +883,7 @@ mod images {
             &plan,
             &[],
             "hostrix/a:1",
-            false,
+            &BuildAsked::default(),
             &NullLogs,
         )
         .await
@@ -851,7 +907,7 @@ mod images {
             &plan,
             &requests,
             "hostrix/b:1",
-            false,
+            &BuildAsked::default(),
             &NullLogs,
         )
         .await
@@ -882,9 +938,17 @@ mod images {
         let plan = plan_for(app.path()).unwrap();
         let logs = Lines::default();
         let tag = tag(AppId::new(), BuildId::new());
-        build(&engine, app.path(), &plan, &[], &tag, false, &logs)
-            .await
-            .unwrap();
+        build(
+            &engine,
+            app.path(),
+            &plan,
+            &[],
+            &tag,
+            &BuildAsked::default(),
+            &logs,
+        )
+        .await
+        .unwrap();
         let built = api.lock().unwrap().built.clone();
         assert_eq!(built[0].0, GENERATED);
         assert!(
@@ -1109,7 +1173,11 @@ async fn an_image_is_built_within_the_limits_of_builds() {
             memory_mib: Some(memory_mib),
             ..Default::default()
         };
-        let built = engine.build_within(context, "Dockerfile", "shop:1", limits, false, &NullLogs);
+        let asked = BuildAsked {
+            limits,
+            ..BuildAsked::default()
+        };
+        let built = engine.build_within(context, "Dockerfile", "shop:1", &asked, &NullLogs);
         built.await.unwrap();
         let asked = api.lock().unwrap().build_queries.last().unwrap().clone();
         assert!(asked.contains(wanted), "{wanted}: {asked}");

@@ -50,7 +50,8 @@ use std::time::{Duration, Instant};
 use hostrix_artifacts::ArtifactStore;
 use hostrix_build::{BuildLog, BuildStatus, Cancel, CommandStep, Pipeline, StepContext};
 use hostrix_buildpacks::{Toolbox, build_env, pipeline};
-use hostrix_container::{ContainerEngine, image};
+use hostrix_container::registries::Registries;
+use hostrix_container::{BuildAsked, BuildSecrets, ContainerEngine, image};
 use hostrix_contracts::access::{AccessPolicy, Doors, People};
 use hostrix_contracts::cloud::{
     LOCAL_REGION, RegionSpec, ResourceKind, ResourceStore as _, SERVER_NAME,
@@ -87,6 +88,7 @@ pub mod branches;
 pub mod cache;
 pub mod canary;
 pub mod environments;
+mod images;
 pub mod leak;
 pub mod mode;
 pub mod node;
@@ -195,6 +197,9 @@ pub struct Deployer {
     pub probe: Arc<dyn Probe>,
     /// The container engine, when the server has one.
     pub engine: Option<Arc<dyn ContainerEngine>>,
+    /// What reads the private images an application is made from, when it
+    /// was given its repository by who manages the installation.
+    pub registries: Option<Arc<Registries>>,
     /// The reverse proxy, once there is one (phase 14).
     pub proxy: Option<Arc<dyn Proxy>>,
     /// One deployment at a time per application.
@@ -269,10 +274,10 @@ fn no_repository(app: &str) -> HostrixError {
 
 /// Writes the files of `edition` in the new folder `dir`, as a checkout.
 async fn written(
-    edition: AppEdition,
+    files: hostrix_templates::service::Edition,
+    commit: String,
     dir: std::path::PathBuf,
 ) -> HostrixResult<hostrix_contracts::model::Checkout> {
-    let files = hostrix_templates::service::Edition::parse(&edition.content)?;
     let path = dir.clone();
     tokio::task::spawn_blocking(move || {
         std::fs::create_dir_all(&dir)?;
@@ -280,14 +285,19 @@ async fn written(
     })
     .await
     .map_err(|e| HostrixError::other(e.to_string()))??;
-    Ok(hostrix_contracts::model::Checkout {
+    Ok(fetched(commit, path))
+}
+
+/// What is in `path`, that no repository holds: the same `commit`, the same
+/// files.
+fn fetched(commit: String, path: std::path::PathBuf) -> hostrix_contracts::model::Checkout {
+    hostrix_contracts::model::Checkout {
         path,
         repository: "catalogue".into(),
-        // The same files, the same tree.
-        tree: edition.commit.clone(),
-        commit: edition.commit,
+        tree: commit.clone(),
+        commit,
         branch: None,
-    })
+    }
 }
 
 /// The address of an instance of this server.
@@ -817,7 +827,11 @@ impl Deployer {
             }
             (None, edition) => {
                 let edition = edition.ok_or_else(|| no_repository(&record.name))?;
-                written(edition, workspace.clone()).await?
+                let files = hostrix_templates::service::Edition::parse(&edition.content)?;
+                match self.written_image(app, &files, &workspace).await? {
+                    true => fetched(edition.commit, workspace.clone()),
+                    false => written(files, edition.commit, workspace.clone()).await?,
+                }
             }
         };
         t.done();
@@ -1025,8 +1039,8 @@ impl Deployer {
         };
         // The build sees the secrets given to the builds (the token of a
         // private registry…), decrypted only when something is built with
-        // commands; the log hides them. An image is built without any.
-        let mut build_secrets = if reused.is_none() && native {
+        // commands; the log hides them.
+        let mut build_secrets = if reused.is_none() {
             self.secrets_given(app, &place.name, Stage::Build).await?
         } else {
             Given::default()
@@ -1183,13 +1197,30 @@ impl Deployer {
             let engine = self.engine.as_ref().ok_or_else(|| {
                 HostrixError::Unavailable("no container engine is configured on this server".into())
             })?;
+            // Whoever writes a Dockerfile would read them all with it.
+            let given = match &record.repository {
+                Some(_) => self.stores.apps().repository_given(&record).await?,
+                None => {
+                    let its = self.stores.installations().image_of(app).await?;
+                    its.is_some_and(|its| its.given)
+                }
+            };
+            let registries = self.registries.as_ref().filter(|_| given);
             if let Err(error) = image::build(
                 engine.as_ref(),
                 &project,
                 &plan,
                 &requests,
                 &tag,
-                t.fresh,
+                &BuildAsked {
+                    limits: plan.build_limits,
+                    fresh: t.fresh,
+                    secrets: BuildSecrets(build_secrets.values.clone()),
+                    versions: (build_secrets.names.given.iter())
+                        .map(|(variable, (_, version))| (variable.clone(), *version))
+                        .collect(),
+                    logins: registries.map(|kept| kept.logins()).unwrap_or_default(),
+                },
                 &log,
             )
             .await
@@ -1738,7 +1769,10 @@ impl Deployer {
                             .await
                             .map_err(|error| not_given(error, repository, given))?
                     }
-                    None => self.edition_of(&record, None).await?.commit,
+                    None => match self.stores.installations().image_of(app).await? {
+                        Some(image) => self.newest_image(&image).await?,
+                        None => self.edition_of(&record, None).await?.commit,
+                    },
                 }
             }
         })
@@ -3048,7 +3082,7 @@ impl Deployer {
         environment: EnvironmentId,
         said: AccessPolicy,
     ) -> HostrixResult<AccessPolicy> {
-        let password = self.stores.environments().password(environment).await?;
+        let password = self.stores.environments().asked(environment).await?;
         Ok(match password {
             Some(_) if said.people.is_none() => AccessPolicy {
                 people: Some(People::Members),
@@ -3060,7 +3094,21 @@ impl Deployer {
     }
 
     /// The routes of `environment` are closed for works, opened again, or ask
-    /// for a password, as it was said, whatever runs behind.
+    /// for a password, as it was said, whatever runs behind. The previews
+    /// ask for what production does.
+    async fn doors_with_previews(&self, app: AppId, environment: &str) -> HostrixResult<()> {
+        self.doors_of(app, environment).await?;
+        if self.stores.environments().production(app).await?.name != environment {
+            return Ok(());
+        }
+        for preview in self.stores.previews().of_app(app).await? {
+            let preview = self.stores.environments().get(preview.environment).await?;
+            self.doors_of(app, &preview.name).await?;
+        }
+        Ok(())
+    }
+
+    /// The same, of this one only.
     async fn doors_of(&self, app: AppId, environment: &str) -> HostrixResult<()> {
         let Some(proxy) = &self.proxy else {
             return Ok(());
@@ -3836,7 +3884,9 @@ impl Deployer {
                                 true => Some(turn.lock().await),
                                 false => None,
                             };
-                            if let Err(error) = deployer.doors_of(app, &environment).await {
+                            if let Err(error) =
+                                deployer.doors_with_previews(app, &environment).await
+                            {
                                 tracing::warn!(%app, %environment, %error, "its door did not change");
                             }
                         }

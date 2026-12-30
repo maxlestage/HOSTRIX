@@ -1,7 +1,7 @@
 //! The routes of the applications.
 //!
 //! - `GET /v1/apps`: every application, by name (viewers and above).
-//! - `POST /v1/apps` `{name, repository?, branch?, auto_deploy?}`: a new
+//! - `POST /v1/apps` `{name, repository?, branch?, auto_deploy?, image?}`: a new
 //!   application, with its `production` environment (developers and above).
 //! - `GET /v1/apps/:id`: one application, by id or by name, with its
 //!   environments and domains.
@@ -129,6 +129,8 @@ struct AppDetail {
     organization: Option<String>,
     /// Its project.
     project: Option<String>,
+    /// The image it is, when it has no repository.
+    image: Option<crate::images::ImageView>,
     environments: Vec<EnvironmentView>,
     domains: Vec<DomainView>,
 }
@@ -364,6 +366,8 @@ struct NewAppBody {
     repository: Option<String>,
     branch: Option<String>,
     auto_deploy: Option<bool>,
+    /// An image already built, instead of a repository.
+    image: Option<crate::images::ImageView>,
 }
 
 async fn create_app(req: Request) -> Result<Response, ApiError> {
@@ -406,6 +410,13 @@ async fn create_app(req: Request) -> Result<Response, ApiError> {
         .into());
     }
     let who = caller.who.clone();
+    let image = match input.image {
+        Some(_) if input.repository.is_some() => {
+            return Err(HostrixError::invalid("say a repository or an image, not both").into());
+        }
+        Some(image) => Some(image.checked(&req, &caller).await?),
+        None => None,
+    };
     let mut new = NewApp::new(input.name.trim());
     new.repository = match input.repository {
         Some(typed) => Some(crate::repositories::tidy(&req, &typed)?),
@@ -420,9 +431,9 @@ async fn create_app(req: Request) -> Result<Response, ApiError> {
             new.branch = branch;
         }
     }
-    if let Some(auto_deploy) = input.auto_deploy {
-        new.auto_deploy = auto_deploy;
-    }
+    // An image is not that of who deploys it: a new one is put online by itself
+    // when it was asked.
+    new.auto_deploy = input.auto_deploy.unwrap_or(image.is_none());
     new.created_by = Some(who.user.id);
     let app = state(&req).stores.apps().create(new).await?;
     if let Some((_, project)) = &home
@@ -431,6 +442,12 @@ async fn create_app(req: Request) -> Result<Response, ApiError> {
         // No application left outside the project it was asked in.
         state(&req).stores.apps().delete(app.id).await?;
         return Err(refused.into());
+    }
+    if let Some((image, given)) = &image
+        && let Err(refused) = image.set(&req, app.id, *given).await
+    {
+        state(&req).stores.apps().delete(app.id).await?;
+        return Err(refused);
     }
     settle_repository(&req, &caller, &app).await?;
     // Its sub-domain under the base domain, routed from its first release.
@@ -453,6 +470,7 @@ async fn create_app(req: Request) -> Result<Response, ApiError> {
         serde_json::json!({
             "repository": app.repository,
             "branch": app.branch,
+            "image": image.as_ref().map(|(image, _)| image),
             "organization": home.as_ref().map(|(o, _)| &o.name),
             "project": home.as_ref().map(|(_, p)| &p.name),
         }),
@@ -491,13 +509,14 @@ async fn get_app(req: Request) -> Result<Json<AppDetail>, ApiError> {
     let mut places = Vec::new();
     for environment in &environments {
         let closed = stores.environments().closed(environment.id).await?;
-        let locked = stores.environments().password(environment.id).await?;
+        let locked = stores.environments().asked(environment.id).await?;
         places.push(EnvironmentView::new(environment, closed, locked));
     }
     Ok(Json(AppDetail {
         app: AppView::from(&app),
         organization,
         project,
+        image: crate::images::of(&req, &app).await?,
         environments: places,
         domains: domains
             .iter()

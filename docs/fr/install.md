@@ -216,6 +216,37 @@ branche déploie ensuite.
 - Il faut un administrateur (`manage_settings`) pour relier ou oublier ;
   `[github]` dans `hostrix.toml` donne une App à la place.
 
+### Une image déjà construite
+
+`ghost:5`, `ghcr.io/vous/shop:1`…, sans dépôt : sur la page **GitHub**, sous **Une
+image déjà construite**, donnez son nom (ou `hostrix create blog --image ghost:5`).
+
+- Le port et les dossiers qu'elle garde sont ceux que l'image dit ; les deux peuvent
+  être donnés en plus. Les dossiers sont des volumes, comme ceux de toute application.
+- Chaque déploiement prend ce que l'image est alors dans son registre, par son
+  empreinte : un retour en arrière démarre l'image même qui tournait avant. Un service
+  qui en publie une peut appeler l'[adresse qui déploie](operations.md) l'application.
+- **Mettre en ligne quand une nouvelle est publiée** (ou `hostrix set blog --auto-deploy
+  true`) : ce que l'image est devenue est cherché chaque heure ; une image qui ne répond pas
+  n'est pas mise en ligne, et un retour en arrière reste.
+- Une autre version (`ghost:6`) : dans ses **Réglages**, ou `hostrix image blog
+  ghost:6`, puis déployez.
+
+### Images privées
+
+Un Dockerfile qui part d'une image que tout le monde ne lit pas (`FROM
+ghcr.io/acme/base:1`), dans un conteneur : sur la page **GitHub**, sous **Images
+privées**, donnez le nom de l'image, et un compte de son registre avec un jeton qui
+ne fait que lire les images (Docker Hub aussi : `docker.io`, qui permet alors plus de
+téléchargements).
+
+- Essayé d'abord sur cette image, il est gardé dans `secrets/registry-logins.json`,
+  pour `hostrixd` seul, et va dans les sauvegardes scellées. Il y en a un par
+  registre, donné par un administrateur (`PUT /v1/registries`) ; **Oublier son
+  jeton** l'efface.
+- Il sert aux applications dont le dépôt a été donné par qui gère l'installation. Le
+  moteur seul le voit : aucune commande d'une construction, ni l'image.
+
 ### Un dépôt d'ailleurs
 
 Sans App GitHub, ou ailleurs que sur GitHub (GitLab, Codeberg, Bitbucket, votre

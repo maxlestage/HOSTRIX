@@ -44,6 +44,7 @@ use tokio::io::AsyncWriteExt as _;
 
 mod buildkit;
 pub mod image;
+pub mod registries;
 mod user;
 
 /// The default socket of the Docker Engine.
@@ -277,6 +278,24 @@ pub trait ContainerEngine: Send + Sync + std::fmt::Debug {
     /// Removes the images without a tag that no container uses; the bytes
     /// given back.
     async fn prune_images(&self) -> HostrixResult<u64>;
+    /// Asks the registry of `image` whether it is there, for `login` or for
+    /// anybody; nothing is fetched. What it is now: its digest.
+    async fn look(&self, image: &str, login: Option<&registries::Login>) -> HostrixResult<String> {
+        let _ = login;
+        Err(HostrixError::NotImplemented(format!(
+            "the registry of {image} is not asked here"
+        )))
+    }
+    /// The same as [`ContainerEngine::pull`], as `login`.
+    async fn pull_as(&self, image: &str, login: Option<&registries::Login>) -> HostrixResult<()> {
+        let _ = login;
+        self.pull(image).await
+    }
+    /// What an image that is here says of itself.
+    async fn declared(&self, image: &str) -> HostrixResult<Declared> {
+        let _ = image;
+        Ok(Declared::default())
+    }
     /// Builds the image `tag` from the tar `context`, with its `dockerfile`,
     /// writing the output of the build to `logs`. The base images are pulled
     /// again: a build takes their updates.
@@ -287,19 +306,16 @@ pub trait ContainerEngine: Send + Sync + std::fmt::Debug {
         tag: &str,
         logs: &dyn LogSink,
     ) -> HostrixResult<()>;
-    /// The same, within `limits` too: what the project asks for, when it is
-    /// less than what the engine allows; `fresh`, every command is run again
-    /// even when nothing changed.
+    /// The same, as it is `asked`.
     async fn build_within(
         &self,
         context: Vec<u8>,
         dockerfile: &str,
         tag: &str,
-        limits: hostrix_contracts::model::ResourceLimits,
-        fresh: bool,
+        asked: &BuildAsked,
         logs: &dyn LogSink,
     ) -> HostrixResult<()> {
-        let _ = (limits, fresh);
+        let _ = asked;
         self.build(context, dockerfile, tag, logs).await
     }
     /// Adds the instructions `more` to the image `tag`, that is there.
@@ -384,6 +400,47 @@ pub struct DockerEngine {
     arriving: Arriving,
     /// Its own client, for what its API does not limit.
     program: buildkit::Program,
+    /// What the build under way is given.
+    given: BuildSecrets,
+    /// What fetches the images it is made from.
+    logins: registries::Logins,
+}
+
+/// The secrets a build is given, by name: mounted while the commands that ask
+/// for them run (`RUN --mount=type=secret`), in no layer of the image.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct BuildSecrets(pub BTreeMap<String, String>);
+
+impl std::fmt::Debug for BuildSecrets {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_set().entries(self.0.keys()).finish()
+    }
+}
+
+/// What an image says of itself.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Declared {
+    /// The ports it listens on; that of its variable `PORT` alone, when it
+    /// has one.
+    pub ports: Vec<u16>,
+    /// The folders whose data has to outlive its containers.
+    pub volumes: Vec<String>,
+}
+
+/// How an image is built.
+#[derive(Debug, Clone, Default)]
+pub struct BuildAsked {
+    /// What the project asks for, when it is less than what the engine
+    /// allows.
+    pub limits: hostrix_contracts::model::ResourceLimits,
+    /// Every command is run again, even when nothing changed.
+    pub fresh: bool,
+    /// What it is given.
+    pub secrets: BuildSecrets,
+    /// The versions of these secrets, by name.
+    pub versions: BTreeMap<String, i64>,
+    /// What fetches the private images it is made from.
+    pub logins: registries::Logins,
 }
 
 /// What building an image may take, and for how long; nothing is said:
@@ -451,7 +508,7 @@ impl DockerEngine {
         let options = options.build();
         let mut progress = self.client().await.build_image(
             options,
-            None,
+            self.logins.credentials(),
             Some(bollard::body_full(context.into())),
         );
         let timeout = self.builds.timeout.unwrap_or(std::time::Duration::MAX);
@@ -550,6 +607,8 @@ impl DockerEngine {
                 docker: "docker".into(),
                 socket: path.to_owned(),
             },
+            given: BuildSecrets::default(),
+            logins: registries::Logins::default(),
         })
     }
 
@@ -694,7 +753,35 @@ impl ContainerEngine for DockerEngine {
     }
 
     async fn pull(&self, image: &str) -> HostrixResult<()> {
+        self.pull_as(image, None).await
+    }
+
+    async fn declared(&self, image: &str) -> HostrixResult<Declared> {
+        let none = None::<bollard::query_parameters::InspectImageOptions>;
+        let found = self.client().await.inspect_image(image, none).await;
+        let found = found.map_err(|e| docker_error(image, e))?;
+        let Some(config) = found.config else {
+            return Ok(Declared::default());
+        };
+        let env = config.env.unwrap_or_default();
+        let told = env.iter().find_map(|one| one.strip_prefix("PORT="));
+        let mut ports: Vec<u16> = match told.and_then(|port| port.parse().ok()) {
+            Some(port) => vec![port],
+            None => {
+                let all = config.exposed_ports.unwrap_or_default().into_iter();
+                all.filter_map(|port| port.strip_suffix("/tcp")?.parse().ok())
+                    .collect()
+            }
+        };
+        ports.sort_unstable();
+        let mut volumes: Vec<String> = config.volumes.unwrap_or_default().into_iter().collect();
+        volumes.sort_unstable();
+        Ok(Declared { ports, volumes })
+    }
+
+    async fn pull_as(&self, image: &str, login: Option<&registries::Login>) -> HostrixResult<()> {
         let _arriving = self.arriving.read().await;
+        let login = login.map(|login| login.credentials(registries::registry_of(image)));
         let (name, tag) = split_image(image);
         let mut options = CreateImageOptionsBuilder::default().from_image(name);
         if !tag.is_empty() {
@@ -703,7 +790,7 @@ impl ContainerEngine for DockerEngine {
         let mut progress = self
             .client()
             .await
-            .create_image(Some(options.build()), None, None);
+            .create_image(Some(options.build()), None, login);
         while let Some(step) = heard(image, SILENT, progress.next()).await? {
             let step = step.map_err(|e| docker_error(image, e))?;
             if let Some(detail) = step.error_detail {
@@ -714,6 +801,24 @@ impl ContainerEngine for DockerEngine {
             }
         }
         Ok(())
+    }
+
+    async fn look(&self, image: &str, login: Option<&registries::Login>) -> HostrixResult<String> {
+        let login = login.map(|login| login.credentials(registries::registry_of(image)));
+        let client = self.client().await;
+        let seen = client.inspect_registry_image(image, login).await;
+        let seen = seen.map_err(|error| match error {
+            // Told at length, and each registry in its own way.
+            bollard::errors::Error::DockerResponseServerError {
+                status_code: 401 | 403 | 404,
+                ..
+            } => {
+                HostrixError::not_found("image", format!("{image} (its registry does not show it)"))
+            }
+            other => docker_error(image, other),
+        })?;
+        let digest = seen.descriptor.digest;
+        digest.ok_or_else(|| HostrixError::Unavailable(format!("{image}: no digest was said")))
     }
 
     async fn bridge(&self) -> HostrixResult<Option<std::net::IpAddr>> {
@@ -1134,14 +1239,18 @@ impl ContainerEngine for DockerEngine {
         logs: &dyn LogSink,
     ) -> HostrixResult<()> {
         let _arriving = self.arriving.read().await;
-        if let Some(text) = buildkit::text_of(&context, dockerfile)?
-            && let Some(why) = buildkit::needs(&text)
-        {
-            let file = (dockerfile, text.as_str());
-            let program = &self.program;
-            return program
-                .build(context, file, &why, tag, &self.builds, logs)
-                .await;
+        if let Some(text) = buildkit::text_of(&context, dockerfile)? {
+            for line in buildkit::unheard(&text, &self.given) {
+                logs.line(&line);
+            }
+            if let Some(why) = buildkit::needs(&text) {
+                let file = (dockerfile, text.as_str());
+                let with = (&self.builds, &self.given, &self.logins);
+                return self
+                    .program
+                    .build(context, file, &why, tag, with, logs)
+                    .await;
+            }
         }
         self.build_from(context, dockerfile, tag, true, logs).await
     }
@@ -1151,13 +1260,14 @@ impl ContainerEngine for DockerEngine {
         context: Vec<u8>,
         dockerfile: &str,
         tag: &str,
-        limits: hostrix_contracts::model::ResourceLimits,
-        fresh: bool,
+        asked: &BuildAsked,
         logs: &dyn LogSink,
     ) -> HostrixResult<()> {
         let mut less = self.clone();
-        less.builds = less.builds.within(limits);
-        less.builds.fresh = fresh;
+        less.builds = less.builds.within(asked.limits);
+        less.builds.fresh = asked.fresh;
+        less.given = asked.secrets.clone();
+        less.logins = asked.logins.clone();
         less.build(context, dockerfile, tag, logs).await
     }
 
@@ -1192,7 +1302,10 @@ struct MemoryState {
     containers: BTreeMap<String, (ContainerSpec, ContainerInfo)>,
     next: u32,
     pulls: Vec<String>,
+    /// What the registries hold: the digest of each image, and what it says.
+    published: BTreeMap<String, (String, Declared)>,
     builds: Vec<(String, String, Vec<String>)>,
+    given: Vec<BuildSecrets>,
     paused: std::collections::BTreeSet<String>,
     /// The networks whose containers do not reach each other.
     apart: std::collections::BTreeSet<String>,
@@ -1215,6 +1328,12 @@ impl MemoryState {
 }
 
 impl MemoryEngine {
+    /// Has a registry hold `image`, that is `digest` and says `says`.
+    pub fn publish(&self, image: &str, digest: &str, says: Declared) {
+        let kept = (digest.to_owned(), says);
+        self.lock().published.insert(image.to_owned(), kept);
+    }
+
     /// An engine holding no image.
     pub fn new() -> Arc<Self> {
         Arc::new(MemoryEngine::default())
@@ -1251,6 +1370,11 @@ impl MemoryEngine {
     /// context.
     pub fn builds(&self) -> Vec<(String, String, Vec<String>)> {
         self.lock().builds.clone()
+    }
+
+    /// What each image was given to be built, in order.
+    pub fn given(&self) -> Vec<BuildSecrets> {
+        self.lock().given.clone()
     }
 
     /// The images pulled, in order.
@@ -1366,6 +1490,20 @@ impl ContainerEngine for MemoryEngine {
 
     async fn has_image(&self, image: &str) -> HostrixResult<bool> {
         Ok(self.lock().images.iter().any(|i| i == image))
+    }
+
+    async fn look(&self, image: &str, _: Option<&registries::Login>) -> HostrixResult<String> {
+        let state = self.lock();
+        let seen = state.published.get(image);
+        seen.map(|(digest, _)| digest.clone())
+            .ok_or_else(|| HostrixError::not_found("image", image))
+    }
+
+    async fn declared(&self, image: &str) -> HostrixResult<Declared> {
+        let state = self.lock();
+        let mut all = state.published.values();
+        let its = all.find(|(digest, _)| image.ends_with(digest.as_str()));
+        Ok(its.map(|(_, says)| says.clone()).unwrap_or_default())
     }
 
     async fn pull(&self, image: &str) -> HostrixResult<()> {
@@ -1545,6 +1683,18 @@ impl ContainerEngine for MemoryEngine {
             .builds
             .push((tag.to_owned(), dockerfile.to_owned(), files));
         Ok(())
+    }
+
+    async fn build_within(
+        &self,
+        context: Vec<u8>,
+        dockerfile: &str,
+        tag: &str,
+        asked: &BuildAsked,
+        logs: &dyn LogSink,
+    ) -> HostrixResult<()> {
+        self.lock().given.push(asked.secrets.clone());
+        self.build(context, dockerfile, tag, logs).await
     }
 
     async fn labelled(&self, key: &str) -> HostrixResult<Vec<ContainerInfo>> {

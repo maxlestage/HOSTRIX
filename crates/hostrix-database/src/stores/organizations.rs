@@ -193,6 +193,10 @@ impl OrganizationStore<'_> {
                         .filter(GrantRecord::TARGET.eq(id.to_string()))
                         .execute(tx)
                         .await?;
+                    StatusPage::delete_many()
+                        .filter(StatusPage::ORGANIZATION.eq(id))
+                        .execute(tx)
+                        .await?;
                     RecommendationRecord::delete_many()
                         .filter(RecommendationRecord::ORGANIZATION.eq(id))
                         .execute(tx)
@@ -311,6 +315,53 @@ impl OrganizationStore<'_> {
             })
             .await
             .map_err(db_error)
+    }
+
+    /// The status pages of `organization`, by name.
+    pub async fn status_pages(
+        &self,
+        organization: OrganizationId,
+    ) -> HostrixResult<Vec<StatusPage>> {
+        StatusPage::query()
+            .filter(StatusPage::ORGANIZATION.eq(organization))
+            .order_by(StatusPage::NAME.asc())
+            .all(self.0.db())
+            .await
+            .map_err(db_error)
+    }
+
+    /// The status page `name`.
+    pub async fn status_page(&self, name: &str) -> HostrixResult<Option<StatusPage>> {
+        StatusPage::find(self.0.db(), name.to_owned())
+            .await
+            .map_err(db_error)
+    }
+
+    /// Writes a status page, in place of the one its organisation had by this
+    /// name; whether there was one. The name of another organisation is taken.
+    pub async fn set_status_page(&self, mut page: StatusPage) -> HostrixResult<bool> {
+        check_name("page", &page.name)?;
+        page.title = check_title(&page.title, &page.name)?;
+        page.updated_at = self.0.now();
+        let done = match self.status_page(&page.name).await? {
+            Some(there) if there.organization != page.organization => {
+                return Err(HostrixError::Conflict(format!(
+                    "the name {} is taken: choose another",
+                    page.name
+                )));
+            }
+            Some(_) => page.update(self.0.db()).await.map(|_| true),
+            None => page.insert(self.0.db()).await.map(|_| false),
+        };
+        done.map_err(db_error)
+    }
+
+    /// Forgets the status page `name`.
+    pub async fn forget_status_page(&self, name: &str) -> HostrixResult<()> {
+        StatusPage::delete_by_key(self.0.db(), name.to_owned())
+            .await
+            .map_err(db_error)?;
+        Ok(())
     }
 
     /// The plain variables that `project` gives to all its applications.

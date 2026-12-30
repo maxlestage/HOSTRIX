@@ -246,10 +246,26 @@ pub struct AppDetail {
     pub organization: Option<String>,
     /// Its project.
     pub project: Option<String>,
+    /// The image it is, when it has no repository.
+    #[serde(default)]
+    pub image: Option<AppImage>,
     /// Its environments.
     pub environments: Vec<Environment>,
     /// Its domains.
     pub domains: Vec<Domain>,
+}
+
+/// An image already built, that an application is.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppImage {
+    /// As in a Dockerfile: `ghost:5`.
+    pub image: String,
+    /// The port it listens on; none: that the image says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
+    /// The folders kept across its deployments, beside those the image says.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub folders: Vec<String>,
 }
 
 /// An application to make.
@@ -272,6 +288,9 @@ pub struct NewApp {
     /// The project it goes in.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub project: Option<String>,
+    /// An image already built, instead of a repository.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub image: Option<AppImage>,
 }
 
 impl NewApp {
@@ -746,6 +765,39 @@ pub struct DatabaseExport {
     pub error: Option<String>,
     /// Until when it is kept.
     pub until: DateTime<Utc>,
+}
+
+/// The volumes of an application.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Volumes {
+    /// What they may hold together.
+    pub quota: VolumesQuota,
+    /// Each of them.
+    pub volumes: Vec<Volume>,
+}
+
+/// What the volumes of an application may hold together.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VolumesQuota {
+    /// The bytes they hold.
+    pub used: u64,
+    /// The bytes they may hold.
+    pub quota: u64,
+    /// `fine`, `near` or `over`.
+    pub level: String,
+}
+
+/// A volume.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Volume {
+    /// Its name.
+    pub name: String,
+    /// Where what runs has it, if it does.
+    pub path: Option<String>,
+    /// The bytes of its files.
+    pub bytes: u64,
+    /// How many files.
+    pub files: u64,
 }
 
 /// The address of a file, for whoever has it.
