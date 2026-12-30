@@ -30,18 +30,18 @@ use crate::audit::AuditEntry;
 use crate::models::{
     AccessRuleRecord, AddressToProve, AnomalyRecord, ApiToken, App, AppBackup, AppEdition, AppLink,
     AppProject, AppRepository, AppUsage, AuditCursor, AutoscalePolicy, BackupCheck, BackupPolicy,
-    BillingSettings, BudgetRecord, Build, BuildFingerprint, BuildParts, ClusterEvent, ClusterOrder,
-    ClusterRecord, CollectedAudit, CollectedEntry, ComplianceRecord, ContainmentRecord,
-    CreditRecord, DataKey, Deployment, Device, DiscountRecord, Domain, Environment,
-    EnvironmentSettings, Execution, GoneOrganization, GrantRecord, IncidentNote, IncidentRecord,
-    Installation, InstancePeak, Invitation, InvoiceRecord, NeedDecision, NodeChoice, NodeMachine,
-    NodeRecord, NodeSettings, ObjectKey, OperationRecord, Organization, PartList, PlanRecord,
-    Preview, Project, ProposalRecord, ProvedDomain, PushDevice, Quarantine, RecommendationRecord,
-    RecoveryCode, RecoveryObjective, RecoveryPoint, Release, RepairRecord, ResourceRecord, Role,
-    ScaleBounds, SecretEvent, SecretGiven, SecretRecord, SecretUse, SecurityIncident,
-    ServiceAccount, ServiceTrust, Session, SessionDevice, StoredObject, StrategyChoice,
-    SubscriptionRecord, TariffRecord, TokenLimit, UsageDay, User, UserIdentity, VolumeHome,
-    VolumeRestore, VulnerabilitiesTold, VulnerabilityWaiver, WebhookDelivery,
+    BillingSettings, BudgetRecord, Build, BuildFingerprint, BuildParts, ClosedSite, ClusterEvent,
+    ClusterOrder, ClusterRecord, CollectedAudit, CollectedEntry, ComplianceRecord,
+    ContainmentRecord, CreditRecord, DataKey, Deployment, Device, DiscountRecord, Domain,
+    Environment, EnvironmentSettings, Execution, GoneOrganization, GrantRecord, IncidentNote,
+    IncidentRecord, Installation, InstancePeak, Invitation, InvoiceRecord, NeedDecision,
+    NodeChoice, NodeMachine, NodeRecord, NodeSettings, ObjectKey, OperationRecord, Organization,
+    PartList, PlanRecord, Preview, Project, ProposalRecord, ProvedDomain, PushDevice, Quarantine,
+    RecommendationRecord, RecoveryCode, RecoveryObjective, RecoveryPoint, Release, RepairRecord,
+    ResourceRecord, Role, ScaleBounds, SecretEvent, SecretGiven, SecretRecord, SecretUse,
+    SecurityIncident, ServiceAccount, ServiceTrust, Session, SessionDevice, StoredObject,
+    StrategyChoice, SubscriptionRecord, TariffRecord, TokenLimit, UsageDay, User, UserIdentity,
+    VolumeHome, VolumeRestore, VulnerabilitiesTold, VulnerabilityWaiver, WebhookDelivery,
 };
 use crate::{Database, db_error};
 
@@ -277,6 +277,7 @@ pub fn changes() -> Vec<Change> {
         // Says that `fill` was done: it creates nothing.
         Change::expand(FILLED, "proofs_filled"),
         Change::expand(52, "node_choices").create_table::<NodeChoice>(),
+        Change::expand(53, "closed_sites").create_table::<ClosedSite>(),
     ]
 }
 

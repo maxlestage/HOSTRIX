@@ -374,6 +374,13 @@ async fn a_person_works_on_a_server_from_a_terminal() {
     );
     assert_eq!(run(&["scale", "shop"]).await.code, 2);
 
+    // Closed for works, then open.
+    let said = ok!("close", "shop", "--message", "Back at noon.").out;
+    assert!(said.contains("closed for works"), "{said}");
+    let shut = ok!("open", "shop").out;
+    assert_eq!(shut, "shop (production) is open\n");
+    assert_ne!(run(&["close", "shop", "--env", "nowhere"]).await.code, 0);
+
     // Logs, read and followed.
     let app: AppId = json[0]["id"].as_str().unwrap().parse().unwrap();
     served

@@ -535,6 +535,20 @@ What to know:
 - The calls between applications by the internal network do not pass by the
   proxy: `[network] between_apps` decides for them.
 
+## Closed for works
+
+*Close the site*, in the “Settings” tab of the application, `hostrix close shop --message "Back at
+noon."` or `PUT /v1/apps/:id/environments/:env/closed`: every address of the environment answers
+503 at once, with a page that says your message, or one that HOSTRIX writes in the language of the
+visitor. The instances go on running, a deployment changes nothing to it, and the search engines
+know that it is for a while. Its people still come in, by the link under the message (it needs the
+[public address of HOSTRIX](#reserved-to-its-people)), and programs with a key in
+`x-hostrix-token`. *Open it again*, or `hostrix open shop`, when the works are over.
+
+When HOSTRIX answers in the place of an application (nobody there, too slow, stopped, too many
+requests), a browser gets such a page too, in English, French or Spanish; a program gets a line of
+text, as before.
+
 ## What an instance receives
 
 - `PORT`: the port to listen on (on `127.0.0.1`); the proxy brings the traffic.

@@ -32,6 +32,7 @@ pub mod backups;
 pub mod bills;
 pub mod buckets;
 pub mod channels;
+pub mod closed;
 pub mod cluster;
 pub mod connect;
 pub mod copies;

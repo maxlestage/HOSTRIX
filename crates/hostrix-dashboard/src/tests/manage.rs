@@ -848,6 +848,29 @@ fn an_application_is_set_and_deleted_once_its_name_is_typed() {
             "memory_mib": 256, "env": { "LOG_LEVEL": "debug" } })
     );
     frame(&ctx, &mut d);
+    // Closed for works, then opened again.
+    let door = format!("{places}/production/closed");
+    let since = "2026-12-24T07:00:00Z";
+    let shut = serde_json::json!({ "message": "Back at noon.", "since": since });
+    fake.ok(&door, shut.clone());
+    let mut detail = detail;
+    detail.environments = vec![crate::model::Environment {
+        id: "env_1".into(),
+        name: "production".into(),
+        closed: serde_json::from_value(shut).unwrap(),
+    }];
+    d.app = Load::Loaded(detail);
+    narrow(&mut d, &ctx);
+    d.close_site("shop", "production", " Back at noon. ");
+    assert_eq!(
+        sent(&fake, "PUT", &door),
+        serde_json::json!({ "message": "Back at noon." })
+    );
+    frame(&ctx, &mut d);
+    fake.answer(&door, Ok(String::new()));
+    d.open_site("shop", "production");
+    assert_eq!(count(&fake, "DELETE", &door), 1);
+    frame(&ctx, &mut d);
     // In a container: confirmed first. Little by little, at the next version.
     let (mode, strategy) = ("/v1/apps/shop/mode", "/v1/apps/shop/strategy");
     d.settings.mode_wanted = Some(Some("container".into()));

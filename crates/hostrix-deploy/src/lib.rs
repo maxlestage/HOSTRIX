@@ -2439,7 +2439,10 @@ impl Deployer {
         if front.quiet {
             return Ok(routes);
         }
-        let production = self.stores.environments().production(app).await?.id;
+        let environments = self.stores.environments();
+        let production = environments.production(app).await?.id;
+        let closed = environments.closed(environment).await?;
+        let closed = closed.map(|closed| closed.message);
         // Those it may serve: a domain is not taken by asking for it.
         for domain in self.stores.domains().served(app).await? {
             if domain.environment != environment {
@@ -2469,6 +2472,7 @@ impl Deployer {
                 edge: front.edge.clone(),
                 access: front.access.clone(),
                 unlisted: environment != production,
+                closed: closed.clone(),
             });
         }
         Ok(routes)
@@ -2926,6 +2930,24 @@ impl Deployer {
                 .await?;
         }
         Ok(routed)
+    }
+
+    /// The routes of `environment` are closed for works or opened again, as
+    /// it was said, whatever runs behind.
+    async fn doors_of(&self, app: AppId, environment: &str) -> HostrixResult<()> {
+        let Some(proxy) = &self.proxy else {
+            return Ok(());
+        };
+        let place = self.stores.environments().named(app, environment).await?;
+        let closed = self.stores.environments().closed(place.id).await?;
+        let closed = closed.map(|closed| closed.message);
+        let domains = self.stores.domains().served(app).await?;
+        let theirs = domains.into_iter().filter(|d| d.environment == place.id);
+        let names: Vec<String> = theirs.map(|domain| domain.hostname).collect();
+        proxy.close(&names, closed).await?;
+        // The edges gave what they kept.
+        self.answers_changed(proxy.as_ref(), app).await;
+        Ok(())
     }
 
     fn alert(&self, app: AppId, severity: Severity, message: String) {
@@ -3522,6 +3544,7 @@ impl Deployer {
                 .kind("scale_requested")
                 .kind("crash_loop")
                 .kind("domain_changed")
+                .kind("site_changed")
                 .kind("app_deleted")
                 .kind("deploy_requested")
                 .kind("environment_deleted")
@@ -3636,6 +3659,27 @@ impl Deployer {
                     if let Err(error) = self.reroute(app).await {
                         tracing::warn!(%app, %error, "the routes did not follow the domains");
                     }
+                    continue;
+                }
+                if let (Some(app), EventKind::SiteChanged { environment, .. }) =
+                    (event.app, &event.kind)
+                {
+                    let deployer = self.clone();
+                    let environment = environment.clone();
+                    tokio::spawn(async move {
+                        // Now, and once more when nothing is being put online:
+                        // the routes of what was may have been written before.
+                        for again in [false, true] {
+                            let turn = deployer.turn_of(app);
+                            let _turn = match again {
+                                true => Some(turn.lock().await),
+                                false => None,
+                            };
+                            if let Err(error) = deployer.doors_of(app, &environment).await {
+                                tracing::warn!(%app, %environment, %error, "its door did not change");
+                            }
+                        }
+                    });
                     continue;
                 }
                 if let (Some(app), EventKind::CrashLoop { instance, .. }) = (event.app, &event.kind)

@@ -330,6 +330,11 @@ it publishes it as a GitHub release of this repository only when
   `DELETE /v1/repositories/servers/:server`.
 - **What failed, and why, from the phone**: the tab *Requests* of an application shows its last
   requests, the failed and the slow ones apart, each with the lines its logs have about it.
+- **A site closed for works** from the phone, with one's own message or one that HOSTRIX writes in
+  the language of the visitor; its people still come in, and it goes on running behind.
+  `hostrix close` and `hostrix open`; `PUT` and `DELETE /v1/apps/:id/environments/:env/closed`.
+- **Pages that a visitor understands** when an application does not answer, is stopped or starts:
+  in their language, on a phone too, instead of a line of technical English.
 - **A command run once, from the phone** (make an administrator, fill the database): *Run a
   command once*, on the *Executions* tab, with the release in production, its variables and its
   volumes; what it wrote is shown. `hostrix run shop …` waits for its end; `command` in

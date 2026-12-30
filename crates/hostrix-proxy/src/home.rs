@@ -70,6 +70,7 @@ impl HttpProxy {
             edge: Default::default(),
             access: Default::default(),
             unlisted: false,
+            closed: None,
         };
         let mut homes = self
             .homes

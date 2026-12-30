@@ -72,11 +72,13 @@ struct EnvironmentView {
     id: EnvironmentId,
     name: String,
     current_release: Option<ReleaseId>,
+    closed: Option<crate::environments::Closed>,
 }
 
-impl From<&Environment> for EnvironmentView {
-    fn from(env: &Environment) -> Self {
+impl EnvironmentView {
+    fn new(env: &Environment, closed: Option<hostrix_database::models::ClosedSite>) -> Self {
         Self {
+            closed: closed.map(Into::into),
             id: env.id,
             name: env.name.clone(),
             current_release: env.current_release,
@@ -473,11 +475,16 @@ async fn get_app(req: Request) -> Result<Json<AppDetail>, ApiError> {
         }
         None => (None, None),
     };
+    let mut places = Vec::new();
+    for environment in &environments {
+        let closed = stores.environments().closed(environment.id).await?;
+        places.push(EnvironmentView::new(environment, closed));
+    }
     Ok(Json(AppDetail {
         app: AppView::from(&app),
         organization,
         project,
-        environments: environments.iter().map(EnvironmentView::from).collect(),
+        environments: places,
         domains: domains.iter().map(DomainView::from).collect(),
     }))
 }

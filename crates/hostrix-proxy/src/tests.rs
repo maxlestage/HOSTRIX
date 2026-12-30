@@ -189,6 +189,7 @@ fn route(domain: &str, upstreams: &[SocketAddr]) -> Route {
         edge: Default::default(),
         access: Default::default(),
         unlisted: false,
+        closed: None,
     }
 }
 

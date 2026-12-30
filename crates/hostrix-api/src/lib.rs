@@ -932,6 +932,16 @@ pub const ROUTES: &[RouteSpec] = &[
         Access::Needs(Permission::Deploy),
     ),
     route(
+        "PUT",
+        "/v1/apps/:id/environments/:env/closed",
+        Access::Needs(Permission::Deploy),
+    ),
+    route(
+        "DELETE",
+        "/v1/apps/:id/environments/:env/closed",
+        Access::Needs(Permission::Deploy),
+    ),
+    route(
         "GET",
         "/v1/apps/:id/autoscaling",
         Access::Needs(Permission::ViewApps),

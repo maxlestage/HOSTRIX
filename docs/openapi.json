@@ -2711,6 +2711,23 @@
         ],
         "type": "object"
       },
+      "ClosedSite": {
+        "properties": {
+          "message": {
+            "description": "What its visitors read; empty: what HOSTRIX says by itself, in their language.",
+            "type": "string"
+          },
+          "since": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "message",
+          "since"
+        ],
+        "type": "object"
+      },
       "CloudCapacity": {
         "properties": {
           "limits": {
@@ -4282,6 +4299,16 @@
       },
       "Environment": {
         "properties": {
+          "closed": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ClosedSite"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "current_release": {
             "type": [
               "string",
@@ -4437,6 +4464,16 @@
         "properties": {
           "bounds": {
             "$ref": "#/components/schemas/ScaleBounds"
+          },
+          "closed": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ClosedSite"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "created_at": {
             "format": "date-time",
@@ -4646,6 +4683,7 @@
               "instance_restarting",
               "crash_loop",
               "domain_changed",
+              "site_changed",
               "certificate_issued",
               "backup_completed",
               "git_pushed",
@@ -18436,6 +18474,228 @@
           }
         },
         "summary": "Sets the bounds of an environment",
+        "tags": [
+          "apps"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "deploy",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "operator",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/apps/{id}/environments/{env}/closed": {
+      "delete": {
+        "description": "The end of the works; open already, nothing changes. Audited.",
+        "operationId": "openSite",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The environment, like `staging`",
+            "in": "path",
+            "name": "env",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Open"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Opens a site again",
+        "tags": [
+          "apps"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "deploy",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "operator",
+          "admin",
+          "owner"
+        ]
+      },
+      "put": {
+        "description": "Every address of the environment answers 503 at once, with a page in the language of the visitor that says `message`; its instances go on. The members of the application still come in, once signed in at `/.hostrix/door`, and programs with a key in `x-hostrix-token`. Closed already: the message changes. Audited.",
+        "operationId": "closeSite",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The environment, like `staging`",
+            "in": "path",
+            "name": "env",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "message": {
+                    "description": "What the visitors read; none: what HOSTRIX says by itself.",
+                    "maxLength": 300,
+                    "type": "string"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClosedSite"
+                }
+              }
+            },
+            "description": "Closed"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Closes a site for works",
         "tags": [
           "apps"
         ],

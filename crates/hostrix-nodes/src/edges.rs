@@ -420,7 +420,7 @@ impl Edges {
                 .map(|a| a.port())
                 .collect();
             let mut here = self.0.cluster.get().map(|c| c.behind(&edge.name, &ports));
-            if route.access.people.is_some() {
+            if route.access.people.is_some() || route.closed.is_some() {
                 // Who enters is asked here, at each request: the edge keeps
                 // nothing, and reaches no instance by itself.
                 here = None;
@@ -590,6 +590,10 @@ impl Proxy for Edges {
 
     async fn restore(&self, before: RouteChange) -> HostrixResult<()> {
         self.0.proxy.restore(before).await
+    }
+
+    async fn close(&self, domains: &[String], closed: Option<String>) -> HostrixResult<()> {
+        self.0.proxy.close(domains, closed).await
     }
 
     async fn serves_https(&self, domain: &str) -> bool {

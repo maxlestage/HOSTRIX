@@ -65,7 +65,7 @@ use futures_util::TryStreamExt as _;
 use std::collections::HashMap;
 
 use hostrix_contracts::access::{
-    COOKIES, Gate, KEY_HEADER, SAID_HEADERS, Verdict, Visit, without_ours,
+    COOKIES, DOOR, ENTER, Gate, KEY_HEADER, People, SAID_HEADERS, Verdict, Visit, without_ours,
 };
 use hostrix_contracts::edge::{CacheCounts, Purge};
 use hostrix_contracts::model::{AppTraffic, LATENCY_BUCKETS_MS, Route, RouteChange, UpstreamStats};
@@ -91,6 +91,7 @@ mod abuse;
 mod cache;
 mod home;
 mod origin;
+mod pages;
 mod routes;
 mod traffic;
 
@@ -284,8 +285,13 @@ impl hyper::body::Body for Slices {
 }
 
 /// Marks an answer the proxy made itself, not an instance.
-#[derive(Debug, Clone, Copy)]
-struct ByProxy;
+#[derive(Debug, Clone)]
+struct ByProxy {
+    /// What it says.
+    text: String,
+    /// Where the people of a site closed for works come in by.
+    door: Option<&'static str>,
+}
 
 /// The instance that answered.
 #[derive(Debug, Clone)]
@@ -305,7 +311,29 @@ fn page(status: StatusCode, text: &str) -> Response<Body> {
     response
         .headers_mut()
         .insert(header::SERVER, HeaderValue::from_static("hostrix"));
-    response.extensions_mut().insert(ByProxy);
+    response.extensions_mut().insert(ByProxy {
+        text: text.to_owned(),
+        door: None,
+    });
+    response
+}
+
+/// What the visitors of a site closed for works get: `message`, or what
+/// HOSTRIX says by itself.
+fn closed(message: &str, door: bool) -> Response<Body> {
+    let message = if message.is_empty() {
+        pages::CLOSED
+    } else {
+        message
+    };
+    let mut response = page(StatusCode::SERVICE_UNAVAILABLE, message);
+    response.extensions_mut().insert(ByProxy {
+        text: message.to_owned(),
+        door: door.then_some(DOOR),
+    });
+    let headers = response.headers_mut();
+    headers.insert(header::RETRY_AFTER, HeaderValue::from_static("600"));
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     response
 }
 
@@ -695,7 +723,12 @@ impl HttpProxy {
     /// Answers one request of the client at `peer`.
     pub async fn handle(&self, request: Request<Incoming>, peer: SocketAddr) -> Response<Body> {
         let request = request.map(|body| body.map_err(BoxError::from).boxed());
-        self.forward(request, peer).await
+        let reader = pages::Reader::of(request.method(), request.headers());
+        let response = self.forward(request, peer).await;
+        match reader {
+            Some(reader) => reader.page(response),
+            None => response,
+        }
     }
 
     async fn forward(&self, mut request: Request<Body>, peer: SocketAddr) -> Response<Body> {
@@ -919,8 +952,21 @@ impl HttpProxy {
         peer: SocketAddr,
     ) -> Result<Vec<(&'static str, String)>, Box<Response<Body>>> {
         let policy = &entry.route.access;
-        let Some(people) = policy.asks(request.uri().path()) else {
-            return Ok(Vec::new());
+        let path = request.uri().path();
+        let shut = entry.route.closed.as_deref();
+        // By the door, one comes back to the first page.
+        let by_door = path == DOOR;
+        let home = || {
+            let mut response = page(StatusCode::SEE_OTHER, "this way");
+            let to = HeaderValue::from_static("/");
+            response.headers_mut().insert(header::LOCATION, to);
+            Err(Box::new(response))
+        };
+        let asked = policy.asks(path);
+        // Closed for works, only its people come in.
+        let people = shut.map(|_| People::Members).or(asked);
+        let Some(people) = people.filter(|_| shut.is_some() || !by_door) else {
+            return if by_door { home() } else { Ok(Vec::new()) };
         };
         let headers = request.headers();
         let text = |name: HeaderName| headers.get(name).and_then(|v| v.to_str().ok());
@@ -929,6 +975,17 @@ impl HttpProxy {
             && upgrade_of(headers).is_none()
             && text(header::ACCEPT).is_some_and(|accept| accept.contains("text/html"))
             && text(mode).is_none_or(|mode| mode == "navigate");
+        let cookies = cookies_of(request);
+        let refused = |message| Err(Box::new(closed(message, self.gate.get().is_some())));
+        let at_door = by_door || path == ENTER;
+        if let Some(message) = shut {
+            // Who shows nothing is asked nothing.
+            let [door, _] = COOKIES[usize::from(https)];
+            let shows = headers.contains_key(KEY_HEADER) || cookie(&cookies, door).is_some();
+            if !at_door && !shows {
+                return refused(message);
+            }
+        }
         let visit = Visit {
             app: entry.route.app,
             people,
@@ -938,10 +995,11 @@ impl HttpProxy {
             path_and_query: request
                 .uri()
                 .path_and_query()
+                .filter(|_| !by_door)
                 .map_or("/", |p| p.as_str())
                 .to_owned(),
             page: page_asked,
-            cookies: cookies_of(request),
+            cookies,
             key: text(HeaderName::from_static(KEY_HEADER)).map(str::to_owned),
             from: peer.ip().to_canonical(),
         };
@@ -954,7 +1012,12 @@ impl HttpProxy {
             },
         };
         let mut response = match verdict {
-            Verdict::Enter(said) => return Ok(said),
+            Verdict::Enter(_) if by_door => return home(),
+            // Told of who comes only when it asked.
+            Verdict::Enter(said) => return Ok(asked.map(|_| said).unwrap_or_default()),
+            Verdict::Go { .. } | Verdict::Refuse { .. } if shut.is_some() && !at_door => {
+                return refused(shut.unwrap_or_default());
+            }
             Verdict::Go { to, cookie } => {
                 let mut response = page(StatusCode::SEE_OTHER, "sign in to HOSTRIX first");
                 if let Ok(to) = HeaderValue::from_str(&to) {
@@ -2077,6 +2140,13 @@ impl Proxy for HttpProxy {
 
     async fn restore(&self, before: RouteChange) -> HostrixResult<()> {
         self.routes.exchange(before);
+        Ok(())
+    }
+
+    async fn close(&self, domains: &[String], closed: Option<String>) -> HostrixResult<()> {
+        for domain in domains {
+            self.routes.close(domain, closed.as_deref());
+        }
         Ok(())
     }
 

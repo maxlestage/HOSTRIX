@@ -138,6 +138,18 @@ pub struct Environment {
     pub id: String,
     /// Its name.
     pub name: String,
+    /// Closed for works, when it is.
+    #[serde(default)]
+    pub closed: Option<Closed>,
+}
+
+/// An environment closed for works.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Closed {
+    /// What its visitors read.
+    pub message: String,
+    /// Since when.
+    pub since: String,
 }
 
 /// A deployment, as listed.

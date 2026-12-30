@@ -559,6 +559,8 @@ versions = [
       ["48.79" true false "Une commande se lance une fois depuis le téléphone (créer un administrateur, remplir la base), avec la version en production, et montre ce qu'elle a écrit ; `hostrix run` au terminal"]
       ["48.80" true false "Ce que HOSTRIX a réparé de lui-même se lit sur la page « À approuver »"]
       ["48.81" true false "Les moteurs de recherche ne montrent plus les préversions ni les environnements d'essai : seule la production se référence"]
+      ["48.82" true false "Un site se ferme pour travaux depuis le téléphone, avec votre message ; vous entrez toujours, et il se rouvre d'un geste"]
+      ["48.83" true false "Quand une application ne répond pas, le visiteur lit une page claire dans sa langue, plus une ligne technique en anglais"]
     ]]
   ]]
 ]

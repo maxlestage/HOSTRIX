@@ -21,6 +21,9 @@
 //! - `PUT /v1/apps/:id/environments/:env/bounds` `{min_instances,
 //!   max_instances}`: the fewest and the most instances it may run
 //!   (developers and above);
+//! - `PUT /v1/apps/:id/environments/:env/closed` `{message?}`: closes its
+//!   site for works, its visitors reading the message and its people still
+//!   coming in; `DELETE`: opens it again (developers and above);
 //! - `GET /v1/apps/:id/autoscaling`, `PUT` `{enabled, cpu_high_percent,
 //!   cpu_low_percent, out_after_secs, in_after_secs, cooldown_secs}`: how
 //!   production scales by itself, within its bounds (viewers; developers
@@ -36,7 +39,9 @@ use std::collections::BTreeMap;
 use chrono::{DateTime, Utc};
 use hostrix_contracts::events::{Event, EventKind};
 use hostrix_contracts::prelude::*;
-use hostrix_database::models::{AutoscalePolicy, Environment, EnvironmentSettings, ScaleBounds};
+use hostrix_database::models::{
+    AutoscalePolicy, ClosedSite, Environment, EnvironmentSettings, ScaleBounds,
+};
 use hostrix_permissions::{Permission, Place};
 use paquets::vitesse::{App, IntoResponse, Json, Request, Response};
 use serde::{Deserialize, Serialize};
@@ -95,6 +100,25 @@ struct EnvironmentView {
     created_at: DateTime<Utc>,
     settings: Settings,
     bounds: Bounds,
+    /// Why it is closed for works; none: it is open.
+    closed: Option<Closed>,
+}
+
+/// An environment closed for works.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct Closed {
+    /// What its visitors read; empty: what HOSTRIX says by itself.
+    message: String,
+    since: DateTime<Utc>,
+}
+
+impl From<ClosedSite> for Closed {
+    fn from(site: ClosedSite) -> Self {
+        Closed {
+            message: site.message,
+            since: site.since,
+        }
+    }
 }
 
 /// The fewest and the most instances of an environment.
@@ -132,6 +156,12 @@ async fn view(req: &Request, environment: &Environment) -> HostrixResult<Environ
         created_at: environment.created_at,
         settings: Settings::of(&settings),
         bounds: Bounds::of(&bounds),
+        closed: state(req)
+            .stores
+            .environments()
+            .closed(environment.id)
+            .await?
+            .map(Closed::from),
     })
 }
 
@@ -376,6 +406,54 @@ async fn set_bounds(req: Request) -> Result<Json<Bounds>, ApiError> {
     Ok(Json(Bounds::of(&saved)))
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Close {
+    /// What the visitors read.
+    #[serde(default)]
+    message: String,
+}
+
+async fn close_site(req: Request) -> Result<Json<Closed>, ApiError> {
+    let (who, app, environment) = on_environment(&req, Permission::Deploy).await?;
+    let input: Close = body(&req).await?;
+    let environments = state(&req).stores.environments();
+    let site = environments.close(environment.id, &input.message).await?;
+    let details = serde_json::json!({ "environment": environment.name, "message": site.message });
+    audit(&req, who.user.id, "environment.close", &app, details).await;
+    site_changed(&req, &app, &environment, true);
+    Ok(Json(site.into()))
+}
+
+async fn open_site(req: Request) -> Result<Response, ApiError> {
+    let (who, app, environment) = on_environment(&req, Permission::Deploy).await?;
+    let environments = state(&req).stores.environments();
+    let changed = environments.open(environment.id).await?;
+    let details = serde_json::json!({ "environment": environment.name });
+    audit(&req, who.user.id, "environment.open", &app, details).await;
+    if changed {
+        site_changed(&req, &app, &environment, false);
+    }
+    Ok(Response::new().status(204))
+}
+
+fn site_changed(
+    req: &Request,
+    app: &hostrix_database::models::App,
+    environment: &Environment,
+    closed: bool,
+) {
+    let state = state(req);
+    state.events.publish(Event::new(
+        state.stores.clock().as_ref(),
+        Some(app.id),
+        EventKind::SiteChanged {
+            environment: environment.name.clone(),
+            closed,
+        },
+    ));
+}
+
 /// What is true of automatic scaling on one server, said with each policy.
 pub const ONE_SERVER: &str = "Instances on one server share its CPU and memory: more instances help \
      an application that cannot use several cores by itself; they never make it highly available.";
@@ -516,6 +594,10 @@ pub fn routes(app: &mut App) {
         .doc(operation("POST", "/v1/apps/:id/environments/:env/scale"));
     app.put("/v1/apps/:id/environments/:env/bounds", set_bounds)
         .doc(operation("PUT", "/v1/apps/:id/environments/:env/bounds"));
+    app.put("/v1/apps/:id/environments/:env/closed", close_site)
+        .doc(operation("PUT", "/v1/apps/:id/environments/:env/closed"));
+    app.delete("/v1/apps/:id/environments/:env/closed", open_site)
+        .doc(operation("DELETE", "/v1/apps/:id/environments/:env/closed"));
     app.get("/v1/apps/:id/autoscaling", get_autoscaling)
         .doc(operation("GET", "/v1/apps/:id/autoscaling"));
     app.put("/v1/apps/:id/autoscaling", set_autoscaling)

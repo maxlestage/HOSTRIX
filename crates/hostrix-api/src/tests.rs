@@ -4601,6 +4601,7 @@ async fn the_requests_the_proxy_counted_for_an_application() {
             edge: Default::default(),
             access: Default::default(),
             unlisted: false,
+            closed: None,
         })
         .await
         .unwrap();
@@ -6178,6 +6179,7 @@ async fn what_answers_before_an_application_is_shown_and_emptied() {
             },
             access: Default::default(),
             unlisted: false,
+            closed: None,
         })
         .await
         .unwrap();
@@ -7587,6 +7589,23 @@ mod organizations {
                 .await,
             200
         );
+
+        // Closed for works, then open: who only looks does neither.
+        let door = "/v1/apps/store/environments/production/closed";
+        let said = serde_json::json!({ "message": " Back at noon. " });
+        let (status, shut) = w.call("PUT", door, ana, said).await;
+        assert_eq!((status, &shut["message"]), (200, &"Back at noon.".into()));
+        let (_, seen) = w.get("/v1/apps/store", ana).await;
+        assert_eq!(seen["environments"][0]["closed"], shut);
+        let (_, seen) = w.get("/v1/apps/store/environments", ana).await;
+        assert_eq!(seen[0]["closed"], shut);
+        let long = serde_json::json!({ "message": "x".repeat(301) });
+        assert_eq!(w.status("PUT", door, ana, long).await, 400);
+        let none = serde_json::json!({});
+        assert_eq!(w.status("DELETE", door, ana, none.clone()).await, 204);
+        assert_eq!(w.status("DELETE", door, ana, none).await, 204);
+        let (_, seen) = w.get("/v1/apps/store", ana).await;
+        assert_eq!(seen["environments"][0]["closed"], Value::Null);
 
         // No environment of its applications above two instances.
         let bounds = "/v1/apps/store/environments/production/bounds";
@@ -13277,6 +13296,7 @@ mod doors {
                 session_hours: None,
             },
             unlisted: false,
+            closed: None,
         };
         let instance = told().await.to_string();
         let with = |people| Route {
@@ -13414,6 +13434,54 @@ mod doors {
         );
         let wrong = get(at, "/orders", &[("x-hostrix-token", "hxt_x")]).await;
         assert_eq!(wrong.status, 401);
+
+        // Closed for works, whoever it asked before: its people come in, and
+        // it is not told who when it does not ask.
+        let shut = Route {
+            closed: Some("Back at <noon>.".into()),
+            ..with(None)
+        };
+        proxy.set_route(shut).await.unwrap();
+        for path in ["/", "/health", "/orders?page=2"] {
+            let answer = get(at, path, &[]).await;
+            assert_eq!(answer.status, 503, "{path}");
+            assert_eq!(answer.body, "Back at <noon>.\n");
+            assert_eq!(answer.headers["retry-after"], "600");
+            assert_eq!(answer.headers["cache-control"], "no-store");
+        }
+        let french = [PAGE, ("accept-language", "fr-FR,fr;q=0.9")];
+        let read = get(at, "/", &french).await;
+        assert_eq!(read.status, 503);
+        assert!(read.headers["content-type"].starts_with("text/html"));
+        assert!(read.body.contains("Back at &lt;noon&gt;."), "{}", read.body);
+        assert!(read.body.contains("Son équipe entre ici"));
+        assert!(read.body.contains("href=\"/.hostrix/door\""));
+        let someone = [PAGE, ("cookie", "hostrix_door=forged")];
+        assert_eq!(get(at, "/", &someone).await.status, 503);
+        let way = get(at, "/.hostrix/door", &[PAGE]).await;
+        assert_eq!(way.status, 303);
+        let to = &way.headers["location"];
+        assert!(to.contains("open=http%3A%2F%2FShop.example.com%3A8080%2F&"));
+        let theirs = [PAGE, ("cookie", door.as_str())];
+        let inside = get(at, "/orders", &theirs).await;
+        assert_eq!((inside.status, inside.told("x-hostrix-email")), (200, None));
+        let home = get(at, "/.hostrix/door", &theirs).await;
+        assert_eq!((home.status, &*home.headers["location"]), (303, "/"));
+        let program = get(at, "/orders", &[("x-hostrix-token", &key)]).await;
+        assert_eq!(program.status, 200);
+        // Nothing said: HOSTRIX says it.
+        proxy
+            .close(&["shop.example.com".to_owned()], Some(String::new()))
+            .await
+            .unwrap();
+        let read = get(at, "/", &french).await;
+        assert!(read.body.contains("Ce site est fermé pour travaux."));
+        // Open again.
+        proxy.set_route(with(None)).await.unwrap();
+        assert_eq!(get(at, "/", &[]).await.status, 200);
+        let home = get(at, "/.hostrix/door", &[PAGE]).await;
+        assert_eq!((home.status, &*home.headers["location"]), (303, "/"));
+        proxy.set_route(with(Some(People::Members))).await.unwrap();
 
         // The session ended: the application is closed within seconds.
         stores.sessions().revoke_all(viewer.id, None).await.unwrap();

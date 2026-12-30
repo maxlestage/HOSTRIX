@@ -552,6 +552,20 @@ Lo que hay que saber:
 - Las llamadas entre aplicaciones por la red interna no pasan por el proxy:
   `[network] between_apps` decide por ellas.
 
+## Cerrada por obras
+
+*Cerrar el sitio*, en la pestaña «Ajustes» de la aplicación, `hostrix close shop --message "De
+vuelta a mediodía."` o `PUT /v1/apps/:id/environments/:env/closed`: todas las direcciones del
+entorno responden 503 enseguida, con una página que dice su mensaje, o el que HOSTRIX escribe en el
+idioma del visitante. Las instancias siguen funcionando, un despliegue no cambia nada, y los
+buscadores saben que es pasajero. Los suyos siguen entrando, por el enlace bajo el mensaje (hace
+falta la [dirección pública de HOSTRIX](#reservada-a-los-suyos)), y los programas con una clave en
+`x-hostrix-token`. *Volver a abrirlo*, o `hostrix open shop`, cuando acaben las obras.
+
+Cuando HOSTRIX responde en lugar de una aplicación (nadie, demasiado lenta, detenida, demasiadas
+peticiones), un navegador recibe también una página así, en español, inglés o francés; un programa
+recibe una línea de texto, como antes.
+
 ## Lo que recibe una instancia
 
 - `PORT`: el puerto en el que escuchar (en `127.0.0.1`); el proxy trae el tráfico.

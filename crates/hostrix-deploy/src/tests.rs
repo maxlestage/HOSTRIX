@@ -2968,6 +2968,7 @@ async fn a_pull_request_gets_its_preview_until_it_is_closed_or_expires() {
     let mut world = world().await;
     let mut deployer = world.deployer.clone();
     deployer.previews = hostrix_deploy_previews();
+    deployer.proxy = Some(Arc::new(Routes::default()));
     let first = world.origin.commits.last().unwrap().clone();
 
     // Off: nothing.
@@ -3018,6 +3019,22 @@ async fn a_pull_request_gets_its_preview_until_it_is_closed_or_expires() {
         routes.iter().map(|r| r.unlisted).collect::<Vec<_>>()
     };
     assert_eq!(unlisted(environment.id).await, [true]);
+    // Closed for works: said to its routes, and to those that come after.
+    let environments = world.stores.environments();
+    let shut = async || {
+        let routes = deployer.proxy.as_ref().unwrap().routes().await.unwrap();
+        let route = routes.into_iter().find(|route| route.domain == url);
+        route.unwrap().closed
+    };
+    assert_eq!(shut().await, None);
+    environments.close(environment.id, "Works").await.unwrap();
+    deployer.doors_of(world.app, "preview-7").await.unwrap();
+    assert_eq!(shut().await.as_deref(), Some("Works"));
+    deployer.reroute(world.app).await.unwrap();
+    assert_eq!(shut().await.as_deref(), Some("Works"));
+    assert!(environments.open(environment.id).await.unwrap());
+    deployer.doors_of(world.app, "preview-7").await.unwrap();
+    assert_eq!(shut().await, None);
 
     // Pushed to: the same environment, the new commit, its time again.
     let second = world.origin.commit("VERSION", "2");

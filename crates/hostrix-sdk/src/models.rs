@@ -212,6 +212,18 @@ pub struct Environment {
     pub name: String,
     /// The release it runs.
     pub current_release: Option<String>,
+    /// Closed for works, when it is.
+    #[serde(default)]
+    pub closed: Option<ClosedSite>,
+}
+
+/// A site closed for works.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClosedSite {
+    /// What its visitors read; empty: what HOSTRIX says by itself.
+    pub message: String,
+    /// Since when.
+    pub since: DateTime<Utc>,
 }
 
 /// `GET /v1/apps/:id`.

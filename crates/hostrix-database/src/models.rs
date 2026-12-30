@@ -881,6 +881,23 @@ pub struct NodeChoice {
     pub updated_at: DateTime<Utc>,
 }
 
+/// An environment closed for works: its visitors read `message` until it is
+/// opened again.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "closed_sites")]
+pub struct ClosedSite {
+    /// The record.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// The environment.
+    #[memoire(unique)]
+    pub environment: EnvironmentId,
+    /// What they read; empty: what HOSTRIX says by itself.
+    pub message: String,
+    /// Since when.
+    pub since: DateTime<Utc>,
+}
+
 /// The repository an application may be fetched from with the rights of the
 /// GitHub App, by who could decide it. Another one is fetched as anybody
 /// does: the App reaches repositories not everybody here may read.

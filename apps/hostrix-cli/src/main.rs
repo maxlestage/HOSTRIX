@@ -428,6 +428,26 @@ enum Command {
         #[arg(long = "tag", value_name = "TAG")]
         tags: Vec<String>,
     },
+    /// Closes a site for works: its visitors read a message, its people still
+    /// come in.
+    Close {
+        /// The application.
+        app: String,
+        /// The environment.
+        #[arg(long, default_value = "production")]
+        env: String,
+        /// What the visitors read; HOSTRIX writes it unless you do.
+        #[arg(long, default_value = "")]
+        message: String,
+    },
+    /// Opens a site closed for works.
+    Open {
+        /// The application.
+        app: String,
+        /// The environment.
+        #[arg(long, default_value = "production")]
+        env: String,
+    },
     /// Gives an environment more or fewer instances, memory or CPU.
     Scale {
         /// The application.
@@ -1486,6 +1506,20 @@ async fn served(session: &Session, command: Command) -> Done {
             advice::estimate(&hostrix, out, &app, &env, &with).await
         }
         Command::Simulate(tried) => advice::simulate(&hostrix, out, tried).await,
+        Command::Close { app, env, message } => {
+            let closed = hostrix.close_site(&app, &env, &message).await?;
+            out.show(&closed, |_| {
+                format!(
+                    "{app} ({env}) is closed for works: `hostrix open {app}` when they are over\n"
+                )
+            })
+        }
+        Command::Open { app, env } => {
+            hostrix.open_site(&app, &env).await?;
+            out.show(&serde_json::json!({ "open": true }), |_| {
+                format!("{app} ({env}) is open\n")
+            })
+        }
         Command::Scale {
             app,
             env,

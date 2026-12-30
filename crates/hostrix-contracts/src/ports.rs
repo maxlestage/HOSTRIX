@@ -218,6 +218,18 @@ pub trait Proxy: Send + Sync {
         Ok(())
     }
 
+    /// Closes the routes of `domains` for works, their visitors reading
+    /// `closed`, or opens them again (`None`); the rest of each stays.
+    async fn close(&self, domains: &[String], closed: Option<String>) -> HostrixResult<()> {
+        for mut route in self.routes().await? {
+            if domains.contains(&route.domain) && route.closed != closed {
+                route.closed.clone_from(&closed);
+                self.set_route(route).await?;
+            }
+        }
+        Ok(())
+    }
+
     /// Whether it has a certificate to serve `domain` over HTTPS.
     async fn serves_https(&self, domain: &str) -> bool {
         let _ = domain;
@@ -337,6 +349,7 @@ mod tests {
                 edge: Default::default(),
                 access: Default::default(),
                 unlisted: false,
+                closed: None,
             })
             .await
             .unwrap();

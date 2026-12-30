@@ -564,6 +564,7 @@ async fn an_edge_answers_near_the_visitors() {
         edge: edge.clone(),
         access: Default::default(),
         unlisted: false,
+        closed: None,
     };
     let (shop, near, kept_here) = (AppId::new(), AppId::new(), AppId::new());
     edges

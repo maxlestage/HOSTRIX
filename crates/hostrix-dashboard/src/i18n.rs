@@ -1072,6 +1072,28 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
         "Publicar con cada envío",
     ),
     (
+        "Close it for works",
+        "Le fermer pour travaux",
+        "Cerrarla por obras",
+    ),
+    (
+        "Its visitors read a message, at once, and it goes on running behind. You still come in, by the link under the message.",
+        "Ses visiteurs lisent un message, aussitôt, et elle continue de tourner derrière. Vous entrez toujours, par le lien sous le message.",
+        "Sus visitantes leen un mensaje, enseguida, y sigue funcionando detrás. Usted sigue entrando, por el enlace bajo el mensaje.",
+    ),
+    (
+        "the message; nothing: HOSTRIX writes it",
+        "le message ; rien : HOSTRIX l'écrit",
+        "el mensaje; nada: lo escribe HOSTRIX",
+    ),
+    ("Close the site", "Fermer le site", "Cerrar el sitio"),
+    ("Open it again", "Le rouvrir", "Volver a abrirlo"),
+    (
+        "{}: closed for works since {}",
+        "{} : fermé pour travaux depuis le {}",
+        "{}: cerrado por obras desde el {}",
+    ),
+    (
         "Its other environments",
         "Ses autres environnements",
         "Sus otros entornos",

@@ -566,6 +566,21 @@ doit être sûre de qui vient vérifie la signature.
 - Les appels entre applications par le réseau interne ne passent pas par le
   proxy : `[network] between_apps` décide pour eux.
 
+## Fermée pour travaux
+
+*Fermer le site*, dans l'onglet « Réglages » de l'application, `hostrix close shop --message "De
+retour à midi."` ou `PUT /v1/apps/:id/environments/:env/closed` : toutes les adresses de
+l'environnement répondent 503 aussitôt, avec une page qui dit votre message, ou celui que HOSTRIX
+écrit dans la langue du visiteur. Les instances continuent de tourner, un déploiement n'y change
+rien, et les moteurs de recherche savent que c'est passager. Les siens entrent toujours, par le
+lien sous le message (il faut l'[adresse publique de HOSTRIX](#réservée-aux-siens)), et les
+programmes avec une clé dans `x-hostrix-token`. *Le rouvrir*, ou `hostrix open shop`, à la fin des
+travaux.
+
+Quand HOSTRIX répond à la place d'une application (personne, trop lente, arrêtée, trop de
+demandes), un navigateur reçoit aussi une telle page, en français, en anglais ou en espagnol ; un
+programme reçoit une ligne de texte, comme avant.
+
 ## Ce que reçoit une instance
 
 - `PORT` : le port d'écoute (sur `127.0.0.1`) ; le proxy amène le trafic. Dans un

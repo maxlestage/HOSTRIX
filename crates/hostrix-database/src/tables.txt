@@ -749,3 +749,7 @@
 52 node_choices.app Uuid, unique
 52 node_choices.nodes Bool
 52 node_choices.updated_at TimestampTz
+53 closed_sites.id BigInt, key, counted
+53 closed_sites.environment Uuid, unique
+53 closed_sites.message Text
+53 closed_sites.since TimestampTz

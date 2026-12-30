@@ -710,6 +710,10 @@ impl AppStore<'_> {
                             .filter(ScaleBounds::ENVIRONMENT.eq(environment))
                             .execute(tx)
                             .await?;
+                        ClosedSite::delete_many()
+                            .filter(ClosedSite::ENVIRONMENT.eq(environment))
+                            .execute(tx)
+                            .await?;
                         AutoscalePolicy::delete_many()
                             .filter(AutoscalePolicy::ENVIRONMENT.eq(environment))
                             .execute(tx)
@@ -1654,6 +1658,51 @@ impl EnvironmentStore<'_> {
         Ok(settings)
     }
 
+    /// Why `id` is closed for works, and since when; `None`: it is open.
+    pub async fn closed(&self, id: EnvironmentId) -> HostrixResult<Option<ClosedSite>> {
+        ClosedSite::query()
+            .filter(ClosedSite::ENVIRONMENT.eq(id))
+            .first(self.0.db())
+            .await
+            .map_err(db_error)
+    }
+
+    /// Closes `id` for works: its visitors read `message` (300 characters at
+    /// the most). Closed already, only the message changes.
+    pub async fn close(&self, id: EnvironmentId, message: &str) -> HostrixResult<ClosedSite> {
+        let message = message.trim();
+        let strange = |c: char| c.is_control() && c != '\n';
+        if message.chars().count() > MOST_SAID || message.contains(strange) {
+            return Err(HostrixError::invalid(format!(
+                "message: a text of {MOST_SAID} characters at the most"
+            )));
+        }
+        self.get(id).await?;
+        if let Some(mut closed) = self.closed(id).await? {
+            message.clone_into(&mut closed.message);
+            closed.update(self.0.db()).await.map_err(db_error)?;
+            return Ok(closed);
+        }
+        let mut closed = ClosedSite {
+            id: 0,
+            environment: id,
+            message: message.to_owned(),
+            since: self.0.now(),
+        };
+        closed.insert(self.0.db()).await.map_err(db_error)?;
+        Ok(closed)
+    }
+
+    /// Opens `id` again; `false`: it was open.
+    pub async fn open(&self, id: EnvironmentId) -> HostrixResult<bool> {
+        let gone = ClosedSite::delete_many()
+            .filter(ClosedSite::ENVIRONMENT.eq(id))
+            .execute(self.0.db())
+            .await
+            .map_err(db_error)?;
+        Ok(gone > 0)
+    }
+
     /// The fewest and the most instances of `id`; 1 and
     /// [`MAX_SCALE`] when nothing was said.
     pub async fn bounds(&self, id: EnvironmentId) -> HostrixResult<ScaleBounds> {
@@ -1850,6 +1899,10 @@ impl EnvironmentStore<'_> {
                         .await?;
                     ScaleBounds::delete_many()
                         .filter(ScaleBounds::ENVIRONMENT.eq(id))
+                        .execute(tx)
+                        .await?;
+                    ClosedSite::delete_many()
+                        .filter(ClosedSite::ENVIRONMENT.eq(id))
                         .execute(tx)
                         .await?;
                     AutoscalePolicy::delete_many()
@@ -3183,6 +3236,9 @@ pub fn check_secret_name(name: &str) -> HostrixResult<()> {
 /// reason, plain variables with valid names.
 /// The most instances an environment may run.
 pub const MAX_SCALE: i64 = 64;
+
+/// How many characters the visitors of a site closed for works may read.
+const MOST_SAID: usize = 300;
 
 fn check_settings(settings: &EnvironmentSettings) -> HostrixResult<()> {
     if let Some(branch) = &settings.branch {

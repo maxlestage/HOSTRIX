@@ -231,6 +231,7 @@ impl Edge {
                     // Asked at the server, which is all it reaches then.
                     access: Default::default(),
                     unlisted: false,
+                    closed: None,
                 },
             );
         }

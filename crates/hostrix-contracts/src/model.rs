@@ -379,6 +379,10 @@ pub struct Route {
     /// trial.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unlisted: bool,
+    /// What its visitors read while it is closed for works (nothing said:
+    /// an empty text); `None`: it is open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closed: Option<String>,
 }
 
 /// How a canary release takes the traffic: a share first, watched, then

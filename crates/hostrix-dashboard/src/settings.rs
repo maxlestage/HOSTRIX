@@ -272,6 +272,8 @@ pub struct Settings {
     pub on_nodes: Load<OnNodes>,
     /// Where its code comes from, and its environments.
     pub places: crate::places::Places,
+    /// The site being closed.
+    pub closing: crate::closed::Closing,
     /// Who has a role on it.
     pub access: Load<Vec<crate::people::Access>>,
     /// Who is about to have one.
@@ -486,6 +488,7 @@ pub(crate) fn page(d: &mut Dashboard, ui: &mut egui::Ui) {
     needs(d, ui, &app);
     crate::places::source(d, ui, &app);
     crate::places::others(d, ui, &app);
+    crate::closed::section(d, ui, &app);
     autoscale(d, ui, &app);
     how_it_runs(d, ui, &app);
     where_it_runs(d, ui, &app);
