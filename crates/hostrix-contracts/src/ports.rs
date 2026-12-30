@@ -11,6 +11,7 @@ use std::path::Path;
 
 use async_trait::async_trait;
 
+use crate::access::Doors;
 use crate::model::{
     Detection, ExecutionMode, HealthCheck, HealthReport, InstanceSpec, InstanceStatus, Route,
     RouteChange,
@@ -218,12 +219,11 @@ pub trait Proxy: Send + Sync {
         Ok(())
     }
 
-    /// Closes the routes of `domains` for works, their visitors reading
-    /// `closed`, or opens them again (`None`); the rest of each stays.
-    async fn close(&self, domains: &[String], closed: Option<String>) -> HostrixResult<()> {
+    /// Who enters by the routes of `domains` from now on; the rest of each
+    /// stays.
+    async fn doors(&self, domains: &[String], doors: Doors) -> HostrixResult<()> {
         for mut route in self.routes().await? {
-            if domains.contains(&route.domain) && route.closed != closed {
-                route.closed.clone_from(&closed);
+            if domains.contains(&route.domain) && doors.put_on(&mut route) {
                 self.set_route(route).await?;
             }
         }

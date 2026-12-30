@@ -12,6 +12,7 @@ description = "HOSTRIX HTTP API: Paquets server, uniform JSON errors, versioned 
 async-trait = { workspace = true }
 futures-util = { workspace = true }
 getrandom = { workspace = true }
+hmac = { workspace = true }
 sha2 = { workspace = true }
 hostrix-compute = { workspace = true }
 hostrix-contracts = { workspace = true }

@@ -24,6 +24,9 @@
 //! - `PUT /v1/apps/:id/environments/:env/closed` `{message?}`: closes its
 //!   site for works, its visitors reading the message and its people still
 //!   coming in; `DELETE`: opens it again (developers and above);
+//! - `PUT /v1/apps/:id/environments/:env/password` `{password}`: asks its
+//!   visitors for this password; `DELETE`: for none any more (developers and
+//!   above);
 //! - `GET /v1/apps/:id/autoscaling`, `PUT` `{enabled, cpu_high_percent,
 //!   cpu_low_percent, out_after_secs, in_after_secs, cooldown_secs}`: how
 //!   production scales by itself, within its bounds (viewers; developers
@@ -39,6 +42,7 @@ use std::collections::BTreeMap;
 use chrono::{DateTime, Utc};
 use hostrix_contracts::events::{Event, EventKind};
 use hostrix_contracts::prelude::*;
+use hostrix_core::secret::Secret;
 use hostrix_database::models::{
     AutoscalePolicy, ClosedSite, Environment, EnvironmentSettings, ScaleBounds,
 };
@@ -102,6 +106,8 @@ struct EnvironmentView {
     bounds: Bounds,
     /// Why it is closed for works; none: it is open.
     closed: Option<Closed>,
+    /// Since when it asks its visitors for a password; none: it does not.
+    locked_since: Option<DateTime<Utc>>,
 }
 
 /// An environment closed for works.
@@ -162,6 +168,12 @@ async fn view(req: &Request, environment: &Environment) -> HostrixResult<Environ
             .closed(environment.id)
             .await?
             .map(Closed::from),
+        locked_since: state(req)
+            .stores
+            .environments()
+            .password(environment.id)
+            .await?
+            .map(|asked| asked.since),
     })
 }
 
@@ -437,6 +449,56 @@ async fn open_site(req: Request) -> Result<Response, ApiError> {
     Ok(Response::new().status(204))
 }
 
+/// The shortest password of a site: only its page tries them, a few at a
+/// time.
+const SITE_PASSWORD: usize = 6;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Lock {
+    /// What its visitors type.
+    password: Secret<String>,
+}
+
+#[derive(Serialize)]
+struct Locked {
+    locked_since: DateTime<Utc>,
+}
+
+async fn lock_site(req: Request) -> Result<Json<Locked>, ApiError> {
+    let (who, app, environment) = on_environment(&req, Permission::Deploy).await?;
+    let input: Lock = body(&req).await?;
+    let password = input.password.expose().trim();
+    if password.chars().count() < SITE_PASSWORD || password.contains(char::is_control) {
+        return Err(ApiError(HostrixError::invalid(format!(
+            "password: {SITE_PASSWORD} characters at the least"
+        ))));
+    }
+    let hash = hostrix_auth::hash_password(password).await?;
+    let environments = state(&req).stores.environments();
+    let asked = environments.lock(environment.id, hash).await?;
+    let details = serde_json::json!({ "environment": environment.name });
+    audit(&req, who.user.id, "environment.lock", &app, details).await;
+    let closed = environments.closed(environment.id).await?.is_some();
+    site_changed(&req, &app, &environment, closed);
+    Ok(Json(Locked {
+        locked_since: asked.since,
+    }))
+}
+
+async fn unlock_site(req: Request) -> Result<Response, ApiError> {
+    let (who, app, environment) = on_environment(&req, Permission::Deploy).await?;
+    let environments = state(&req).stores.environments();
+    let changed = environments.unlock(environment.id).await?;
+    let details = serde_json::json!({ "environment": environment.name });
+    audit(&req, who.user.id, "environment.unlock", &app, details).await;
+    if changed {
+        let closed = environments.closed(environment.id).await?.is_some();
+        site_changed(&req, &app, &environment, closed);
+    }
+    Ok(Response::new().status(204))
+}
+
 fn site_changed(
     req: &Request,
     app: &hostrix_database::models::App,
@@ -598,6 +660,13 @@ pub fn routes(app: &mut App) {
         .doc(operation("PUT", "/v1/apps/:id/environments/:env/closed"));
     app.delete("/v1/apps/:id/environments/:env/closed", open_site)
         .doc(operation("DELETE", "/v1/apps/:id/environments/:env/closed"));
+    app.put("/v1/apps/:id/environments/:env/password", lock_site)
+        .doc(operation("PUT", "/v1/apps/:id/environments/:env/password"));
+    app.delete("/v1/apps/:id/environments/:env/password", unlock_site)
+        .doc(operation(
+            "DELETE",
+            "/v1/apps/:id/environments/:env/password",
+        ));
     app.get("/v1/apps/:id/autoscaling", get_autoscaling)
         .doc(operation("GET", "/v1/apps/:id/autoscaling"));
     app.put("/v1/apps/:id/autoscaling", set_autoscaling)

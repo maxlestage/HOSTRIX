@@ -757,3 +757,7 @@
 54 forwarded_domains.domain Uuid, unique
 54 forwarded_domains.app Uuid, indexed
 54 forwarded_domains.target Text
+55 site_passwords.id BigInt, key, counted
+55 site_passwords.environment Uuid, unique
+55 site_passwords.hash Text
+55 site_passwords.since TimestampTz

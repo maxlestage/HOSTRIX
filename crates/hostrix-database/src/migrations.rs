@@ -40,9 +40,9 @@ use crate::models::{
     Quarantine, RecommendationRecord, RecoveryCode, RecoveryObjective, RecoveryPoint, Release,
     RepairRecord, ResourceRecord, Role, ScaleBounds, SecretEvent, SecretGiven, SecretRecord,
     SecretUse, SecurityIncident, ServiceAccount, ServiceTrust, Session, SessionDevice,
-    StoredObject, StrategyChoice, SubscriptionRecord, TariffRecord, TokenLimit, UsageDay, User,
-    UserIdentity, VolumeHome, VolumeRestore, VulnerabilitiesTold, VulnerabilityWaiver,
-    WebhookDelivery,
+    SitePassword, StoredObject, StrategyChoice, SubscriptionRecord, TariffRecord, TokenLimit,
+    UsageDay, User, UserIdentity, VolumeHome, VolumeRestore, VulnerabilitiesTold,
+    VulnerabilityWaiver, WebhookDelivery,
 };
 use crate::{Database, db_error};
 
@@ -280,6 +280,7 @@ pub fn changes() -> Vec<Change> {
         Change::expand(52, "node_choices").create_table::<NodeChoice>(),
         Change::expand(53, "closed_sites").create_table::<ClosedSite>(),
         Change::expand(54, "forwarded_domains").create_table::<ForwardedDomain>(),
+        Change::expand(55, "site_passwords").create_table::<SitePassword>(),
     ]
 }
 

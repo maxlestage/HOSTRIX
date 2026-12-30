@@ -215,6 +215,16 @@ pub struct Environment {
     /// Closed for works, when it is.
     #[serde(default)]
     pub closed: Option<ClosedSite>,
+    /// Since when it asks its visitors for a password, when it does.
+    #[serde(default)]
+    pub locked_since: Option<DateTime<Utc>>,
+}
+
+/// A site that asks its visitors for a password.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LockedSite {
+    /// Since when.
+    pub locked_since: DateTime<Utc>,
 }
 
 /// A site closed for works.

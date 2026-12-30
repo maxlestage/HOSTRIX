@@ -349,6 +349,8 @@ Sin él, la respuesta es 403, exista o no la aplicación.
 | `PUT /v1/apps/:id/environments/:env/bounds` | deploy |
 | `PUT /v1/apps/:id/environments/:env/closed` | deploy |
 | `DELETE /v1/apps/:id/environments/:env/closed` | deploy |
+| `PUT /v1/apps/:id/environments/:env/password` | deploy |
+| `DELETE /v1/apps/:id/environments/:env/password` | deploy |
 | `GET /v1/apps/:id/autoscaling` | view_apps |
 | `PUT /v1/apps/:id/autoscaling` | deploy |
 | `GET /v1/apps/:id/nodes` | view_apps |

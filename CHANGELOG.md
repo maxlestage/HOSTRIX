@@ -330,6 +330,9 @@ it publishes it as a GitHub release of this repository only when
   `DELETE /v1/repositories/servers/:server`.
 - **What failed, and why, from the phone**: the tab *Requests* of an application shows its last
   requests, the failed and the slow ones apart, each with the lines its logs have about it.
+- **A site is shown to whoever has its password**, without an account: from the phone,
+  `hostrix lock` or `PUT /v1/apps/:id/environments/:env/password`. A page asks for it in the
+  language of the visitor; the people of the application still come in as themselves.
 - **A database hosted elsewhere comes here by its address**: PostgreSQL, MariaDB and MySQL, whole,
   in an empty database, from the phone, `hostrix databases import` or
   `POST /v1/organizations/:org/databases/:database/import`. The other one is only read, and what

@@ -448,6 +448,23 @@ enum Command {
         #[arg(long, default_value = "production")]
         env: String,
     },
+    /// Asks the visitors of a site for a password: whoever knows it comes in,
+    /// without an account. It is asked for here, or read from the input.
+    Lock {
+        /// The application.
+        app: String,
+        /// The environment.
+        #[arg(long, default_value = "production")]
+        env: String,
+    },
+    /// Asks the visitors of a site for no password any more.
+    Unlock {
+        /// The application.
+        app: String,
+        /// The environment.
+        #[arg(long, default_value = "production")]
+        env: String,
+    },
     /// Gives an environment more or fewer instances, memory or CPU.
     Scale {
         /// The application.
@@ -1529,6 +1546,22 @@ async fn served(session: &Session, command: Command) -> Done {
             hostrix.open_site(&app, &env).await?;
             out.show(&serde_json::json!({ "open": true }), |_| {
                 format!("{app} ({env}) is open\n")
+            })
+        }
+        Command::Lock { app, env } => {
+            let password = ask("The password its visitors will type", true)?;
+            let locked = hostrix.lock_site(&app, &env, &password).await?;
+            out.show(&locked, |_| {
+                format!(
+                    "{app} ({env}) asks its visitors for this password: `hostrix unlock {app}` \
+                     to ask for none\n"
+                )
+            })
+        }
+        Command::Unlock { app, env } => {
+            hostrix.unlock_site(&app, &env).await?;
+            out.show(&serde_json::json!({ "locked": false }), |_| {
+                format!("{app} ({env}) asks its visitors for no password\n")
             })
         }
         Command::Scale {

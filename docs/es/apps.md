@@ -552,6 +552,21 @@ Lo que hay que saber:
 - Las llamadas entre aplicaciones por la red interna no pasan por el proxy:
   `[network] between_apps` decide por ellas.
 
+### Una contraseña para sus visitantes
+
+Para enseñar un sitio a un cliente antes de que esté listo, sin crearle una cuenta: *Una contraseña
+para sus visitantes*, en la pestaña «Ajustes» de la aplicación, `hostrix lock shop`, o
+`PUT /v1/apps/:id/environments/:env/password`. Todos los demás leen una página que la pide, en su
+idioma; quien la escribe entra durante treinta días (`access.session_hours`, cuando el proyecto lo
+dice). `hostrix unlock shop` vuelve a abrir el sitio.
+
+- Es para un entorno: la producción antes de su apertura, una prueba, una vista previa.
+- Los suyos siguen entrando con su nombre, por el enlace bajo la página, y los programas con una clave.
+- Otra contraseña: se vuelve a pedir a todos, en unos segundos. Se guarda cifrada con un resumen:
+  nadie la relee, ni siquiera usted. Diez incorrectas desde una dirección, y espera.
+- Con `[access]` también, quien tiene la contraseña entra **además** de los que nombra, y a la
+  aplicación no se le habla de nadie (sin `X-Hostrix-User`).
+
 ## Cerrada por obras
 
 *Cerrar el sitio*, en la pestaña «Ajustes» de la aplicación, `hostrix close shop --message "De

@@ -1140,6 +1140,31 @@ impl Client {
             .map(drop)
     }
 
+    /// Asks the visitors of an environment for `password`: whoever knows it
+    /// comes in, without an account.
+    pub async fn lock_site(
+        &self,
+        app: &str,
+        environment: &str,
+        password: &str,
+    ) -> Result<models::LockedSite> {
+        self.call(
+            Method::PUT,
+            &["v1", "apps", app, "environments", environment, "password"],
+            &[],
+            Some(&serde_json::json!({ "password": password })),
+        )
+        .await
+    }
+
+    /// Asks them for none any more.
+    pub async fn unlock_site(&self, app: &str, environment: &str) -> Result<()> {
+        let path = ["v1", "apps", app, "environments", environment, "password"];
+        self.send(Method::DELETE, &path, &[], NOTHING)
+            .await
+            .map(drop)
+    }
+
     /// The variables of an environment written in HOSTRIX: the secrets
     /// without their value.
     pub async fn variables(&self, app: &str, environment: &str) -> Result<Variables> {

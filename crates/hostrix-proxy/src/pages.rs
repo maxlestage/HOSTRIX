@@ -3,13 +3,15 @@
 
 use http::{HeaderMap, HeaderValue, Method, Response, StatusCode, header};
 
+use hostrix_contracts::access::ENTER;
+
 use crate::{Body, ByProxy, full};
 
 /// The languages these pages speak: the first is for everybody else.
 const LANGS: [&str; 3] = ["en", "fr", "es"];
 
 /// What the proxy says, and how a visitor reads it.
-const SENTENCES: [(&str, [&str; 3]); 8] = [
+const SENTENCES: [(&str, [&str; 3]); 11] = [
     (
         "the applications are starting: try again in a moment",
         [
@@ -74,10 +76,39 @@ const SENTENCES: [(&str, [&str; 3]); 8] = [
             "Este sitio está cerrado por obras. Volverá pronto.",
         ],
     ),
+    (
+        RESERVED,
+        [
+            "This site is reserved to those who have its password.",
+            "Ce site est réservé à ceux qui ont son mot de passe.",
+            "Este sitio está reservado a quienes tienen su contraseña.",
+        ],
+    ),
+    (
+        WRONG,
+        [
+            "This is not the password of this site.",
+            "Ce n'est pas le mot de passe de ce site.",
+            "Esa no es la contraseña de este sitio.",
+        ],
+    ),
+    (
+        "too many passwords tried: wait a few minutes",
+        [
+            "Too many wrong passwords. Wait a few minutes, then try again.",
+            "Trop de mots de passe faux. Attendez quelques minutes, puis réessayez.",
+            "Demasiadas contraseñas incorrectas. Espere unos minutos e inténtelo de nuevo.",
+        ],
+    ),
 ];
 
 /// What is said of a site closed by its people, who said nothing else.
 pub(crate) const CLOSED: &str = "closed for works: try again later";
+
+/// What is said of a site that asks its visitors for a password.
+pub(crate) const RESERVED: &str = "this site asks its visitors for a password";
+/// What is said of a wrong one.
+pub(crate) const WRONG: &str = "this is not the password of this site";
 
 /// The start of what is said when nothing answers for a name.
 pub(crate) const NOWHERE: &str = "no application at ";
@@ -93,6 +124,9 @@ const TEAM: [&str; 3] = [
     "Son équipe entre ici",
     "Su equipo entra aquí",
 ];
+
+const PASSWORD: [&str; 3] = ["Password", "Mot de passe", "Contraseña"];
+const COME_IN: [&str; 3] = ["Come in", "Entrer", "Entrar"];
 
 /// Waits this short are waited for by the page itself.
 const SOON_SECS: u64 = 30;
@@ -140,7 +174,7 @@ impl Reader {
             (header::VARY, "Accept, Accept-Language"),
             (
                 header::CONTENT_SECURITY_POLICY,
-                "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
+                "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'",
             ),
             (header::REFERRER_POLICY, "no-referrer"),
             (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
@@ -164,6 +198,25 @@ impl Reader {
             (None, 429 | 502..=504) => link("", AGAIN[lang]),
             _ => String::new(),
         };
+        let form = said.asks.as_deref().map(|to| {
+            format!(
+                "<form method=\"post\" action=\"{ENTER}\">\
+                 <input type=\"hidden\" name=\"to\" value=\"{}\">\
+                 <label for=\"p\">{}</label>\
+                 <input id=\"p\" name=\"password\" type=\"password\" required autofocus \
+                 autocomplete=\"current-password\" autocapitalize=\"none\">\
+                 <button>{}</button></form>",
+                escaped(to),
+                PASSWORD[lang],
+                COME_IN[lang]
+            )
+        });
+        // What went wrong, for who asks for help: nothing did when it asks.
+        let code = match form {
+            Some(_) => String::new(),
+            None => format!("<small>{}</small>", status.as_u16()),
+        };
+        let form = form.unwrap_or_default();
         format!(
             "<!doctype html><html lang=\"{}\"><head><meta charset=\"utf-8\">\
              <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
@@ -174,10 +227,13 @@ impl Reader {
              main{{padding:1.5rem;max-width:32rem;overflow-wrap:anywhere}}\
              h1{{font-size:1.4rem;font-weight:600;white-space:pre-line}}\
              a{{color:inherit;display:inline-block;padding:.75rem}}\
+             form{{display:grid;gap:.75rem;max-width:18rem;margin:1.5rem auto}}\
+             label{{text-align:left}}\
+             input,button{{font:inherit;padding:.75rem;border-radius:.5rem;\
+             border:1px solid GrayText;box-sizing:border-box;width:100%}}\
              small{{opacity:.6}}</style></head>\
-             <body><main><h1>{sentence}</h1>{next}<small>{}</small></main></body></html>\n",
-            LANGS[lang],
-            status.as_u16()
+             <body><main><h1>{sentence}</h1>{form}{next}{code}</main></body></html>\n",
+            LANGS[lang]
         )
     }
 
@@ -254,6 +310,7 @@ mod tests {
         let said = ByProxy {
             text: format!("{NOWHERE}<script>alert('x')</script>"),
             door: None,
+            asks: None,
         };
         let page = reader.html(StatusCode::NOT_FOUND, &said, None);
         assert!(!page.contains("<script"), "{page}");
@@ -267,6 +324,7 @@ mod tests {
         let said = ByProxy {
             text: SENTENCES[0].0.to_owned(),
             door: None,
+            asks: None,
         };
         let page = |status, wait| reader.html(status, &said, wait);
         let unavailable = StatusCode::SERVICE_UNAVAILABLE;

@@ -75,11 +75,18 @@ struct EnvironmentView {
     name: String,
     current_release: Option<ReleaseId>,
     closed: Option<crate::environments::Closed>,
+    /// Since when it asks its visitors for a password.
+    locked_since: Option<Timestamp>,
 }
 
 impl EnvironmentView {
-    fn new(env: &Environment, closed: Option<hostrix_database::models::ClosedSite>) -> Self {
+    fn new(
+        env: &Environment,
+        closed: Option<hostrix_database::models::ClosedSite>,
+        locked: Option<hostrix_database::models::SitePassword>,
+    ) -> Self {
         Self {
+            locked_since: locked.map(|asked| asked.since),
             closed: closed.map(Into::into),
             id: env.id,
             name: env.name.clone(),
@@ -484,7 +491,8 @@ async fn get_app(req: Request) -> Result<Json<AppDetail>, ApiError> {
     let mut places = Vec::new();
     for environment in &environments {
         let closed = stores.environments().closed(environment.id).await?;
-        places.push(EnvironmentView::new(environment, closed));
+        let locked = stores.environments().password(environment.id).await?;
+        places.push(EnvironmentView::new(environment, closed, locked));
     }
     Ok(Json(AppDetail {
         app: AppView::from(&app),

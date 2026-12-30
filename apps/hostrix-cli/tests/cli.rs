@@ -380,6 +380,7 @@ async fn a_person_works_on_a_server_from_a_terminal() {
     let shut = ok!("open", "shop").out;
     assert_eq!(shut, "shop (production) is open\n");
     assert_ne!(run(&["close", "shop", "--env", "nowhere"]).await.code, 0);
+    assert!(ok!("unlock", "shop").out.contains("no password"));
 
     // Logs, read and followed.
     let app: AppId = json[0]["id"].as_str().unwrap().parse().unwrap();

@@ -65,7 +65,8 @@ use futures_util::TryStreamExt as _;
 use std::collections::HashMap;
 
 use hostrix_contracts::access::{
-    COOKIES, DOOR, ENTER, Gate, KEY_HEADER, People, SAID_HEADERS, Verdict, Visit, without_ours,
+    COOKIES, DOOR, Doors, ENTER, Gate, KEY_HEADER, People, SAID_HEADERS, Verdict, Visit,
+    without_ours,
 };
 use hostrix_contracts::edge::{CacheCounts, Purge};
 use hostrix_contracts::model::{AppTraffic, LATENCY_BUCKETS_MS, Route, RouteChange, UpstreamStats};
@@ -74,6 +75,7 @@ use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_contracts::trace::{self, Span, SpanSink, TraceContext};
 use hostrix_core::clock::{Clock as _, SystemClock};
 use hostrix_core::id::AppId;
+use hostrix_core::secret::Secret;
 use hostrix_ssl::{Challenges, Resolver};
 use http::header::{self, HeaderMap, HeaderName, HeaderValue};
 use http::{Method, Request, Response, StatusCode, Uri};
@@ -106,6 +108,10 @@ pub type Body = BoxBody<Bytes, BoxError>;
 
 /// Where the challenges of Let's Encrypt are answered, never redirected.
 pub const ACME_CHALLENGE: &str = "/.well-known/acme-challenge/";
+
+/// The longest form taken for a password, and how long it may take to come.
+const MOST_TYPED: usize = 8 * 1024;
+const TYPED_WITHIN: Duration = Duration::from_secs(10);
 
 /// The headers of one hop, never forwarded (RFC 9110, 7.6.1).
 const HOP_BY_HOP: [HeaderName; 8] = [
@@ -291,6 +297,8 @@ struct ByProxy {
     text: String,
     /// Where the people of a site closed for works come in by.
     door: Option<&'static str>,
+    /// Where they go once they typed the password they are asked for.
+    asks: Option<String>,
 }
 
 /// The instance that answered.
@@ -314,6 +322,7 @@ fn page(status: StatusCode, text: &str) -> Response<Body> {
     response.extensions_mut().insert(ByProxy {
         text: text.to_owned(),
         door: None,
+        asks: None,
     });
     response
 }
@@ -330,11 +339,34 @@ fn closed(message: &str, door: bool) -> Response<Body> {
     response.extensions_mut().insert(ByProxy {
         text: message.to_owned(),
         door: door.then_some(DOOR),
+        asks: None,
     });
     let headers = response.headers_mut();
     headers.insert(header::RETRY_AFTER, HeaderValue::from_static("600"));
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     response
+}
+
+/// The text of `body`, when it is short.
+async fn short(mut body: Body) -> Option<String> {
+    let mut read = Vec::new();
+    while let Some(frame) = body.frame().await {
+        if let Ok(data) = frame.ok()?.into_data() {
+            read.extend_from_slice(&data);
+        }
+        if read.len() > MOST_TYPED {
+            return None;
+        }
+    }
+    String::from_utf8(read).ok()
+}
+
+/// How someone comes to the gate of an application.
+struct Arrival {
+    https: bool,
+    peer: SocketAddr,
+    /// The password form they sent.
+    typed: Option<Secret<String>>,
 }
 
 /// Whether the headers ask to become a WebSocket. No other protocol is
@@ -831,7 +863,12 @@ impl HttpProxy {
             );
         }
 
-        let said = match self.enters(&entry, &request, &host, https, peer).await {
+        let typed = match self.typed(&entry, &mut request).await {
+            Ok(typed) => typed,
+            Err(answer) => return *answer,
+        };
+        let who = Arrival { https, peer, typed };
+        let said = match self.enters(&entry, &request, &host, who).await {
             Ok(said) => said,
             Err(answer) => return *answer,
         };
@@ -964,6 +1001,31 @@ impl HttpProxy {
         response
     }
 
+    /// What was sent from the page that asks for the password of the
+    /// visitors of `entry`.
+    async fn typed(
+        &self,
+        entry: &routes::Entry,
+        request: &mut Request<Body>,
+    ) -> Result<Option<Secret<String>>, Box<Response<Body>>> {
+        let ours = request.method() == Method::POST
+            && request.uri().path() == ENTER
+            && entry.route.access.people.is_some();
+        if !ours {
+            return Ok(None);
+        }
+        let body = std::mem::replace(request.body_mut(), full(""));
+        let read = tokio::time::timeout(TYPED_WITHIN, short(body)).await;
+        let text = read.ok().flatten();
+        match text {
+            Some(text) => Ok(Some(Secret::new(text))),
+            None => {
+                let why = "what was typed could not be read";
+                Err(Box::new(page(StatusCode::BAD_REQUEST, why)))
+            }
+        }
+    }
+
     /// What the application of `entry` is told of who comes in; nothing when
     /// it does not ask. Else, the answer to who does not.
     async fn enters(
@@ -971,9 +1033,9 @@ impl HttpProxy {
         entry: &routes::Entry,
         request: &Request<Body>,
         host: &str,
-        https: bool,
-        peer: SocketAddr,
+        from: Arrival,
     ) -> Result<Vec<(&'static str, String)>, Box<Response<Body>>> {
+        let Arrival { https, peer, typed } = from;
         let policy = &entry.route.access;
         let path = request.uri().path();
         let shut = entry.route.closed.as_deref();
@@ -988,7 +1050,7 @@ impl HttpProxy {
         let asked = policy.asks(path);
         // Closed for works, only its people come in.
         let people = shut.map(|_| People::Members).or(asked);
-        let Some(people) = people.filter(|_| shut.is_some() || !by_door) else {
+        let Some(people) = people else {
             return if by_door { home() } else { Ok(Vec::new()) };
         };
         let headers = request.headers();
@@ -1005,7 +1067,7 @@ impl HttpProxy {
             // Who shows nothing is asked nothing.
             let [door, _] = COOKIES[usize::from(https)];
             let shows = headers.contains_key(KEY_HEADER) || cookie(&cookies, door).is_some();
-            if !at_door && !shows {
+            if typed.is_some() || (!at_door && !shows) {
                 return refused(message);
             }
         }
@@ -1025,6 +1087,8 @@ impl HttpProxy {
             cookies,
             key: text(HeaderName::from_static(KEY_HEADER)).map(str::to_owned),
             from: peer.ip().to_canonical(),
+            team: by_door || shut.is_some(),
+            typed,
         };
         let verdict = match self.gate.get() {
             Some(gate) => gate.enter(visit).await,
@@ -1038,8 +1102,20 @@ impl HttpProxy {
             Verdict::Enter(_) if by_door => return home(),
             // Told of who comes only when it asked.
             Verdict::Enter(said) => return Ok(asked.map(|_| said).unwrap_or_default()),
-            Verdict::Go { .. } | Verdict::Refuse { .. } if shut.is_some() && !at_door => {
+            Verdict::Go { .. } | Verdict::Refuse { .. } | Verdict::Ask { .. }
+                if shut.is_some() && !at_door =>
+            {
                 return refused(shut.unwrap_or_default());
+            }
+            Verdict::Ask { wrong, team, to } => {
+                let said = if wrong { pages::WRONG } else { pages::RESERVED };
+                let mut response = page(StatusCode::UNAUTHORIZED, said);
+                response.extensions_mut().insert(ByProxy {
+                    text: said.to_owned(),
+                    door: team.then_some(DOOR),
+                    asks: Some(to),
+                });
+                response
             }
             Verdict::Go { to, cookie } => {
                 let mut response = page(StatusCode::SEE_OTHER, "sign in to HOSTRIX first");
@@ -2166,9 +2242,9 @@ impl Proxy for HttpProxy {
         Ok(())
     }
 
-    async fn close(&self, domains: &[String], closed: Option<String>) -> HostrixResult<()> {
+    async fn doors(&self, domains: &[String], doors: Doors) -> HostrixResult<()> {
         for domain in domains {
-            self.routes.close(domain, closed.as_deref());
+            self.routes.doors(domain, &doors);
         }
         Ok(())
     }

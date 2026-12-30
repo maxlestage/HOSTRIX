@@ -31,6 +31,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use hostrix_agent_protocol::{Command, Outcome};
+use hostrix_contracts::access::Doors;
 use hostrix_contracts::edge::{
     CacheCounts, EdgeCertificate, EdgeConfig, EdgeReport, EdgeRoute, EdgeTraffic, Purge,
 };
@@ -592,8 +593,8 @@ impl Proxy for Edges {
         self.0.proxy.restore(before).await
     }
 
-    async fn close(&self, domains: &[String], closed: Option<String>) -> HostrixResult<()> {
-        self.0.proxy.close(domains, closed).await
+    async fn doors(&self, domains: &[String], doors: Doors) -> HostrixResult<()> {
+        self.0.proxy.doors(domains, doors).await
     }
 
     async fn serves_https(&self, domain: &str) -> bool {

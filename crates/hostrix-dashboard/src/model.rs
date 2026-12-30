@@ -163,6 +163,9 @@ pub struct Environment {
     /// Closed for works, when it is.
     #[serde(default)]
     pub closed: Option<Closed>,
+    /// Since when it asks its visitors for a password, when it does.
+    #[serde(default)]
+    pub locked_since: Option<String>,
 }
 
 /// An environment closed for works.

@@ -535,6 +535,21 @@ What to know:
 - The calls between applications by the internal network do not pass by the
   proxy: `[network] between_apps` decides for them.
 
+### A password for its visitors
+
+To show a site to a customer before it is ready, without an account for them: *A password for its
+visitors*, in the “Settings” tab of the application, `hostrix lock shop`, or
+`PUT /v1/apps/:id/environments/:env/password`. Everybody else reads a page that asks for it, in
+their language; whoever types it comes in for thirty days (`access.session_hours`, when the
+project says it). `hostrix unlock shop` opens the site again.
+
+- It is for one environment: production before its opening, a trial, a preview.
+- Its people still come in as themselves, by the link under the page, and programs with a key.
+- Another password: everybody is asked again, within seconds. It is kept hashed: nobody reads it
+  again, not even you. Ten wrong ones from an address, and it waits.
+- With `[access]` too, whoever has the password comes in **besides** the people it names, and the
+  application is told of nobody (no `X-Hostrix-User`).
+
 ## Closed for works
 
 *Close the site*, in the “Settings” tab of the application, `hostrix close shop --message "Back at

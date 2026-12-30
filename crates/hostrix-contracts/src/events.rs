@@ -276,7 +276,8 @@ pub enum EventKind {
         /// Whether it is verified (false once removed).
         verified: bool,
     },
-    /// An environment was closed for works, or opened again.
+    /// An environment was closed for works, opened again, or asks its
+    /// visitors for another password, or for none.
     SiteChanged {
         /// The environment.
         environment: String,

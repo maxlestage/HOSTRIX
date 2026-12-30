@@ -938,7 +938,7 @@ fn schemas(spec: OpenApi) -> OpenApi {
         "Environment",
         object(
             &["id", "name", "current_release"],
-            json!({ "id": id("env"), "name": { "type": "string" }, "current_release": nullable("string"), "closed": closed_or_not() }),
+            json!({ "id": id("env"), "name": { "type": "string" }, "current_release": nullable("string"), "closed": closed_or_not(), "locked_since": nullable_date() }),
         ),
     )
     .schema(
@@ -2134,7 +2134,8 @@ fn schemas(spec: OpenApi) -> OpenApi {
                 "created_at": date(),
                 "settings": schema("EnvironmentSettings"),
                 "bounds": schema("ScaleBounds"),
-                "closed": closed_or_not()
+                "closed": closed_or_not(),
+                "locked_since": nullable_date()
             }),
         ),
     )
@@ -6895,6 +6896,37 @@ fn describe(method: &str, path: &str) -> Operation {
                     .tag("apps")
                     .operation_id("openSite")
                     .response(204, "Open"),
+            )),
+        ),
+        ("PUT", "/v1/apps/:id/environments/:env/password") => missing(invalid(
+            env_name(app_id(
+                op.summary("Asks the visitors of a site for a password")
+                    .description(
+                        "At once: a page asks for it, in the language of the visitor, and whoever \
+                         knows it comes in, without an account, for thirty days or as \
+                         `access.session_hours` says. The members of the application come in as \
+                         themselves, and programs with a key in `x-hostrix-token`. Another password: \
+                         everybody is asked again. It is kept hashed, and given back to nobody. \
+                         Audited.",
+                    )
+                    .tag("apps")
+                    .operation_id("lockSite")
+                    .body(body(&["password"], json!({
+                        "password": { "type": "string", "minLength": 6, "description": "What the visitors type." }
+                    })))
+                    .response_json(200, "Asked for", object(&["locked_since"], json!({ "locked_since": date() }))),
+            )),
+        )),
+        ("DELETE", "/v1/apps/:id/environments/:env/password") => missing(
+            env_name(app_id(
+                op.summary("Asks the visitors of a site for no password any more")
+                    .description(
+                        "It is what its `[access]` says again: open to everybody without one. \
+                         None was asked for: nothing changes. Audited.",
+                    )
+                    .tag("apps")
+                    .operation_id("unlockSite")
+                    .response(204, "Not asked for any more"),
             )),
         ),
         ("GET", "/v1/apps/:id/autoscaling") => missing(

@@ -3054,6 +3054,44 @@ async fn a_pull_request_gets_its_preview_until_it_is_closed_or_expires() {
     assert!(environments.open(environment.id).await.unwrap());
     deployer.doors_of(world.app, "preview-7").await.unwrap();
     assert_eq!(shut().await, None);
+    // Its visitors asked for a password: who comes in is asked for a month,
+    // or as its repository says.
+    environments
+        .lock(environment.id, "hash".into())
+        .await
+        .unwrap();
+    let asked = async |front: &Front| {
+        let routes = deployer.routes_to(world.app, environment.id, &[], &[], front);
+        routes.await.unwrap()[0].access.clone()
+    };
+    let ours = asked(&front).await;
+    assert_eq!(
+        (ours.people, ours.session_hours),
+        (Some(People::Members), Some(GUEST_HOURS))
+    );
+    let theirs = AccessPolicy {
+        people: Some(People::SignedIn),
+        public: vec!["/health".into()],
+        session_hours: None,
+    };
+    let reserved = Front {
+        access: theirs.clone(),
+        ..Front::default()
+    };
+    assert_eq!(asked(&reserved).await, theirs);
+    // What runs is asked at once, and opened at once.
+    let asks = async || {
+        let routes = deployer.proxy.as_ref().unwrap().routes().await.unwrap();
+        let route = routes.into_iter().find(|route| route.domain == url);
+        route.unwrap().access.people
+    };
+    assert_eq!(asks().await, None);
+    deployer.doors_of(world.app, "preview-7").await.unwrap();
+    assert_eq!(asks().await, Some(People::Members));
+    assert!(environments.unlock(environment.id).await.unwrap());
+    deployer.doors_of(world.app, "preview-7").await.unwrap();
+    assert_eq!(asks().await, None);
+    assert!(asked(&front).await.is_empty());
 
     // Pushed to: the same environment, the new commit, its time again.
     let second = world.origin.commit("VERSION", "2");

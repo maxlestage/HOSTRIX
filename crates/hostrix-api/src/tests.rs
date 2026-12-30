@@ -7677,6 +7677,27 @@ mod organizations {
         let (_, seen) = w.get("/v1/apps/store", ana).await;
         assert_eq!(seen["environments"][0]["closed"], Value::Null);
 
+        // Its visitors asked for a password, then for none: neither by who
+        // only looks, and it is never given back.
+        let lock = "/v1/apps/store/environments/production/password";
+        let short = serde_json::json!({ "password": "  abc12  " });
+        assert_eq!(w.status("PUT", lock, ana, short).await, 400);
+        let typed = serde_json::json!({ "password": "open sesame" });
+        let (status, locked) = w.call("PUT", lock, ana, typed).await;
+        assert_eq!(status, 200, "{locked}");
+        for (path, at) in [
+            ("/v1/apps/store", "/environments/0/locked_since"),
+            ("/v1/apps/store/environments", "/0/locked_since"),
+        ] {
+            let (_, seen) = w.get(path, ana).await;
+            assert_eq!(seen.pointer(at), Some(&locked["locked_since"]), "{path}");
+        }
+        let none = serde_json::json!({});
+        assert_eq!(w.status("DELETE", lock, ana, none.clone()).await, 204);
+        assert_eq!(w.status("DELETE", lock, ana, none).await, 204);
+        let (_, seen) = w.get("/v1/apps/store", ana).await;
+        assert_eq!(seen["environments"][0]["locked_since"], Value::Null);
+
         // No environment of its applications above two instances.
         let bounds = "/v1/apps/store/environments/production/bounds";
         let three = serde_json::json!({ "min_instances": 1, "max_instances": 3 });
@@ -13273,7 +13294,7 @@ mod doors {
     use std::net::SocketAddr;
     use std::time::Duration;
 
-    use hostrix_contracts::access::{AccessPolicy, People};
+    use hostrix_contracts::access::{AccessPolicy, Doors, People};
     use hostrix_contracts::model::Route;
     use hostrix_database::stores::NewApp;
     use hostrix_oidc::issuer::Issuer;
@@ -13334,13 +13355,25 @@ mod doors {
     }
 
     async fn get(at: SocketAddr, path: &str, headers: &[(&str, &str)]) -> Got {
+        send(at, "GET", path, headers, "").await
+    }
+
+    async fn send(
+        at: SocketAddr,
+        method: &str,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: &str,
+    ) -> Got {
         let mut stream = tokio::net::TcpStream::connect(at).await.unwrap();
-        let mut asked =
-            format!("GET {path} HTTP/1.1\r\nhost: Shop.example.com:8080\r\nconnection: close\r\n");
+        let mut asked = format!(
+            "{method} {path} HTTP/1.1\r\nhost: Shop.example.com:8080\r\nconnection: close\r\n"
+        );
         for (name, value) in headers {
             asked.push_str(&format!("{name}: {value}\r\n"));
         }
         asked.push_str("\r\n");
+        asked.push_str(body);
         stream.write_all(asked.as_bytes()).await.unwrap();
         let mut text = String::new();
         stream.read_to_string(&mut text).await.unwrap();
@@ -13358,6 +13391,159 @@ mod doors {
     }
 
     const PAGE: (&str, &str) = ("accept", "text/html,*/*");
+
+    /// Sends the form of the password page.
+    async fn type_in(at: SocketAddr, form: &str) -> Got {
+        let length = form.len().to_string();
+        let kind = "application/x-www-form-urlencoded";
+        let headers = [PAGE, ("content-type", kind), ("content-length", &length)];
+        send(at, "POST", "/.hostrix/enter", &headers, form).await
+    }
+
+    #[tokio::test]
+    async fn a_site_is_shown_to_whoever_has_its_password() {
+        let (_dir, mut state, roles) = state_with_every_role().await;
+        let stores = state.stores.clone();
+        let shop = stores.apps().create(NewApp::new("shop")).await.unwrap();
+        let production = stores.environments().of_app(shop.id).await.unwrap()[0].id;
+        let domains = stores.domains();
+        domains.add(production, "shop.example.com").await.unwrap();
+        let places = stores.environments();
+        let lock = async |password: &str| {
+            let hash = hostrix_auth::hash_password(password).await.unwrap();
+            places.lock(production, hash).await.unwrap();
+        };
+        lock("open & sesame").await;
+
+        let (_stop, stopped) = tokio::sync::watch::channel(false);
+        let served = async |state: &ApiState| {
+            let proxy = HttpProxy::new();
+            let listener = hostrix_proxy::listen("127.0.0.1:0".parse().unwrap()).unwrap();
+            let at = listener.local_addr().unwrap();
+            let grace = Duration::from_secs(1);
+            tokio::spawn(proxy.clone().serve(listener, stopped.clone(), grace));
+            proxy.set_gate(Arc::new(crate::doors::Door::new(state.clone())));
+            (proxy, at)
+        };
+        let instance = told().await.to_string();
+        let route = |closed: Option<&str>| Route {
+            domain: "shop.example.com".into(),
+            app: shop.id,
+            upstreams: vec![instance.clone()],
+            force_https: false,
+            weights: Vec::new(),
+            paths: Vec::new(),
+            balance: Default::default(),
+            sticky: false,
+            edge: Default::default(),
+            access: AccessPolicy {
+                people: Some(People::Members),
+                public: Vec::new(),
+                session_hours: Some(24),
+            },
+            unlisted: false,
+            closed: closed.map(str::to_owned),
+            forward: None,
+        };
+
+        // Without an address of its own, HOSTRIX asks for the password alone.
+        let (proxy, at) = served(&state).await;
+        proxy.set_route(route(None)).await.unwrap();
+        let asked = get(at, "/orders?page=2", &[PAGE, ("accept-language", "fr")]).await;
+        assert_eq!(asked.status, 401);
+        assert!(asked.body.contains("mot de passe"), "{}", asked.body);
+        assert!(asked.body.contains("value=\"/orders?page=2\""));
+        assert!(!asked.body.contains("/.hostrix/door"));
+        // What is not a page is told so.
+        let told_so = get(at, "/orders", &[]).await;
+        assert_eq!(told_so.status, 401);
+        assert!(told_so.body.contains("password"), "{}", told_so.body);
+
+        // A wrong one, then the right one: back to the page asked for.
+        let wrong = type_in(at, "to=%2Forders%3Fpage%3D2&password=sesame").await;
+        assert_eq!(wrong.status, 401);
+        assert!(wrong.body.contains("not the password"), "{}", wrong.body);
+        assert!(wrong.body.contains("value=\"/orders?page=2\""));
+        let form = "to=%2Forders%3Fpage%3D2&password=open+%26+sesame";
+        let right = type_in(at, form).await;
+        assert_eq!(
+            (right.status, &*right.headers["location"]),
+            (303, "/orders?page=2")
+        );
+        assert!(right.headers["set-cookie"].contains("Max-Age=86400"));
+        let held = right.cookie();
+        let inside = get(at, "/orders", &[("cookie", &held)]).await;
+        assert_eq!(inside.status, 200);
+        // The application is told of nobody, and does not see the cookie.
+        assert_eq!(inside.told("cookie"), None);
+        assert_eq!(inside.told("x-hostrix-email"), None);
+        // Never elsewhere, and never without the right signature.
+        for to in [
+            "%2F%2Fevil.example.com%2F",
+            "https%3A%2F%2Fevil.example.com",
+        ] {
+            let sent = type_in(at, &format!("to={to}&password=open+%26+sesame")).await;
+            let to = &sent.headers["location"];
+            assert!(to.starts_with('/') && !to.starts_with("//"), "{to}");
+        }
+        let until = held.split('.').nth(1).unwrap();
+        let later = held.replace(until, "99999999999");
+        let cut = held[..held.len() - 2].to_owned();
+        for forged in [later, cut, "hostrix_door=guest.9.é".into()] {
+            let headers = [PAGE, ("cookie", forged.as_str())];
+            assert_eq!(get(at, "/", &headers).await.status, 401, "{forged}");
+        }
+        // The page looked at again asks again.
+        let again = get(at, "/.hostrix/enter", &[PAGE]).await;
+        assert_eq!((again.status, &*again.headers["location"]), (303, "/"));
+
+        // Tried over and over: not for ever, and nobody else is kept out.
+        let mut tried = 0;
+        while type_in(at, "to=%2F&password=nothing").await.status == 401 {
+            tried += 1;
+            assert!(tried < 20);
+        }
+        assert_eq!(type_in(at, form).await.status, 429);
+        assert_eq!(get(at, "/", &[("cookie", &held)]).await.status, 200);
+
+        // Its people sign in from there, or show a key.
+        let issuer = "https://hostrix.example.com";
+        let issuer = Issuer::new(&[4; 32], issuer, stores.clock().clone()).unwrap();
+        state.issuer = Some(Arc::new(issuer));
+        let (proxy, at) = served(&state).await;
+        proxy.set_route(route(None)).await.unwrap();
+        let asked = get(at, "/", &[PAGE]).await;
+        assert!(
+            asked.body.contains("href=\"/.hostrix/door\""),
+            "{}",
+            asked.body
+        );
+        let door = get(at, "/.hostrix/door", &[PAGE]).await;
+        assert_eq!(door.status, 303);
+        assert!(door.headers["location"].starts_with("https://hostrix.example.com/?open="));
+        let viewer = roles.iter().find(|(role, _)| *role == Role::Viewer);
+        let key = viewer.unwrap().1.trim_start_matches("Bearer ").to_owned();
+        let program = get(at, "/", &[("x-hostrix-token", &key)]).await;
+        assert_eq!(program.status, 200);
+        assert!(program.told("x-hostrix-email").is_some());
+
+        // Closed for works: the password opens nothing.
+        proxy.set_route(route(Some("Back at noon."))).await.unwrap();
+        for sent in [
+            get(at, "/", &[PAGE, ("cookie", &held)]).await,
+            type_in(at, form).await,
+        ] {
+            assert_eq!(sent.status, 503);
+            assert!(sent.body.contains("Back at noon."), "{}", sent.body);
+        }
+
+        // Another password: everybody is asked again.
+        lock("another one").await;
+        let (proxy, at) = served(&state).await;
+        proxy.set_route(route(None)).await.unwrap();
+        let asked = get(at, "/", &[PAGE, ("cookie", &held)]).await;
+        assert_eq!(asked.status, 401);
+    }
 
     #[tokio::test]
     async fn an_application_that_asks_is_entered_by_its_people() {
@@ -13579,7 +13765,13 @@ mod doors {
         assert_eq!(program.status, 200);
         // Nothing said: HOSTRIX says it.
         proxy
-            .close(&["shop.example.com".to_owned()], Some(String::new()))
+            .doors(
+                &["shop.example.com".to_owned()],
+                Doors {
+                    closed: Some(String::new()),
+                    access: None,
+                },
+            )
             .await
             .unwrap();
         let read = get(at, "/", &french).await;

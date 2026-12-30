@@ -916,6 +916,23 @@ pub struct ClosedSite {
     pub since: DateTime<Utc>,
 }
 
+/// An environment whose visitors are asked for a password: whoever knows it
+/// comes in, without an account.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "site_passwords")]
+pub struct SitePassword {
+    /// The record.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// The environment.
+    #[memoire(unique)]
+    pub environment: EnvironmentId,
+    /// Its hash (Argon2id).
+    pub hash: String,
+    /// Since when.
+    pub since: DateTime<Utc>,
+}
+
 /// The repository an application may be fetched from with the rights of the
 /// GitHub App, by who could decide it. Another one is fetched as anybody
 /// does: the App reaches repositories not everybody here may read.

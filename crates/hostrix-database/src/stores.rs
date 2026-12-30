@@ -715,6 +715,10 @@ impl AppStore<'_> {
                             .filter(ClosedSite::ENVIRONMENT.eq(environment))
                             .execute(tx)
                             .await?;
+                        SitePassword::delete_many()
+                            .filter(SitePassword::ENVIRONMENT.eq(environment))
+                            .execute(tx)
+                            .await?;
                         AutoscalePolicy::delete_many()
                             .filter(AutoscalePolicy::ENVIRONMENT.eq(environment))
                             .execute(tx)
@@ -1708,6 +1712,44 @@ impl EnvironmentStore<'_> {
         Ok(gone > 0)
     }
 
+    /// The password `id` asks its visitors for; `None`: it asks for none.
+    pub async fn password(&self, id: EnvironmentId) -> HostrixResult<Option<SitePassword>> {
+        SitePassword::query()
+            .filter(SitePassword::ENVIRONMENT.eq(id))
+            .first(self.0.db())
+            .await
+            .map_err(db_error)
+    }
+
+    /// `id` asks its visitors for the password of this `hash`, instead of the
+    /// one before.
+    pub async fn lock(&self, id: EnvironmentId, hash: String) -> HostrixResult<SitePassword> {
+        self.get(id).await?;
+        let mut asked = SitePassword {
+            id: 0,
+            environment: id,
+            hash,
+            since: self.0.now(),
+        };
+        if let Some(before) = self.password(id).await? {
+            asked.id = before.id;
+            asked.update(self.0.db()).await.map_err(db_error)?;
+        } else {
+            asked.insert(self.0.db()).await.map_err(db_error)?;
+        }
+        Ok(asked)
+    }
+
+    /// `id` asks for none any more; `false`: it did not.
+    pub async fn unlock(&self, id: EnvironmentId) -> HostrixResult<bool> {
+        let gone = SitePassword::delete_many()
+            .filter(SitePassword::ENVIRONMENT.eq(id))
+            .execute(self.0.db())
+            .await
+            .map_err(db_error)?;
+        Ok(gone > 0)
+    }
+
     /// The fewest and the most instances of `id`; 1 and
     /// [`MAX_SCALE`] when nothing was said.
     pub async fn bounds(&self, id: EnvironmentId) -> HostrixResult<ScaleBounds> {
@@ -1916,6 +1958,10 @@ impl EnvironmentStore<'_> {
                         .await?;
                     ClosedSite::delete_many()
                         .filter(ClosedSite::ENVIRONMENT.eq(id))
+                        .execute(tx)
+                        .await?;
+                    SitePassword::delete_many()
+                        .filter(SitePassword::ENVIRONMENT.eq(id))
                         .execute(tx)
                         .await?;
                     AutoscalePolicy::delete_many()

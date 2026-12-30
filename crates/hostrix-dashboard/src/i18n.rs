@@ -1114,6 +1114,41 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
         "{}: cerrado por obras desde el {}",
     ),
     (
+        "A password for its visitors",
+        "Un mot de passe pour ses visiteurs",
+        "Una contraseña para sus visitantes",
+    ),
+    (
+        "To show a site before it is ready: whoever has the password comes in, without an account. You come in as yourself.",
+        "Pour montrer un site avant qu'il soit prêt : qui a le mot de passe entre, sans compte. Vous, vous entrez avec le vôtre.",
+        "Para enseñar un sitio antes de que esté listo: quien tiene la contraseña entra, sin cuenta. Usted entra con la suya.",
+    ),
+    (
+        "{}: a password is asked for",
+        "{} : un mot de passe est demandé",
+        "{}: se pide una contraseña",
+    ),
+    (
+        "Open it to everybody",
+        "L'ouvrir à tout le monde",
+        "Abrirlo a todo el mundo",
+    ),
+    (
+        "the password, 6 characters at the least",
+        "le mot de passe, 6 caractères au moins",
+        "la contraseña, 6 caracteres como mínimo",
+    ),
+    (
+        "Change the password",
+        "Changer le mot de passe",
+        "Cambiar la contraseña",
+    ),
+    (
+        "Ask for this password",
+        "Demander ce mot de passe",
+        "Pedir esta contraseña",
+    ),
+    (
         "Its other environments",
         "Ses autres environnements",
         "Sus otros entornos",

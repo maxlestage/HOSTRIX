@@ -51,7 +51,7 @@ use hostrix_artifacts::ArtifactStore;
 use hostrix_build::{BuildLog, BuildStatus, Cancel, CommandStep, Pipeline, StepContext};
 use hostrix_buildpacks::{Toolbox, build_env, pipeline};
 use hostrix_container::{ContainerEngine, image};
-use hostrix_contracts::access::AccessPolicy;
+use hostrix_contracts::access::{AccessPolicy, Doors, People};
 use hostrix_contracts::cloud::{
     LOCAL_REGION, RegionSpec, ResourceKind, ResourceStore as _, SERVER_NAME,
 };
@@ -135,6 +135,10 @@ fn static_server(output: Option<&str>) -> String {
         .unwrap_or(".");
     hostrix_contracts::site::command(folder)
 }
+
+/// For how long whoever has the password of a site comes in, when its
+/// project does not say.
+const GUEST_HOURS: u32 = 30 * 24;
 
 /// What stands before the instances of a release.
 #[derive(Debug, Clone, Default)]
@@ -2446,6 +2450,7 @@ impl Deployer {
         let forwards = self.stores.domains().forwards(app).await?;
         let closed = environments.closed(environment).await?;
         let closed = closed.map(|closed| closed.message);
+        let access = self.access_of(environment, front.access.clone()).await?;
         // Those it may serve: a domain is not taken by asking for it.
         for domain in self.stores.domains().served(app).await? {
             if domain.environment != environment {
@@ -2474,7 +2479,7 @@ impl Deployer {
                 balance: front.routing.balance,
                 sticky: front.routing.sticky,
                 edge: front.edge.clone(),
-                access: front.access.clone(),
+                access: access.clone(),
                 unlisted: environment != production,
                 closed: closed.clone(),
             });
@@ -2936,19 +2941,48 @@ impl Deployer {
         Ok(routed)
     }
 
-    /// The routes of `environment` are closed for works or opened again, as
-    /// it was said, whatever runs behind.
+    /// Who enters `environment`, whose project says `said`: whoever has the
+    /// password of its visitors too, when there is one.
+    async fn access_of(
+        &self,
+        environment: EnvironmentId,
+        said: AccessPolicy,
+    ) -> HostrixResult<AccessPolicy> {
+        let password = self.stores.environments().password(environment).await?;
+        Ok(match password {
+            Some(_) if said.people.is_none() => AccessPolicy {
+                people: Some(People::Members),
+                public: Vec::new(),
+                session_hours: Some(GUEST_HOURS),
+            },
+            _ => said,
+        })
+    }
+
+    /// The routes of `environment` are closed for works, opened again, or ask
+    /// for a password, as it was said, whatever runs behind.
     async fn doors_of(&self, app: AppId, environment: &str) -> HostrixResult<()> {
         let Some(proxy) = &self.proxy else {
             return Ok(());
         };
         let place = self.stores.environments().named(app, environment).await?;
         let closed = self.stores.environments().closed(place.id).await?;
-        let closed = closed.map(|closed| closed.message);
+        let access = match place.current_release {
+            Some(release) => {
+                let release = self.stores.releases().get(release).await?;
+                let said = ReleaseConfig::parse(&release.config)?.access;
+                Some(self.access_of(place.id, said).await?)
+            }
+            None => None,
+        };
+        let doors = Doors {
+            closed: closed.map(|closed| closed.message),
+            access,
+        };
         let domains = self.stores.domains().served(app).await?;
         let theirs = domains.into_iter().filter(|d| d.environment == place.id);
         let names: Vec<String> = theirs.map(|domain| domain.hostname).collect();
-        proxy.close(&names, closed).await?;
+        proxy.doors(&names, doors).await?;
         // The edges gave what they kept.
         self.answers_changed(proxy.as_ref(), app).await;
         Ok(())

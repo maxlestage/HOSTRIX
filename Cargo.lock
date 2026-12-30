@@ -4003,6 +4003,7 @@ dependencies = [
  "chrono",
  "futures-util",
  "getrandom 0.4.4",
+ "hmac 0.13.0",
  "hostrix-agent-protocol",
  "hostrix-alerts",
  "hostrix-auth",

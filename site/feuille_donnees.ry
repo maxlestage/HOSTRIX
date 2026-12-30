@@ -563,6 +563,7 @@ versions = [
       ["48.83" true false "Quand une application ne répond pas, le visiteur lit une page claire dans sa langue, plus une ligne technique en anglais"]
       ["48.84" true false "`www.monsite.com` mène à `monsite.com` (ou l'inverse), ajouté d'un geste depuis le téléphone"]
       ["48.85" true false "Les données d’une base hébergée ailleurs (PostgreSQL, MariaDB, MySQL) viennent ici par son adresse, depuis le téléphone"]
+      ["48.86" true false "Un mot de passe pour les visiteurs d’un site : le montrer à un client avant son ouverture, sans compte, depuis le téléphone"]
     ]]
   ]]
 ]

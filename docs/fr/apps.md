@@ -566,6 +566,21 @@ doit être sûre de qui vient vérifie la signature.
 - Les appels entre applications par le réseau interne ne passent pas par le
   proxy : `[network] between_apps` décide pour eux.
 
+### Un mot de passe pour ses visiteurs
+
+Pour montrer un site à un client avant qu'il soit prêt, sans lui créer de compte : *Un mot de passe
+pour ses visiteurs*, dans l'onglet « Réglages » de l'application, `hostrix lock shop`, ou
+`PUT /v1/apps/:id/environments/:env/password`. Tous les autres lisent une page qui le demande, dans
+leur langue ; qui le tape entre pour trente jours (`access.session_hours`, quand le projet le dit).
+`hostrix unlock shop` rouvre le site.
+
+- C'est pour un environnement : la production avant son ouverture, un essai, un aperçu.
+- Les siens entrent toujours sous leur nom, par le lien sous la page, et les programmes avec une clé.
+- Un autre mot de passe : il est redemandé à tout le monde, en quelques secondes. Il est gardé haché :
+  personne ne le relit, même pas vous. Dix faux depuis une adresse, et elle attend.
+- Avec `[access]` aussi, qui a le mot de passe entre **en plus** de ceux qu'il nomme, et
+  l'application n'est informée de personne (pas de `X-Hostrix-User`).
+
 ## Fermée pour travaux
 
 *Fermer le site*, dans l'onglet « Réglages » de l'application, `hostrix close shop --message "De
