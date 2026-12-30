@@ -1950,6 +1950,7 @@ mod edges {
             sticky: false,
             edge,
             access: Default::default(),
+            unlisted: false,
         }
     }
 

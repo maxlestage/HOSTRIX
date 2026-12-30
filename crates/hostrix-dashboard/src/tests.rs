@@ -81,6 +81,7 @@ impl Fake {
             ("/v1/database", "DatabaseInfo"),
             ("/v1/alerts/test", "Delivery"),
             ("/v1/approvals", "Approval"),
+            ("/v1/repairs?limit=20", "Repair"),
             ("/v1/me/sessions", "Session"),
             ("/v1/tokens", "Token"),
             ("/v1/me/push", "Push"),
@@ -1250,6 +1251,74 @@ fn what_is_called_of_an_application_is_shown_tried_again_and_stopped() {
     d.change_execution("failed", "retry");
     frame(&ctx, &mut d);
     assert!(matches!(&d.said, Some((false, why)) if why.contains("succeeded")));
+}
+
+#[test]
+fn a_command_is_run_once_and_followed_to_its_end() {
+    let fake = server();
+    let (mut d, ctx) = on_shop(&fake);
+    let one = |state: &str| {
+        serde_json::json!({
+            "id": "exe_1", "source": "asked", "name": "rake db:seed", "path": "$ rake db:seed",
+            "state": state, "attempts": 1, "max_attempts": 1, "timeout_secs": 900,
+            "created_at": "2026-12-24T07:00:00Z", "due_at": null, "started_at": null,
+            "finished_at": null, "status": null, "error": null, "payload": "",
+            "answer": (state == "succeeded").then_some("v3: done in 2 s\n12 rows")
+        })
+    };
+    let all = "/v1/apps/shop/executions?limit=50";
+    fake.ok(all, serde_json::json!([]));
+    d.open_tab(AppTab::Executions);
+    frame(&ctx, &mut d);
+    // Nothing typed, nothing sent.
+    d.run_once();
+    let ask = "/v1/apps/shop/executions";
+    let sent = |fake: &Fake| {
+        let asked = fake.asked.lock().unwrap();
+        asked.iter().filter(|call| call.path == ask).count()
+    };
+    assert_eq!(sent(&fake), 0);
+    fake.ok(ask, serde_json::json!([one("waiting")]));
+    fake.ok(all, serde_json::json!([one("running")]));
+    let path = "/v1/apps/shop/executions/exe_1";
+    fake.ok(path, one("running"));
+    d.once.command = " rake db:seed ".into();
+    d.run_once();
+    d.run_once();
+    assert_eq!(sent(&fake), 1, "once");
+    let body = last_call(&fake, ask).body.unwrap();
+    assert_eq!(body, r#"{"command":"rake db:seed"}"#);
+    for lang in Lang::ALL {
+        d.set_lang(lang);
+        frame_at(&ctx, &mut d, 320.0);
+        let used = frame_at(&ctx, &mut d, 320.0);
+        assert!(used.max.x <= 320.5, "{lang:?}: {used:?}");
+    }
+    assert_eq!(d.once.followed.as_deref(), Some("exe_1"));
+    assert!(d.once.command.is_empty());
+    // Two seconds later, it is over: what it wrote is there, and it is left.
+    fake.ok(path, one("succeeded"));
+    *fake.now.lock().unwrap() += 2.0;
+    frame(&ctx, &mut d);
+    frame(&ctx, &mut d);
+    assert!(
+        matches!(&d.execution, Load::Loaded(w) if w.answer.as_deref().unwrap().contains("12 rows"))
+    );
+    assert!(matches!(&d.executions, Load::Loaded(all) if all[0].state == "succeeded"));
+    assert_eq!(d.once.followed, None);
+    // Refused, it is said, and stays typed.
+    let why = "one of your roles does not allow it";
+    let refused = Failure {
+        status: 403,
+        message: why.into(),
+    };
+    fake.answers.lock().unwrap().remove(ask);
+    fake.answer(ask, Err(refused));
+    d.once.command = "env".into();
+    d.run_once();
+    frame(&ctx, &mut d);
+    assert!(matches!(&d.said, Some((false, said)) if said.contains(why)));
+    assert_eq!((d.once.command.as_str(), d.once.sending), ("env", false));
 }
 
 #[test]

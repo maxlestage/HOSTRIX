@@ -178,6 +178,7 @@ async fn get(req: Request) -> Result<Json<WholeExecution>, ApiError> {
 #[serde(deny_unknown_fields, default)]
 struct StartBody {
     path: Option<String>,
+    command: Option<String>,
     queue: Option<String>,
     workflow: Option<String>,
     event: Option<String>,
@@ -189,6 +190,11 @@ struct StartBody {
     attempts: Option<u32>,
     timeout_secs: Option<u32>,
     backoff_secs: Option<u32>,
+}
+
+fn nothing_said() -> ApiError {
+    HostrixError::invalid("one of path, command, queue, workflow or event says what is started")
+        .into()
 }
 
 async fn start(req: Request) -> Result<Response, ApiError> {
@@ -206,12 +212,25 @@ async fn start(req: Request) -> Result<Response, ApiError> {
         key: input.key,
     };
     let said = input.attempts.or(input.timeout_secs).or(input.backoff_secs);
-    if input.path.is_none() && said.is_some() {
+    if input.path.is_none() && input.command.is_none() && said.is_some() {
         return Err(HostrixError::invalid(
-            "attempts, timeout_secs and backoff_secs go with path: the others say theirs in \
-             hostrix.toml",
+            "attempts, timeout_secs and backoff_secs go with path or command: the others say \
+             theirs in hostrix.toml",
         )
         .into());
+    }
+    if let Some(command) = &input.command {
+        let others = [&input.path, &input.queue, &input.workflow, &input.event];
+        if others.iter().any(|other| other.is_some()) {
+            return Err(nothing_said());
+        }
+        // It can write the secrets of the application where they are read.
+        on_production(&req, Permission::ManageSecrets).await?;
+        let tried = Attempts::of_command(input.attempts, input.timeout_secs, input.backoff_secs);
+        let one = all.run_once(app.id, command, tried, asked).await?;
+        let details = serde_json::json!({ "what": format!("command {command}") });
+        audit(&req, who.user.id, "execution.start", &app, details).await;
+        return Ok((202, Json([ExecutionView::from(&one)])).into_response());
     }
     let (what, started) = match (input.path, input.queue, input.workflow, input.event) {
         (Some(path), None, None, None) => {
@@ -233,12 +252,7 @@ async fn start(req: Request) -> Result<Response, ApiError> {
             let own = started.into_iter().filter(|e| e.app == app.id).collect();
             (format!("event {event}"), own)
         }
-        _ => {
-            return Err(HostrixError::invalid(
-                "one of path, queue, workflow or event says what is started",
-            )
-            .into());
-        }
+        _ => return Err(nothing_said()),
     };
     // Messages come by the thousand: the history keeps them, the audit log
     // what a person starts now and then.

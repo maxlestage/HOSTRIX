@@ -330,6 +330,13 @@ it publishes it as a GitHub release of this repository only when
   `DELETE /v1/repositories/servers/:server`.
 - **What failed, and why, from the phone**: the tab *Requests* of an application shows its last
   requests, the failed and the slow ones apart, each with the lines its logs have about it.
+- **A command run once, from the phone** (make an administrator, fill the database): *Run a
+  command once*, on the *Executions* tab, with the release in production, its variables and its
+  volumes; what it wrote is shown. `hostrix run shop …` waits for its end; `command` in
+  `POST /v1/apps/:id/executions`. The commands that run at an hour say what they wrote too.
+- **What HOSTRIX repaired by itself** is on the page *To approve*, the last ones first.
+- **Previews and trials stay out of the search engines**: every environment but production answers
+  `X-Robots-Tag: noindex`, unless the application says its own.
 - **A secret that leaked is revoked from the phone**: once its new value is set, the old ones are
   erased for good, and the environments that still hold one are named. `GET /v1/apps/:id/secrets`
   says how many replaced values remain (`replaced`).

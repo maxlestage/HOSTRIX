@@ -336,6 +336,7 @@ mod tests {
                 sticky: false,
                 edge: Default::default(),
                 access: Default::default(),
+                unlisted: false,
             })
             .await
             .unwrap();

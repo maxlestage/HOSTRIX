@@ -451,6 +451,7 @@ async fn the_proxy_is_tried_and_its_routes_followed() {
         sticky: false,
         edge: Default::default(),
         access: Default::default(),
+        unlisted: false,
     };
     proxy.set_route(route(1)).await.unwrap();
     let report = monitor.check().await.unwrap();

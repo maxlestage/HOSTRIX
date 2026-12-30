@@ -89,6 +89,7 @@ async fn proxy_health_and_events() {
         sticky: false,
         edge: Default::default(),
         access: Default::default(),
+        unlisted: false,
     };
     proxy.set_route(route.clone()).await.unwrap();
     assert_eq!(proxy.route("shop.example.com"), Some(route));

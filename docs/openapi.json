@@ -19456,7 +19456,7 @@
         ]
       },
       "post": {
-        "description": "One of `path` (called as it is), `queue` (a message), `workflow` (a run) or `event` (one of applications, with a dot in its name: the applications of the same project that ask for it are called). HOSTRIX sends a POST with `payload`, and tries again after 408, 425, 429, 5xx or no answer, later each time. Made at least once: `X-Hostrix-Execution` is the same at each attempt. Answered at once (202) with what was started of this application; with a `key` used before, what was started then.",
+        "description": "One of `path` (called as it is), `command` (run once in an instance of its own, with the release, the variables and the volumes of production; it needs `manage_secrets` too, and its last lines are its `answer`), `queue` (a message), `workflow` (a run) or `event` (one of applications, with a dot in its name: the applications of the same project that ask for it are called). HOSTRIX sends a POST with `payload`, and tries again after 408, 425, 429, 5xx or no answer, later each time. Made at least once: `X-Hostrix-Execution` is the same at each attempt. Answered at once (202) with what was started of this application; with a `key` used before, what was started then.",
         "operationId": "startExecution",
         "parameters": [
           {
@@ -19476,16 +19476,21 @@
                 "additionalProperties": false,
                 "properties": {
                   "attempts": {
-                    "description": "With path only: 5 without it.",
+                    "description": "With path or command: 5 without it.",
                     "maximum": 20,
                     "minimum": 1,
                     "type": "integer"
                   },
                   "backoff_secs": {
-                    "description": "With path only: 10 without it. It doubles each time.",
+                    "description": "With path or command: 10 without it. It doubles each time.",
                     "maximum": 3600,
                     "minimum": 1,
                     "type": "integer"
+                  },
+                  "command": {
+                    "description": "The command run, as `python manage.py migrate`: once, 15 minutes without timeout_secs.",
+                    "maxLength": 1000,
+                    "type": "string"
                   },
                   "content_type": {
                     "description": "application/json without it.",
@@ -19516,7 +19521,7 @@
                     "type": "string"
                   },
                   "timeout_secs": {
-                    "description": "With path only: 60 without it.",
+                    "description": "With path or command: 60 without it.",
                     "maximum": 3600,
                     "minimum": 1,
                     "type": "integer"

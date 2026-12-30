@@ -1072,10 +1072,17 @@ impl hostrix_executions::Places for CallPlaces {
     }
 }
 
+/// How often what the instances write is collected.
+const COLLECTED_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
+/// How many of the last lines of a command are its answer.
+const SAID: usize = 200;
+
 /// Calls the applications, and runs their commands.
 struct Calls {
     http: hostrix_executions::Http<CallPlaces>,
     deployer: hostrix_deploy::Deployer,
+    /// Where what they say is read.
+    logs: hostrix_logs::LogStore,
     /// The commands that run.
     running: std::sync::Mutex<std::collections::BTreeSet<(AppId, String)>>,
 }
@@ -1091,6 +1098,21 @@ impl Calls {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         running.insert(one.clone()).then(|| Runs(self, one))
+    }
+
+    /// The last lines that `instance`, that has just ended, wrote.
+    async fn said(&self, app: AppId, instance: hostrix_core::id::InstanceId) -> Vec<String> {
+        // They are collected every second.
+        tokio::time::sleep(COLLECTED_EVERY + COLLECTED_EVERY / 2).await;
+        let logs = self.logs.clone();
+        let query = hostrix_logs::Query {
+            instance: Some(instance),
+            limit: Some(SAID),
+            ..hostrix_logs::Query::default()
+        };
+        let read = tokio::task::spawn_blocking(move || logs.search(app, &query)).await;
+        let lines = read.ok().and_then(Result::ok).unwrap_or_default();
+        lines.into_iter().map(|line| line.line).collect()
     }
 }
 
@@ -1119,14 +1141,23 @@ impl hostrix_executions::Caller for Calls {
         })?;
         let within = u64::try_from(execution.timeout_secs).unwrap_or(900);
         let within = std::time::Duration::from_secs(within);
+        let instance = hostrix_core::id::InstanceId::new();
         let done = self
             .deployer
-            .run_command(execution.app, command, within)
-            .await?;
+            .run_command(execution.app, instance, command, within)
+            .await;
+        let said = self.said(execution.app, instance).await;
+        let (first, failed) = match done {
+            Ok(done) => (done, None),
+            Err(error) => (String::new(), Some(error.to_string())),
+        };
+        let lines = std::iter::once(first).chain(said);
+        let lines: Vec<String> = lines.filter(|line| !line.is_empty()).collect();
         Ok(hostrix_executions::Answer {
             status: 200,
-            body: done,
+            body: lines.join("\n"),
             cut: false,
+            failed,
         })
     }
 }
@@ -3319,6 +3350,7 @@ async fn run(
                 vault: secrets.clone(),
             })?,
             deployer: deployer.clone(),
+            logs: logs.clone(),
             running: std::sync::Mutex::default(),
         }),
     );
@@ -3532,7 +3564,7 @@ async fn run(
     ] {
         tokio::spawn(
             hostrix_logs::Collector::new(folder, node.instances().clone(), logs.clone())
-                .run(std::time::Duration::from_secs(1), stopped.clone()),
+                .run(COLLECTED_EVERY, stopped.clone()),
         );
     }
     tokio::spawn(watch_storage(

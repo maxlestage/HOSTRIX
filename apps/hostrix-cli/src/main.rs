@@ -82,6 +82,14 @@ impl Failure {
             message: message.into(),
         }
     }
+
+    /// Of a command that ran and did not go well.
+    fn from_run(message: impl Into<String>) -> Self {
+        Failure {
+            code: WRONG,
+            message: message.into(),
+        }
+    }
 }
 
 impl From<Error> for Failure {
@@ -266,6 +274,10 @@ enum Command {
     /// Has HOSTRIX call an application: a path, a message for a queue, a
     /// workflow or an event.
     Call(executions::Call),
+    /// Runs a command once, with the release in production, its variables and
+    /// its volumes: `hostrix run shop python manage.py createsuperuser --noinput`.
+    /// Waits for its end, says what it wrote.
+    Run(executions::Run),
     /// The calls HOSTRIX made to an application, or will: what became of
     /// them, tried again, stopped.
     Executions(executions::Executions),
@@ -1447,6 +1459,7 @@ async fn served(session: &Session, command: Command) -> Done {
             format!("{app} goes back to v{}\n", back.to_version)
         }),
         Command::Call(asked) => executions::call(&hostrix, out, asked).await,
+        Command::Run(asked) => executions::run_once(&hostrix, out, asked).await,
         Command::Executions(asked) => executions::run(&hostrix, out, asked).await,
         Command::Triggers { app } => executions::triggers(&hostrix, out, &app).await,
         Command::Restart { app } => out.show(&hostrix.restart(&app).await?, |restarting| {

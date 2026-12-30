@@ -414,6 +414,7 @@ pub(crate) enum Key {
     Triggers(String),
     Executions(String),
     Execution(String),
+    RunOnce(String),
     ExecutionChanged(String),
     /// A backup asked for, or (`true`) a control restore.
     BackupAsked(String, bool),
@@ -519,6 +520,7 @@ pub(crate) enum Key {
     Incident(i64),
     IncidentActed(i64),
     Approvals,
+    Mended,
     ApprovalAnswered,
     /// Of that application.
     Releases(String),
@@ -819,6 +821,8 @@ pub struct Dashboard {
     pub joining: joining::Form,
     /// The backups of the server.
     pub destination: destination::Destination,
+    /// A command run by hand.
+    pub once: executions::Once,
     /// The last requests of the application shown.
     pub requests: requests::Requests,
     /// What the applications deleted had.
@@ -946,6 +950,7 @@ impl Dashboard {
             destination: destination::Destination::default(),
             gone: gone::Aside::default(),
             requests: requests::Requests::default(),
+            once: executions::Once::default(),
             incidents: Load::NotAsked,
             incident: incident::Shown::default(),
             approvals: approvals::Approvals::default(),
@@ -1276,6 +1281,7 @@ impl Dashboard {
         self.destination = destination::Destination::default();
         self.gone = gone::Aside::default();
         self.requests = requests::Requests::default();
+        self.once = executions::Once::default();
         self.incidents = Load::NotAsked;
         self.incident = incident::Shown::default();
         self.approvals = approvals::Approvals::default();
@@ -1367,6 +1373,7 @@ impl Dashboard {
                 self.said = None;
                 self.approvals.answering = None;
                 self.ask_approvals();
+                self.ask_mended();
             }
             Screen::Incident(id) => {
                 self.said = None;
@@ -1442,6 +1449,7 @@ impl Dashboard {
                 self.acting = deploy::Acting::default();
                 self.settings = settings::Settings::default();
                 self.requests = requests::Requests::default();
+                self.once = executions::Once::default();
                 self.app = Load::Loading;
                 self.deployments = Load::Loading;
                 let shown = name.clone();
@@ -1631,6 +1639,9 @@ impl Dashboard {
         ) {
             // Something may wait, or wait no more.
             self.ask_approvals();
+            if self.screen == Screen::Approvals {
+                self.ask_mended();
+            }
             return;
         }
         let finished = matches!(
@@ -1655,6 +1666,7 @@ impl Dashboard {
         }
         self.try_again();
         self.follow_notice();
+        self.follow_once();
         if self.token.is_some() {
             if self.me == Load::Loading && self.status == Load::NotAsked {
                 // A session kept by the tab: who is it, is it still valid?

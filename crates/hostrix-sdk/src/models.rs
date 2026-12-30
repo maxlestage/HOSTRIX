@@ -2425,6 +2425,9 @@ pub struct StartExecution {
     /// The path called.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
+    /// The command run once.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
     /// The queue a message goes to.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub queue: Option<String>,

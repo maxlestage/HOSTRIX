@@ -6267,8 +6267,10 @@ fn describe(method: &str, path: &str) -> Operation {
         ("POST", "/v1/apps/:id/executions") => missing(invalid(app_id(
             op.summary("Has HOSTRIX call an application")
                 .description(
-                    "One of `path` (called as it is), `queue` (a message), `workflow` (a run) or \
-                     `event` (one of applications, with a dot in its name: the applications of the \
+                    "One of `path` (called as it is), `command` (run once in an instance of its own, \
+                     with the release, the variables and the volumes of production; it needs \
+                     `manage_secrets` too, and its last lines are its `answer`), `queue` (a \
+                     message), `workflow` (a run) or `event` (one of applications, with a dot in its name: the applications of the \
                      same project that ask for it are called). HOSTRIX sends a POST with `payload`, \
                      and tries again after 408, 425, 429, 5xx or no answer, later each time. Made at \
                      least once: `X-Hostrix-Execution` is the same at each attempt. Answered at once \
@@ -6279,6 +6281,7 @@ fn describe(method: &str, path: &str) -> Operation {
                 .operation_id("startExecution")
                 .body(body(&[], json!({
                     "path": { "type": "string", "description": "The path called, as /emails." },
+                    "command": { "type": "string", "maxLength": 1000, "description": "The command run, as `python manage.py migrate`: once, 15 minutes without timeout_secs." },
                     "queue": { "type": "string" },
                     "workflow": { "type": "string" },
                     "event": { "type": "string", "description": "As order.paid." },
@@ -6286,9 +6289,9 @@ fn describe(method: &str, path: &str) -> Operation {
                     "content_type": { "type": "string", "description": "application/json without it." },
                     "delay_secs": { "type": "integer", "minimum": 0, "maximum": 2_592_000, "description": "How long it waits first." },
                     "key": { "type": "string", "description": "Asked twice with the same one, it is made once." },
-                    "attempts": { "type": "integer", "minimum": 1, "maximum": 20, "description": "With path only: 5 without it." },
-                    "timeout_secs": { "type": "integer", "minimum": 1, "maximum": 3600, "description": "With path only: 60 without it." },
-                    "backoff_secs": { "type": "integer", "minimum": 1, "maximum": 3600, "description": "With path only: 10 without it. It doubles each time." }
+                    "attempts": { "type": "integer", "minimum": 1, "maximum": 20, "description": "With path or command: 5 without it." },
+                    "timeout_secs": { "type": "integer", "minimum": 1, "maximum": 3600, "description": "With path or command: 60 without it." },
+                    "backoff_secs": { "type": "integer", "minimum": 1, "maximum": 3600, "description": "With path or command: 10 without it. It doubles each time." }
                 })))
                 .response_json(202, "What was started", list_of("Execution"))
                 .response_json(429, "Too many wait already, or what is sent is too large", schema("Problem"))

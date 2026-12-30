@@ -635,3 +635,6 @@ Objectif : prouver, puis publier.
 - [x] 48.76 Les dernières requêtes d'une application se lisent depuis le téléphone : les échecs, les lentes, et ce que l'application en a écrit
 - [x] 48.77 Un secret qui a fui se révoque depuis le téléphone : ses anciennes valeurs sont effacées, et ce qui les tient encore est nommé
 - [x] 48.78 Sur un téléphone, une seule ligne reste au-dessus des pages : la recherche, la langue, les couleurs et le compte sont sous « Menu »
+- [x] 48.79 Une commande se lance une fois depuis le téléphone (créer un administrateur, remplir la base), avec la version en production, et montre ce qu'elle a écrit ; `hostrix run` au terminal
+- [x] 48.80 Ce que HOSTRIX a réparé de lui-même se lit sur la page « À approuver »
+- [x] 48.81 Les moteurs de recherche ne montrent plus les préversions ni les environnements d'essai : seule la production se référence

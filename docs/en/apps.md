@@ -571,7 +571,9 @@ deploys it when `auto_deploy` says so; `POST
 branch. `DELETE` removes one but production: its instances stop, its domains
 and settings go. With a base domain, it answers at
 `<environment>-<application>.<base>` without adding anything. All of this is
-done from the dashboard too: the “Settings” tab of the application.
+done from the dashboard too: the “Settings” tab of the application. Every environment but
+`production` answers `X-Robots-Tag: noindex`, unless the application sends its own: the search
+engines do not show it.
 
 `POST /v1/apps/:id/environments/:env/scale` scales an environment by hand:
 `instances` (horizontal), `memory_mib` and `cpu_millis` each (vertical); what
@@ -752,7 +754,12 @@ it is made again, so keep the id of what is done. The body goes up to 256 KiB.
   `HOSTRIX_PROCESS=task`. It has 15 minutes (`timeout_secs`, one hour at most) and is tried once,
   unless `attempts` says more; an error raises an alert. It is not started while the one before
   still runs, and a deployment lets it end. Its log is in that of the application, and its
-  executions are with the others.
+  executions are with the others, each with the last lines it wrote.
+- **A command by hand**, once (make an administrator, fill the database): *Run a command once*, on
+  the *Executions* tab, or `hostrix run`, that waits for its end and says what it wrote. It runs as
+  the others do. It needs the right to deploy and the one over the secrets, that a command can
+  read. What is typed is kept in the audit log: give a password by a [secret](#secrets), not in
+  the command.
 - **Events**: a name with a dot (`order.paid`) belongs to the applications of
   the project, and is given to all those that ask for it. Those of HOSTRIX:
   `deployment_succeeded`, `deployment_failed`, `release_published`,

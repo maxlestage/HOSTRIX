@@ -2172,10 +2172,11 @@ impl Deployer {
 
     /// Runs `command` once with what runs in production: its files, its
     /// variables, its limits. What ends with an error, or lasts more than
-    /// `within`, is an error.
+    /// `within`, is an error. It runs as `instance`: its logs say so.
     pub async fn run_command(
         &self,
         app: AppId,
+        instance: InstanceId,
         command: &str,
         within: Duration,
     ) -> HostrixResult<String> {
@@ -2203,7 +2204,6 @@ impl Deployer {
         for one in ended.iter().skip(TASKS_KNOWN - 1) {
             self.node.forget(one.id);
         }
-        let instance = InstanceId::new();
         let port = self.node.reserve(app, instance)?;
         let task = Worker {
             command: command.to_owned(),
@@ -2439,6 +2439,7 @@ impl Deployer {
         if front.quiet {
             return Ok(routes);
         }
+        let production = self.stores.environments().production(app).await?.id;
         // Those it may serve: a domain is not taken by asking for it.
         for domain in self.stores.domains().served(app).await? {
             if domain.environment != environment {
@@ -2467,6 +2468,7 @@ impl Deployer {
                 sticky: front.routing.sticky,
                 edge: front.edge.clone(),
                 access: front.access.clone(),
+                unlisted: environment != production,
             });
         }
         Ok(routes)

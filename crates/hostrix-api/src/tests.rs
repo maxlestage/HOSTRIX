@@ -4600,6 +4600,7 @@ async fn the_requests_the_proxy_counted_for_an_application() {
             sticky: false,
             edge: Default::default(),
             access: Default::default(),
+            unlisted: false,
         })
         .await
         .unwrap();
@@ -6176,6 +6177,7 @@ async fn what_answers_before_an_application_is_shown_and_emptied() {
                 ..EdgePolicy::default()
             },
             access: Default::default(),
+            unlisted: false,
         })
         .await
         .unwrap();
@@ -12587,6 +12589,7 @@ impl hostrix_executions::Caller for Busy {
             status: 503,
             body: "busy".into(),
             cut: false,
+            failed: None,
         })
     }
 }
@@ -12693,10 +12696,29 @@ async fn an_application_is_called_without_a_visitor() {
     assert_eq!(known["triggers"][0]["event"], "order.paid");
     assert_eq!(known["workflows"]["order"]["steps"][1]["after"][0], "pay");
 
+    // A command: whoever may not know the secrets of the application does not
+    // run any, that could write them.
+    let command = json!({ "command": "rake db:seed", "timeout_secs": 30 });
+    let ran: Value = start(command.clone()).await.json();
+    assert_eq!(ran[0]["name"], "rake db:seed");
+    assert_eq!(
+        (&ran[0]["max_attempts"], &ran[0]["timeout_secs"]),
+        (&json!(1), &json!(30))
+    );
+    let refused = client
+        .post("/v1/apps/shop/executions")
+        .header("authorization", &of(Role::Operator))
+        .json(&command)
+        .await;
+    assert_eq!(refused.status(), 403, "{}", refused.text());
+
     // What is wrong is said, and starts nothing.
     for (wrong, status) in [
         (json!({}), 400),
         (json!({ "path": "/a", "queue": "emails" }), 400),
+        (json!({ "command": "true", "queue": "emails" }), 400),
+        (json!({ "command": " " }), 400),
+        (json!({ "command": "true", "payload": 1 }), 400),
         (json!({ "path": "a" }), 400),
         (json!({ "queue": "emails", "attempts": 3 }), 400),
         (json!({ "path": "/a", "delay_secs": 99_999_999 }), 400),
@@ -13254,6 +13276,7 @@ mod doors {
                 public: people.map(|_| "/health".to_owned()).into_iter().collect(),
                 session_hours: None,
             },
+            unlisted: false,
         };
         let instance = told().await.to_string();
         let with = |people| Route {

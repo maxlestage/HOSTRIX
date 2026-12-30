@@ -123,6 +123,7 @@ const X_REAL_IP: HeaderName = HeaderName::from_static("x-real-ip");
 const X_FORWARDED_PROTO: HeaderName = HeaderName::from_static("x-forwarded-proto");
 const X_FORWARDED_HOST: HeaderName = HeaderName::from_static("x-forwarded-host");
 const X_REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
+const X_ROBOTS_TAG: HeaderName = HeaderName::from_static("x-robots-tag");
 
 /// What the proxy allows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -804,6 +805,7 @@ impl HttpProxy {
                 .map_or(path_and_query.as_str(), |(p, _)| p),
         );
         let under_way = self.traffic.begin(app);
+        let unlisted = entry.route.unlisted;
         let started = std::time::Instant::now();
         // Its trace: the one it came with, or one that starts here. The
         // application receives the span of the proxy as its parent.
@@ -885,6 +887,11 @@ impl HttpProxy {
         }
         if let Ok(value) = HeaderValue::from_str(&context.to_string()) {
             response.headers_mut().insert(TRACERESPONSE, value);
+        }
+        // What the application says of it itself is left.
+        if unlisted && !response.headers().contains_key(&X_ROBOTS_TAG) {
+            let value = HeaderValue::from_static("noindex");
+            response.headers_mut().insert(X_ROBOTS_TAG, value);
         }
         response.map(|body| {
             // Counted first: under way until it is.

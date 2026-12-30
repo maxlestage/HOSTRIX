@@ -590,6 +590,8 @@ rama. `DELETE` elimina uno, salvo producción: sus instancias se detienen, sus
 dominios y ajustes se van. Con un dominio base, responde en
 `<entorno>-<aplicación>.<base>` sin añadir nada. Todo esto se hace también desde
 el panel: la pestaña «Ajustes» de la aplicación.
+Todo entorno que no sea `production` responde `X-Robots-Tag: noindex`, salvo si la aplicación
+envía el suyo: los buscadores no lo muestran.
 
 `POST /v1/apps/:id/environments/:env/scale` escala un entorno a mano:
 `instances` (horizontal), `memory_mib` y `cpu_millis` de cada una (vertical);
@@ -775,7 +777,12 @@ lo hecho. El cuerpo llega hasta 256 KiB.
   `HOSTRIX_PROCESS=task`. Tiene 15 minutos (`timeout_secs`, una hora como máximo) y se intenta una
   sola vez, salvo que `attempts` diga más; un error da una alerta. No se lanza mientras la anterior
   siga en marcha, y un despliegue la deja terminar. Su registro está en el de la aplicación, y sus
-  ejecuciones, con las demás.
+  ejecuciones, con las demás, cada una con las últimas líneas que escribió.
+- **Una orden a mano**, una sola vez (crear un administrador, llenar la base): *Ejecutar una orden
+  una vez*, en la pestaña *Ejecuciones*, o `hostrix run`, que espera a que termine y dice lo que
+  escribió. Se ejecuta como las demás. Hace falta el derecho de desplegar y el de los secretos, que
+  una orden puede leer. Lo que se escribe queda en el registro de auditoría: dé una contraseña con
+  un [secreto](#secretos), no en la orden.
 - **Eventos**: un nombre con un punto (`order.paid`) pertenece a las
   aplicaciones del proyecto, y se entrega a todas las que lo piden. Los de
   HOSTRIX: `deployment_succeeded`, `deployment_failed`, `release_published`,

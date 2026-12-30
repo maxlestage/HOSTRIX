@@ -1511,6 +1511,34 @@ async fn an_application_is_called_from_a_terminal() {
         2
     );
     assert_eq!(run(&["call", "shop", "--queue", "q"], None).await.code, 4);
+
+    // A command, run once: its words, as a shell gives them back.
+    let args = ["run", "shop", "--detach", "rake", "greet[it's me]", "-v"];
+    let started = run(&args, None).await;
+    assert_eq!(started.code, 0, "{}", started.err);
+    let listed = run(&["executions", "shop", "--source", "asked"], None)
+        .await
+        .out;
+    assert!(listed.contains(r"rake 'greet[it'\''s me]' -v"), "{listed}");
+    let id = started.out.split(' ').next().unwrap().to_owned();
+    let waited = async { run(&["run", "shop", "rake db:seed"], None).await };
+    let stopped = async {
+        loop {
+            let all = run(&["executions", "shop", "--state", "waiting"], None)
+                .await
+                .out;
+            if let Some(line) = all.lines().find(|line| line.contains("rake db:seed")) {
+                let id = line.split(' ').next().unwrap().to_owned();
+                break run(&["executions", "shop", "cancel", &id], None).await;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    };
+    let (waited, _) = tokio::join!(waited, stopped);
+    assert_eq!(waited.code, 1, "{}{}", waited.out, waited.err);
+    assert!(waited.err.contains("cancelled"), "{}", waited.err);
+    assert_eq!(run(&["run", "shop"], None).await.code, 2);
+    assert!(id.starts_with("exe_"));
 }
 
 /// A server where nothing runs, and that has nothing to copy.

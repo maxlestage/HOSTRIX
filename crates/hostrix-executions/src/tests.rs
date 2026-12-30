@@ -20,6 +20,8 @@ struct Simulated {
     answers: Mutex<HashMap<String, VecDeque<Told>>>,
     calls: Mutex<Vec<(String, Execution)>>,
     now: Mutex<(usize, usize)>,
+    /// Why each fails, whatever it answers.
+    failed: Mutex<Option<String>>,
     /// Holds every call until it is told.
     held: Option<tokio::sync::Semaphore>,
 }
@@ -58,11 +60,13 @@ impl Caller for Simulated {
                 status,
                 body,
                 cut: false,
+                failed: lock(&self.failed).clone(),
             }),
             None => Ok(Answer {
                 status: 200,
                 body: format!("{{\"from\":\"{}\"}}", execution.path),
                 cut: false,
+                failed: lock(&self.failed).clone(),
             }),
         }
     }
@@ -514,6 +518,40 @@ async fn an_hour_runs_a_command_once() {
     assert_eq!(seen.state, ExecutionState::Failed);
     assert!(seen.error.unwrap().contains("stopped"));
     assert_eq!(w.caller.paths().len(), 1);
+}
+
+#[tokio::test]
+async fn a_command_asked_for_runs_once_and_says_what_it_wrote() {
+    let w = World::new(Triggers::default(), Simulated::default()).await;
+    let once = Attempts::of_command(None, None, None);
+    let run = async |command: &str, asked: Asked| {
+        let done = w.executions.run_once(w.app, command, once, asked).await;
+        done.map_err(|error| error.to_string())
+    };
+    let one = run("rake db:seed", Asked::default()).await.unwrap();
+    assert_eq!(
+        (one.source, one.name.as_str(), one.path.as_str()),
+        (Source::Asked, "rake db:seed", "$ rake db:seed")
+    );
+    assert_eq!((one.max_attempts, one.timeout_secs), (1, 900));
+    *lock(&w.caller.failed) = Some("it ended with an error".into());
+    w.turn().await;
+    let seen = w.stores.executions().get(w.app, one.id).await.unwrap();
+    assert_eq!((seen.state, seen.status), (ExecutionState::Failed, None));
+    assert_eq!(seen.error.as_deref(), Some("it ended with an error"));
+    assert!(seen.answer.unwrap().contains("rake"), "what it wrote stays");
+    // It is not run again by itself.
+    w.advance(TimeDelta::minutes(5));
+    w.turn().await;
+    assert_eq!(w.caller.paths().len(), 1);
+    // What is not a command, or would be lost.
+    assert!(run("  ", Asked::default()).await.is_err());
+    assert!(run("a\nb", Asked::default()).await.is_err());
+    let with = Asked {
+        payload: "1".into(),
+        ..Asked::default()
+    };
+    assert!(run("true", with).await.unwrap_err().contains("nothing"));
 }
 
 #[tokio::test]

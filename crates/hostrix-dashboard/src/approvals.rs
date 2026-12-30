@@ -8,7 +8,7 @@ use crate::advice::Order;
 use crate::bills::money;
 use crate::i18n::{fill, n, t, tw};
 use crate::model::day_time;
-use crate::ui::{amber, loading, muted, red, said};
+use crate::ui::{accent, amber, loading, muted, red, said};
 use crate::ui_pages::title;
 use crate::{Answer, Dashboard, Key, Load, Screen, parse, problem};
 
@@ -83,9 +83,28 @@ pub(crate) fn does(action: &str) -> String {
     t(what).to_owned()
 }
 
+/// Something HOSTRIX repaired, or tried to.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Mended {
+    /// What was wrong.
+    pub subject: String,
+    /// What it does.
+    pub action: String,
+    /// Where it is.
+    pub state: String,
+    /// When.
+    pub created_at: String,
+    /// Who allowed it; none: nobody had to.
+    pub decided_by: Option<String>,
+    /// What it did, or why it could not.
+    pub outcome: Option<String>,
+}
+
 /// The page.
 #[derive(Debug, Clone, Default)]
 pub struct Approvals {
+    /// What was repaired lately, the newest first.
+    pub mended: Load<Vec<Mended>>,
     /// Those that wait.
     pub waiting: Load<Vec<Approval>>,
     /// The one being answered, by where to answer, and whether it is a yes.
@@ -113,6 +132,11 @@ impl Dashboard {
         self.ask(Key::Approvals, "GET", "/v1/approvals".into(), None);
     }
 
+    /// Asks for what was repaired lately.
+    pub(crate) fn ask_mended(&mut self) {
+        self.ask(Key::Mended, "GET", "/v1/repairs?limit=20".into(), None);
+    }
+
     /// Sends the answer given to `one`, as it was read.
     pub fn answer_approval(&mut self, one: &Approval) {
         let Some((path, yes)) = self.approvals.answering.clone() else {
@@ -137,6 +161,7 @@ impl Dashboard {
     pub(crate) fn approvals_data(&mut self, key: &Key, answer: &Answer) {
         match key {
             Key::Approvals => self.approvals.waiting = parse(answer),
+            Key::Mended => self.approvals.mended = parse(answer),
             Key::ApprovalAnswered => {
                 self.approvals.sending = false;
                 self.approvals.answering = None;
@@ -145,6 +170,7 @@ impl Dashboard {
                     Err(failure) => (false, problem(failure)),
                 });
                 self.ask_approvals();
+                self.ask_mended();
             }
             _ => {}
         }
@@ -173,6 +199,44 @@ pub(crate) fn page(d: &mut Dashboard, ui: &mut egui::Ui) {
             ui.set_width(ui.available_width());
             card(d, ui, one);
         });
+    }
+    mended(d, ui);
+}
+
+/// What HOSTRIX did, nobody looking.
+fn mended(d: &Dashboard, ui: &mut egui::Ui) {
+    let Load::Loaded(all) = &d.approvals.mended else {
+        return;
+    };
+    // What still waits is above.
+    let all: Vec<&Mended> = all.iter().filter(|one| one.state != "asked").collect();
+    if all.is_empty() {
+        return;
+    }
+    ui.add_space(16.0);
+    ui.label(RichText::new(t("What HOSTRIX repaired lately")).strong());
+    for one in all {
+        ui.add_space(6.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(day_time(&one.created_at)).color(muted()));
+            ui.label(&one.subject);
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(does(&one.action)).strong());
+            let color = match one.state.as_str() {
+                "failed" | "impossible" => red(),
+                "running" => amber(),
+                "done" => accent(),
+                _ => muted(),
+            };
+            ui.label(RichText::new(tw(&one.state)).color(color));
+            if one.state == "done" && one.decided_by.is_none() {
+                ui.label(RichText::new(t("by itself")).color(muted()));
+            }
+        });
+        if let Some(outcome) = &one.outcome {
+            ui.label(RichText::new(outcome).small().color(muted()));
+        }
     }
 }
 

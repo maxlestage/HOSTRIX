@@ -279,6 +279,27 @@ fn what_waits_is_answered_in_two_taps_wherever_it_comes_from() {
     );
     fake.ok("/v1/approvals", serde_json::json!([repair, advice]));
     fake.ok("/v1/approvals", serde_json::json!([]));
+    // What was done meanwhile, by itself or not.
+    let done = |state: &str, by: Option<&str>| {
+        serde_json::json!({
+            "id": 9, "subject": "app shop", "app": "app_1", "fault": "crash_loop",
+            "symptom": "it stops", "since": "2026-12-26T03:00:00Z", "confidence": 90,
+            "evidence": [], "action": "restart", "risk": "interrupts", "needs": null,
+            "state": state, "created_at": "2026-12-26T03:00:00Z", "decided_by": by,
+            "started_at": null, "ended_at": null, "outcome": "started again ".repeat(12)
+        })
+    };
+    let states = [
+        "asked",
+        "running",
+        "done",
+        "failed",
+        "impossible",
+        "refused",
+    ];
+    let mut mended: Vec<_> = states.map(|state| done(state, None)).into();
+    mended.push(done("done", Some("usr_1")));
+    fake.ok("/v1/repairs?limit=20", serde_json::json!(mended));
     let (mut d, ctx) = signed_in(&fake);
     assert_eq!(count(&fake, "GET", "/v1/approvals"), 1, "at the sign-in");
     d.open(Screen::Approvals);
@@ -288,6 +309,7 @@ fn what_waits_is_answered_in_two_taps_wherever_it_comes_from() {
         panic!("{:?}", d.approvals.waiting);
     };
     assert_eq!(all.len(), 2);
+    assert!(matches!(&d.approvals.mended, Load::Loaded(all) if all.len() == 7));
     // Nothing is sent before it is chosen, nor for another one.
     d.answer_approval(&all[0]);
     d.approvals.answering = Some((all[1].answer.clone(), true));

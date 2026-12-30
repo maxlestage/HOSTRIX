@@ -120,6 +120,10 @@ async fn instance(name: &'static str) -> SocketAddr {
                                 *response.status_mut() = StatusCode::INTERNAL_SERVER_ERROR;
                             }
                             "/missing" => *response.status_mut() = StatusCode::NOT_FOUND,
+                            "/listed" => {
+                                let all = HeaderValue::from_static("all");
+                                response.headers_mut().insert(X_ROBOTS_TAG, all);
+                            }
                             _ => {}
                         }
                         let posted = request.into_body().collect().await.unwrap().to_bytes();
@@ -184,6 +188,7 @@ fn route(domain: &str, upstreams: &[SocketAddr]) -> Route {
         sticky: false,
         edge: Default::default(),
         access: Default::default(),
+        unlisted: false,
     }
 }
 
@@ -512,6 +517,28 @@ async fn instances_that_are_down_or_slow() {
     }
     statuses.sort_unstable();
     assert_eq!(statuses, [200, 502]);
+
+    // A preview: the search engines are asked not to show it, unless it says
+    // otherwise.
+    let mut preview = route("preview.example.com", &[up]);
+    preview.unlisted = true;
+    p.set_route(preview).await.unwrap();
+    let robots = async |host: &str, path: &str| {
+        let (_, headers, _) = get(running.addr, host, path).await;
+        let said = headers.get(&X_ROBOTS_TAG)?.to_str().unwrap().to_owned();
+        Some(said)
+    };
+    assert_eq!(robots("preview.example.com", "/").await.unwrap(), "noindex");
+    let said = robots("preview.example.com", "/missing").await;
+    assert_eq!(said.unwrap(), "noindex");
+    assert_eq!(
+        robots("preview.example.com", "/listed").await.unwrap(),
+        "all"
+    );
+    p.set_route(route("listed.example.com", &[up]))
+        .await
+        .unwrap();
+    assert_eq!(robots("listed.example.com", "/").await, None);
 
     let (status, _, _) = get(running.addr, "dead.example.com", "/").await;
     assert_eq!(status, 502);
