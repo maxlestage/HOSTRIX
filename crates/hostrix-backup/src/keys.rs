@@ -24,12 +24,13 @@ const NONCE: usize = 24;
 pub const KEYS_SUFFIX: &str = ".keys";
 
 /// The files of `secrets/` a new server needs.
-pub const KEY_FILES: [&str; 6] = [
+pub const KEY_FILES: [&str; 7] = [
     "backup.key",
     "database.key",
     "github-app.json",
     "log-places.json",
     "master.key",
+    "registry-logins.json",
     "repository-tokens.json",
 ];
 

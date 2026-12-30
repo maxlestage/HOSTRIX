@@ -19,6 +19,7 @@ use hostrix_contracts::ports::LogSink;
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
 
+use crate::registries::Logins;
 use crate::{BuildLimits, BuildSecrets};
 
 /// The arguments only BuildKit gives to a Dockerfile.
@@ -343,7 +344,7 @@ impl Program {
         (dockerfile, text): (&str, &str),
         why: &str,
         tag: &str,
-        (limits, given): (&BuildLimits, &BuildSecrets),
+        (limits, given, logins): (&BuildLimits, &BuildSecrets, &Logins),
         logs: &dyn LogSink,
     ) -> HostrixResult<()> {
         logs.line(&format!("built with BuildKit, for {why}"));
@@ -352,6 +353,10 @@ impl Program {
         let owner = tag.split(':').next().unwrap_or(tag);
         // Its settings: nobody's, and gone with it.
         let home = tempfile::tempdir()?;
+        if !logins.is_empty() {
+            // In a folder that is hostrixd's alone, and gone with it.
+            std::fs::write(home.path().join("config.json"), logins.config())?;
+        }
         let mut command = tokio::process::Command::new(&self.docker);
         command
             .args(["build", "--progress=plain", "--pull", "--file", dockerfile])
@@ -644,7 +649,7 @@ mod tests {
         let text =
             "FROM a\nRUN --mount=type=secret,id=NPM_TOKEN --mount=type=secret,id=nothing make\n";
         let logs = Lines::default();
-        let with = (&BuildLimits::default(), &given());
+        let with = (&BuildLimits::default(), &given(), &Logins::default());
         let tar = tar_of(&[("Dockerfile", text)]);
         let done = docker.build(tar, ("Dockerfile", text), "RUN --mount", "a:1", with, &logs);
         done.await.unwrap();
@@ -668,7 +673,7 @@ mod tests {
         let logs = Lines::default();
         let tar = tar_of(&[FILE]);
         let tag = "hostrix/app_1:bld_2";
-        let with = (limits, &given());
+        let with = (limits, &given(), &Logins::default());
         let done = program.build(tar, FILE, "RUN --mount", tag, with, &logs);
         let done = done.await;
         (done, logs.0.into_inner().unwrap())

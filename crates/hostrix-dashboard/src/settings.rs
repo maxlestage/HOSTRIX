@@ -488,6 +488,7 @@ pub(crate) fn page(d: &mut Dashboard, ui: &mut egui::Ui) {
     let Some(app) = d.shown_app() else { return };
     canary(d, ui, &app);
     needs(d, ui, &app);
+    crate::images::source(d, ui, &app);
     crate::places::source(d, ui, &app);
     crate::places::others(d, ui, &app);
     crate::places::hooks(d, ui, &app);

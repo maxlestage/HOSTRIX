@@ -271,6 +271,9 @@ exists or not.
 | `DELETE /v1/organizations/:org/projects/:project` | delete_apps |
 | `GET /v1/organizations/:org/projects/:project/variables` | view_apps |
 | `PATCH /v1/organizations/:org/projects/:project/variables` | manage_apps |
+| `GET /v1/organizations/:org/status-pages` | view_apps |
+| `PUT /v1/organizations/:org/status-pages/:page` | manage_apps |
+| `DELETE /v1/organizations/:org/status-pages/:page` | manage_apps |
 | `GET /v1/organizations/:org/projects/:project/secrets` | view_apps |
 | `GET /v1/organizations/:org/projects/:project/secrets/:name` | manage_secrets |
 | `PUT /v1/organizations/:org/projects/:project/secrets/:name` | manage_secrets |
@@ -291,6 +294,7 @@ exists or not.
 | `POST /v1/apps/:id/mode` | manage_apps |
 | `PUT /v1/apps/:id/repository` | manage_apps |
 | `DELETE /v1/apps/:id/repository` | manage_apps |
+| `PUT /v1/apps/:id/image` | manage_apps |
 | `GET /v1/apps/:id/releases` | view_apps |
 | `GET /v1/apps/:id/deployments` | view_apps |
 | `POST /v1/apps/:id/rollback` | deploy |
@@ -545,6 +549,7 @@ exists or not.
 | `GET /v1/events` | view_apps |
 | `POST /v1/hooks/:key` | public (whoever has the address) |
 | `GET /v1/downloads/:key` | public (whoever has the address) |
+| `GET /status/:page` | public |
 | `POST /v1/webhooks/github` | public (signed by GitHub) |
 | `GET /v1/github` | manage_apps |
 | `POST /v1/github/connect` | manage_settings |
@@ -556,3 +561,6 @@ exists or not.
 | `PUT /v1/repositories/token` | manage_settings |
 | `GET /v1/repositories/servers` | manage_settings |
 | `DELETE /v1/repositories/servers/:server` | manage_settings |
+| `GET /v1/registries` | manage_settings |
+| `PUT /v1/registries` | manage_settings |
+| `DELETE /v1/registries/:registry` | manage_settings |

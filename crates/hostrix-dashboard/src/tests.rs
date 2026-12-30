@@ -88,6 +88,8 @@ impl Fake {
             ("/v1/me/push/test", "PushTested"),
             ("/v1/organizations/acme/members", "Member"),
             ("/v1/organizations/acme/invitations", "Invitation"),
+            ("/v1/organizations/acme/status-pages", "StatusPages"),
+            ("/v1/organizations/acme/status-pages/acme", "StatusPages"),
             ("/v1/audit?limit=50", "AuditEntry"),
             ("/v1/audit/integrity", "AuditIntegrity"),
             ("/v1/plugins", "Plugins"),
@@ -1649,6 +1651,15 @@ fn secrets_are_set_and_their_value_is_not_kept() {
     let sent = (sent.method, sent.body.as_deref().map(str::to_owned));
     assert_eq!(sent, ("POST", Some(r#"{"older":true}"#.to_owned())));
     assert!(matches!(&d.said, Some((false, text)) if text.contains("production")));
+    // A wrong value was set: the one before comes back.
+    fake.ok(
+        "/v1/apps/shop/secrets/API_TOKEN/restore",
+        serde_json::json!({"name": "API_TOKEN", "version": 2, "at": ["run"]}),
+    );
+    d.bring_secret_back("API_TOKEN");
+    let back = last_call(&fake, "/v1/apps/shop/secrets/API_TOKEN/restore");
+    assert_eq!((back.method, back.body.as_deref()), ("POST", Some("{}")));
+    frame(&ctx, &mut d);
     // For the instances alone; then those that the project gives to all.
     d.give_secret(&first, "build", false);
     let sent = last_call(&fake, "/v1/apps/shop/secrets/API_TOKEN").body;
@@ -1888,6 +1899,9 @@ fn every_text_has_its_french_and_its_spanish() {
         include_str!("buckets.rs"),
         include_str!("databases.rs"),
         include_str!("regions.rs"),
+        include_str!("registries.rs"),
+        include_str!("images.rs"),
+        include_str!("status_pages.rs"),
         include_str!("services.rs"),
         include_str!("approvals.rs"),
         include_str!("cluster.rs"),
@@ -3766,6 +3780,8 @@ fn github_is_connected_then_a_repository_deployed_from_a_phone() {
     fake.kept.lock().unwrap().replace("hxs_secret".into());
     fake.ok("/v1/github", none);
     fake.ok("/v1/repositories/servers", serde_json::json!([]));
+    let hub = serde_json::json!({ "registry": "docker.io", "user": "acme" });
+    fake.ok("/v1/registries", serde_json::json!([hub]));
     let mut dashboard = Dashboard::new(fake.clone());
     frame(&ctx, &mut dashboard);
     dashboard.open(Screen::Github);
@@ -3816,6 +3832,46 @@ fn github_is_connected_then_a_repository_deployed_from_a_phone() {
     dashboard.github_form.new_app = None;
     let used = frame_at(&ctx, &mut dashboard, 320.0);
     assert!(used.max.x <= 320.5, "{used:?}");
+    // An image already built, named after it.
+    dashboard.image_form.image = " ghcr.io/acme/My_Shop:1 ".into();
+    dashboard.image_form.folders = "/data /files".into();
+    dashboard.image_form.port = "8080".into();
+    fake.answer(
+        "/v1/apps",
+        Err(Failure {
+            status: 400,
+            message: serde_json::json!({ "detail": "not found" }).to_string(),
+        }),
+    );
+    dashboard.create_app_of_image();
+    frame_at(&ctx, &mut dashboard, 320.0);
+    let asked = serde_json::json!({ "name": "my-shop", "image": {
+        "image": "ghcr.io/acme/My_Shop:1", "folders": ["/data", "/files"], "port": 8080
+    }, "auto_deploy": false });
+    assert_eq!(sent(&fake, "/v1/apps"), asked);
+    assert!(!dashboard.image_form.image.is_empty() && !dashboard.github_form.sending);
+    // The account that reads the images of a registry.
+    let form = &mut dashboard.registry_form;
+    assert!(matches!(&form.known, Load::Loaded(known) if known.len() == 1));
+    let typed = [" ghcr.io/acme/base:1", "ada ", " ghp_1 "].map(str::to_owned);
+    [form.image, form.user, form.token] = typed;
+    let ours = serde_json::json!({ "registry": "ghcr.io", "user": "ada" });
+    fake.ok("/v1/registries", serde_json::json!([hub, ours]));
+    dashboard.give_registry_account();
+    assert!(dashboard.registry_form.token.is_empty());
+    frame_at(&ctx, &mut dashboard, 320.0);
+    assert_eq!(
+        sent(&fake, "/v1/registries"),
+        serde_json::json!({ "image": "ghcr.io/acme/base:1", "user": "ada", "token": "ghp_1" })
+    );
+    assert!(dashboard.registry_form.image.is_empty());
+    for lang in Lang::ALL {
+        dashboard.set_lang(lang);
+        frame_at(&ctx, &mut dashboard, 320.0);
+        let used = frame_at(&ctx, &mut dashboard, 320.0);
+        assert!(used.max.x <= 320.5, "{lang:?}: {used:?}");
+    }
+    dashboard.set_lang(Lang::En);
 
     // Back with the code: connected, and its page is shown first.
     let fake = server();

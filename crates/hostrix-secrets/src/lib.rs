@@ -952,6 +952,19 @@ impl Vault {
             .collect())
     }
 
+    /// The version `name` had before the newest one, whose value is still kept.
+    pub async fn before(&self, app: AppId, name: &str) -> HostrixResult<i64> {
+        let versions = self.stores.secrets().versions(app, name).await?;
+        if versions.is_empty() {
+            return Err(HostrixError::not_found("secret", name));
+        }
+        let mut older = versions.iter().skip(1);
+        let kept = older.find(|record| !record.revoked());
+        kept.map(|record| record.version).ok_or_else(|| {
+            HostrixError::Conflict(format!("no earlier value of {name} is kept: set it again"))
+        })
+    }
+
     /// Sets `name` to the value its `version` had: a new version, the
     /// value never leaving the vault.
     pub async fn restore(

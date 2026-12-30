@@ -461,6 +461,17 @@ reparación de HOSTRIX (`repair`), una versión puesta en línea (`deployment`),
 hecho (`by_itself`). De vuelta en menos de cinco minutos, es el mismo incidente. Los
 incidentes se guardan un año, o hasta que se borra su aplicación.
 
+### Una página para todos
+
+En *Organizaciones*, *Páginas de estado* hace una página que cualquiera lee sin cuenta, en
+`/status/<nombre>` de la dirección de HOSTRIX: las aplicaciones elegidas, cómo va cada una, sus
+últimos 30 días, sus incidentes pasados, y lo que usted quiera decir (obras que vienen, lo que se
+está reparando). Está en inglés, francés o español según quien la lee, y dice cuándo hubo un
+incidente y su gravedad, nunca lo que se vio. «En línea» es el tiempo sin incidente crítico, tal
+como HOSTRIX lo ve desde este servidor: si cae todo el servidor, la página también. Con la API:
+`PUT /v1/organizations/:org/status-pages/:page`
+`{"apps": [{"app": "shop", "title": "La tienda"}]}`.
+
 ## Usuarios y seguridad
 
 | Rol | Puede |

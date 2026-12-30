@@ -376,6 +376,8 @@ impl Dashboard {
             }
             key @ (Key::Requests(_) | Key::Request(_)) => self.requests_data(&key, &answer),
             Key::Gone => self.gone_data(&answer),
+            Key::Registries => self.registry_form.known = parse(&answer),
+            Key::RegistryKept => self.registry_kept(&answer),
             key @ (Key::Github
             | Key::Repositories
             | Key::RepositoryFound

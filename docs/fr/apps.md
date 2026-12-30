@@ -1000,7 +1000,8 @@ curl -X POST …/v1/apps/shop/secrets/API_TOKEN/restore -d '{"version": 2}'
   et ce qui lui est arrivé (défini, restauré, révoqué, supprimé, par qui) : il
   reste quand les versions ont disparu. `POST …/restore` `{"version": 2}`
   redéfinit une valeur antérieure, comme nouvelle version, sans qu'elle quitte
-  le serveur.
+  le serveur ; `{}`, ou **Revenir à sa valeur d'avant** dans l'onglet *Secrets*, celle
+  d'avant.
 - **Révocation.** Dans l'onglet *Secrets*, ou `POST …/revoke`. Elle efface des versions pour de bon :
   `{"version": 2}`, `{"older": true}` (tout ce qui a été remplacé), ou
   `{"all": true}` (la version courante aussi). Une valeur révoquée n'est donnée

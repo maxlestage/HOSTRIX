@@ -960,9 +960,10 @@ fn schemas(spec: OpenApi) -> OpenApi {
         "AppDetail",
         json!({ "allOf": [
             schema("App"),
-            object(&["organization", "project", "environments", "domains"], json!({
+            object(&["organization", "project", "image", "environments", "domains"], json!({
                 "organization": { "type": ["string", "null"], "description": "Its organisation, when it is in a project." },
                 "project": { "type": ["string", "null"] },
+                "image": { "oneOf": [schema("AppImage"), { "type": "null" }] },
                 "environments": list_of("Environment"),
                 "domains": list_of("Domain")
             }))
@@ -3759,6 +3760,37 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ),
     )
     .schema(
+        "StatusPages",
+        object(
+            &["pages", "apps"],
+            json!({
+                "pages": { "type": "array", "items": object(
+                    &["name", "title", "path", "apps", "notice", "noticed_at"],
+                    json!({
+                        "name": { "type": "string" },
+                        "title": { "type": "string" },
+                        "path": { "type": "string", "description": "Where everybody reads it, at the address of this HOSTRIX." },
+                        "apps": { "type": "array", "items": status_app() },
+                        "notice": { "type": ["string", "null"] },
+                        "noticed_at": nullable_date()
+                    }),
+                ) },
+                "apps": { "type": "array", "items": { "type": "string" }, "description": "The applications of the organisation, by name." }
+            }),
+        ),
+    )
+    .schema("AppImage", object(&["image", "port", "folders"], app_image()))
+    .schema(
+        "RegistryAccount",
+        object(
+            &["registry", "user"],
+            json!({
+                "registry": { "type": "string", "description": "Like `ghcr.io`; `docker.io` for Docker Hub." },
+                "user": { "type": "string", "description": "Who the account is." }
+            }),
+        ),
+    )
+    .schema(
         "RepositoryServer",
         object(
             &["server", "apps"],
@@ -5355,6 +5387,55 @@ fn describe(method: &str, path: &str) -> Operation {
             .response(204, "Deleted")
             .response_json(409, "It still has applications", schema("Problem")),
         ),
+        ("GET", "/v1/organizations/:org/status-pages") => missing(ok(
+            org(
+                op.summary("The status pages of an organisation")
+                    .description("And its applications, that may be on one.")
+                    .tag("organizations")
+                    .operation_id("listStatusPages"),
+            ),
+            "Its pages, by name",
+            schema("StatusPages"),
+        )),
+        ("PUT", "/v1/organizations/:org/status-pages/:page") => missing(invalid(ok(
+            org(
+                op.summary("Writes a status page")
+                    .description(
+                        "Everybody reads it at `/status/:page`, without an account, in English, \
+                         French or Spanish: how these applications go, their last 30 days, and \
+                         when their incidents were; never what was seen. Audited.",
+                    )
+                    .tag("organizations")
+                    .operation_id("setStatusPage")
+                    .path_param("page", "Its name, in its address", json!({ "type": "string" }))
+                    .body(body(&["apps"], json!({
+                        "title": { "type": "string", "maxLength": 80, "description": "Its name, unless given." },
+                        "apps": { "type": "array", "minItems": 1, "maxItems": 50, "items": status_app() },
+                        "notice": { "type": ["string", "null"], "maxLength": 1000, "description": "Said to everybody at the top: works that are coming, what is being repaired." }
+                    }))),
+            ),
+            "The pages of the organisation",
+            schema("StatusPages"),
+        )))
+        .response_json(409, "Another organisation has this name", schema("Problem")),
+        ("DELETE", "/v1/organizations/:org/status-pages/:page") => missing(ok(
+            org(
+                op.summary("Removes a status page")
+                    .tag("organizations")
+                    .operation_id("deleteStatusPage")
+                    .path_param("page", "Its name", json!({ "type": "string" })),
+            ),
+            "The pages left",
+            schema("StatusPages"),
+        )),
+        ("GET", "/status/:page") => missing(
+            op.summary("How applications go, for everybody")
+                .description("A page of HTML, in the language of who reads it.")
+                .tag("organizations")
+                .operation_id("readStatusPage")
+                .path_param("page", "Its name", json!({ "type": "string" }))
+                .response(200, "The page"),
+        ),
         ("GET", "/v1/organizations/:org/projects/:project/variables") => missing(ok(
             project(org(op.summary("The variables a project gives to all its applications")
                 .description(
@@ -5503,11 +5584,13 @@ fn describe(method: &str, path: &str) -> Operation {
                     "project": { "type": "string", "description": "The project to make it in: its id or its name." },
                     "repository": { "type": "string", "description": "`owner/name` on GitHub, or the address of one that is elsewhere." },
                     "branch": { "type": "string", "description": "Its default branch, unless given; `main` when it cannot be read." },
-                    "auto_deploy": { "type": "boolean", "default": true }
+                    "auto_deploy": { "type": "boolean", "description": "Whether each push deploys it; for an image, each new one, looked for every hour. Yes unless said, except for an image." },
+                    "image": body(&["image"], app_image())
                 }))),
             "The application (its address is in `Location`)",
             "App",
         ))
+        .response_json(503, "An image, and no container engine on this server", schema("Problem"))
         .response_json(409, "An application of this name exists", schema("Problem")),
         ("GET", "/v1/apps/:id") => missing(ok(
             app_id(op.summary("One application").tag("apps").operation_id("getApp")),
@@ -8056,11 +8139,11 @@ fn describe(method: &str, path: &str) -> Operation {
                     )
                     .tag("secrets")
                     .operation_id(of_what("restoreSecret"))
-                    .body(body(&["version"], json!({
-                        "version": { "type": "integer" }
+                    .body(body(&[], json!({
+                        "version": { "type": "integer", "description": "The one before the current one, unless given." }
                     })))
                     .response_json(201, "The new version", schema("SecretSet"))
-                    .response_json(409, "The current version, or a revoked one", schema("Problem"))
+                    .response_json(409, "The current version, a revoked one, or none before is kept", schema("Problem"))
                     .response_json(503, "The server keeps no secrets", schema("Problem")),
             )),
         )),
@@ -9522,6 +9605,66 @@ fn describe(method: &str, path: &str) -> Operation {
             "The servers left",
             list_of("RepositoryServer"),
         )),
+        ("GET", "/v1/registries") => ok(
+            op.summary("The registries an account is kept for")
+                .description("What reads the private images that the Dockerfiles start from.")
+                .tag("apps")
+                .operation_id("listRegistries")
+                .response_json(503, "No container engine on this server", schema("Problem")),
+            "The registries, by name",
+            list_of("RegistryAccount"),
+        ),
+        ("PUT", "/v1/registries") => invalid(ok(
+            op.summary("Keeps the account that reads the private images of a registry")
+                .description(
+                    "It is tried on `image` first; nothing is fetched. Only the applications given \
+                     their repository by who manages the installation are built with it, and none \
+                     of their commands see it. Its token is never answered again. Audited, without \
+                     it.",
+                )
+                .tag("apps")
+                .operation_id("keepRegistryAccount")
+                .body(body(&["image", "user", "token"], json!({
+                    "image": { "type": "string", "description": "A private image, as in a Dockerfile: `ghcr.io/acme/base:1`." },
+                    "user": { "type": "string" },
+                    "token": { "type": "string", "format": "password", "description": "A token that only reads the images, or the password." }
+                })))
+                .response_json(503, "No container engine on this server", schema("Problem")),
+            "The registries an account is kept for",
+            list_of("RegistryAccount"),
+        )),
+        ("DELETE", "/v1/registries/:registry") => missing(ok(
+            op.summary("Forgets the account of a registry")
+                .description(
+                    "The applications keep running; those that start from its private images are no \
+                     longer built. Audited.",
+                )
+                .tag("apps")
+                .operation_id("forgetRegistryAccount")
+                .path_param("registry", "The registry, like `ghcr.io`", json!({ "type": "string" }))
+                .response_json(503, "No container engine on this server", schema("Problem")),
+            "The registries left",
+            list_of("RegistryAccount"),
+        )),
+        ("PUT", "/v1/apps/:id/image") => missing(invalid(ok(
+            app_id(
+                op.summary("Deploys an application from an image already built")
+                    .description(
+                        "Instead of its repository, if it had one; nothing is deployed yet. Its \
+                         registry is asked first whether it is there. Each deployment that names \
+                         no commit takes what the image is then. A private one is read with the \
+                         account kept for its registry, when it is chosen by who manages every \
+                         application.",
+                    )
+                    .tag("apps")
+                    .operation_id("setAppImage")
+                    .body(body(&["image"], app_image())),
+            ),
+            "The application",
+            schema("App"),
+        )))
+        .response_json(409, "It is a service of the catalogue", schema("Problem"))
+        .response_json(503, "No container engine on this server", schema("Problem")),
         ("PUT", "/v1/apps/:id/repository") => missing(invalid(ok(
             app_id(
                 op.summary("Connects a repository to an application")
@@ -9552,6 +9695,26 @@ fn describe(method: &str, path: &str) -> Operation {
         )),
         _ => op,
     }
+}
+
+/// An application on a status page.
+fn status_app() -> Value {
+    object(
+        &["app"],
+        json!({
+            "app": { "type": "string", "description": "Its name." },
+            "title": { "type": "string", "maxLength": 80, "description": "How it is called there; empty: its name." }
+        }),
+    )
+}
+
+/// What says the image of an application.
+fn app_image() -> Value {
+    json!({
+        "image": { "type": "string", "description": "As in a Dockerfile: `ghost:5`, `ghcr.io/acme/shop:1`." },
+        "port": { "type": ["integer", "null"], "minimum": 1, "maximum": 65535, "description": "The one it listens on; without it, that the image says." },
+        "folders": { "type": "array", "items": { "type": "string" }, "maxItems": 16, "description": "Those kept across its deployments, beside those the image says: `/var/lib/ghost/content`." }
+    })
 }
 
 /// The document of the routes of `app`, as served: errors are

@@ -786,6 +786,7 @@ impl AppStore<'_> {
                         .filter(Execution::APP.eq(id))
                         .execute(tx)
                         .await?;
+                    AppImage::delete_by_key(tx, id).await?;
                     AppEdition::delete_many()
                         .filter(AppEdition::APP.eq(id))
                         .execute(tx)
@@ -981,6 +982,26 @@ impl IncidentStore<'_> {
             .into_iter()
             .filter(|incident| incident.ended_at.is_none_or(|ended| ended >= since))
             .collect())
+    }
+
+    /// Those of `apps` that were going on at some time since `since`, the
+    /// oldest first.
+    pub async fn of_apps(
+        &self,
+        apps: &[AppId],
+        since: DateTime<Utc>,
+    ) -> HostrixResult<Vec<IncidentRecord>> {
+        if apps.is_empty() {
+            return Ok(Vec::new());
+        }
+        let going_on = IncidentRecord::ENDED_AT.is_null();
+        IncidentRecord::query()
+            .filter(IncidentRecord::APP.is_in(apps.to_vec()))
+            .filter(going_on.or(IncidentRecord::ENDED_AT.ge(since)))
+            .order_by(IncidentRecord::ID.asc())
+            .all(self.0.db())
+            .await
+            .map_err(db_error)
     }
 
     /// What was done and said of these `incidents`, the oldest first.

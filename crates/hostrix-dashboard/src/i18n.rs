@@ -1073,6 +1073,55 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
         "Se leen los repositorios privados de {}.",
     ),
     ("Forget its token", "Oublier son jeton", "Olvidar su token"),
+    ("user name", "nom d'utilisateur", "nombre de usuario"),
+    (
+        "An image already built",
+        "Une image déjà construite",
+        "Una imagen ya construida",
+    ),
+    (
+        "From Docker Hub, ghcr.io or another registry, without a repository: its name is enough. The folders the image says it keeps are kept.",
+        "De Docker Hub, ghcr.io ou d'un autre registre, sans dépôt : son nom suffit. Les dossiers que l'image dit garder sont gardés.",
+        "De Docker Hub, ghcr.io u otro registro, sin repositorio: basta su nombre. Las carpetas que la imagen dice conservar se conservan.",
+    ),
+    (
+        "port, when the image does not say it",
+        "port, si l'image ne le dit pas",
+        "puerto, si la imagen no lo dice",
+    ),
+    (
+        "folders to keep: /data",
+        "dossiers à garder : /data",
+        "carpetas a conservar: /data",
+    ),
+    (
+        "Put online when a new one is published (looked for every hour)",
+        "Mettre en ligne quand une nouvelle est publiée (cherchée chaque heure)",
+        "Poner en línea cuando se publica una nueva (se busca cada hora)",
+    ),
+    (
+        "Deploy this image",
+        "Déployer cette image",
+        "Desplegar esta imagen",
+    ),
+    ("The image it is", "L'image qu'elle est", "La imagen que es"),
+    (
+        "Each deployment takes what it is then in its registry; going back, what it was.",
+        "Chaque déploiement prend ce qu'elle est alors dans son registre ; un retour en arrière, ce qu'elle était.",
+        "Cada despliegue toma lo que es entonces en su registro; al volver atrás, lo que era.",
+    ),
+    ("Private images", "Images privées", "Imágenes privadas"),
+    (
+        "A Dockerfile that starts from an image not everybody reads (ghcr.io, registry.gitlab.com, Docker Hub…): give its name, and an account of its registry with a token that only reads. It is tried first.",
+        "Un Dockerfile qui part d'une image que tout le monde ne lit pas (ghcr.io, registry.gitlab.com, Docker Hub…) : donnez son nom, et un compte de son registre avec un jeton qui ne fait que lire. Il est d'abord essayé.",
+        "Un Dockerfile que parte de una imagen que no todos leen (ghcr.io, registry.gitlab.com, Docker Hub…): dé su nombre, y una cuenta de su registro con un token que solo lea. Primero se prueba.",
+    ),
+    (
+        "Those of {} are read as {}.",
+        "Celles de {} sont lues en tant que {}.",
+        "Las de {} se leen como {}.",
+    ),
+    ("Give this account", "Donner ce compte", "Dar esta cuenta"),
     (
         "Install a ready-made service",
         "Installer un service prêt à l'emploi",
@@ -2366,6 +2415,34 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
         "One leaked? Set its new value, start the application again, then revoke the old ones: erased for good. Revoke it where it was made too.",
         "L'un d'eux a fui ? Mettez sa nouvelle valeur, redémarrez l'application, puis révoquez les anciennes : effacées pour toujours. Révoquez-le aussi là où il a été créé.",
         "¿Uno se filtró? Ponga su nuevo valor, reinicie la aplicación y revoque los antiguos: borrados para siempre. Revóquelo también donde se creó.",
+    ),
+    ("Status pages", "Pages d'état", "Páginas de estado"),
+    (
+        "A page that everybody reads, without an account: how the applications go, and their incidents of the last 30 days. It is on this server: if the whole server is down, so is the page.",
+        "Une page que tout le monde lit, sans compte : comment vont les applications, et leurs incidents des 30 derniers jours. Elle est sur ce serveur : s'il est tout entier en panne, elle l'est aussi.",
+        "Una página que todos leen, sin cuenta: cómo van las aplicaciones, y sus incidentes de los últimos 30 días. Está en este servidor: si cae entero, la página también.",
+    ),
+    ("A new page", "Une nouvelle page", "Una página nueva"),
+    (
+        "its name in the address: shop",
+        "son nom dans l'adresse : boutique",
+        "su nombre en la dirección: tienda",
+    ),
+    ("its title", "son titre", "su título"),
+    (
+        "how it is called on the page",
+        "comment elle s'appelle sur la page",
+        "cómo se llama en la página",
+    ),
+    (
+        "said to everybody now (or nothing)",
+        "dit à tout le monde maintenant (ou rien)",
+        "dicho a todos ahora (o nada)",
+    ),
+    (
+        "Back to its value before",
+        "Revenir à sa valeur d'avant",
+        "Volver a su valor anterior",
     ),
     (
         "Revoke the old ones",

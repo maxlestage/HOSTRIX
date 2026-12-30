@@ -342,6 +342,11 @@ impl Manifest {
         }
     }
 
+    /// What a `hostrix.toml` that says the same holds.
+    pub fn to_toml(&self) -> HostrixResult<String> {
+        toml::to_string(self).map_err(|e| HostrixError::other(format!("writing {FILE_NAME}: {e}")))
+    }
+
     /// Reads `hostrix.toml` at the root of the checkout in `dir`; `None`
     /// when there is none.
     pub fn read(dir: &Path) -> HostrixResult<Option<Self>> {

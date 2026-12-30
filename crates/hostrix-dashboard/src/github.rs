@@ -117,7 +117,7 @@ pub struct GithubForm {
 }
 
 /// A name an application may have, from that of a repository.
-fn app_name(repository: &str) -> String {
+pub(crate) fn app_name(repository: &str) -> String {
     let last = repository.rsplit('/').next().unwrap_or(repository);
     let mut name = String::new();
     for c in last.to_lowercase().chars() {
@@ -138,6 +138,7 @@ impl Dashboard {
         self.ask(Key::Github, "GET", "/v1/github".into(), None);
         let servers = "/v1/repositories/servers".to_owned();
         self.ask(Key::RepositoryServers, "GET", servers, None);
+        self.ask_registries();
     }
 
     fn ask_repositories(&mut self) {
@@ -351,12 +352,15 @@ impl Dashboard {
             }
             Key::AppCreated(name) => {
                 if self.refused(answer) {
+                    self.github_form.sending = false;
                     if let Some(new) = &mut self.github_form.new_app {
                         new.sending = false;
                     }
                     return;
                 }
                 self.github_form.new_app = None;
+                self.github_form.sending = false;
+                self.image_form = crate::images::ImageForm::default();
                 self.ask(
                     Key::FirstDeployment(name.clone()),
                     "POST",
@@ -483,6 +487,9 @@ fn by_address(d: &mut Dashboard, ui: &mut egui::Ui) {
     if ui.add_enabled(ready, look).clicked() {
         d.look_at_address();
     }
+    if !d.github_form.unread {
+        crate::images::part(d, ui);
+    }
     // Only who manages the installation is told of them, and may give one.
     let Load::Loaded(servers) = d.github_form.servers.clone() else {
         return;
@@ -518,6 +525,7 @@ fn by_address(d: &mut Dashboard, ui: &mut egui::Ui) {
             d.manage("DELETE", path, None);
         }
     }
+    crate::registries::part(d, ui);
 }
 
 fn repositories(d: &mut Dashboard, ui: &mut egui::Ui) {

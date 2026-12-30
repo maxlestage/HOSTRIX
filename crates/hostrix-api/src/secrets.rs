@@ -217,7 +217,8 @@ async fn revoke_secret(req: Request) -> Result<Json<RevokedView>, ApiError> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RestoreBody {
-    version: i64,
+    /// The one before, unless said.
+    version: Option<i64>,
 }
 
 async fn restore_secret(req: Request) -> Result<Response, ApiError> {
@@ -225,15 +226,17 @@ async fn restore_secret(req: Request) -> Result<Response, ApiError> {
     let name = name_of(&req);
     let input: RestoreBody = body(&req).await?;
     let vault = vault(&req)?;
-    let version = vault
-        .restore(holder.id(), &name, input.version, Some(by))
-        .await?;
+    let from = match input.version {
+        Some(version) => version,
+        None => vault.before(holder.id(), &name).await?,
+    };
+    let version = vault.restore(holder.id(), &name, from, Some(by)).await?;
     holder
         .audit(
             &req,
             by,
             "secret.restore",
-            serde_json::json!({ "name": name, "version": version, "from": input.version }),
+            serde_json::json!({ "name": name, "version": version, "from": from }),
         )
         .await;
     let at = vault.history(holder.id(), &name).await?.at;

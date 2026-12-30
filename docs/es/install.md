@@ -214,6 +214,36 @@ esa rama despliega.
 - Conectar y olvidar requieren un administrador (`manage_settings`); `[github]` en
   `hostrix.toml` da una App en su lugar.
 
+### Una imagen ya construida
+
+`ghost:5`, `ghcr.io/usted/shop:1`…, sin repositorio: en la página **GitHub**, en
+**Una imagen ya construida**, dé su nombre (o `hostrix create blog --image ghost:5`).
+
+- El puerto y las carpetas que conserva son los que la imagen dice; ambos pueden darse
+  además. Las carpetas son volúmenes, como los de toda aplicación.
+- Cada despliegue toma lo que la imagen es entonces en su registro, por su huella:
+  volver atrás arranca la misma imagen que funcionaba antes. Un servicio que publica
+  una puede llamar a la [dirección que despliega](operations.md) la aplicación.
+- **Poner en línea cuando se publica una nueva** (o `hostrix set blog --auto-deploy true`):
+  lo que es la imagen se busca cada hora; una que no responde no se pone en línea, y volver
+  atrás se mantiene.
+- Otra versión (`ghost:6`): en sus **Ajustes**, o `hostrix image blog ghost:6`, y
+  despliegue.
+
+### Imágenes privadas
+
+Un Dockerfile que parte de una imagen que no todos leen (`FROM
+ghcr.io/acme/base:1`), en un contenedor: en la página **GitHub**, en **Imágenes
+privadas**, dé el nombre de la imagen, y una cuenta de su registro con un token que
+solo lea las imágenes (Docker Hub también: `docker.io`, que entonces permite más
+descargas).
+
+- Probado primero con esta imagen, se guarda en `secrets/registry-logins.json`, solo
+  para `hostrixd`, y va en las copias selladas. Hay una por registro, dada por un
+  administrador (`PUT /v1/registries`); **Olvidar su token** la borra.
+- Sirve a las aplicaciones cuyo repositorio dio quien gestiona la instalación. Solo
+  el motor la ve: ninguna orden de una construcción, ni la imagen.
+
 ### Un repositorio de otro lugar
 
 Sin la App de GitHub, o en otro lugar que GitHub (GitLab, Codeberg, Bitbucket, un

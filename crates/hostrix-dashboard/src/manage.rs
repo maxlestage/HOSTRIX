@@ -42,6 +42,15 @@ impl Dashboard {
             self.settings.decided = true;
             self.settings.typed = None;
         }
+        // The status page sent is closed once it is written, not before.
+        let page = &mut self.organizations.writing;
+        if page
+            .as_mut()
+            .is_some_and(|page| std::mem::take(&mut page.sent))
+            && answer.is_ok()
+        {
+            *page = None;
+        }
         let shown = self.screen == screen;
         match answer {
             Err(failure) if shown => self.said = Some((false, problem(failure))),

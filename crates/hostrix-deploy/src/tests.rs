@@ -159,6 +159,7 @@ async fn world_with(setup: impl FnOnce(&mut Deployer, &Instances)) -> World {
         default_grace: Duration::from_secs(30),
         probe: Arc::new(hostrix_dependency::choice::FixedProbe(python_server())),
         engine: None,
+        registries: None,
         proxy: None,
         turns: Arc::default(),
         secrets: None,
@@ -688,6 +689,7 @@ mod modes {
             default_grace: Duration::from_secs(5),
             probe: Arc::new(FixedProbe(server(true, true))),
             engine: Some(engine.clone()),
+            registries: None,
             proxy: None,
             turns: Arc::default(),
             secrets: None,
@@ -726,6 +728,96 @@ mod modes {
                 return port;
             }
         }
+    }
+
+    /// Each deployment takes what the image is then; going back, what it was.
+    #[tokio::test]
+    async fn an_image_already_built_is_deployed() {
+        use hostrix_container::Declared;
+        use hostrix_database::models::AppImage;
+
+        let (_origin, _dir, engine, stores, app, mut deployer, listener, _, instances) =
+            container_world(&[("README.md", "")], None).await;
+        drop(listener);
+        let port = two_ports().await;
+        deployer.node = Arc::new(node::LocalNode::new(
+            instances.clone(),
+            Ports::with_probe(port..=port + 1, |_| true).unwrap(),
+        ));
+        let mut record = stores.apps().get(app).await.unwrap();
+        record.repository = None;
+        stores.apps().update(record.clone()).await.unwrap();
+        let installations = stores.installations();
+        assert!(installations.deployable(&record).await.is_err());
+        let image = AppImage {
+            app,
+            image: "ghost:5".into(),
+            port: None,
+            folders: "[\"/kept\"]".into(),
+            given: false,
+            updated_at: stores.now(),
+        };
+        installations.set_image(image).await.unwrap();
+        assert!(installations.deployable(&record).await.is_ok());
+
+        // Not there: said as it is.
+        let refused = deployer.deploy_requested(app, "production", None).await;
+        let refused = refused.unwrap_err().to_string();
+        assert!(refused.contains("image not found: ghost:5"), "{refused}");
+
+        let (old, new) = ("sha256:0a", "sha256:0b");
+        let says = Declared {
+            ports: vec![2368],
+            volumes: vec!["/var/lib/ghost".into()],
+        };
+        engine.publish("ghost:5", old, says.clone());
+        let first = deployer.deploy_requested(app, "production", None).await;
+        let first = first.unwrap();
+        let handle = instances.get(first.instance).unwrap().status.handle;
+        let spec = engine.spec_of(&handle.unwrap()).unwrap();
+        assert_eq!(spec.env["PORT"], "2368");
+        let kept: Vec<_> = spec.volumes.iter().map(|(_, at)| at.as_str()).collect();
+        assert_eq!(kept, ["/kept", "/var/lib/ghost"]);
+
+        engine.publish("ghost:5", new, says);
+        let second = deployer.deploy_requested(app, "production", None).await;
+        second.unwrap();
+        let pulled = engine.pulls();
+        assert!(pulled.contains(&format!("ghost:5@{old}")), "{pulled:?}");
+        assert!(pulled.contains(&format!("ghost:5@{new}")), "{pulled:?}");
+        let commits: Vec<String> = stores
+            .deployments()
+            .recent(app, 10)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|one| one.commit)
+            .collect();
+        assert_eq!(commits.len(), 2);
+        assert_ne!(commits[0], commits[1]);
+        // The first again, by its commit.
+        deployer
+            .deploy_requested(app, "production", Some(&commits[1]))
+            .await
+            .unwrap();
+
+        // Followed: a new one is told of once, and going back stays.
+        let bus = EventBus::new(16, 16);
+        deployer.events = bus.clone();
+        record.auto_deploy = false;
+        stores.apps().update(record.clone()).await.unwrap();
+        engine.publish("ghost:5", "sha256:0c", Declared::default());
+        assert_eq!(deployer.look_at_images().await.unwrap(), 0);
+        record.auto_deploy = true;
+        stores.apps().update(record).await.unwrap();
+        assert_eq!(deployer.look_at_images().await.unwrap(), 1);
+        let told = bus.history(&Filter::all().app(app).kind("git_pushed"));
+        let EventKind::GitPushed { commit, deploy, .. } = &told[0].kind else {
+            panic!("{told:?}");
+        };
+        assert!(*deploy && !commits.contains(commit));
+        engine.publish("ghost:5", new, Declared::default());
+        assert_eq!(deployer.look_at_images().await.unwrap(), 0);
     }
 
     #[tokio::test]

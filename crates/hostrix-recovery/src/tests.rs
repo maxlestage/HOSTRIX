@@ -134,6 +134,7 @@ impl Server {
             turns: Arc::default(),
             secrets: None,
             auto_rollback: true,
+            registries: None,
             network: None,
             room: None,
             compliance: None,

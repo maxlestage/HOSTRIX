@@ -1457,6 +1457,7 @@ fn every_model_reads_what_the_reference_promises() {
         auto_deploy: Some(true),
         organization: Some("org".into()),
         project: Some("web".into()),
+        image: Some(crate::models::AppImage::default()),
     };
     let known = accepted("post", "/v1/apps");
     assert!(

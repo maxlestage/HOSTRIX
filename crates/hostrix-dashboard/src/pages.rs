@@ -257,6 +257,14 @@ impl Dashboard {
         );
     }
 
+    /// Gives `secret` the value it had before the one it has.
+    pub fn bring_secret_back(&mut self, secret: &str) {
+        let Some(name) = self.shown_app() else { return };
+        let path = format!("{}/{secret}/restore", self.secrets_path(&name));
+        let key = Key::SecretChanged(name);
+        self.ask(key, "POST", path, Some("{}".into()));
+    }
+
     /// Erases for good the values of `secret` that were replaced, or the one
     /// given now.
     pub fn revoke_secret(&mut self, secret: &str, replaced: bool) {

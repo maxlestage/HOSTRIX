@@ -113,6 +113,10 @@ pub struct Organizations {
     pub members: Load<Vec<Member>>,
     /// Who is invited.
     pub invited: Load<Vec<Invitation>>,
+    /// Its status pages.
+    pub pages: Load<crate::status_pages::Pages>,
+    /// The one being written.
+    pub writing: Option<crate::status_pages::Writing>,
     /// The name of a new one.
     pub name: String,
     /// The name of a new project.
@@ -162,6 +166,7 @@ impl Dashboard {
             (Part::Whole, ""),
             (Part::Members, "/members"),
             (Part::Invited, "/invitations"),
+            (Part::Pages, "/status-pages"),
         ] {
             let key = Key::Organization(name.clone(), part);
             self.ask(key, "GET", format!("{path}{what}"), None);
@@ -180,7 +185,7 @@ impl Dashboard {
         self.ask_organizations();
     }
 
-    fn in_organization(&self, what: &str) -> Option<String> {
+    pub(crate) fn in_organization(&self, what: &str) -> Option<String> {
         let name = self.organizations.shown.as_ref()?;
         Some(format!("/v1/organizations/{}{what}", encode(name)))
     }
@@ -205,6 +210,7 @@ impl Dashboard {
                 Part::Whole => renew(&mut page.whole, answer),
                 Part::Members => renew(&mut page.members, answer),
                 Part::Invited => renew(&mut page.invited, answer),
+                Part::Pages => renew(&mut page.pages, answer),
             },
             _ => {}
         }
@@ -217,6 +223,7 @@ pub(crate) enum Part {
     Whole,
     Members,
     Invited,
+    Pages,
 }
 
 pub(crate) fn page(d: &mut Dashboard, ui: &mut egui::Ui) {
@@ -300,6 +307,8 @@ fn one(d: &mut Dashboard, ui: &mut egui::Ui) {
     limits(d, ui, &whole.quotas);
     ui.add_space(8.0);
     projects(d, ui, &whole);
+    ui.add_space(8.0);
+    crate::status_pages::part(d, ui);
     ui.add_space(8.0);
     members(d, ui);
     ui.add_space(8.0);

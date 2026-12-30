@@ -49,8 +49,8 @@ use std::process::ExitCode;
 
 use clap::{CommandFactory, Parser, Subcommand};
 use hostrix_sdk::models::{
-    AppBackups, AppChange, IncidentQuery, LogLine, LogQuery, NewApp, Recovery, Region, Room, Scale,
-    Updates, Variable, Variables, VariablesChange,
+    AppBackups, AppChange, AppImage, IncidentQuery, LogLine, LogQuery, NewApp, Recovery, Region,
+    Room, Scale, Updates, Variable, Variables, VariablesChange,
 };
 use hostrix_sdk::{Client, Error};
 use serde::Serialize;
@@ -201,6 +201,31 @@ enum Command {
         /// A push does not deploy it.
         #[arg(long)]
         no_auto_deploy: bool,
+        /// An image already built, instead of a repository: ghost:5.
+        #[arg(long, conflicts_with = "repository")]
+        image: Option<String>,
+        /// The port the image listens on, when it does not say it.
+        #[arg(long, requires = "image")]
+        port: Option<u16>,
+        /// A folder of the image kept across its deployments, beside those it
+        /// says; may be repeated.
+        #[arg(long, requires = "image")]
+        keep: Vec<String>,
+    },
+    /// Deploys an application from another image (ghost:6), or with another
+    /// port or other folders kept: `hostrix deploy` then puts it online.
+    Image {
+        /// Its name or its id.
+        app: String,
+        /// The image.
+        image: String,
+        /// The port it listens on, when it does not say it.
+        #[arg(long)]
+        port: Option<u16>,
+        /// A folder kept across its deployments, beside those it says; may be
+        /// repeated.
+        #[arg(long)]
+        keep: Vec<String>,
     },
     /// Changes an application.
     Set {
@@ -1470,6 +1495,9 @@ async fn served(session: &Session, command: Command) -> Done {
                 },
                 or_dash(a.mode.as_deref()),
             );
+            if let Some(its) = &detail.image {
+                text.push_str(&format!("  image       {}\n", its.image));
+            }
             for environment in &detail.environments {
                 text.push_str(&format!(
                     "  {:<11} {}\n",
@@ -1498,8 +1526,17 @@ async fn served(session: &Session, command: Command) -> Done {
             repository,
             branch,
             no_auto_deploy,
+            image,
+            port,
+            keep,
         } => {
+            let of = |image| AppImage {
+                image,
+                port,
+                folders: keep,
+            };
             let new = NewApp {
+                image: image.map(of),
                 repository,
                 branch,
                 auto_deploy: no_auto_deploy.then_some(false),
@@ -1507,6 +1544,24 @@ async fn served(session: &Session, command: Command) -> Done {
             };
             out.show(&hostrix.create_app(&new).await?, |app| {
                 format!("{} is made ({})\n", app.name, app.id)
+            })
+        }
+        Command::Image {
+            app,
+            image,
+            port,
+            keep,
+        } => {
+            let image = AppImage {
+                image,
+                port,
+                folders: keep,
+            };
+            out.show(&hostrix.set_image(&app, &image).await?, |app| {
+                format!(
+                    "{} is deployed from {} from now on\n",
+                    app.name, image.image
+                )
             })
         }
         Command::Set {

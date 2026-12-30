@@ -50,6 +50,7 @@ use std::time::{Duration, Instant};
 use hostrix_artifacts::ArtifactStore;
 use hostrix_build::{BuildLog, BuildStatus, Cancel, CommandStep, Pipeline, StepContext};
 use hostrix_buildpacks::{Toolbox, build_env, pipeline};
+use hostrix_container::registries::Registries;
 use hostrix_container::{BuildAsked, BuildSecrets, ContainerEngine, image};
 use hostrix_contracts::access::{AccessPolicy, Doors, People};
 use hostrix_contracts::cloud::{
@@ -87,6 +88,7 @@ pub mod branches;
 pub mod cache;
 pub mod canary;
 pub mod environments;
+mod images;
 pub mod leak;
 pub mod mode;
 pub mod node;
@@ -195,6 +197,9 @@ pub struct Deployer {
     pub probe: Arc<dyn Probe>,
     /// The container engine, when the server has one.
     pub engine: Option<Arc<dyn ContainerEngine>>,
+    /// What reads the private images an application is made from, when it
+    /// was given its repository by who manages the installation.
+    pub registries: Option<Arc<Registries>>,
     /// The reverse proxy, once there is one (phase 14).
     pub proxy: Option<Arc<dyn Proxy>>,
     /// One deployment at a time per application.
@@ -269,10 +274,10 @@ fn no_repository(app: &str) -> HostrixError {
 
 /// Writes the files of `edition` in the new folder `dir`, as a checkout.
 async fn written(
-    edition: AppEdition,
+    files: hostrix_templates::service::Edition,
+    commit: String,
     dir: std::path::PathBuf,
 ) -> HostrixResult<hostrix_contracts::model::Checkout> {
-    let files = hostrix_templates::service::Edition::parse(&edition.content)?;
     let path = dir.clone();
     tokio::task::spawn_blocking(move || {
         std::fs::create_dir_all(&dir)?;
@@ -280,14 +285,19 @@ async fn written(
     })
     .await
     .map_err(|e| HostrixError::other(e.to_string()))??;
-    Ok(hostrix_contracts::model::Checkout {
+    Ok(fetched(commit, path))
+}
+
+/// What is in `path`, that no repository holds: the same `commit`, the same
+/// files.
+fn fetched(commit: String, path: std::path::PathBuf) -> hostrix_contracts::model::Checkout {
+    hostrix_contracts::model::Checkout {
         path,
         repository: "catalogue".into(),
-        // The same files, the same tree.
-        tree: edition.commit.clone(),
-        commit: edition.commit,
+        tree: commit.clone(),
+        commit,
         branch: None,
-    })
+    }
 }
 
 /// The address of an instance of this server.
@@ -817,7 +827,11 @@ impl Deployer {
             }
             (None, edition) => {
                 let edition = edition.ok_or_else(|| no_repository(&record.name))?;
-                written(edition, workspace.clone()).await?
+                let files = hostrix_templates::service::Edition::parse(&edition.content)?;
+                match self.written_image(app, &files, &workspace).await? {
+                    true => fetched(edition.commit, workspace.clone()),
+                    false => written(files, edition.commit, workspace.clone()).await?,
+                }
             }
         };
         t.done();
@@ -1183,6 +1197,15 @@ impl Deployer {
             let engine = self.engine.as_ref().ok_or_else(|| {
                 HostrixError::Unavailable("no container engine is configured on this server".into())
             })?;
+            // Whoever writes a Dockerfile would read them all with it.
+            let given = match &record.repository {
+                Some(_) => self.stores.apps().repository_given(&record).await?,
+                None => {
+                    let its = self.stores.installations().image_of(app).await?;
+                    its.is_some_and(|its| its.given)
+                }
+            };
+            let registries = self.registries.as_ref().filter(|_| given);
             if let Err(error) = image::build(
                 engine.as_ref(),
                 &project,
@@ -1196,6 +1219,7 @@ impl Deployer {
                     versions: (build_secrets.names.given.iter())
                         .map(|(variable, (_, version))| (variable.clone(), *version))
                         .collect(),
+                    logins: registries.map(|kept| kept.logins()).unwrap_or_default(),
                 },
                 &log,
             )
@@ -1745,7 +1769,10 @@ impl Deployer {
                             .await
                             .map_err(|error| not_given(error, repository, given))?
                     }
-                    None => self.edition_of(&record, None).await?.commit,
+                    None => match self.stores.installations().image_of(app).await? {
+                        Some(image) => self.newest_image(&image).await?,
+                        None => self.edition_of(&record, None).await?.commit,
+                    },
                 }
             }
         })

@@ -45,7 +45,7 @@ use serde_json::Value;
 pub mod models;
 
 use models::{
-    AccessAsked, AccessRule, Anomaly, App, AppBackups, AppChange, AppDetail, AppEdge,
+    AccessAsked, AccessRule, Anomaly, App, AppBackups, AppChange, AppDetail, AppEdge, AppImage,
     AppVulnerabilities, Approval, AuditCollection, AuditEntry, BackupPolicy, BroughtPlugin, Bucket,
     BucketListing, BucketSettings, Catalog, CatalogEdition, Cluster, ClusterDetail,
     ClusterEnrollment, ClusterOrder, ClusterWork, CollectedEntry, ComplianceRule, CopiesOf,
@@ -845,6 +845,12 @@ impl Client {
     /// Makes an application.
     pub async fn create_app(&self, new: &NewApp) -> Result<App> {
         self.call(Method::POST, &["v1", "apps"], &[], Some(new))
+            .await
+    }
+
+    /// Deploys an application from `image` from now on.
+    pub async fn set_image(&self, app: &str, image: &AppImage) -> Result<App> {
+        self.call(Method::PUT, &["v1", "apps", app, "image"], &[], Some(image))
             .await
     }
 

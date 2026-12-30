@@ -470,6 +470,11 @@ pub(crate) fn secrets(d: &mut Dashboard, ui: &mut egui::Ui) {
                 d.managing.armed = None;
                 d.revoke_secret(&secret.name, replaced);
             }
+            let id = format!("value before {}", secret.name);
+            if replaced && sure(ui, &mut d.managing, &id, t("Back to its value before")) {
+                d.managing.armed = None;
+                d.bring_secret_back(&secret.name);
+            }
             let id = format!("delete {}", secret.name);
             if sure(ui, &mut d.managing, &id, t("Delete")) {
                 d.managing.armed = None;

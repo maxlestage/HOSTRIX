@@ -97,6 +97,7 @@ pub mod executions;
 pub mod github;
 pub mod hooks;
 pub mod identities;
+pub mod images;
 pub mod incidents;
 pub mod inventory;
 pub mod keys;
@@ -119,6 +120,7 @@ pub mod quorum;
 pub mod recommendations;
 pub mod recovery;
 pub mod regions;
+pub mod registries;
 pub mod repairs;
 pub mod reports;
 pub mod repositories;
@@ -129,6 +131,7 @@ pub mod services;
 pub mod setup;
 pub mod shared;
 pub mod status;
+pub mod status_pages;
 pub mod templates;
 pub mod traces;
 pub mod updates;
@@ -569,6 +572,22 @@ pub const ROUTES: &[RouteSpec] = &[
         "/v1/organizations/:org/projects/:project/variables",
         Access::Needs(Permission::ManageApps),
     ),
+    route(
+        "GET",
+        "/v1/organizations/:org/status-pages",
+        Access::Needs(Permission::ViewApps),
+    ),
+    route(
+        "PUT",
+        "/v1/organizations/:org/status-pages/:page",
+        Access::Needs(Permission::ManageApps),
+    ),
+    route(
+        "DELETE",
+        "/v1/organizations/:org/status-pages/:page",
+        Access::Needs(Permission::ManageApps),
+    ),
+    route("GET", "/status/:page", Access::Public),
     route(
         "GET",
         "/v1/organizations/:org/projects/:project/secrets",
@@ -1904,6 +1923,21 @@ pub const ROUTES: &[RouteSpec] = &[
         Access::Needs(Permission::ManageSettings),
     ),
     route(
+        "GET",
+        "/v1/registries",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
+        "PUT",
+        "/v1/registries",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
+        "DELETE",
+        "/v1/registries/:registry",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
         "POST",
         "/v1/github/connect",
         Access::Needs(Permission::ManageSettings),
@@ -1937,6 +1971,11 @@ pub const ROUTES: &[RouteSpec] = &[
     route(
         "DELETE",
         "/v1/apps/:id/repository",
+        Access::Needs(Permission::ManageApps),
+    ),
+    route(
+        "PUT",
+        "/v1/apps/:id/image",
         Access::Needs(Permission::ManageApps),
     ),
 ];
@@ -1974,6 +2013,8 @@ pub struct ApiState {
     pub github: Option<hostrix_github::GitHubApp>,
     /// The repositories, wherever they are.
     pub repositories: Option<repositories::Repositories>,
+    /// The accounts that read private images.
+    pub registries: Option<Arc<dyn registries::Accounts>>,
     /// The App made from the dashboard, unless the configuration has one.
     pub github_link: Option<Arc<hostrix_github::Link>>,
     /// The secret that signs the webhooks of the App of the configuration.
@@ -2117,6 +2158,7 @@ impl ApiState {
             github: None,
             github_link: None,
             repositories: None,
+            registries: None,
             webhook_secret: None,
             sign_on: Default::default(),
             providers: None,
@@ -2595,6 +2637,7 @@ pub fn app(state: ApiState) -> App {
     security::routes(&mut app);
     rules::routes(&mut app);
     status::routes(&mut app);
+    status_pages::routes(&mut app);
     alerts::routes(&mut app);
     push::routes(&mut app);
     events::routes(&mut app);
@@ -2602,6 +2645,8 @@ pub fn app(state: ApiState) -> App {
     webhooks::routes(&mut app);
     github::routes(&mut app);
     repositories::routes(&mut app);
+    registries::routes(&mut app);
+    images::routes(&mut app);
     openapi::serve(&mut app);
     app.fallback(not_found);
     app

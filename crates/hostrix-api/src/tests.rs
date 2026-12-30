@@ -2541,6 +2541,184 @@ mod repositories {
         }
     }
 
+    /// Reads what is of `ada`, and nothing else.
+    #[derive(Debug, Default)]
+    struct Images(std::sync::Mutex<std::collections::BTreeMap<String, String>>);
+
+    #[async_trait::async_trait]
+    impl crate::registries::Accounts for Images {
+        fn known(&self) -> Vec<(String, String)> {
+            self.0.lock().unwrap().clone().into_iter().collect()
+        }
+
+        async fn keep(
+            &self,
+            image: &str,
+            user: &str,
+            token: &hostrix_core::secret::Secret<String>,
+        ) -> hostrix_contracts::prelude::HostrixResult<(String, bool)> {
+            if (user, token.expose().as_str()) != ("ada", "ghp-kept") {
+                return Err(hostrix_contracts::prelude::HostrixError::invalid(
+                    "not read",
+                ));
+            }
+            let registry = image.split('/').next().unwrap().to_owned();
+            let before = self.0.lock().unwrap().insert(registry.clone(), user.into());
+            Ok((registry, before.is_some()))
+        }
+
+        async fn look(
+            &self,
+            image: &str,
+            given: bool,
+        ) -> hostrix_contracts::prelude::HostrixResult<()> {
+            match image == "ghost:5" || (given && image == "ghcr.io/acme/shop") {
+                true => Ok(()),
+                false => Err(hostrix_contracts::prelude::HostrixError::invalid(
+                    "not found",
+                )),
+            }
+        }
+
+        fn forget(&self, registry: &str) -> hostrix_contracts::prelude::HostrixResult<bool> {
+            Ok(self.0.lock().unwrap().remove(registry).is_some())
+        }
+    }
+
+    #[tokio::test]
+    async fn an_account_reads_the_private_images_of_a_registry() {
+        let (_dir, mut state, tokens) = state_with_every_role().await;
+        state.registries = Some(Arc::new(Images::default()));
+        let stores = state.stores.clone();
+        let token = |role| {
+            let (_, token) = tokens.iter().find(|(one, _)| *one == role).unwrap();
+            token.clone()
+        };
+        let (owner, developer) = (token(Role::Owner), token(Role::Developer));
+        let client = TestClient::new(app(state));
+        let call = async |method: &str, path: &str, token: &str, body: Value| {
+            let request = match method {
+                "PUT" => client.put(path),
+                "DELETE" => client.delete(path),
+                _ => client.get(path),
+            };
+            let answer = request.header("authorization", token).json(&body).await;
+            let said = serde_json::from_str(&answer.text()).unwrap_or(Value::Null);
+            (answer.status().as_u16(), said)
+        };
+        let all = "/v1/registries";
+        let one = |image: &str, token: &str| serde_json::json!({ "image": image, "user": "ada", "token": token });
+        let good = one("ghcr.io/acme/base:1", "ghp-kept");
+        for (path, method) in [
+            (all, "GET"),
+            (all, "PUT"),
+            ("/v1/registries/ghcr.io", "DELETE"),
+        ] {
+            let refused = call(method, path, &developer, good.clone()).await;
+            assert_eq!(refused.0, 403, "{method} {path}");
+        }
+        assert_eq!(
+            call("GET", all, &owner, serde_json::json!({})).await,
+            (200, serde_json::json!([]))
+        );
+        for wrong in [
+            one("ghcr.io/acme/base:1", "other"),
+            serde_json::json!({ "image": "ghcr.io/acme/base:1" }),
+        ] {
+            assert_eq!(call("PUT", all, &owner, wrong).await.0, 400);
+        }
+        let kept = serde_json::json!([{ "registry": "ghcr.io", "user": "ada" }]);
+        assert_eq!(call("PUT", all, &owner, good).await, (200, kept.clone()));
+        assert_eq!(
+            call("GET", all, &owner, serde_json::json!({})).await,
+            (200, kept)
+        );
+        let path = "/v1/registries/ghcr.io";
+        assert_eq!(
+            call("DELETE", path, &owner, serde_json::json!({})).await,
+            (200, serde_json::json!([]))
+        );
+        assert_eq!(
+            call("DELETE", path, &owner, serde_json::json!({})).await.0,
+            404
+        );
+        let log = stores.audit().list(&Default::default()).await.unwrap();
+        let noted = log.iter().filter(|e| e.action.starts_with("registry."));
+        assert_eq!(noted.count(), 2);
+        assert!(log.iter().all(|e| !e.details.contains("ghp-")));
+    }
+
+    #[tokio::test]
+    async fn an_application_is_an_image_already_built() {
+        let (_dir, mut state, tokens) = state_with_every_role().await;
+        state.registries = Some(Arc::new(Images::default()));
+        let stores = state.stores.clone();
+        let token = |role| {
+            let (_, token) = tokens.iter().find(|(one, _)| *one == role).unwrap();
+            token.clone()
+        };
+        let (owner, viewer) = (token(Role::Owner), token(Role::Viewer));
+        let client = TestClient::new(app(state));
+        let call = async |method: &str, path: &str, token: &str, body: Value| {
+            let request = match method {
+                "PUT" => client.put(path),
+                "POST" => client.post(path),
+                _ => client.get(path),
+            };
+            let answer = request.header("authorization", token).json(&body).await;
+            let said = serde_json::from_str(&answer.text()).unwrap_or(Value::Null);
+            (answer.status().as_u16(), said)
+        };
+        let blog = |image: Value| serde_json::json!({ "name": "blog", "image": image });
+        for wrong in [
+            serde_json::json!({ "image": "nothing:5" }),
+            serde_json::json!({ "image": "ghost:5", "port": 0 }),
+            serde_json::json!({ "image": "ghost:5", "folders": ["data"] }),
+            serde_json::json!({ "image": "ghost:5", "folders": ["/a/../b"] }),
+        ] {
+            assert_eq!(call("POST", "/v1/apps", &owner, blog(wrong)).await.0, 400);
+        }
+        let mut both = blog(serde_json::json!({ "image": "ghost:5" }));
+        both["repository"] = "acme/open".into();
+        assert_eq!(call("POST", "/v1/apps", &owner, both).await.0, 400);
+
+        let good = serde_json::json!({ "image": " ghost:5 ", "folders": ["/data", " "] });
+        let (status, said) = call("POST", "/v1/apps", &owner, blog(good)).await;
+        assert_eq!(status, 201, "{said}");
+        assert_eq!(said["auto_deploy"], false);
+        let shown = call("GET", "/v1/apps/blog", &viewer, Value::Null).await.1;
+        assert_eq!(
+            shown["image"],
+            serde_json::json!({ "image": "ghost:5", "port": null, "folders": ["/data"] })
+        );
+        let deploy = "/v1/apps/blog/environments/production/deploy";
+        let (status, said) = call("POST", deploy, &owner, serde_json::json!({})).await;
+        assert_eq!(status, 202, "{said}");
+
+        // Another, that the account kept reads; not by whoever.
+        let path = "/v1/apps/blog/image";
+        let private = serde_json::json!({ "image": "ghcr.io/acme/shop", "port": 8080 });
+        assert_eq!(call("PUT", path, &viewer, private.clone()).await.0, 403);
+        assert_eq!(call("PUT", path, &owner, private).await.0, 200);
+        let app = stores.apps().by_name("blog").await.unwrap();
+        let its = stores
+            .installations()
+            .image_of(app.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!((its.port, its.given), (Some(8080), true));
+        stores.apps().delete(app.id).await.unwrap();
+        assert!(
+            stores
+                .installations()
+                .image_of(app.id)
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+
     /// The GitHub App reaches repositories that not everybody here may read:
     /// who has one application must not deploy them in it, to read them.
     #[tokio::test]
@@ -3624,7 +3802,19 @@ async fn a_secret_has_a_history_and_its_versions_are_revoked() {
     assert_eq!(listed[0]["at"], serde_json::json!(["build", "run"]));
     assert_eq!(listed[0]["revoked"], false);
 
-    // An earlier value comes back as a new version, without coming out.
+    // The value before, unless said; an earlier one comes back as a new
+    // version, without coming out.
+    let before = serde_json::json!({});
+    let alone = "/v1/apps/shop/secrets/ALONE";
+    let value = serde_json::json!({ "value": "tok-alone-0001" });
+    assert_eq!(call("PUT", alone, dev, value).await.0, 201);
+    let back = "/v1/apps/shop/secrets/ALONE/restore";
+    assert_eq!(call("POST", back, dev, before.clone()).await.0, 409);
+    let value = serde_json::json!({ "value": "tok-alone-0002" });
+    assert_eq!(call("PUT", alone, dev, value).await.0, 200);
+    let (status, again) = call("POST", back, dev, before).await;
+    assert_eq!((status, &again["version"]), (201, &3.into()), "{again}");
+    assert_eq!(call("DELETE", alone, dev, Value::Null).await.0, 204);
     let (status, restored) = call("POST", restore, dev, serde_json::json!({ "version": 1 })).await;
     assert_eq!(
         (status, &restored["version"]),
@@ -3655,7 +3845,14 @@ async fn a_secret_has_a_history_and_its_versions_are_revoked() {
         404
     );
     assert_eq!(
-        call("POST", restore, dev, serde_json::json!({})).await.0,
+        call(
+            "POST",
+            restore,
+            dev,
+            serde_json::json!({ "version": "one" })
+        )
+        .await
+        .0,
         400
     );
 
@@ -3791,7 +3988,7 @@ async fn a_secret_has_a_history_and_its_versions_are_revoked() {
             count("secret.revoke"),
             count("secret.delete")
         ],
-        [3, 1, 1, 3, 1]
+        [5, 1, 2, 3, 2]
     );
     assert!(log.iter().all(|e| !e.details.contains("tok-")));
 }
@@ -9271,6 +9468,140 @@ async fn a_request_is_found_again_by_its_trace_with_the_lines_that_name_it() {
             503
         );
     }
+}
+
+#[tokio::test]
+async fn a_status_page_says_to_everybody_how_applications_go() {
+    use hostrix_database::models::IncidentRecord;
+    use hostrix_database::stores::NewApp;
+
+    let (_dir, state, roles) = state_with_every_role().await;
+    let stores = state.stores.clone();
+    let organizations = stores.organizations();
+    let acme = organizations.create("acme", "Acme", None).await.unwrap();
+    let web = organizations.create_project(acme.id, "web", None).await;
+    let web = web.unwrap().id;
+    let mut apps = Vec::new();
+    for name in ["shop", "blog", "other"] {
+        apps.push(stores.apps().create(NewApp::new(name)).await.unwrap().id);
+    }
+    for app in &apps[..2] {
+        organizations.put(*app, Some(web)).await.unwrap();
+    }
+    organizations.create("evil", "Evil", None).await.unwrap();
+    let client = TestClient::new(app(state));
+    let doc: Value = client.get(openapi::PATH).await.json();
+    let who = |role: Role| &roles.iter().find(|(of, _)| *of == role).unwrap().1;
+    let call = |method: &str, path: &str, role: Role, body: Value| {
+        client
+            .request(method.parse().unwrap(), path)
+            .header("authorization", who(role))
+            .json(&body)
+    };
+    let one = "/v1/organizations/acme/status-pages/acme";
+    let good = serde_json::json!({
+        "title": "Acme <b>",
+        "apps": [{ "app": "shop", "title": "The shop" }, { "app": "blog" }],
+        "notice": "Works on Sunday & Monday",
+    });
+    // Written by who manages the applications, of these applications only.
+    let refused = call("PUT", one, Role::Viewer, good.clone()).await;
+    assert_eq!(refused.status(), 403);
+    for (wrong, status) in [
+        (serde_json::json!({ "apps": [] }), 400),
+        (serde_json::json!({ "apps": [{ "app": "other" }] }), 400),
+        (
+            serde_json::json!({ "apps": [{ "app": "shop" }], "notice": "x".repeat(1001) }),
+            400,
+        ),
+    ] {
+        let answer = call("PUT", one, Role::Owner, wrong.clone()).await;
+        assert_eq!(answer.status(), status, "{wrong}");
+    }
+    let written = call("PUT", one, Role::Owner, good.clone()).await;
+    assert_eq!(written.status(), 200, "{}", written.text());
+    let written: Value = written.json();
+    let of = "/v1/organizations/:org/status-pages/:page";
+    documented::conforms(&doc, "PUT", of, 200, &written);
+    assert_eq!(written["pages"][0]["path"], "/status/acme");
+    assert_eq!(
+        written["pages"][0]["apps"],
+        serde_json::json!([
+            { "app": "shop", "title": "The shop" }, { "app": "blog", "title": "" }
+        ])
+    );
+    assert_eq!(written["apps"], serde_json::json!(["blog", "shop"]));
+    let taken = "/v1/organizations/evil/status-pages/acme";
+    let theirs = call("PUT", taken, Role::Owner, serde_json::json!({ "apps": [] })).await;
+    assert_eq!(theirs.status(), 400);
+    assert_eq!(
+        call("DELETE", taken, Role::Owner, Value::Null)
+            .await
+            .status(),
+        404
+    );
+
+    // An incident of each, and what was seen stays inside.
+    let now = stores.now();
+    let incident = |app: AppId, level: &str, ended: Option<i64>| IncidentRecord {
+        id: 0,
+        subject: "app".into(),
+        app: Some(app),
+        node: "node-secret".into(),
+        fault: "process".into(),
+        symptom: "crash_loop".into(),
+        level: level.into(),
+        message: "what was seen".into(),
+        confidence: 90,
+        suggested: "[]".into(),
+        timeline: "[]".into(),
+        metrics: "null".into(),
+        logs: "[]".into(),
+        times: 1,
+        started_at: now - chrono::Duration::minutes(90),
+        ended_at: ended.map(|minutes| now - chrono::Duration::minutes(minutes)),
+        how: None,
+        outcome: None,
+    };
+    for one in [
+        incident(apps[0], "critical", Some(60)),
+        incident(apps[2], "critical", None),
+    ] {
+        stores.incidents().create(one).await.unwrap();
+    }
+    let read = client
+        .get("/status/acme")
+        .header("accept-language", "fr")
+        .await;
+    assert_eq!(read.status(), 200);
+    assert_eq!(
+        read.header("content-type"),
+        Some("text/html; charset=utf-8")
+    );
+    let policy = read.header("content-security-policy").unwrap_or_default();
+    assert!(policy.starts_with("default-src 'none'"), "{policy}");
+    let page = read.text();
+    for said in [
+        "lang=\"fr\"",
+        "Acme &lt;b&gt;",
+        "Works on Sunday &amp; Monday",
+        "The shop",
+        "blog",
+        "En panne",
+        "30 min",
+        "Pas encore en ligne",
+    ] {
+        assert!(page.contains(said), "{said}: {page}");
+    }
+    for inside in ["node-secret", "what was seen", "crash_loop", "other", "<b>"] {
+        assert!(!page.contains(inside), "{inside}: {page}");
+    }
+    assert_eq!(client.get("/status/nothing").await.status(), 404);
+
+    let gone = call("DELETE", one, Role::Owner, Value::Null).await;
+    assert_eq!(gone.status(), 200);
+    documented::conforms(&doc, "DELETE", of, 200, &gone.json::<Value>());
+    assert_eq!(client.get("/status/acme").await.status(), 404);
 }
 
 #[tokio::test]
