@@ -289,6 +289,19 @@ pub(crate) async fn on_environment(
     Ok((caller.who, app, environment))
 }
 
+/// The same, for the environment that `?environment=` names; without it,
+/// production.
+async fn on_chosen(
+    req: &Request,
+    permission: Permission,
+) -> Result<(Principal, AppModel, Environment), ApiError> {
+    let (caller, app) = caller_and_app(req, permission).await?;
+    let name = req.query("environment");
+    let name = name.as_deref().unwrap_or("production");
+    let environment = at_environment(req, &caller, &app, name, permission).await?;
+    Ok((caller.who, app, environment))
+}
+
 /// Who signs the request and the application of its path, if they hold
 /// `permission` on its production.
 pub(crate) async fn on_production(
@@ -380,9 +393,18 @@ async fn create_app(req: Request) -> Result<Response, ApiError> {
     }
     let who = caller.who.clone();
     let mut new = NewApp::new(input.name.trim());
-    new.repository = input.repository.map(|r| r.trim().to_string());
+    new.repository = match input.repository {
+        Some(typed) => Some(crate::repositories::tidy(&req, &typed)?),
+        None => None,
+    };
     if let Some(branch) = input.branch {
         new.branch = branch.trim().to_string();
+    } else if let Some(repository) = &new.repository {
+        // The one it shows first; one that is not there yet will have `main`.
+        let seen = crate::repositories::seen(&req, &caller, repository).await;
+        if let Some(branch) = seen.ok().flatten().and_then(|seen| seen.default_branch) {
+            new.branch = branch;
+        }
     }
     if let Some(auto_deploy) = input.auto_deploy {
         new.auto_deploy = auto_deploy;
@@ -494,7 +516,10 @@ async fn change_app(req: Request) -> Result<Json<AppView>, ApiError> {
     }
     let input_repository = input.repository.is_some();
     if let Some(repository) = input.repository {
-        app.repository = repository.map(|r| r.trim().to_string());
+        app.repository = match repository {
+            Some(typed) => Some(crate::repositories::tidy(&req, &typed)?),
+            None => None,
+        };
     }
     if let Some(branch) = input.branch {
         if branch.trim().is_empty() {
@@ -870,9 +895,8 @@ async fn set_on_nodes(req: Request) -> Result<Json<OnNodesView>, ApiError> {
 }
 
 async fn list_releases(req: Request) -> Result<Json<Vec<hostrix_release::ReleaseView>>, ApiError> {
-    let (_, app) = on_app(&req, Permission::ViewApps).await?;
+    let (_, _, environment) = on_chosen(&req, Permission::ViewApps).await?;
     let stores = &state(&req).stores;
-    let environment = stores.environments().production(app.id).await?;
     let limit = req
         .query("limit")
         .and_then(|l| l.parse::<u64>().ok())
@@ -906,24 +930,25 @@ struct Restarting {
 }
 
 async fn restart(req: Request) -> Result<Response, ApiError> {
-    let (who, app) = on_production(&req, Permission::Deploy).await?;
+    let (who, app, environment) = on_chosen(&req, Permission::Deploy).await?;
     let state = state(&req);
-    let production = state.stores.environments().production(app.id).await?;
-    let current = production.current_release.ok_or_else(|| {
+    let current = environment.current_release.ok_or_else(|| {
         HostrixError::Conflict("nothing was deployed yet: nothing to start again".into())
     })?;
     let release = state.stores.releases().get(current).await?;
     state.events.publish(Event::new(
         state.stores.clock().as_ref(),
         Some(app.id),
-        EventKind::RestartRequested,
+        EventKind::RestartRequested {
+            environment: environment.name.clone(),
+        },
     ));
     audit(
         &req,
         who.user.id,
         "app.restart",
         &app,
-        serde_json::json!({ "version": release.version }),
+        serde_json::json!({ "version": release.version, "environment": environment.name }),
     )
     .await;
     Ok((
@@ -937,14 +962,13 @@ async fn restart(req: Request) -> Result<Response, ApiError> {
 }
 
 async fn rollback(req: Request) -> Result<Response, ApiError> {
-    let (who, app) = on_production(&req, Permission::Deploy).await?;
+    let (who, app, environment) = on_chosen(&req, Permission::Deploy).await?;
     let input: RollbackBody = if req.bytes().await.map(|b| b.is_empty()).unwrap_or(true) {
         RollbackBody::default()
     } else {
         body(&req).await?
     };
     let state = state(&req);
-    let environment = state.stores.environments().production(app.id).await?;
     // During a canary, the current release is still the one before: going
     // back is sending the canary back, not going one further.
     if input.version.is_none()
@@ -980,6 +1004,7 @@ async fn rollback(req: Request) -> Result<Response, ApiError> {
         EventKind::RollbackRequested {
             to_version: Some(release.version),
             force: input.force,
+            environment: environment.name.clone(),
         },
     ));
     audit(
@@ -987,7 +1012,7 @@ async fn rollback(req: Request) -> Result<Response, ApiError> {
         who.user.id,
         "app.rollback",
         &app,
-        serde_json::json!({ "to_version": release.version, "commit": frozen.commit, "force": input.force }),
+        serde_json::json!({ "to_version": release.version, "commit": frozen.commit, "force": input.force, "environment": environment.name }),
     )
     .await;
     Ok((

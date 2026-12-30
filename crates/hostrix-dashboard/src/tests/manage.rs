@@ -389,6 +389,16 @@ fn an_application_is_deployed_brought_back_and_scaled_from_the_phone() {
         sent(&fake, "POST", "/v1/apps/shop/environments/production/scale"),
         serde_json::json!({ "instances": 3, "memory_mib": 512 })
     );
+    // The same for another environment.
+    d.acting.environment = "staging".into();
+    d.acting.act = Some(crate::deploy::Act::Restart);
+    d.acting.sending = false;
+    d.act();
+    let one = "/v1/apps/shop/restart?environment=staging";
+    assert_eq!(count(&fake, "POST", one), 1);
+    d.about_to(crate::deploy::Act::Back);
+    let one = "/v1/apps/shop/releases?limit=10&environment=staging";
+    assert_eq!(count(&fake, "GET", one), 1);
 }
 
 #[test]

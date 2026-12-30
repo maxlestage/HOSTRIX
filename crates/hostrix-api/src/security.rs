@@ -294,7 +294,7 @@ async fn made(req: &Request) -> Result<(Built, Parts), ApiError> {
     let built = Built {
         source: app
             .repository
-            .map(|name| format!("https://github.com/{name}")),
+            .map(|name| hostrix_core::repository::address(&name, "https://github.com")),
         app: app.name,
         build: build.id.to_string(),
         commit: build.commit,

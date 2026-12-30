@@ -41,6 +41,12 @@ it publishes it as a GitHub release of this repository only when
   the server, each application has `<application>.example.com` at once, those that were there too.
   It took the configuration file, and an application made before it got nothing. `PUT` and
   `DELETE /v1/server/domain`.
+- **GitHub follows the address of HOSTRIX**: when it changed, the pushes went on going to the old one
+  and deployed nothing. On a server restored elsewhere, an alert says where they go, and the page GitHub
+  has them sent here in one touch (`POST /v1/github/here`).
+- The tests of a build (`[build] test`) take the time and the memory the project asks for its build.
+- **Start again and Go back** are for every environment, not production alone: `?environment=staging`
+  on `restart`, `rollback` and `releases`, and in the dashboard.
 - **The page of an application opens it**: its addresses are links, each with its environment, as the
   deployments are; one without any says how to have one.
 - **The previews of the pull requests** are turned on from the page GitHub.
@@ -316,6 +322,17 @@ it publishes it as a GitHub release of this repository only when
 - **Deleting an application frees the disk**: what was built of it and its images stayed there for
   ever, on the server and on its nodes. Those left by the deletions before go with the next
   cleaning of the server, but the images. Volumes are never deleted: they are data.
+- **Any Git repository**: GitLab, Codeberg, Bitbucket or a server of your own, and GitHub without
+  its App. Its address is pasted on the page *GitHub*; a private one is read with a token of its
+  server. HOSTRIX looks at the branches every two minutes, which also catches up on a push missed
+  while it was away (`deployments.look_every_secs`). `GET /v1/repositories/look`,
+  `PUT /v1/repositories/token`, `GET /v1/repositories/servers`,
+  `DELETE /v1/repositories/servers/:server`.
+- **Nx 24.2 is built on the server again**: it refused every folder for its sockets, for the root
+  of the system had an owner unknown in the sandbox of the builds. The build has a root of its
+  own now; the system is still read-only in it.
+- **Many pushes at once** no longer fetch every repository at the same time: the memory of
+  `hostrixd` stays low.
 - **Demonstrated at each change**, on servers of Debian in virtual machines, with a visitor who
   never stops asking for the site: everything from a phone, a push online without a gap, a node
   lost, a new server from a backup, the whole cloud, and three servers of which the one that

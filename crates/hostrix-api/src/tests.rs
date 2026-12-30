@@ -2302,6 +2302,15 @@ mod repositories {
     use super::*;
 
     async fn client(with_github: bool) -> (tempfile::TempDir, TestClient, String) {
+        client_reading(with_github, None).await
+    }
+
+    /// The same, that fetches from `open`: `acme/open` and
+    /// `gitlab.com/acme/web/shop`; the others are not there.
+    async fn client_reading(
+        with_github: bool,
+        open: Option<&str>,
+    ) -> (tempfile::TempDir, TestClient, String) {
         let dir = tempfile::tempdir().unwrap();
         let mut o = DatabaseOptions::new(dir.path().join("db"), dir.path().join("key"));
         o.sync = false;
@@ -2310,6 +2319,30 @@ mod repositories {
         let clock = ManualClock::default();
         let stores = Stores::new(Arc::new(db), Arc::new(clock.clone()));
         let mut state = ApiState::new(stores);
+        state.repositories = open.map(|open| {
+            let open = open.to_owned();
+            crate::repositories::Repositories {
+                cache: hostrix_repository::RepositoryCache::new(
+                    dir.path().join("repositories"),
+                    Arc::new(clock.clone()),
+                ),
+                url_of: Arc::new(move |name: &str| match name {
+                    "acme/open" | "gitlab.com/acme/web/shop" => open.clone(),
+                    _ => "file:///nowhere/at/all".to_owned(),
+                }),
+                github: "https://github.com".to_owned(),
+                readers: Arc::new(
+                    hostrix_repository::servers::Readers::open(
+                        hostrix_github::GitHubApp::waiting(
+                            issuing(clock.clone()),
+                            Arc::new(clock.clone()),
+                        ),
+                        &dir.path().join("secrets"),
+                    )
+                    .unwrap(),
+                ),
+            }
+        });
         if with_github {
             let issued = issuing(clock.clone());
             let repo = |name: &str, branch: &str, archived: bool| serde_json::json!({ "full_name": name, "default_branch": branch, "private": false, "archived": archived });
@@ -2429,6 +2462,79 @@ mod repositories {
         assert_eq!(log[2]["details"]["installation"], 1);
     }
 
+    /// Neither a GitHub App nor GitHub: the address of the repository is all.
+    #[tokio::test]
+    async fn a_repository_anybody_reads_is_connected_by_its_address() {
+        let origin = hostrix_git::testing::origin();
+        for with_github in [false, true] {
+            let (_dir, client, owner) = client_reading(with_github, Some(&origin.url)).await;
+            let look = async |address: &str| {
+                let path = format!("/v1/repositories/look?address={address}");
+                let answer = client.get(&path).header("authorization", &owner).await;
+                (answer.status().as_u16(), answer.json::<Value>())
+            };
+            let page = "https://gitlab.com/acme/web/shop/-/tree/main";
+            assert_eq!(
+                look(page).await,
+                (
+                    200,
+                    serde_json::json!({
+                        "repository": "gitlab.com/acme/web/shop",
+                        "default_branch": "main",
+                        "branches": ["feature", "main"]
+                    })
+                )
+            );
+            let (status, github) = look("https://github.com/acme/open.git").await;
+            assert_eq!((status, &github["repository"]), (200, &"acme/open".into()));
+            for wrong in ["shop", "https://me:token@gitlab.com/a/b", "gitlab.com/a/b"] {
+                assert_ne!(look(wrong).await.0, 200, "{wrong}");
+            }
+
+            // Made from it, or connected to it.
+            let new = serde_json::json!({ "name": "shop", "repository": page });
+            let made = client.post("/v1/apps").header("authorization", &owner);
+            let made = made.json(&new).await;
+            assert_eq!(made.status(), 201, "{}", made.text());
+            let made: Value = made.json();
+            assert_eq!(made["repository"], "gitlab.com/acme/web/shop");
+            assert_eq!(made["branch"], "main");
+            let connect = async |repository: &str| {
+                let to = serde_json::json!({ "repository": repository });
+                let path = client.put("/v1/apps/shop/repository");
+                let answer = path.header("authorization", &owner).json(&to).await;
+                (answer.status().as_u16(), answer.text())
+            };
+            let (status, said) = connect("https://github.com/acme/open").await;
+            assert_eq!(status, 200, "{said}");
+            assert!(said.contains("\"acme/open\""), "{said}");
+            let (status, said) = connect("gitlab.com/acme/web/shop").await;
+            assert_eq!(status, 200, "{said}");
+            assert_ne!(connect("gitlab.com/acme/nothing").await.0, 200);
+
+            // The token of its server is tried, kept, and never answered.
+            let token = async |address: &str, token: &str| {
+                let to = serde_json::json!({ "address": address, "token": token });
+                let path = client.put("/v1/repositories/token");
+                let answer = path.header("authorization", &owner).json(&to).await;
+                (answer.status().as_u16(), answer.text())
+            };
+            assert_eq!(token("acme/open", "glpat-1").await.0, 409);
+            assert_eq!(token(page, "two words").await.0, 400);
+            assert_ne!(token("gitlab.com/acme/nothing", "glpat-1").await.0, 200);
+            let (status, said) = token(page, " glpat-1 ").await;
+            assert_eq!(status, 200, "{said}");
+            let kept = serde_json::json!([{ "server": "gitlab.com", "apps": ["shop"] }]);
+            assert_eq!(serde_json::from_str::<Value>(&said).unwrap(), kept);
+            let forget = async || {
+                let path = client.delete("/v1/repositories/servers/gitlab.com");
+                path.header("authorization", &owner).await
+            };
+            assert_eq!(forget().await.json::<Value>(), serde_json::json!([]));
+            assert_eq!(forget().await.status(), 404);
+        }
+    }
+
     /// The GitHub App reaches repositories that not everybody here may read:
     /// who has one application must not deploy them in it, to read them.
     #[tokio::test]
@@ -2508,6 +2614,7 @@ mod repositories {
         std::fs::create_dir_all(&site).unwrap();
         std::fs::write(site.join("index.html"), "<!doctype html>").unwrap();
         let pem = hostrix_github::testing::pem();
+        let to = std::sync::Mutex::new("https://old.example.com/v1/webhooks/github".to_owned());
         let fake = FakeGitHub::new(move |req, _| match req.path.as_str() {
             "/app-manifests/good/conversions" => answer(
                 201,
@@ -2517,6 +2624,13 @@ mod repositories {
                     "owner": { "login": "max" }, "pem": pem, "webhook_secret": "whsec-7"
                 }),
             ),
+            "/app/hook/config" => {
+                let mut to = to.lock().unwrap();
+                if let Some(body) = &req.body {
+                    *to = body["url"].as_str().unwrap().to_owned();
+                }
+                answer(200, serde_json::json!({ "url": *to }))
+            }
             _ => answer(404, serde_json::json!({ "message": "Not Found" })),
         });
         let github = hostrix_github::GitHubApp::waiting(fake, Arc::new(clock.clone()));
@@ -2619,6 +2733,19 @@ mod repositories {
             409
         );
 
+        // Its pushes go to a server that is no longer there: said, put right.
+        let sends_to = async || -> Value {
+            let shown = client.get("/v1/github").header("authorization", &owner);
+            shown.await.json::<Value>()["sends_to"].clone()
+        };
+        assert_eq!(
+            sends_to().await,
+            "https://old.example.com/v1/webhooks/github"
+        );
+        let here = post("/v1/github/here", serde_json::json!({})).await;
+        assert_eq!(here.status(), 200, "{}", here.text());
+        assert_eq!(sends_to().await, Value::Null);
+
         let forgotten = client
             .delete("/v1/github")
             .header("authorization", &owner)
@@ -2636,7 +2763,10 @@ mod repositories {
             .iter()
             .map(|e| e["action"].as_str().unwrap())
             .collect();
-        assert_eq!(actions, ["github.disconnect", "github.connect"]);
+        assert_eq!(
+            actions,
+            ["github.disconnect", "github.here", "github.connect"]
+        );
     }
 
     #[tokio::test]
@@ -2647,6 +2777,9 @@ mod repositories {
             .header("authorization", &owner)
             .await;
         assert_eq!(res.status(), 503);
+        let made = client.post("/v1/apps").header("authorization", &owner);
+        let made = made.json(&serde_json::json!({ "name": "shop" })).await;
+        assert_eq!(made.status(), 201);
         let res = client
             .put("/v1/apps/shop/repository")
             .header("authorization", &owner)
@@ -3128,7 +3261,8 @@ async fn a_rollback_is_asked_for_in_one_action() {
         published[0].kind,
         EventKind::RollbackRequested {
             to_version: Some(1),
-            force: false
+            force: false,
+            ..
         }
     ));
 
@@ -3197,7 +3331,8 @@ async fn a_rollback_is_asked_for_in_one_action() {
         asked.last().unwrap().kind,
         EventKind::RollbackRequested {
             to_version: Some(2),
-            force: true
+            force: true,
+            ..
         }
     ));
     stores
@@ -3214,6 +3349,35 @@ async fn a_rollback_is_asked_for_in_one_action() {
             .len(),
         1
     );
+    // Another environment is started again, and goes back, for itself.
+    let staging = stores
+        .environments()
+        .create(app_id, "staging")
+        .await
+        .unwrap();
+    let at = |what: &str| {
+        client
+            .post(&format!("/v1/apps/shop/{what}"))
+            .header("authorization", &token)
+    };
+    for (what, status) in [
+        ("restart?environment=staging", 409),
+        ("rollback?environment=staging", 409),
+        ("restart?environment=nowhere", 404),
+    ] {
+        assert_eq!(at(what).await.status(), status, "{what}");
+    }
+    stores
+        .environments()
+        .set_current_release(staging.id, running)
+        .await
+        .unwrap();
+    assert_eq!(at("restart?environment=staging").await.status(), 202);
+    let asked = bus.history(&Filter::all().app(app_id).kind("restart_requested"));
+    assert!(matches!(
+        &asked.last().unwrap().kind,
+        EventKind::RestartRequested { environment } if environment == "staging"
+    ));
 
     // A canary: nothing to decide when there is none.
     let decide = |decision: &str| {

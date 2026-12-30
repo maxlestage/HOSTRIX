@@ -206,13 +206,35 @@ branche déploie ensuite.
   s'installe que là. Elle lit le code, et peut écrire l'état des déploiements et
   sur les pull requests.
 - Sa clé reste sur le serveur (`secrets/github-app.json`), pour `hostrixd` seul ;
-  elle va dans les sauvegardes scellées et suit un déménagement. Si le serveur
-  change de nom, oubliez l'App et reliez GitHub à nouveau : elle appelle
-  l'ancien nom.
+  elle va dans les sauvegardes scellées et suit un déménagement. Quand l'adresse
+  de HOSTRIX change, GitHub envoie les pushes à la nouvelle, tout seul. Restauré
+  sur un autre serveur, HOSTRIX ne les prend pas de lui-même (ce peut être une
+  copie) : une alerte le dit, et **Les envoyer ici**, sur la page **GitHub**, le
+  fait.
 - **Oublier cette App** efface sa clé ici ; supprimez-la aussi sur GitHub, dans
   *Settings → Developer settings → GitHub Apps*.
 - Il faut un administrateur (`manage_settings`) pour relier ou oublier ;
   `[github]` dans `hostrix.toml` donne une App à la place.
+
+### Un dépôt d'ailleurs
+
+Sans App GitHub, ou ailleurs que sur GitHub (GitLab, Codeberg, Bitbucket, votre
+propre serveur) : sur la page **GitHub**, collez l'adresse du dépôt sous
+**N'importe quel dépôt public**, puis **Le déployer**.
+
+- Personne n'annonce les pushes de ces dépôts : HOSTRIX regarde leurs branches
+  toutes les deux minutes (`deployments.look_every_secs`) et déploie ce qui est
+  nouveau. Il rattrape de même un push GitHub manqué pendant un arrêt. Revenir à
+  une version précédente tient : seul un nouveau commit déploie.
+- **Privé**, ailleurs que sur GitHub : la page demande un jeton de ce serveur, qui
+  lit seulement les dépôts. Essayé d'abord, il est gardé dans
+  `secrets/repository-tokens.json`, pour `hostrixd` seul, et va dans les
+  sauvegardes scellées. Il en faut un par serveur, donné par un administrateur ;
+  **Oublier son jeton** l'efface. Sur GitHub, l'App lit les dépôts privés.
+- L'adresse est en `https://`, et son serveur est joignable depuis Internet : une
+  adresse du réseau privé est refusée.
+- Les aperçus des demandes de fusion et l'état des déploiements restent propres à
+  GitHub.
 
 ## Mises à niveau
 

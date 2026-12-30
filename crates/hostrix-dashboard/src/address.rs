@@ -197,6 +197,15 @@ fn own(d: &mut Dashboard, ui: &mut egui::Ui, now: &Address) {
             d.leave_name();
         }
     }
+    if let Load::Loaded(info) = &d.info
+        && let Some(provider) = &info.sign_in_with
+    {
+        let text = t(
+            "People sign in with {}: once the address changed, give it the new one it sends them back to. The page Users shows it.",
+        );
+        let text = fill(text, &[provider]);
+        ui.label(RichText::new(text).small().color(muted()));
+    }
     let text = if now.also.is_some() {
         t("Another name")
     } else {

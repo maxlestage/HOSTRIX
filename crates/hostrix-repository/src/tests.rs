@@ -374,3 +374,72 @@ async fn the_manifest_is_read_from_the_cached_repository() {
     assert_eq!(error.kind(), ErrorKind::InvalidInput);
     assert!(error.to_string().contains("prot"), "{error}");
 }
+
+#[tokio::test]
+async fn a_repository_that_is_not_on_github_is_kept_and_forgotten_too() {
+    let origin = origin();
+    let dir = tempfile::tempdir().unwrap();
+    let cache = RepositoryCache::new(dir.path(), Arc::new(ManualClock::default()));
+    let name = "gitlab.com/acme/web/shop";
+
+    let seen = cache.look(name, &origin.url).await.unwrap();
+    assert_eq!(seen.default_branch.as_deref(), Some("main"));
+    assert_eq!(seen.branches["main"], origin.commits[2]);
+    assert!(cache.list().await.unwrap().is_empty(), "only looked at");
+
+    let tip = cache.tip(name, &origin.url, "main").await.unwrap();
+    assert_eq!(tip, origin.commits[2]);
+    let kept = cache.list().await.unwrap();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].repository, name);
+    assert!(cache.remove(name).await.unwrap());
+    assert!(cache.list().await.unwrap().is_empty());
+
+    // A name that leads inside is not asked anything.
+    for inside in ["localhost.localdomain/a/b", "nobody.invalid/a/b"] {
+        let refused = cache.look(inside, &format!("https://{inside}.git")).await;
+        assert!(refused.is_err(), "{inside}");
+    }
+}
+
+#[tokio::test]
+async fn the_token_of_a_server_is_for_its_repositories_alone() {
+    use crate::servers::{Readers, TOKENS_FILE};
+
+    let dir = tempfile::tempdir().unwrap();
+    let clock = ManualClock::default();
+    let open = || {
+        let github = hostrix_github::testing::issuing(clock.clone());
+        let github = GitHubApp::waiting(github, Arc::new(clock.clone()));
+        Readers::open(github, dir.path()).unwrap()
+    };
+    let token = Secret::new("glpat-secret".to_owned());
+    let readers = open();
+    assert!(!readers.keep("gitlab.com", Some(&token)).unwrap());
+    assert!(readers.keep("gitlab.com", Some(&token)).unwrap());
+    assert!(!format!("{readers:?}").contains("glpat"));
+    let two = Secret::new("two words".to_owned());
+    assert!(readers.keep("gitlab.com", Some(&two)).is_err());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let file = std::fs::metadata(dir.path().join(TOKENS_FILE)).unwrap();
+        assert_eq!(file.permissions().mode() & 0o777, 0o600);
+    }
+
+    // There after a restart.
+    let readers = open();
+    assert_eq!(readers.servers(), ["gitlab.com"]);
+    for (name, given) in [
+        ("gitlab.com/acme/shop", true),
+        ("gitlab.com.evil.example/acme/shop", false),
+        ("codeberg.org/acme/shop", false),
+        ("acme/shop", false),
+    ] {
+        let found = readers.token_for(name).await.unwrap();
+        assert_eq!(found.is_some(), given, "{name}");
+    }
+    assert!(readers.keep("gitlab.com", None).unwrap());
+    assert!(!readers.keep("gitlab.com", None).unwrap());
+    assert!(open().servers().is_empty());
+}

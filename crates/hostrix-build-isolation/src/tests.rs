@@ -353,9 +353,11 @@ fn the_jail_binds_hides_and_cuts() {
         "--unshare-user --unshare-pid",
         "--disable-userns",
         "--cap-drop ALL",
-        "--ro-bind / /",
+        "--ro-bind-try /etc /etc",
+        "--ro-bind-try /usr /usr",
+        "--remount-ro /",
         "--tmpfs /run --disable-userns --unshare-net",
-        "--tmpfs /var/lib/hostrix --tmpfs /etc/hostrix --ro-bind-try /var/lib/hostrix/runtimes /var/lib/hostrix/runtimes --bind /var/lib/hostrix/builds/dependencies/tools /var/lib/hostrix/builds/dependencies/tools --bind /var/lib/hostrix/builds/b1/project /var/lib/hostrix/builds/b1/project --chdir /var/lib/hostrix/builds/b1/project",
+        "--tmpfs /var/lib/hostrix --tmpfs /etc/hostrix --ro-bind-try /var/lib/hostrix/runtimes /var/lib/hostrix/runtimes --bind /var/lib/hostrix/builds/dependencies/tools /var/lib/hostrix/builds/dependencies/tools --bind /var/lib/hostrix/builds/b1/project /var/lib/hostrix/builds/b1/project --remount-ro / --chdir /var/lib/hostrix/builds/b1/project",
     ] {
         assert!(args.contains(wanted), "{wanted}: {args}");
     }
@@ -459,6 +461,8 @@ echo cached > {cache}/npm.txt
 echo $GREETING
 if cat {secret} 2>/dev/null; then echo SECRET-$((40+2)); fi
 if touch /etc/hostrix-was-here 2>/dev/null; then echo SYSTEM-$((40+2)); fi
+if touch /hostrix-was-here 2>/dev/null; then echo ROOT-$((40+2)); fi
+if [ \"$(stat -c %u /)\" = \"$(id -u)\" ]; then echo root=own; fi
 echo runtime=$(cat {runtimes}/rythme)
 if touch {runtimes}/changed 2>/dev/null; then echo RUNTIME-$((40+2)); fi
 echo tmp > /tmp/x && cat /tmp/x
@@ -504,6 +508,7 @@ echo uid=$(id -u)",
         "NoNewPrivs: 1",
         "CapEff: 0000000000000000",
         "runtime=installed",
+        "root=own",
         "threads=200000",
     ] {
         assert!(text.contains(wanted), "{wanted}:\n{text}");
@@ -511,6 +516,7 @@ echo uid=$(id -u)",
     for unwanted in [
         "SECRET-42",
         "SYSTEM-42",
+        "ROOT-42",
         "NAMESPACE-42",
         "NESTED-42",
         "MOUNTED-42",

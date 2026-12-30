@@ -4930,6 +4930,13 @@
               "string",
               "null"
             ]
+          },
+          "sends_to": {
+            "description": "Where GitHub sends the pushes, when it is not to this HOSTRIX: they deploy nothing here.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -4937,7 +4944,8 @@
           "from",
           "app",
           "install_url",
-          "obstacle"
+          "obstacle",
+          "sends_to"
         ],
         "type": "object"
       },
@@ -9383,6 +9391,26 @@
           "default_branch",
           "private",
           "archived",
+          "apps"
+        ],
+        "type": "object"
+      },
+      "RepositoryServer": {
+        "properties": {
+          "apps": {
+            "description": "The applications deployed from it.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "server": {
+            "description": "Like `gitlab.com`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "server",
           "apps"
         ],
         "type": "object"
@@ -14305,7 +14333,7 @@
                     "type": "boolean"
                   },
                   "branch": {
-                    "default": "main",
+                    "description": "Its default branch, unless given; `main` when it cannot be read.",
                     "type": "string"
                   },
                   "name": {
@@ -14320,7 +14348,7 @@
                     "type": "string"
                   },
                   "repository": {
-                    "description": "`owner/name` on GitHub.",
+                    "description": "`owner/name` on GitHub, or the address of one that is elsewhere.",
                     "type": "string"
                   }
                 },
@@ -22807,7 +22835,7 @@
     },
     "/v1/apps/{id}/releases": {
       "get": {
-        "description": "In production, the newest first (`limit`, 50 by default, 500 at most). Each carries its configuration as it was frozen when it was made (artifact and digest, mode and why, port, limits, health check, variables, names of the secrets, volumes, commit) and the SHA-256 of that configuration.",
+        "description": "Those of an environment, the newest first (`limit`, 50 by default, 500 at most). Each carries its configuration as it was frozen when it was made (artifact and digest, mode and why, port, limits, health check, variables, names of the secrets, volumes, commit) and the SHA-256 of that configuration.",
         "operationId": "listReleases",
         "parameters": [
           {
@@ -22826,6 +22854,15 @@
             "required": false,
             "schema": {
               "type": "integer"
+            }
+          },
+          {
+            "description": "Its environment (`production` without it)",
+            "in": "query",
+            "name": "environment",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -23001,7 +23038,7 @@
         ]
       },
       "put": {
-        "description": "The GitHub App must reach the repository. The branch deployed is its default branch unless one is given.",
+        "description": "One the GitHub App reaches, or one that anybody reads, on GitHub or on another server. The branch deployed is its default branch unless one is given.",
         "operationId": "connectRepository",
         "parameters": [
           {
@@ -23024,7 +23061,7 @@
                     "type": "string"
                   },
                   "repository": {
-                    "description": "`owner/name`.",
+                    "description": "`owner/name` on GitHub, or the address of one that is elsewhere.",
                     "type": "string"
                   }
                 },
@@ -23135,7 +23172,7 @@
     },
     "/v1/apps/{id}/restart": {
       "post": {
-        "description": "The release running in production, as it was frozen: new instances take the traffic once healthy, then the old ones stop. Ends its quarantine. Answered at once (202); follow it with the `deployment_*` events. Audited.",
+        "description": "The release running in an environment, as it was frozen: new instances take the traffic once healthy, then the old ones stop. Ends its quarantine. Answered at once (202); follow it with the `deployment_*` events. Audited.",
         "operationId": "restartApp",
         "parameters": [
           {
@@ -23143,6 +23180,15 @@
             "in": "path",
             "name": "id",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Its environment (`production` without it)",
+            "in": "query",
+            "name": "environment",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -23257,6 +23303,15 @@
             "in": "path",
             "name": "id",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Its environment (`production` without it)",
+            "in": "query",
+            "name": "environment",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -29907,6 +29962,106 @@
           }
         },
         "summary": "Ends the connection with what GitHub answered",
+        "tags": [
+          "github"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_settings",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "operator",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/github/here": {
+      "post": {
+        "description": "For the App made from the dashboard, when its pushes go to another address: that of the server this one was restored from. HOSTRIX does it by itself when its own address changes. Audited.",
+        "operationId": "sendGithubHere",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Github"
+                }
+              }
+            },
+            "description": "The App, whose pushes come here"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The App is that of the configuration, or GitHub cannot reach this HOSTRIX"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "GitHub does not answer"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Has GitHub send the pushes to this HOSTRIX",
         "tags": [
           "github"
         ],
@@ -50510,6 +50665,445 @@
           "developer",
           "operator",
           "security",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/repositories/look": {
+      "get": {
+        "description": "Its branches and the one it shows first, asked now to its server; nothing is fetched. The address is typed or pasted by a person: `owner/name` on GitHub, that of a page of it, or what `git clone` is given.",
+        "operationId": "lookAtRepository",
+        "parameters": [
+          {
+            "description": "The address of the repository",
+            "in": "query",
+            "name": "address",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "branches": {
+                      "description": "200 at most.",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "default_branch": {
+                      "description": "Null when it is empty.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "repository": {
+                      "description": "`owner/name` on GitHub, `server/owner/name` elsewhere.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "repository",
+                    "default_branch",
+                    "branches"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The repository, as an application is given it"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Its server does not answer"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "What is at the address of a repository",
+        "tags": [
+          "apps"
+        ],
+        "x-hostrix-permission": "manage_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/repositories/servers": {
+      "get": {
+        "operationId": "listRepositoryServers",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/RepositoryServer"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The servers, by name"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This HOSTRIX fetches no repository"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "The servers a token is kept for",
+        "tags": [
+          "apps"
+        ],
+        "x-hostrix-permission": "manage_settings",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "operator",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/repositories/servers/{server}": {
+      "delete": {
+        "description": "The applications keep running; those whose repository is private are no longer deployed. Audited.",
+        "operationId": "forgetRepositoryToken",
+        "parameters": [
+          {
+            "description": "The server, like `gitlab.com`",
+            "in": "path",
+            "name": "server",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/RepositoryServer"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The servers left"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This HOSTRIX fetches no repository"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Forgets the token of a server",
+        "tags": [
+          "apps"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_settings",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "operator",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/repositories/token": {
+      "put": {
+        "description": "Those of the server of `address`, which is not GitHub: GitHub has its App. It is tried on this repository first. Only the applications given their repository by who manages the installation are fetched with it. Never answered again. Audited, without it.",
+        "operationId": "keepRepositoryToken",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "address": {
+                    "description": "The address of a private repository.",
+                    "type": "string"
+                  },
+                  "token": {
+                    "description": "A token of its server that reads the repositories.",
+                    "format": "password",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "address",
+                  "token"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/RepositoryServer"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The servers a token is kept for"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The repository is on GitHub"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Its server does not answer"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Keeps the token that reads private repositories",
+        "tags": [
+          "apps"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_settings",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "operator",
           "admin",
           "owner"
         ]

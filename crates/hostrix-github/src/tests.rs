@@ -740,6 +740,9 @@ async fn private_repositories_are_fetched_with_an_installation_token() {
     assert!(asked.get("repositories").is_none());
     assert!(app.clone_token("someone/public").await.unwrap().is_none());
     assert!(app.clone_token("acme/broken").await.is_err());
+    // Not even asked about.
+    let elsewhere = app.clone_token("gitlab.com/acme/private").await;
+    assert!(elsewhere.unwrap().is_none());
     assert_eq!(
         clone_url("acme/private"),
         "https://github.com/acme/private.git"
@@ -750,6 +753,7 @@ async fn private_repositories_are_fetched_with_an_installation_token() {
 fn making(clock: &ManualClock) -> Arc<FakeGitHub> {
     let issued = issuing(clock.clone());
     let used = std::sync::atomic::AtomicBool::new(false);
+    let at = std::sync::Mutex::new("https://old.example.com/v1/webhooks/github".to_owned());
     let pem = private_key()
         .to_pkcs1_pem(LineEnding::LF)
         .unwrap()
@@ -768,6 +772,15 @@ fn making(clock: &ManualClock) -> Arc<FakeGitHub> {
                     "pem": pem, "webhook_secret": "whsec-7"
                 }),
             )
+        }
+        "/app/hook/config" => {
+            assert!(!req.bearer.expose().is_empty(), "the App signs it");
+            let mut at = at.lock().unwrap();
+            if let Some(body) = &req.body {
+                assert_eq!(body["secret"], "whsec-7");
+                *at = body["url"].as_str().unwrap().to_owned();
+            }
+            answer(200, json!({ "url": *at, "content_type": "json" }))
         }
         p if p.ends_with("/conversions") => answer(404, json!({ "message": "Not Found" })),
         "/repos/max/shop/installation" => answer(200, json!({ "id": 1 })),
@@ -864,7 +877,23 @@ async fn an_app_is_made_from_the_dashboard_and_works_at_once() {
     let link = open(&again);
     assert_eq!(link.app(), Some(made));
     assert!(again.clone_token("max/shop").await.unwrap().is_some());
+    // The pushes follow the address this HOSTRIX had, not that of another.
+    let elsewhere = "https://old.example.com/v1/webhooks/github";
+    assert_eq!(
+        link.sends_elsewhere().await.unwrap().as_deref(),
+        Some(elsewhere)
+    );
+    for last in [None, Some("https://other.example.com")] {
+        let left = link.follow_from(last).await.unwrap();
+        assert_eq!(left.as_deref(), Some(elsewhere));
+    }
+    let last = Some("https://old.example.com/");
+    assert_eq!(link.follow_from(last).await.unwrap(), None);
+    assert_eq!(link.sends_elsewhere().await.unwrap(), None);
+
     link.forget().await.unwrap();
+    assert!(link.send_here().await.is_err());
+    assert_eq!(link.sends_elsewhere().await.unwrap(), None);
     assert!(!again.is_connected() && again.kept_tokens() == 0);
     assert!(!keys.join(LINK_FILE).exists());
     assert!(link.forget().await.is_err());

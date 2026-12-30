@@ -6,9 +6,10 @@
 
 1. **Créez** l'application dans le tableau de bord (ou `POST /v1/apps` avec
    `{"name": "boutique"}`) : un nom en lettres minuscules, chiffres et tirets.
-2. **Liez** son dépôt GitHub et sa branche (`PUT /v1/apps/:id/repository`).
-   GitHub doit être relié ([comment](install.md#relier-github)). La page
-   **GitHub** du tableau de bord fait les deux d'un coup, et déploie.
+2. **Liez** son dépôt et sa branche (`PUT /v1/apps/:id/repository`). La page
+   **GitHub** du tableau de bord fait les deux d'un coup, et déploie : un dépôt
+   de votre App GitHub ([la relier](install.md#relier-github)), ou n'importe quel
+   dépôt [par son adresse](install.md#un-dépôt-dailleurs).
 3. **Poussez**. GitHub appelle `/v1/webhooks/github` (la livraison est vérifiée
    avec le secret du webhook, et jouée une seule fois) ; HOSTRIX récupère le
    commit et :

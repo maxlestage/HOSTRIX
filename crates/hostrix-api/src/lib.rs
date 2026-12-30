@@ -118,6 +118,7 @@ pub mod recovery;
 pub mod regions;
 pub mod repairs;
 pub mod reports;
+pub mod repositories;
 pub mod rules;
 pub mod secrets;
 pub mod security;
@@ -1732,6 +1733,26 @@ pub const ROUTES: &[RouteSpec] = &[
     ),
     route("GET", "/v1/github", Access::Needs(Permission::ManageApps)),
     route(
+        "GET",
+        "/v1/repositories/look",
+        Access::Needs(Permission::ManageApps),
+    ),
+    route(
+        "PUT",
+        "/v1/repositories/token",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
+        "GET",
+        "/v1/repositories/servers",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
+        "DELETE",
+        "/v1/repositories/servers/:server",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
         "POST",
         "/v1/github/connect",
         Access::Needs(Permission::ManageSettings),
@@ -1740,6 +1761,11 @@ pub const ROUTES: &[RouteSpec] = &[
     route(
         "POST",
         "/v1/github/finish",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
+        "POST",
+        "/v1/github/here",
         Access::Needs(Permission::ManageSettings),
     ),
     route(
@@ -1793,6 +1819,8 @@ pub struct ApiState {
     pub recheck_every: std::time::Duration,
     /// The GitHub App, when it is configured.
     pub github: Option<hostrix_github::GitHubApp>,
+    /// The repositories, wherever they are.
+    pub repositories: Option<repositories::Repositories>,
     /// The App made from the dashboard, unless the configuration has one.
     pub github_link: Option<Arc<hostrix_github::Link>>,
     /// The secret that signs the webhooks of the App of the configuration.
@@ -1932,6 +1960,7 @@ impl ApiState {
             recheck_every: events::RECHECK_EVERY,
             github: None,
             github_link: None,
+            repositories: None,
             webhook_secret: None,
             sign_on: Default::default(),
             providers: None,
@@ -2410,6 +2439,7 @@ pub fn app(state: ApiState) -> App {
     events::routes(&mut app);
     webhooks::routes(&mut app);
     github::routes(&mut app);
+    repositories::routes(&mut app);
     openapi::serve(&mut app);
     app.fallback(not_found);
     app

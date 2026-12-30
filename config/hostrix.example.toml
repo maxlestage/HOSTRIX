@@ -85,6 +85,9 @@ artifacts_max_mib = 0
 # without a push.
 previews = false
 preview_ttl_hours = 72
+# Each repository is looked at this often for the commits nobody told of (a server
+# that is not GitHub, a missed webhook); 0: never.
+look_every_secs = 120
 # With the blue-green strategy, the release before stays running, ready to
 # take the traffic back at once (a rollback), for this many minutes.
 blue_green_keep_mins = 30

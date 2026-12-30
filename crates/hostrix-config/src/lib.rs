@@ -387,6 +387,9 @@ pub struct Deployments {
     pub previews: bool,
     /// A preview nothing was pushed to for this many hours is deleted.
     pub preview_ttl_hours: u32,
+    /// Each repository an application follows is looked at this often, for the
+    /// commits nobody told of, in seconds; 0: never.
+    pub look_every_secs: u32,
     /// With the blue-green strategy, the release before is kept running,
     /// ready to take the traffic back, for this many minutes.
     pub blue_green_keep_mins: u32,
@@ -406,6 +409,7 @@ impl Default for Deployments {
             artifacts_max_mib: 0,
             previews: false,
             preview_ttl_hours: 72,
+            look_every_secs: 120,
             blue_green_keep_mins: 30,
             native_isolation: "process".to_owned(),
         }
@@ -1890,9 +1894,11 @@ fn safe_url(url: &str) -> bool {
 }
 
 impl GitHub {
-    /// Where git fetches `repository` (`owner/name`) from.
+    /// Where git fetches `repository` from: `owner/name` on this GitHub, or
+    /// the address of one that is elsewhere.
     pub fn clone_url(&self, repository: &str) -> String {
-        format!("{}/{repository}.git", self.url.trim_end_matches('/'))
+        let address = hostrix_core::repository::address(repository, &self.url);
+        format!("{address}.git")
     }
 
     /// Whether the App is configured.
@@ -2728,6 +2734,9 @@ impl HostrixConfig {
         }
         if self.deployments.blue_green_keep_mins == 0 {
             out.push("deployments.blue_green_keep_mins must be at least 1".into());
+        }
+        if (1..30).contains(&self.deployments.look_every_secs) {
+            out.push("deployments.look_every_secs must be 0 (never) or at least 30".into());
         }
         if self.deployments.preview_ttl_hours == 0 {
             out.push("deployments.preview_ttl_hours must be at least 1".into());

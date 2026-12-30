@@ -1389,7 +1389,9 @@ impl Advisor {
         }
         let asked = match &order {
             Order::Look => None,
-            Order::Restart => Some(EventKind::RestartRequested),
+            Order::Restart => Some(EventKind::RestartRequested {
+                environment: "production".into(),
+            }),
             Order::Scale {
                 instances,
                 memory_mib,

@@ -201,12 +201,34 @@ deploys from then on.
   only there. It reads the code, and may write the state of the deployments and
   on pull requests.
 - Its key stays on the server (`secrets/github-app.json`), for `hostrixd` alone;
-  it goes in the sealed backups and follows a move. When the server changes its
-  name, forget the App and connect GitHub again: it calls the old name.
+  it goes in the sealed backups and follows a move. When the address of
+  HOSTRIX changes, GitHub sends the pushes to the new one, by itself. Restored on
+  another server, HOSTRIX does not take them on its own (it may be a copy): an
+  alert says so, and **Send them here**, on the page **GitHub**, does it.
 - **Forget this App** deletes its key here; delete it on GitHub too, in
   *Settings → Developer settings → GitHub Apps*.
 - Connecting and forgetting take an administrator (`manage_settings`); `[github]`
   in `hostrix.toml` gives an App instead.
+
+### A repository elsewhere
+
+Without the GitHub App, or elsewhere than on GitHub (GitLab, Codeberg, Bitbucket,
+a server of your own): on the page **GitHub**, paste the address of the
+repository under **Any public repository**, then **Deploy it**.
+
+- Nobody tells of the pushes to these: HOSTRIX looks at their branches every two
+  minutes (`deployments.look_every_secs`) and deploys what is new. It catches up
+  in the same way on a push to GitHub missed while it was away. Going back to a
+  release before stays: only a new commit deploys.
+- **Private**, elsewhere than on GitHub: the page asks for a token of that server,
+  that only reads the repositories. Tried first, it is kept in
+  `secrets/repository-tokens.json`, for `hostrixd` alone, and goes in the sealed
+  backups. There is one for each server, given by an administrator; **Forget its
+  token** deletes it. On GitHub, the App reads the private repositories.
+- The address is in `https://`, and its server is reached from the Internet: an
+  address of the private network is refused.
+- The previews of pull requests and the state of the deployments remain those of
+  GitHub alone.
 
 ## Upgrades
 

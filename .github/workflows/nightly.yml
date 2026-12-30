@@ -10,7 +10,8 @@
 #   regions under a global server, that is killed, and one of them after it;
 # - the frameworks: projects made now by the newest tools of Next.js, Angular,
 #   Laravel, Rails, Spring…, deployed as they are, natively and in containers
-#   (tools/frameworks.py): what people start from changes without asking;
+#   (tools/frameworks.py): what people start from changes without asking. By
+#   hand, `projects` names those to try, and nothing else is done;
 # - the RustSec advisories: new ones are published every day, even when
 #   nothing is pushed (`cargo audit`, `cargo deny check advisories`).
 #
@@ -27,6 +28,10 @@ on:
         description: "How many applications the load test deploys"
         type: number
         default: 100
+      projects:
+        description: "Only these projects (tools/frameworks.py --list), nothing else"
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -41,6 +46,7 @@ env:
 jobs:
   fuzz:
     name: Fuzzing, ten minutes each
+    if: ${{ !inputs.projects }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -85,10 +91,15 @@ jobs:
       - run: cargo build --release --locked -p hostrixd
       - name: Room for the images
         run: sudo rm -rf /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-      - run: tools/frameworks.py
+      - name: Each made, deployed, asked
+        # Several names are several words.
+        run: tools/frameworks.py $PROJECTS
+        env:
+          PROJECTS: ${{ inputs.projects }}
 
   load:
     name: Load (a hundred applications)
+    if: ${{ !inputs.projects }}
     runs-on: ubuntu-latest
     timeout-minutes: 75
     steps:
@@ -121,6 +132,7 @@ jobs:
 
   advisories:
     name: Advisories of the night (RustSec)
+    if: ${{ !inputs.projects }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

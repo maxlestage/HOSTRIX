@@ -142,7 +142,7 @@ pub(crate) fn source(d: &mut Dashboard, ui: &mut egui::Ui, app: &str) {
     let width = ui.available_width().min(320.0);
     ui.add(
         field(&mut next.what)
-            .hint_text(t("owner/repository, on GitHub"))
+            .hint_text(t("its address, or owner/name on GitHub"))
             .desired_width(width),
     );
     if !next.what.trim().is_empty() {

@@ -104,8 +104,11 @@ PROJECTS = {
     "next": Project(make=f"{NPX} create-next-app@latest . --yes --skip-install --disable-git", says="<html"),
     "vite": Project(make=f"{NPX} create-vite@latest . --template react --no-interactive", path="/deep/link", says='id="root"'),
     # Nx: what is built is not in the folder of the application, which has no script.
-    "nx-angular": Project(make=NX.format("--preset=angular-monorepo --appName=shop"),
+    "nx-angular": Project(make=NX.format("--preset=angular-monorepo --appName=shop --ssr=false"),
                           files={"hostrix.toml": '[app]\nroot = "apps/shop"\n'}, path="/products", says="<app-root"),
+    # Rendered by a server: its first page only leads to this one.
+    "nx-angular-ssr": Project(make=NX.format("--preset=angular-monorepo --appName=shop --ssr=true"),
+                              files={"hostrix.toml": '[app]\nroot = "apps/shop"\n'}, path="/products", says="<app-root"),
     "nx-nest": Project(make=NX.format("--preset=nest --appName=api --docker=false --workspaces=false"), path="/api", says="Hello API"),
     "nx-next": Project(make=NX.format("--preset=next --appName=web --style=css --workspaces=false"), says="<html"),
     "nx-react": Project(make=NX.format("--preset=react-monorepo --appName=shop --bundler=vite"),
@@ -655,7 +658,9 @@ class Frameworks(Load):
         until = time.monotonic() + 600
         while not own()["ready"]:
             if time.monotonic() > until:
-                return "its database is not ready in 10 minutes"
+                of = self.api.good("GET", "/v1/organizations")[0][0]["id"]
+                states = self.api.good("GET", f"/v1/organizations/{of}/databases")[0]
+                return f"its database is not ready in 10 minutes: {json.dumps(states)[:3000]}"
             time.sleep(2)
         return None
 
@@ -726,7 +731,15 @@ def main():
                     for name, mode, took, why in results:
                         wrong += why is not None
                         print(f"{'✗' if why else '✓'} {name:16} {mode:10} {took:5.0f} s" + (f"\n{why}" if why else ""), flush=True)
-            trial.stop()
+            try:
+                trial.stop()
+            except subprocess.TimeoutExpired:
+                wrong += 1
+                print("✗ hostrixd did not stop", flush=True)
+            if wrong:
+                # What it said, but the requests: the folder goes with the trial.
+                said = pathlib.Path(trial.log.name).read_text(errors="replace").splitlines()
+                print("\n".join(["", "What hostrixd said last:", *(line[:400] for line in said[-150:])]), flush=True)
         finally:
             trial.end()
     if wrong:

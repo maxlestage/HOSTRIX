@@ -27,6 +27,9 @@ pub struct Github {
     pub install_url: Option<String>,
     /// Why none can be connected from here.
     pub obstacle: Option<String>,
+    /// Where GitHub sends the pushes, when it is not here.
+    #[serde(default)]
+    pub sends_to: Option<String>,
 }
 
 /// The App.
@@ -49,6 +52,23 @@ pub struct Repository {
     pub private: bool,
     /// Read-only.
     pub archived: bool,
+    /// The applications deployed from it.
+    pub apps: Vec<String>,
+}
+
+/// `GET /v1/repositories/look`: what is at an address.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+struct Found {
+    repository: String,
+    default_branch: Option<String>,
+}
+
+/// `GET /v1/repositories/servers`: a server whose private repositories are
+/// read with a token.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Reading {
+    /// Like `gitlab.com`.
+    pub server: String,
     /// The applications deployed from it.
     pub apps: Vec<String>,
 }
@@ -78,6 +98,14 @@ pub struct NewApp {
 pub struct GithubForm {
     /// The organisation the App is made for; empty: one's own account.
     pub organization: String,
+    /// The address of a repository anybody reads.
+    pub address: String,
+    /// It was not read: a token of its server may do.
+    pub unread: bool,
+    /// The token typed.
+    pub token: String,
+    /// The servers a token is kept for.
+    pub servers: Load<Vec<Reading>>,
     /// What is searched among the repositories.
     pub query: String,
     /// The application being made.
@@ -108,6 +136,8 @@ impl Dashboard {
     pub(crate) fn ask_github(&mut self) {
         self.github = Load::Loading;
         self.ask(Key::Github, "GET", "/v1/github".into(), None);
+        let servers = "/v1/repositories/servers".to_owned();
+        self.ask(Key::RepositoryServers, "GET", servers, None);
     }
 
     fn ask_repositories(&mut self) {
@@ -176,6 +206,33 @@ impl Dashboard {
         self.ask(Key::GithubForgotten, "DELETE", "/v1/github".into(), None);
     }
 
+    /// Asks what is at the address typed: an application is begun from it.
+    pub fn look_at_address(&mut self) {
+        let address = crate::model::encode(self.github_form.address.trim());
+        self.said = None;
+        self.github_form.sending = true;
+        self.ask(
+            Key::RepositoryFound,
+            "GET",
+            format!("/v1/repositories/look?address={address}"),
+            None,
+        );
+    }
+
+    /// Gives the token typed, for the server of the address typed; when it
+    /// reads it, the application is begun.
+    pub fn give_repository_token(&mut self) {
+        let token = std::mem::take(&mut self.github_form.token);
+        let body = serde_json::json!({
+            "address": self.github_form.address.trim(),
+            "token": token.trim(),
+        });
+        self.said = None;
+        self.github_form.sending = true;
+        let path = "/v1/repositories/token".to_owned();
+        self.ask(Key::RepositoryToken, "PUT", path, Some(body.to_string()));
+    }
+
     /// Begins an application from `repository`.
     pub fn new_app_from(&mut self, repository: &Repository) {
         self.said = None;
@@ -230,6 +287,31 @@ impl Dashboard {
                 }
             }
             Key::Repositories => self.repositories = parse(answer),
+            Key::RepositoryServers => self.github_form.servers = parse(answer),
+            Key::RepositoryToken => {
+                self.github_form.sending = false;
+                if self.refused(answer) {
+                    return;
+                }
+                self.github_form.servers = parse(answer);
+                self.look_at_address();
+            }
+            Key::RepositoryFound => {
+                self.github_form.sending = false;
+                self.github_form.unread = matches!(answer, Err(why) if why.status == 400);
+                if self.refused(answer) {
+                    return;
+                }
+                if let Load::Loaded(found) = parse::<Found>(answer) {
+                    self.github_form.address.clear();
+                    self.github_form.new_app = Some(NewApp {
+                        name: app_name(&found.repository),
+                        branch: found.default_branch.unwrap_or_else(|| "main".to_owned()),
+                        repository: found.repository,
+                        sending: false,
+                    });
+                }
+            }
             Key::GithubBegun => {
                 self.github_form.sending = false;
                 match parse::<Begun>(answer) {
@@ -305,8 +387,14 @@ pub(crate) fn page(d: &mut Dashboard, ui: &mut egui::Ui) {
     let Load::Loaded(github) = d.github.clone() else {
         return;
     };
+    if d.github_form.new_app.is_some() {
+        new_app(d, ui);
+        return;
+    }
     if !github.connected {
         connect(d, ui, github.obstacle.as_deref());
+        ui.add_space(16.0);
+        by_address(d, ui);
         return;
     }
     ui.horizontal_wrapped(|ui| {
@@ -321,15 +409,24 @@ pub(crate) fn page(d: &mut Dashboard, ui: &mut egui::Ui) {
             }
         }
     });
+    if let Some(to) = &github.sends_to {
+        let text = t(
+            "GitHub sends the pushes to {}, not to this server: they deploy nothing here. If this server replaces it, have them sent here.",
+        );
+        ui.label(RichText::new(fill(text, &[to])).color(amber()));
+        if ui.button(t("Send them here")).clicked() {
+            let body = Some(serde_json::json!({}));
+            d.manage("POST", "/v1/github/here".into(), body);
+        }
+        ui.add_space(6.0);
+    }
     if github.install_url.is_some() && ui.button(t("Choose the repositories")).clicked() {
         d.choose_repositories();
     }
     ui.add_space(6.0);
-    if d.github_form.new_app.is_some() {
-        new_app(d, ui);
-    } else {
-        repositories(d, ui);
-    }
+    repositories(d, ui);
+    ui.add_space(12.0);
+    by_address(d, ui);
     ui.add_space(12.0);
     ui.label(RichText::new(t("Previews of the pull requests")).strong());
     let text = t(
@@ -365,6 +462,61 @@ fn connect(d: &mut Dashboard, ui: &mut egui::Ui, obstacle: Option<&str>) {
     let button = egui::Button::new(t("Connect GitHub")).min_size(egui::vec2(width, 40.0));
     if ui.add_enabled(!d.github_form.sending, button).clicked() {
         d.connect_github();
+    }
+}
+
+/// A repository that needs no App: wherever it is, its address is all.
+fn by_address(d: &mut Dashboard, ui: &mut egui::Ui) {
+    ui.label(RichText::new(t("Any public repository")).strong());
+    let text = t(
+        "On GitHub, GitLab, Codeberg, Bitbucket or a server of your own: paste its address. HOSTRIX looks every two minutes for what is new there.",
+    );
+    ui.label(RichText::new(text).small().color(muted()));
+    let width = ui.available_width();
+    ui.add(
+        crate::ui::field(&mut d.github_form.address)
+            .hint_text("https://gitlab.com/acme/shop")
+            .desired_width(width),
+    );
+    let ready = !d.github_form.sending && !d.github_form.address.trim().is_empty();
+    let look = egui::Button::new(t("Deploy it"));
+    if ui.add_enabled(ready, look).clicked() {
+        d.look_at_address();
+    }
+    // Only who manages the installation is told of them, and may give one.
+    let Load::Loaded(servers) = d.github_form.servers.clone() else {
+        return;
+    };
+    if d.github_form.unread {
+        ui.add_space(6.0);
+        let text = t(
+            "Private, on another server than GitHub? Make a token there that only reads the repositories, and paste it. It reads those of this server from now on.",
+        );
+        ui.label(RichText::new(text).small().color(muted()));
+        ui.add(
+            crate::ui::field(&mut d.github_form.token)
+                .password(true)
+                .hint_text(t("token"))
+                .desired_width(width),
+        );
+        let ready = ready && !d.github_form.token.trim().is_empty();
+        let give = egui::Button::new(t("Give this token"));
+        if ui.add_enabled(ready, give).clicked() {
+            d.give_repository_token();
+        }
+    }
+    for one in servers {
+        ui.add_space(6.0);
+        let text = fill(
+            t("The private repositories of {} are read."),
+            &[&one.server],
+        );
+        ui.label(text);
+        let id = format!("server {}", one.server);
+        if crate::manage::sure(ui, &mut d.managing, &id, t("Forget its token")) {
+            let path = format!("/v1/repositories/servers/{}", one.server);
+            d.manage("DELETE", path, None);
+        }
     }
 }
 

@@ -139,7 +139,7 @@ impl Advised {
         all.filter(|kind| {
             matches!(
                 kind,
-                EventKind::ScaleRequested { .. } | EventKind::RestartRequested
+                EventKind::ScaleRequested { .. } | EventKind::RestartRequested { .. }
             )
         })
         .collect()

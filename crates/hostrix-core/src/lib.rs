@@ -17,6 +17,7 @@ pub mod names;
 pub mod net;
 pub mod prelude;
 pub mod programs;
+pub mod repository;
 pub mod secret;
 pub mod tree;
 

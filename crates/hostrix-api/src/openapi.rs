@@ -3607,13 +3607,14 @@ fn schemas(spec: OpenApi) -> OpenApi {
     .schema(
         "Github",
         object(
-            &["connected", "from", "app", "install_url", "obstacle"],
+            &["connected", "from", "app", "install_url", "obstacle", "sends_to"],
             json!({
                 "connected": { "type": "boolean" },
                 "from": { "type": ["string", "null"], "enum": ["dashboard", "configuration", null], "description": "Made from the dashboard, or given in `hostrix.toml`." },
                 "app": { "anyOf": [schema("GithubApp"), { "type": "null" }], "description": "Null too when GitHub did not say." },
                 "install_url": { "type": ["string", "null"], "description": "Where one chooses the repositories it reaches." },
-                "obstacle": { "type": ["string", "null"], "description": "Why none can be connected from the dashboard." }
+                "obstacle": { "type": ["string", "null"], "description": "Why none can be connected from the dashboard." },
+                "sends_to": { "type": ["string", "null"], "description": "Where GitHub sends the pushes, when it is not to this HOSTRIX: they deploy nothing here." }
             }),
         ),
     )
@@ -3640,6 +3641,16 @@ fn schemas(spec: OpenApi) -> OpenApi {
                 "default_branch": { "type": "string" },
                 "private": { "type": "boolean" },
                 "archived": { "type": "boolean" },
+                "apps": { "type": "array", "items": { "type": "string" }, "description": "The applications deployed from it." }
+            }),
+        ),
+    )
+    .schema(
+        "RepositoryServer",
+        object(
+            &["server", "apps"],
+            json!({
+                "server": { "type": "string", "description": "Like `gitlab.com`." },
                 "apps": { "type": "array", "items": { "type": "string" }, "description": "The applications deployed from it." }
             }),
         ),
@@ -5294,8 +5305,8 @@ fn describe(method: &str, path: &str) -> Operation {
                     "name": { "type": "string" },
                     "organization": { "type": "string", "description": "The organisation of the project: its id or its name." },
                     "project": { "type": "string", "description": "The project to make it in: its id or its name." },
-                    "repository": { "type": "string", "description": "`owner/name` on GitHub." },
-                    "branch": { "type": "string", "default": "main" },
+                    "repository": { "type": "string", "description": "`owner/name` on GitHub, or the address of one that is elsewhere." },
+                    "branch": { "type": "string", "description": "Its default branch, unless given; `main` when it cannot be read." },
                     "auto_deploy": { "type": "boolean", "default": true }
                 }))),
             "The application (its address is in `Location`)",
@@ -5326,14 +5337,15 @@ fn describe(method: &str, path: &str) -> Operation {
             app_id(
                 op.summary("The releases of an application")
                     .description(
-                        "In production, the newest first (`limit`, 50 by default, 500 at most). Each \
+                        "Those of an environment, the newest first (`limit`, 50 by default, 500 at most). Each \
                          carries its configuration as it was frozen when it was made (artifact and \
                          digest, mode and why, port, limits, health check, variables, names of the \
                          secrets, volumes, commit) and the SHA-256 of that configuration.",
                     )
                     .tag("apps")
                     .operation_id("listReleases")
-                    .query("limit", "How many releases (1 to 500, 50 by default)", json!({ "type": "integer" })),
+                    .query("limit", "How many releases (1 to 500, 50 by default)", json!({ "type": "integer" }))
+                    .query("environment", "Its environment (`production` without it)", json!({ "type": "string" })),
             ),
             "The releases, the newest first",
             list_of("ReleaseSummary"),
@@ -5356,12 +5368,13 @@ fn describe(method: &str, path: &str) -> Operation {
         ("POST", "/v1/apps/:id/restart") => missing(app_id(
             op.summary("Starts an application again")
                 .description(
-                    "The release running in production, as it was frozen: new instances take the \
+                    "The release running in an environment, as it was frozen: new instances take the \
                      traffic once healthy, then the old ones stop. Ends its quarantine. Answered at \
                      once (202); follow it with the `deployment_*` events. Audited.",
                 )
                 .tag("apps")
                 .operation_id("restartApp")
+                .query("environment", "Its environment (`production` without it)", json!({ "type": "string" }))
                 .response_json(202, "Asked for", object(&["release", "version"], json!({
                     "release": { "type": "string" },
                     "version": { "type": "integer" }
@@ -5381,6 +5394,7 @@ fn describe(method: &str, path: &str) -> Operation {
                     )
                     .tag("apps")
                     .operation_id("rollbackApp")
+                    .query("environment", "Its environment (`production` without it)", json!({ "type": "string" }))
                     .body(body(&[], json!({
                         "version": { "type": "integer", "description": "The version to go back to." },
                         "force": { "type": "boolean", "description": "Even over a destructive migration." }
@@ -8927,6 +8941,20 @@ fn describe(method: &str, path: &str) -> Operation {
         ))
         .response_json(409, "An App is connected already", schema("Problem"))
         .response_json(503, "GitHub does not answer", schema("Problem")),
+        ("POST", "/v1/github/here") => missing(ok(
+            op.summary("Has GitHub send the pushes to this HOSTRIX")
+                .description(
+                    "For the App made from the dashboard, when its pushes go to another address: \
+                     that of the server this one was restored from. HOSTRIX does it by itself when \
+                     its own address changes. Audited.",
+                )
+                .tag("github")
+                .operation_id("sendGithubHere"),
+            "The App, whose pushes come here",
+            schema("Github"),
+        ))
+        .response_json(409, "The App is that of the configuration, or GitHub cannot reach this HOSTRIX", schema("Problem"))
+        .response_json(503, "GitHub does not answer", schema("Problem")),
         ("DELETE", "/v1/github") => missing(ok(
             op.summary("Forgets the GitHub App made from the dashboard")
                 .description(
@@ -8945,17 +8973,76 @@ fn describe(method: &str, path: &str) -> Operation {
             .operation_id("listRepositories")
             .response_json(200, "The repositories, by name", list_of("Repository"))
             .response_json(503, "No GitHub App is connected", schema("Problem")),
+        ("GET", "/v1/repositories/look") => invalid(ok(
+            op.summary("What is at the address of a repository")
+                .description(
+                    "Its branches and the one it shows first, asked now to its server; nothing is \
+                     fetched. The address is typed or pasted by a person: `owner/name` on GitHub, \
+                     that of a page of it, or what `git clone` is given.",
+                )
+                .tag("apps")
+                .operation_id("lookAtRepository")
+                .query("address", "The address of the repository", json!({ "type": "string" }))
+                .response_json(503, "Its server does not answer", schema("Problem")),
+            "The repository, as an application is given it",
+            object(&["repository", "default_branch", "branches"], json!({
+                "repository": { "type": "string", "description": "`owner/name` on GitHub, `server/owner/name` elsewhere." },
+                "default_branch": { "type": ["string", "null"], "description": "Null when it is empty." },
+                "branches": { "type": "array", "items": { "type": "string" }, "description": "200 at most." }
+            })),
+        )),
+        ("PUT", "/v1/repositories/token") => invalid(ok(
+            op.summary("Keeps the token that reads private repositories")
+                .description(
+                    "Those of the server of `address`, which is not GitHub: GitHub has its App. It is \
+                     tried on this repository first. Only the applications given their repository by \
+                     who manages the installation are fetched with it. Never answered again. Audited, \
+                     without it.",
+                )
+                .tag("apps")
+                .operation_id("keepRepositoryToken")
+                .body(body(&["address", "token"], json!({
+                    "address": { "type": "string", "description": "The address of a private repository." },
+                    "token": { "type": "string", "format": "password", "description": "A token of its server that reads the repositories." }
+                })))
+                .response_json(409, "The repository is on GitHub", schema("Problem"))
+                .response_json(503, "Its server does not answer", schema("Problem")),
+            "The servers a token is kept for",
+            list_of("RepositoryServer"),
+        )),
+        ("GET", "/v1/repositories/servers") => ok(
+            op.summary("The servers a token is kept for")
+                .tag("apps")
+                .operation_id("listRepositoryServers")
+                .response_json(503, "This HOSTRIX fetches no repository", schema("Problem")),
+            "The servers, by name",
+            list_of("RepositoryServer"),
+        ),
+        ("DELETE", "/v1/repositories/servers/:server") => missing(ok(
+            op.summary("Forgets the token of a server")
+                .description(
+                    "The applications keep running; those whose repository is private are no longer \
+                     deployed. Audited.",
+                )
+                .tag("apps")
+                .operation_id("forgetRepositoryToken")
+                .path_param("server", "The server, like `gitlab.com`", json!({ "type": "string" }))
+                .response_json(503, "This HOSTRIX fetches no repository", schema("Problem")),
+            "The servers left",
+            list_of("RepositoryServer"),
+        )),
         ("PUT", "/v1/apps/:id/repository") => missing(invalid(ok(
             app_id(
                 op.summary("Connects a repository to an application")
                     .description(
-                        "The GitHub App must reach the repository. The branch deployed is its \
-                         default branch unless one is given.",
+                        "One the GitHub App reaches, or one that anybody reads, on GitHub or on \
+                         another server. The branch deployed is its default branch unless one is \
+                         given.",
                     )
                     .tag("github")
                     .operation_id("connectRepository")
                     .body(body(&["repository"], json!({
-                        "repository": { "type": "string", "description": "`owner/name`." },
+                        "repository": { "type": "string", "description": "`owner/name` on GitHub, or the address of one that is elsewhere." },
                         "branch": { "type": "string" }
                     }))),
             ),

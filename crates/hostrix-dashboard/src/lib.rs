@@ -563,6 +563,12 @@ pub(crate) enum Key {
     Database,
     Github,
     Repositories,
+    /// What is at the address of a repository.
+    RepositoryFound,
+    /// The servers whose private repositories are read.
+    RepositoryServers,
+    /// The token of one was given.
+    RepositoryToken,
     GithubBegun,
     GithubFinished,
     GithubForgotten,

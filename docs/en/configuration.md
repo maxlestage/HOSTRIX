@@ -81,6 +81,7 @@ file works. The commented example is
 | `artifacts_max_mib` | `0` | What the artifacts of one application may weigh, the oldest going first (`0`: no limit); the newest one and those of the releases in use always stay |
 | `previews` | `false` | Each pull request (never one from a fork) gets its preview: an environment `preview-<number>`, deployed at each push, at `preview-<number>-<app>.<domains.base>` |
 | `preview_ttl_hours` | `72` | A preview nothing was pushed to for this long is deleted (it also goes when its pull request is closed) |
+| `look_every_secs` | `120` | Each repository an application follows is looked at this often, for the commits nobody told of: a repository outside GitHub, one without the GitHub App, or a push made while HOSTRIX was away. `0`: never |
 | `blue_green_keep_mins` | `30` | With the blue-green strategy, the release before stays ready this long to switch back |
 | `native_isolation` | `process` | How native applications run: `process` (processes of hostrixd) or `systemd`: each a service of its own made by hostrix-agent, as a Linux user of its own (systemd's `DynamicUser`), its artifact read-only at `/app`, one folder to write in (`$STATE_DIRECTORY`), a `/tmp` of its own, the data and configuration of HOSTRIX out of sight, no capability. As services they go on while HOSTRIX restarts or is updated, and are taken back as they run; processes stop and start again with it |
 

@@ -73,6 +73,7 @@ impl Dashboard {
             Screen::Users => self.ask(Key::Users, "GET", "/v1/users".into(), None),
             Screen::Cluster(name) => self.ask_cluster(&name),
             Screen::Me => self.ask_tokens(),
+            Screen::Github => self.ask_github(),
             Screen::App(name) => {
                 self.ask_app(&name);
                 self.ask_settings(&name);

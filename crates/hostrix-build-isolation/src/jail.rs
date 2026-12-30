@@ -363,26 +363,19 @@ impl Jail {
             "ALL",
             "--hostname",
             "hostrix-build",
-            "--ro-bind",
-            "/",
-            "/",
-            "--dev",
-            "/dev",
-            "--proc",
-            "/proc",
-            "--tmpfs",
-            "/tmp",
-            "--tmpfs",
-            "/var/tmp",
-            // The sockets of the system, that of Docker and of the agent
-            // first: a network cut does not close them, and who may write
-            // to Docker is root.
-            "--tmpfs",
-            "/run",
         ]
         .iter()
         .map(|s| (*s).to_owned())
         .collect();
+        args.extend(system(Path::new("/")));
+        let more = [
+            "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--tmpfs", "/var/tmp",
+            // The sockets of the system, that of Docker and of the agent
+            // first: a network cut does not close them, and who may write
+            // to Docker is root.
+            "--tmpfs", "/run",
+        ];
+        args.extend(more.map(str::to_owned));
         if self.closes_userns {
             args.push("--disable-userns".to_owned());
         }
@@ -408,6 +401,8 @@ impl Jail {
         for dir in self.writable.iter().map(PathBuf::as_path).chain([dir]) {
             args.extend(["--bind".to_owned(), path(dir), path(dir)]);
         }
+        // Nothing more is to be bound.
+        args.extend(["--remount-ro", "/"].map(str::to_owned));
         args.extend(["--chdir".to_owned(), path(dir)]);
         if self.filter.is_some() {
             args.extend(["--seccomp".to_owned(), "3".to_owned()]);
@@ -433,4 +428,32 @@ impl Jail {
         });
         notes
     }
+}
+
+/// What binds the system, read-only: each entry of its root, in a root that is
+/// the build's own. That of the system would belong to nobody known here, and
+/// what is careful of who owns the folders above its files (Nx, for its
+/// sockets) would refuse every folder.
+fn system(root: &Path) -> Vec<String> {
+    /// Made for the build alone.
+    const OWN: [&str; 4] = ["dev", "proc", "run", "tmp"];
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return ["--ro-bind", "/", "/"].map(str::to_owned).to_vec();
+    };
+    let mut found: Vec<PathBuf> = entries
+        .flatten()
+        .filter(|entry| !OWN.iter().any(|own| entry.file_name() == *own))
+        .map(|entry| entry.path())
+        .collect();
+    found.sort();
+    let mut args = Vec::new();
+    for path in found {
+        let there = path.display().to_string();
+        // `/bin` leads to `usr/bin`: still a link, inside.
+        match std::fs::read_link(&path) {
+            Ok(to) => args.extend(["--symlink".to_owned(), to.display().to_string(), there]),
+            Err(_) => args.extend(["--ro-bind-try".to_owned(), there.clone(), there]),
+        }
+    }
+    args
 }

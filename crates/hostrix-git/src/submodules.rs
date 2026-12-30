@@ -255,9 +255,13 @@ fn write_level(
             branch: None,
             commit: Some(module.commit.clone()),
             depth: std::num::NonZeroU32::new(1),
-            token: request.token.clone().filter(|_| same_host),
+            // A token of GitHub reads this repository alone; one of another
+            // server, all that its owner has there: not for who writes this
+            // `.gitmodules`.
+            token: (request.token.clone()).filter(|_| same_host && request.redirects),
             submodules: true,
             lfs: request.lfs,
+            redirects: request.redirects,
         };
         let sub_dir = module_dir(modules_root, &module.url);
         fetch(&sub_dir, &sub_request, interrupt)

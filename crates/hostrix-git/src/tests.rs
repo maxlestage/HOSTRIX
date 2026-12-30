@@ -191,6 +191,15 @@ fn repository_names_cannot_escape_the_cache() {
         git.repo_dir("acme/shop").unwrap(),
         Path::new("/var/lib/hostrix/repos/acme/shop.git")
     );
+    let deeper = git.repo_dir("gitlab.com/acme/web/shop").unwrap();
+    assert_eq!(
+        deeper,
+        Path::new("/var/lib/hostrix/repos/gitlab.com/acme+web+shop.git")
+    );
+    assert_eq!(
+        Git::of_dir("gitlab.com", "acme+web+shop.git").unwrap(),
+        "gitlab.com/acme/web/shop"
+    );
     for name in [
         "acme",
         "acme/shop/x",
@@ -201,6 +210,30 @@ fn repository_names_cannot_escape_the_cache() {
     ] {
         assert!(git.repo_dir(name).is_err(), "{name}");
     }
+}
+
+#[test]
+fn a_repository_is_looked_at_without_fetching_it() {
+    let origin = origin();
+    let cache = tempfile::tempdir().unwrap();
+    let dir = cache.path().join("look");
+    let mut request = FetchRequest::branch(&origin.url, "main");
+    request.redirects = false;
+    let seen = look(&dir, &request).unwrap();
+    assert_eq!(seen.default_branch.as_deref(), Some("main"));
+    let branches: Vec<_> = seen.branches.into_iter().collect();
+    assert_eq!(
+        branches,
+        [
+            ("feature".to_owned(), origin.feature.clone()),
+            ("main".to_owned(), origin.commits[2].clone())
+        ]
+    );
+    // It is there still, and nothing of it is here.
+    look(&dir, &request).unwrap();
+    assert!(tree_of(&dir, &origin.commits[2]).is_err());
+    request.url = format!("{}-gone", origin.url);
+    assert!(look(&dir, &request).is_err());
 }
 
 #[test]

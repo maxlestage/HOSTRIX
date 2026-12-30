@@ -407,7 +407,12 @@ async fn a_region_cut_off_goes_on_then_says_all_and_keeps_what_it_decided() {
     assert_eq!(stale.state, "conflict", "{stale:?}");
     assert!(stale.said.unwrap().contains(SECOND));
     assert_eq!(global.order(&restart.id).await.state, "done");
-    assert_eq!(region.requests(), [EventKind::RestartRequested]);
+    assert_eq!(
+        region.requests(),
+        [EventKind::RestartRequested {
+            environment: "production".into()
+        }]
+    );
     let given_already = registry.cancel_order("paris", &restart.id).await;
     assert_eq!(given_already.unwrap_err().kind(), ErrorKind::Conflict);
 
