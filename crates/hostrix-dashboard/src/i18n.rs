@@ -1677,6 +1677,30 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
     ("CPU, by day", "CPU, par jour", "CPU, por día"),
     ("Memory, by day", "Mémoire, par jour", "Memoria, por día"),
     ("Requests", "Requêtes", "Peticiones"),
+    ("All", "Toutes", "Todas"),
+    ("Failed", "En échec", "Fallidas"),
+    ("Slow", "Lentes", "Lentas"),
+    ("no answer", "aucune réponse", "sin respuesta"),
+    (
+        "Address, like /cart",
+        "Adresse, comme /panier",
+        "Dirección, como /carrito",
+    ),
+    (
+        "None among the last ones: only some are kept, and they go when HOSTRIX stops.",
+        "Aucune parmi les dernières : seule une partie est gardée, jusqu'à l'arrêt de HOSTRIX.",
+        "Ninguna entre las últimas: solo se guarda una parte, hasta que HOSTRIX se detiene.",
+    ),
+    (
+        "What the application wrote about it",
+        "Ce que l'application en a écrit",
+        "Lo que la aplicación escribió sobre ella",
+    ),
+    (
+        "Nothing: a line is found here when it holds the header X-Request-Id or traceparent of the request. This one is {}.",
+        "Rien : une ligne se trouve ici quand elle contient l'en-tête X-Request-Id ou traceparent de la requête. Celle-ci est {}.",
+        "Nada: una línea aparece aquí cuando contiene la cabecera X-Request-Id o traceparent de la petición. Esta es {}.",
+    ),
     (
         "No request came for it yet.",
         "Aucune requête n'est encore arrivée pour elle.",
@@ -2158,6 +2182,21 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
     ("reads and writes", "lit et écrit", "lee y escribe"),
     ("reads", "lit", "lee"),
     ("Revoke", "Révoquer", "Revocar"),
+    (
+        "Revoked, but what runs still has it: start {} again.",
+        "Révoqué, mais ce qui tourne l'a encore : redémarrez {}.",
+        "Revocado, pero lo que funciona aún lo tiene: reinicie {}.",
+    ),
+    (
+        "One leaked? Set its new value, start the application again, then revoke the old ones: erased for good. Revoke it where it was made too.",
+        "L'un d'eux a fui ? Mettez sa nouvelle valeur, redémarrez l'application, puis révoquez les anciennes : effacées pour toujours. Révoquez-le aussi là où il a été créé.",
+        "¿Uno se filtró? Ponga su nuevo valor, reinicie la aplicación y revoque los antiguos: borrados para siempre. Revóquelo también donde se creó.",
+    ),
+    (
+        "Revoke the old ones",
+        "Révoquer les anciennes valeurs",
+        "Revocar los valores antiguos",
+    ),
     (
         "What a new key is for",
         "À quoi sert la nouvelle clé",

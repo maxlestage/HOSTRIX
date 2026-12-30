@@ -4,6 +4,7 @@
 use egui::{Color32, RichText};
 
 use crate::i18n::{fill, n, t, tw};
+use crate::manage::sure;
 use crate::model::bytes;
 use crate::ui::{accent, amber, level_color, loading, muted, red, said};
 use crate::{Dashboard, Load};
@@ -372,27 +373,43 @@ pub(crate) fn secrets(d: &mut Dashboard, ui: &mut egui::Ui) {
     if loading(ui, &d.secrets) {
         return;
     }
-    let Load::Loaded(list) = &d.secrets else {
+    let Load::Loaded(list) = d.secrets.clone() else {
         return;
     };
     if list.is_empty() {
         ui.label(RichText::new(t("No secret yet.")).color(muted()));
     }
-    let mut delete = None;
-    for secret in list {
+    for secret in &list {
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(&secret.name).monospace().strong());
             ui.label(RichText::new(crate::model::secret_line(secret)).color(muted()));
             if secret.revoked {
                 ui.label(RichText::new(t("revoked: set it again")).color(red()));
             }
-            if ui.button(t("Delete")).clicked() {
-                delete = Some(secret.name.clone());
+            let id = format!("revoke {}", secret.name);
+            // A new one is there: the old ones go, it stays.
+            let replaced = secret.replaced > 0;
+            let label = if replaced {
+                t("Revoke the old ones")
+            } else {
+                t("Revoke")
+            };
+            if (replaced || !secret.revoked) && sure(ui, &mut d.managing, &id, label) {
+                d.managing.armed = None;
+                d.revoke_secret(&secret.name, replaced);
+            }
+            let id = format!("delete {}", secret.name);
+            if sure(ui, &mut d.managing, &id, t("Delete")) {
+                d.managing.armed = None;
+                d.delete_secret(&secret.name);
             }
         });
     }
-    if let Some(name) = delete {
-        d.delete_secret(&name);
+    if !list.is_empty() {
+        let text = t(
+            "One leaked? Set its new value, start the application again, then revoke the old ones: erased for good. Revoke it where it was made too.",
+        );
+        ui.label(RichText::new(text).small().color(muted()));
     }
 }
 

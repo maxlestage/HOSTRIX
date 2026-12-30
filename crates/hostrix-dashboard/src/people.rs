@@ -91,6 +91,12 @@ impl Dashboard {
         let path = format!("/v1/apps/{app}/network/reaches/{}", encode(other));
         self.manage(method, path, None);
     }
+
+    /// `other` does not call `app` any more.
+    pub fn unlink_from(&mut self, app: &str, other: &str) {
+        let path = format!("/v1/apps/{app}/network/reached-by/{}", encode(other));
+        self.manage("DELETE", path, None);
+    }
 }
 
 /// Who has a role on it, for who gives them.
@@ -184,9 +190,14 @@ pub(crate) fn links(d: &mut Dashboard, ui: &mut egui::Ui, app: &str) {
     if let Some(why) = &now.pending {
         ui.label(RichText::new(why).color(crate::ui::amber()));
     }
-    if !now.reached_by.is_empty() {
-        let names: Vec<&str> = now.reached_by.iter().map(|one| one.name.as_str()).collect();
-        ui.label(fill(t("Called by {}"), &[&names.join(", ")]));
+    for one in &now.reached_by {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(fill(t("Called by {}"), &[&one.name]));
+            let id = format!("called by {}", one.name);
+            if sure(ui, &mut d.managing, &id, t("Remove")) {
+                d.unlink_from(app, &one.name);
+            }
+        });
     }
     let mut asked = None;
     ui.horizontal_wrapped(|ui| {

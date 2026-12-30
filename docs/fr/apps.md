@@ -903,7 +903,7 @@ curl -X POST …/v1/apps/shop/secrets/API_TOKEN/restore -d '{"version": 2}'
   reste quand les versions ont disparu. `POST …/restore` `{"version": 2}`
   redéfinit une valeur antérieure, comme nouvelle version, sans qu'elle quitte
   le serveur.
-- **Révocation.** `POST …/revoke` efface des versions pour de bon :
+- **Révocation.** Dans l'onglet *Secrets*, ou `POST …/revoke`. Elle efface des versions pour de bon :
   `{"version": 2}`, `{"older": true}` (tout ce qui a été remplacé), ou
   `{"all": true}` (la version courante aussi). Une valeur révoquée n'est donnée
   à rien et ne peut pas être restaurée ; un secret dont la version courante est
@@ -1070,7 +1070,9 @@ traverse.
 Ce que le proxy a fait de chaque requête enregistrée est un **span** :
 méthode, hôte, chemin (sans ce qui suit `?`), statut, temps jusqu'au début de
 la réponse, instance qui a répondu. Les plus récents sont gardés en mémoire
-(`[tracing] keep`, 10000 par défaut, pour tout le serveur) :
+(`[tracing] keep`, 10000 par défaut, pour tout le serveur) ; l'onglet *Requêtes*
+de l'application les montre, les échecs et les lentes à part, chacune avec ce que
+l'application en a écrit :
 
 - `GET /v1/apps/:id/traces` répond les plus récents d'une application, le
   plus récent d'abord ; `?failed=true` seulement ceux qui ont reçu un 5xx ou

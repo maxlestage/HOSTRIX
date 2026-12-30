@@ -328,6 +328,13 @@ it publishes it as a GitHub release of this repository only when
   while it was away (`deployments.look_every_secs`). `GET /v1/repositories/look`,
   `PUT /v1/repositories/token`, `GET /v1/repositories/servers`,
   `DELETE /v1/repositories/servers/:server`.
+- **What failed, and why, from the phone**: the tab *Requests* of an application shows its last
+  requests, the failed and the slow ones apart, each with the lines its logs have about it.
+- **A secret that leaked is revoked from the phone**: once its new value is set, the old ones are
+  erased for good, and the environments that still hold one are named. `GET /v1/apps/:id/secrets`
+  says how many replaced values remain (`replaced`).
+- **More room on a phone**: one line is above the pages of the dashboard; the search, the
+  language, the colours and one's account are under *Menu*.
 - **A deletion one regrets loses nothing**: the volumes of a deleted application, erased at once
   until now, are set aside for 30 days (`storage.keep_deleted_days`) and given back from its page
   once made again, or to another application from the page *Backups*. A service uninstalled with

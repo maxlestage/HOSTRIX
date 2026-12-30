@@ -632,3 +632,6 @@ Objectif : prouver, puis publier.
 - [x] 48.73 La première organisation se crée depuis la page qui en a besoin (bases, buckets, services, facturation)
 - [x] 48.74 L'arrêt de HOSTRIX finit toujours : ce qui ne répond plus est laissé là puis repris, la dernière sauvegarde est toujours écrite ; une image qui n'arrive plus est redemandée
 - [x] 48.75 Une suppression regrettée ne perd rien : les volumes d'une application supprimée sont gardés 30 jours et se rendent depuis le téléphone ; ceux d'un service désinstallé « en gardant ses données » restent vraiment
+- [x] 48.76 Les dernières requêtes d'une application se lisent depuis le téléphone : les échecs, les lentes, et ce que l'application en a écrit
+- [x] 48.77 Un secret qui a fui se révoque depuis le téléphone : ses anciennes valeurs sont effacées, et ce qui les tient encore est nommé
+- [x] 48.78 Sur un téléphone, une seule ligne reste au-dessus des pages : la recherche, la langue, les couleurs et le compte sont sous « Menu »

@@ -2248,13 +2248,14 @@ fn schemas(spec: OpenApi) -> OpenApi {
     .schema(
         "SecretInfo",
         object(
-            &["name", "version", "updated_at", "updated_by", "versions", "at", "revoked"],
+            &["name", "version", "updated_at", "updated_by", "versions", "replaced", "at", "revoked"],
             json!({
                 "name": { "type": "string", "description": "Given to the application as an environment variable of this name." },
                 "version": { "type": "integer", "description": "The newest version." },
                 "updated_at": { "type": "string", "format": "date-time" },
                 "updated_by": { "type": ["string", "null"] },
                 "versions": { "type": "integer", "description": "How many versions are kept (5 at most)." },
+                "replaced": { "type": "integer", "description": "How many of those that were replaced can still be restored: not revoked." },
                 "at": schema("SecretStages"),
                 "revoked": { "type": "boolean", "description": "Its newest version was revoked: it is given to nothing until it is set again." }
             }),

@@ -796,6 +796,70 @@ fn logs_are_searched_then_followed_live() {
 }
 
 #[test]
+fn a_request_that_failed_is_found_with_what_was_written_about_it() {
+    let fake = server();
+    let (mut d, ctx) = on_shop(&fake);
+    let (trace, long) = ("a".repeat(32), "/pay/".repeat(30));
+    let asked = |path: &str, status: u16, unanswered: bool, took: f64| {
+        serde_json::json!({
+            "trace_id": trace, "span_id": "b", "parent_span_id": null, "method": "POST",
+            "host": "shop.example.com", "path": path, "status": status, "unanswered": unanswered,
+            "started_at": "2026-12-20T18:00:01Z", "took_ms": took, "upstream": null,
+            "request_id": null
+        })
+    };
+    let all = "/v1/apps/shop/traces?limit=100";
+    let shown = [
+        asked("/pay", 500, false, 12.4),
+        asked(&long, 502, true, 30_010.0),
+    ];
+    fake.ok(all, serde_json::json!(shown));
+    d.open_tab(AppTab::Requests);
+    frame(&ctx, &mut d);
+    assert!(matches!(&d.requests.all, Load::Loaded(all) if all.len() == 2));
+
+    fake.ok(
+        "/v1/apps/shop/traces?limit=100&failed=true&path=%2Fpay",
+        serde_json::json!(shown[..1]),
+    );
+    d.requests.which = requests::Which::Failed;
+    d.requests.path = " /pay ".into();
+    d.ask_requests();
+    frame(&ctx, &mut d);
+    assert!(matches!(&d.requests.all, Load::Loaded(all) if all[0].status == 500));
+
+    let line = serde_json::json!({
+        "seq": 1, "at": "2026-12-20T18:00:01Z", "instance": null, "line": long
+    });
+    let one = format!("/v1/apps/shop/traces/{trace}");
+    fake.ok(
+        &one,
+        serde_json::json!({ "trace_id": trace, "spans": shown, "logs": [line] }),
+    );
+    let listed = d.requests.all.clone();
+    d.follow_request(&trace);
+    for lang in Lang::ALL {
+        d.set_lang(lang);
+        frame_at(&ctx, &mut d, 320.0);
+        let used = frame_at(&ctx, &mut d, 320.0);
+        assert!(used.max.x <= 320.5, "{lang:?}: {used:?}");
+    }
+    assert!(matches!(&d.requests.one, Load::Loaded(one) if one.logs.len() == 1));
+    // Back to the list, as it was.
+    d.requests.one = Load::NotAsked;
+    assert_eq!(d.requests.all, listed);
+    for lang in Lang::ALL {
+        d.set_lang(lang);
+        let used = frame_at(&ctx, &mut d, 320.0);
+        assert!(used.max.x <= 320.5, "{lang:?}: {used:?}");
+    }
+    assert_eq!(
+        [requests::took(12.4), requests::took(2430.0)],
+        ["12 ms", "2.4 s"]
+    );
+}
+
+#[test]
 fn what_an_application_uses_and_the_requests_for_it() {
     let fake = server();
     let (mut d, ctx) = on_shop(&fake);
@@ -1397,6 +1461,18 @@ fn secrets_are_set_and_their_value_is_not_kept() {
         serde_json::from_value(serde_json::json!({"name": "A", "version": 2, "versions": 2}))
             .unwrap();
     assert_eq!(model::secret_line(&older), "v2 · 2 kept");
+    // One that leaked: what still holds it is said.
+    fake.ok(
+        "/v1/apps/shop/secrets/API_TOKEN/revoke",
+        serde_json::json!({"name": "API_TOKEN", "versions": [1], "held_by": ["production"]}),
+    );
+    d.revoke_secret("API_TOKEN", true);
+    frame(&ctx, &mut d);
+    frame(&ctx, &mut d);
+    let sent = last_call(&fake, "/v1/apps/shop/secrets/API_TOKEN/revoke");
+    let sent = (sent.method, sent.body.as_deref().map(str::to_owned));
+    assert_eq!(sent, ("POST", Some(r#"{"older":true}"#.to_owned())));
+    assert!(matches!(&d.said, Some((false, text)) if text.contains("production")));
     // Nothing to send without a value.
     d.secret_form = ("OTHER".into(), String::new());
     let before = fake.asked.lock().unwrap().len();
@@ -1604,6 +1680,7 @@ fn every_text_has_its_french_and_its_spanish() {
         include_str!("bills.rs"),
         include_str!("disks.rs"),
         include_str!("networks.rs"),
+        include_str!("requests.rs"),
         include_str!("gone.rs"),
         include_str!("buckets.rs"),
         include_str!("databases.rs"),

@@ -508,6 +508,9 @@ pub struct SecretInfo {
     pub version: i64,
     /// How many versions are kept.
     pub versions: usize,
+    /// How many of those that were replaced are not revoked.
+    #[serde(default)]
+    pub replaced: usize,
     /// When it is given: `build`, `run`.
     #[serde(default)]
     pub at: Vec<String>,

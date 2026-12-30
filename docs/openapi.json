@@ -9903,6 +9903,10 @@
             "description": "Given to the application as an environment variable of this name.",
             "type": "string"
           },
+          "replaced": {
+            "description": "How many of those that were replaced can still be restored: not revoked.",
+            "type": "integer"
+          },
           "revoked": {
             "description": "Its newest version was revoked: it is given to nothing until it is set again.",
             "type": "boolean"
@@ -9932,6 +9936,7 @@
           "updated_at",
           "updated_by",
           "versions",
+          "replaced",
           "at",
           "revoked"
         ],
