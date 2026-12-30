@@ -542,6 +542,21 @@ async fn a_person_works_on_a_server_from_a_terminal() {
             .out
             .contains("not verified yet")
     );
+    let sent = ok!(
+        "domains",
+        "shop",
+        "forward",
+        "blog.example.com",
+        "shop.example.com"
+    )
+    .out;
+    assert_eq!(
+        sent,
+        "blog.example.com sends its visitors to shop.example.com\n"
+    );
+    let domains = ok!("domains", "shop").out;
+    assert!(domains.contains("SENDS TO") && domains.contains("  shop.example.com\n"));
+    ok!("domains", "shop", "forward", "blog.example.com");
     ok!("domains", "shop", "remove", "blog.example.com");
     assert_eq!(
         run(&["domains", "shop", "remove", "blog.example.com"])

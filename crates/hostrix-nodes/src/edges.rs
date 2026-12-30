@@ -420,7 +420,7 @@ impl Edges {
                 .map(|a| a.port())
                 .collect();
             let mut here = self.0.cluster.get().map(|c| c.behind(&edge.name, &ports));
-            if route.access.people.is_some() || route.closed.is_some() {
+            if route.access.people.is_some() || route.closed.is_some() || route.forward.is_some() {
                 // Who enters is asked here, at each request: the edge keeps
                 // nothing, and reaches no instance by itself.
                 here = None;

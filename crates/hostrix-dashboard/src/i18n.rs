@@ -1072,6 +1072,26 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
         "Publicar con cada envío",
     ),
     (
+        "Sends its visitors to {}",
+        "Envoie ses visiteurs vers {}",
+        "Envía a sus visitantes a {}",
+    ),
+    (
+        "Send its visitors to {}",
+        "Envoyer ses visiteurs vers {}",
+        "Enviar a sus visitantes a {}",
+    ),
+    (
+        "Show the site here too",
+        "Y montrer aussi le site",
+        "Mostrar también el sitio aquí",
+    ),
+    (
+        "Add {}, that leads here",
+        "Ajouter {}, qui mène ici",
+        "Añadir {}, que lleva aquí",
+    ),
+    (
         "Close it for works",
         "Le fermer pour travaux",
         "Cerrarla por obras",

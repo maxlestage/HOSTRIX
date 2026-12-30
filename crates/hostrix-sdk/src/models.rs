@@ -768,6 +768,9 @@ pub struct Domain {
     pub tls: String,
     /// When its certificate ends.
     pub tls_expires_at: Option<DateTime<Utc>>,
+    /// The domain its visitors are sent to; `None`: it shows the site.
+    #[serde(default)]
+    pub forwards_to: Option<String>,
 }
 
 /// What the DNS says of a domain.

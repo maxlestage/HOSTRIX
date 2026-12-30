@@ -944,14 +944,15 @@ fn schemas(spec: OpenApi) -> OpenApi {
     .schema(
         "Domain",
         object(
-            &["id", "hostname", "environment", "verified", "tls", "tls_expires_at"],
+            &["id", "hostname", "environment", "verified", "tls", "tls_expires_at", "forwards_to"],
             json!({
                 "id": id("dom"),
                 "hostname": { "type": "string" },
                 "environment": { "type": "string" },
                 "verified": { "type": "boolean" },
                 "tls": { "type": "string" },
-                "tls_expires_at": nullable_date()
+                "tls_expires_at": nullable_date(),
+                "forwards_to": { "type": ["string", "null"], "description": "The domain its visitors are sent to; null: it shows the site." }
             }),
         ),
     )
@@ -5467,7 +5468,8 @@ fn describe(method: &str, path: &str) -> Operation {
                     .operation_id("addDomain")
                     .body(body(&["hostname"], json!({
                         "hostname": { "type": "string", "description": "Like `shop.com` or `www.shop.com`." },
-                        "environment": { "type": "string", "description": "The environment it serves; `production` when not said." }
+                        "environment": { "type": "string", "description": "The environment it serves; `production` when not said." },
+                        "forward_to": { "type": "string", "description": "Another domain of the environment, that its visitors are sent to: `shop.com` for `www.shop.com`." }
                     })))
                     .response_json(201, "Added, with its verification", schema("DomainChecked"))
                     .response_json(409, "Used already, or reserved", schema("Problem"))
@@ -5487,6 +5489,32 @@ fn describe(method: &str, path: &str) -> Operation {
                     .response_json(503, "The server manages no domains", schema("Problem")),
             ))
             .response_json(200, "Its verification", schema("DomainChecked")),
+        ),
+        ("PUT", "/v1/apps/:id/domains/:hostname/forward") => missing(invalid(
+            hostname(app_id(
+                op.summary("Sends the visitors of a domain to another one")
+                    .description(
+                        "At the same path, with a permanent redirection (308) that browsers ask \
+                         again after an hour. The other one is of the same environment, and shows \
+                         the site itself. Audited.",
+                    )
+                    .tag("domains")
+                    .operation_id("forwardDomain")
+                    .body(body(&["to"], json!({
+                        "to": { "type": "string", "description": "Like `shop.com`, for `www.shop.com`." }
+                    })))
+                    .response_json(409, "One of them is already in another redirection", schema("Problem")),
+            ))
+            .response_json(200, "The domain", schema("Domain")),
+        )),
+        ("DELETE", "/v1/apps/:id/domains/:hostname/forward") => missing(
+            hostname(app_id(
+                op.summary("Has a domain show the site again")
+                    .description("Instead of sending its visitors to another one. Audited.")
+                    .tag("domains")
+                    .operation_id("unforwardDomain"),
+            ))
+            .response(204, "It shows the site"),
         ),
         ("DELETE", "/v1/apps/:id/domains/:hostname") => missing(
             hostname(app_id(

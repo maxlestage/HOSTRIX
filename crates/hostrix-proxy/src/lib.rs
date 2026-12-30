@@ -796,6 +796,11 @@ impl HttpProxy {
             .map_or("/", |p| p.as_str())
             .to_owned();
 
+        if let Some(to) = &entry.route.forward
+            && !path_and_query.starts_with(ACME_CHALLENGE)
+        {
+            return self.sent_to(to, &path_and_query, https);
+        }
         if entry.route.force_https && !https && !path_and_query.starts_with(ACME_CHALLENGE) {
             let mut response = page(StatusCode::PERMANENT_REDIRECT, "moved to HTTPS");
             if let Ok(location) = HeaderValue::from_str(&format!(
@@ -939,6 +944,24 @@ impl HttpProxy {
             }
             .boxed()
         })
+    }
+
+    /// Sends a visitor to the same path of `to`. For good, but asked again
+    /// after an hour: whoever changes their mind is not stuck with it.
+    fn sent_to(&self, to: &str, path_and_query: &str, https: bool) -> Response<Body> {
+        let secure = match self.routes.find(to) {
+            Some(there) => there.route.force_https || (https && self.has_certificate(to)),
+            None => https,
+        };
+        let scheme = if secure { "https" } else { "http" };
+        let mut response = page(StatusCode::PERMANENT_REDIRECT, &format!("moved to {to}"));
+        let headers = response.headers_mut();
+        if let Ok(to) = HeaderValue::from_str(&format!("{scheme}://{to}{path_and_query}")) {
+            headers.insert(header::LOCATION, to);
+        }
+        let an_hour = HeaderValue::from_static("max-age=3600");
+        headers.insert(header::CACHE_CONTROL, an_hour);
+        response
     }
 
     /// What the application of `entry` is told of who comes in; nothing when

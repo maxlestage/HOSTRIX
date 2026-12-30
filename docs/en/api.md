@@ -291,6 +291,8 @@ exists or not.
 | `POST /v1/apps/:id/domains` | manage_domains |
 | `POST /v1/apps/:id/domains/:hostname/verify` | manage_domains |
 | `DELETE /v1/apps/:id/domains/:hostname` | manage_domains |
+| `PUT /v1/apps/:id/domains/:hostname/forward` | manage_domains |
+| `DELETE /v1/apps/:id/domains/:hostname/forward` | manage_domains |
 | `GET /v1/apps/:id/environments/:env/variables` | view_apps |
 | `PATCH /v1/apps/:id/environments/:env/variables` | manage_apps |
 | `GET /v1/apps/:id/secrets` | view_apps |

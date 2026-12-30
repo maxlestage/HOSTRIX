@@ -2007,6 +2007,23 @@ async fn the_routes_follow_the_domains() {
             .iter()
             .any(|r| r.domain == "shop.com" && r.force_https)
     );
+    // One leads to the other, that is then its address.
+    let domains = world.stores.domains();
+    let www = domains.by_hostname("www.shop.com").await.unwrap();
+    domains.forward(&www, Some("shop.com")).await.unwrap();
+    deployer.reroute(world.app).await.unwrap();
+    let sent = routes.0.lock().unwrap().clone();
+    let to = |name: &str| {
+        sent.iter()
+            .find(|r| r.domain == name)
+            .unwrap()
+            .forward
+            .clone()
+    };
+    assert_eq!(to("www.shop.com").as_deref(), Some("shop.com"));
+    assert_eq!(to("shop.com"), None);
+    let main = deployer.main_domain(world.app, environment.id).await;
+    assert_eq!(main.unwrap().as_deref(), Some("shop.com"));
 
     // Removed: no longer routed.
     world.stores.domains().remove(shop.id).await.unwrap();
@@ -2019,6 +2036,8 @@ async fn the_routes_follow_the_domains() {
         .map(|r| r.domain.clone())
         .collect();
     assert_eq!(routed, ["www.shop.com"]);
+    // It shows the site again.
+    assert!(routes.0.lock().unwrap()[0].forward.is_none());
 
     // Without a proxy: nothing.
     assert_eq!(world.deployer.reroute(world.app).await.unwrap(), 0);

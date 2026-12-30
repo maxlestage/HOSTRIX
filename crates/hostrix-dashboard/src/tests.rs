@@ -1376,6 +1376,73 @@ fn domains_are_added_with_what_to_do() {
         last_call(&fake, "/v1/apps/shop/domains/shop.com").method,
         "DELETE"
     );
+    // `www` in one touch, that leads to it; the other way round, then alone.
+    let one = |hostname: &str, to: Option<&str>| {
+        let mut one = domain(true, "active");
+        one["id"] = hostname.into();
+        one["hostname"] = hostname.into();
+        one["forwards_to"] = to.into();
+        one
+    };
+    let all = "/v1/apps/shop/domains";
+    let long = "a-very-long-name-for-a-shop-that-sells-many-things.example.com";
+    fake.ok(
+        all,
+        serde_json::json!([one("shop.com", None), one(long, None)]),
+    );
+    d.open_tab(AppTab::Domains);
+    frame(&ctx, &mut d);
+    for lang in Lang::ALL {
+        d.set_lang(lang);
+        frame_at(&ctx, &mut d, 320.0);
+        let used = frame_at(&ctx, &mut d, 320.0);
+        assert!(used.max.x <= 320.5, "{lang:?}: {used:?}");
+    }
+    let named = |name: &str| {
+        let one: crate::model::Domain = serde_json::from_value(one(name, None)).unwrap();
+        one.with_www()
+    };
+    assert_eq!(named("shop.com").as_deref(), Some("www.shop.com"));
+    assert_eq!(named("shop.co.uk").as_deref(), Some("www.shop.co.uk"));
+    for other in [
+        "www.shop.com",
+        "blog.shop.com",
+        "*.shop.com",
+        "a.b.shop.com",
+    ] {
+        assert_eq!(named(other), None, "{other}");
+    }
+    let Load::Loaded(list) = d.domains.clone() else {
+        panic!("{:?}", d.domains);
+    };
+    d.add_www("www.shop.com", &list[0]);
+    let body = serde_json::json!({ "hostname": "www.shop.com", "forward_to": "shop.com" });
+    let posts = |fake: &Fake| {
+        let asked = fake.asked.lock().unwrap();
+        let posts = asked.iter().filter(|c| c.method == "POST" && c.path == all);
+        posts.filter_map(|c| c.body.clone()).collect::<Vec<_>>()
+    };
+    let last: serde_json::Value = serde_json::from_str(posts(&fake).last().unwrap()).unwrap();
+    assert_eq!(last, body);
+    let forward = "/v1/apps/shop/domains/www.shop.com/forward";
+    fake.ok(forward, one("www.shop.com", Some("shop.com")));
+    d.forward_domain("www.shop.com", Some("shop.com"));
+    let call = last_call(&fake, forward);
+    assert_eq!(
+        (call.method, call.body.as_deref()),
+        ("PUT", Some(r#"{"to":"shop.com"}"#))
+    );
+    fake.ok(
+        all,
+        serde_json::json!([one("shop.com", None), one("www.shop.com", Some("shop.com"))]),
+    );
+    for _ in 0..3 {
+        frame_at(&ctx, &mut d, 320.0);
+    }
+    fake.answer(forward, Ok(String::new()));
+    d.forward_domain("www.shop.com", None);
+    assert_eq!(last_call(&fake, forward).method, "DELETE");
+    frame(&ctx, &mut d);
     // For another environment, once it is chosen.
     d.domain_env = "staging".into();
     d.new_domain = "next.shop.com".into();

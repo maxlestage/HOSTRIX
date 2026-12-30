@@ -728,6 +728,10 @@ refuser ou revenir dessus, puis déployer.
   prouvé ne bloque personne : qui le prouve le prend.
 - Avec `proxy.acme_email`, chaque domaine reçoit un certificat Let's Encrypt
   (HTTP-01) une fois vérifié, renouvelé tout seul ; HTTP redirige vers HTTPS.
+- `www.boutique.com` mène à `boutique.com`, ou l'inverse : un geste l'ajoute dans l'onglet
+  *Domaines et SSL*, ou `hostrix domains shop add www.boutique.com --forward-to boutique.com`, ou
+  `PUT /v1/apps/:id/domains/:hostname/forward` pour un domaine déjà là. Ses visiteurs arrivent sur
+  la même page (308), et les moteurs de recherche gardent une seule adresse.
 
 ## Fonctions
 

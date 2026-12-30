@@ -4072,6 +4072,13 @@
           "environment": {
             "type": "string"
           },
+          "forwards_to": {
+            "description": "The domain its visitors are sent to; null: it shows the site.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "hostname": {
             "type": "string"
           },
@@ -4099,7 +4106,8 @@
           "environment",
           "verified",
           "tls",
-          "tls_expires_at"
+          "tls_expires_at",
+          "forwards_to"
         ],
         "type": "object"
       },
@@ -16960,6 +16968,10 @@
                     "description": "The environment it serves; `production` when not said.",
                     "type": "string"
                   },
+                  "forward_to": {
+                    "description": "Another domain of the environment, that its visitors are sent to: `shop.com` for `www.shop.com`.",
+                    "type": "string"
+                  },
                   "hostname": {
                     "description": "Like `shop.com` or `www.shop.com`.",
                     "type": "string"
@@ -17171,6 +17183,239 @@
           }
         },
         "summary": "Removes a domain",
+        "tags": [
+          "domains"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_domains",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "operator",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/apps/{id}/domains/{hostname}/forward": {
+      "delete": {
+        "description": "Instead of sending its visitors to another one. Audited.",
+        "operationId": "unforwardDomain",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The domain, like `shop.com`",
+            "in": "path",
+            "name": "hostname",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "It shows the site"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Has a domain show the site again",
+        "tags": [
+          "domains"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_domains",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "operator",
+          "admin",
+          "owner"
+        ]
+      },
+      "put": {
+        "description": "At the same path, with a permanent redirection (308) that browsers ask again after an hour. The other one is of the same environment, and shows the site itself. Audited.",
+        "operationId": "forwardDomain",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The domain, like `shop.com`",
+            "in": "path",
+            "name": "hostname",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "to": {
+                    "description": "Like `shop.com`, for `www.shop.com`.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "to"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Domain"
+                }
+              }
+            },
+            "description": "The domain"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "One of them is already in another redirection"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Sends the visitors of a domain to another one",
         "tags": [
           "domains"
         ],

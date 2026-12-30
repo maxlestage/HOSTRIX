@@ -190,6 +190,7 @@ fn route(domain: &str, upstreams: &[SocketAddr]) -> Route {
         access: Default::default(),
         unlisted: false,
         closed: None,
+        forward: None,
     }
 }
 
@@ -518,6 +519,20 @@ async fn instances_that_are_down_or_slow() {
     }
     statuses.sort_unstable();
     assert_eq!(statuses, [200, 502]);
+
+    // To another domain, at the same path, for an hour at a time.
+    let mut www = route("www.shop.com", &[up]);
+    www.forward = Some("shop.com".into());
+    p.set_route(www).await.unwrap();
+    let (status, headers, _) = get(running.addr, "www.shop.com", "/a%20b?c=d&e").await;
+    assert_eq!(status, 308);
+    assert_eq!(headers["location"], "http://shop.com/a%20b?c=d&e");
+    assert_eq!(headers["cache-control"], "max-age=3600");
+    let mut there = route("shop.com", &[up]);
+    there.force_https = true;
+    p.set_route(there).await.unwrap();
+    let (_, headers, _) = get(running.addr, "www.shop.com", "/").await;
+    assert_eq!(headers["location"], "https://shop.com/");
 
     // A preview: the search engines are asked not to show it, unless it says
     // otherwise.

@@ -1657,15 +1657,34 @@ impl Client {
         self.get(&["v1", "apps", app, "domains"], &[]).await
     }
 
+    /// Has a domain send its visitors to another one of its application
+    /// (`www.shop.com` to `shop.com`); `None`: it shows the site itself.
+    pub async fn forward_domain(&self, app: &str, hostname: &str, to: Option<&str>) -> Result<()> {
+        let path = ["v1", "apps", app, "domains", hostname, "forward"];
+        match to {
+            Some(to) => {
+                let body = serde_json::json!({ "to": to });
+                self.send(Method::PUT, &path, &[], Some(&body)).await
+            }
+            None => self.send(Method::DELETE, &path, &[], NOTHING).await,
+        }
+        .map(drop)
+    }
+
     /// Gives an application a domain, leading to `environment` (its
-    /// production when not said). Its DNS is checked at once.
+    /// production when not said), that shows the site or sends its visitors
+    /// to the domain `forward_to`. Its DNS is checked at once.
     pub async fn add_domain(
         &self,
         app: &str,
         hostname: &str,
         environment: Option<&str>,
+        forward_to: Option<&str>,
     ) -> Result<DomainChecked> {
         let mut body = serde_json::json!({ "hostname": hostname });
+        if let Some(to) = forward_to {
+            body["forward_to"] = Value::from(to);
+        }
         if let Some(environment) = environment {
             body["environment"] = Value::from(environment);
         }

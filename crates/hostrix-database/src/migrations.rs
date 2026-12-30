@@ -33,15 +33,16 @@ use crate::models::{
     BillingSettings, BudgetRecord, Build, BuildFingerprint, BuildParts, ClosedSite, ClusterEvent,
     ClusterOrder, ClusterRecord, CollectedAudit, CollectedEntry, ComplianceRecord,
     ContainmentRecord, CreditRecord, DataKey, Deployment, Device, DiscountRecord, Domain,
-    Environment, EnvironmentSettings, Execution, GoneOrganization, GrantRecord, IncidentNote,
-    IncidentRecord, Installation, InstancePeak, Invitation, InvoiceRecord, NeedDecision,
-    NodeChoice, NodeMachine, NodeRecord, NodeSettings, ObjectKey, OperationRecord, Organization,
-    PartList, PlanRecord, Preview, Project, ProposalRecord, ProvedDomain, PushDevice, Quarantine,
-    RecommendationRecord, RecoveryCode, RecoveryObjective, RecoveryPoint, Release, RepairRecord,
-    ResourceRecord, Role, ScaleBounds, SecretEvent, SecretGiven, SecretRecord, SecretUse,
-    SecurityIncident, ServiceAccount, ServiceTrust, Session, SessionDevice, StoredObject,
-    StrategyChoice, SubscriptionRecord, TariffRecord, TokenLimit, UsageDay, User, UserIdentity,
-    VolumeHome, VolumeRestore, VulnerabilitiesTold, VulnerabilityWaiver, WebhookDelivery,
+    Environment, EnvironmentSettings, Execution, ForwardedDomain, GoneOrganization, GrantRecord,
+    IncidentNote, IncidentRecord, Installation, InstancePeak, Invitation, InvoiceRecord,
+    NeedDecision, NodeChoice, NodeMachine, NodeRecord, NodeSettings, ObjectKey, OperationRecord,
+    Organization, PartList, PlanRecord, Preview, Project, ProposalRecord, ProvedDomain, PushDevice,
+    Quarantine, RecommendationRecord, RecoveryCode, RecoveryObjective, RecoveryPoint, Release,
+    RepairRecord, ResourceRecord, Role, ScaleBounds, SecretEvent, SecretGiven, SecretRecord,
+    SecretUse, SecurityIncident, ServiceAccount, ServiceTrust, Session, SessionDevice,
+    StoredObject, StrategyChoice, SubscriptionRecord, TariffRecord, TokenLimit, UsageDay, User,
+    UserIdentity, VolumeHome, VolumeRestore, VulnerabilitiesTold, VulnerabilityWaiver,
+    WebhookDelivery,
 };
 use crate::{Database, db_error};
 
@@ -278,6 +279,7 @@ pub fn changes() -> Vec<Change> {
         Change::expand(FILLED, "proofs_filled"),
         Change::expand(52, "node_choices").create_table::<NodeChoice>(),
         Change::expand(53, "closed_sites").create_table::<ClosedSite>(),
+        Change::expand(54, "forwarded_domains").create_table::<ForwardedDomain>(),
     ]
 }
 

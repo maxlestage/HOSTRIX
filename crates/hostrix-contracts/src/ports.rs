@@ -350,6 +350,7 @@ mod tests {
                 access: Default::default(),
                 unlisted: false,
                 closed: None,
+                forward: None,
             })
             .await
             .unwrap();

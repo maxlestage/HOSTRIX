@@ -3887,18 +3887,86 @@ async fn domains_are_added_verified_and_removed() {
         assert_eq!(res.status(), status, "{hostname}: {}", res.text());
     }
 
+    // `www` leads to it: never in a circle, nor nowhere.
+    let send = async |method: &str, path: &str, body: Value| -> (u16, Value) {
+        let path = format!("/v1/apps/shop/domains{path}");
+        let asked = match method {
+            "PUT" => client.put(&path),
+            "DELETE" => client.delete(&path),
+            _ => client.post(&path),
+        };
+        let res = asked.header("authorization", &token).json(&body).await;
+        let status = res.status().into();
+        (
+            status,
+            serde_json::from_str(&res.text()).unwrap_or_default(),
+        )
+    };
+    let new = |name: &str, to: &str| serde_json::json!({ "hostname": name, "forward_to": to });
+    let (status, _) = send("POST", "", new("m.shop.com", "elsewhere.com")).await;
+    assert_eq!(status, 400);
+    let (status, www) = send("POST", "", new("www.shop.com", "shop.com")).await;
+    assert_eq!(
+        (status, &www["domain"]["forwards_to"]),
+        (201, &"shop.com".into())
+    );
+    let new = serde_json::json!({ "hostname": "new.com" });
+    assert_eq!(send("POST", "", new).await.0, 201);
+    let to = |name: &str| serde_json::json!({ "to": name });
+    for (path, name, status) in [
+        ("/shop.com/forward", "www.shop.com", 409),
+        ("/shop.com/forward", "shop.apps.example.com", 409),
+        ("/shop.com/forward", "shop.com", 400),
+        ("/shop.apps.example.com/forward", "www.shop.com", 409),
+        ("/nowhere.com/forward", "shop.com", 404),
+        ("/shop.com/forward", "new.com", 409),
+        ("/shop.apps.example.com/forward", " Shop.com ", 200),
+    ] {
+        let (got, said) = send("PUT", path, to(name)).await;
+        assert_eq!(got, status, "{path} {name}: {said}");
+    }
+    let listed = client.get("/v1/apps/shop").header("authorization", &token);
+    let listed: Value = listed.await.json();
+    let all = listed["domains"].as_array().unwrap();
+    assert_eq!(all.len(), 4, "not the one refused: {all:?}");
+    let sent = all.iter().filter(|d| d["forwards_to"] == "shop.com");
+    assert_eq!(sent.count(), 2);
+    for status in [204, 204] {
+        let none = Value::Null;
+        assert_eq!(
+            send("DELETE", "/www.shop.com/forward", none).await.0,
+            status
+        );
+    }
+
     let res = client
         .delete("/v1/apps/shop/domains/shop.com")
         .header("authorization", &token)
         .await;
     assert_eq!(res.status(), 204);
+    // Nothing leads to what is gone.
+    let left = client
+        .get("/v1/apps/shop/domains")
+        .header("authorization", &token);
+    let left: Value = left.await.json();
+    assert!(
+        left.as_array()
+            .unwrap()
+            .iter()
+            .all(|d| d["forwards_to"].is_null())
+    );
     let res = client
         .delete("/v1/apps/shop/domains/shop.com")
         .header("authorization", &token)
         .await;
     assert_eq!(res.status(), 404);
     let log = stores.audit().list(&Default::default()).await.unwrap();
-    for action in ["domain.add", "domain.verify", "domain.remove"] {
+    for action in [
+        "domain.add",
+        "domain.verify",
+        "domain.forward",
+        "domain.remove",
+    ] {
         assert!(log.iter().any(|e| e.action == action), "{action}");
     }
 
@@ -4602,6 +4670,7 @@ async fn the_requests_the_proxy_counted_for_an_application() {
             access: Default::default(),
             unlisted: false,
             closed: None,
+            forward: None,
         })
         .await
         .unwrap();
@@ -6180,6 +6249,7 @@ async fn what_answers_before_an_application_is_shown_and_emptied() {
             access: Default::default(),
             unlisted: false,
             closed: None,
+            forward: None,
         })
         .await
         .unwrap();
@@ -13297,6 +13367,7 @@ mod doors {
             },
             unlisted: false,
             closed: None,
+            forward: None,
         };
         let instance = told().await.to_string();
         let with = |people| Route {

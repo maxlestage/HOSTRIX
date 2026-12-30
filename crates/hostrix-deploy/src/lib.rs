@@ -2414,9 +2414,11 @@ impl Deployer {
         environment: EnvironmentId,
     ) -> HostrixResult<Option<String>> {
         let domains = self.stores.domains().served(app).await?;
+        let forwards = self.stores.domains().forwards(app).await?;
         Ok(domains
             .into_iter()
             .filter(|domain| domain.environment == environment)
+            .filter(|domain| !forwards.contains_key(&domain.id))
             .min_by_key(|domain| {
                 let secured = domain.tls == hostrix_database::models::TlsStatus::Active;
                 (!secured, domain.created_at)
@@ -2441,6 +2443,7 @@ impl Deployer {
         }
         let environments = self.stores.environments();
         let production = environments.production(app).await?.id;
+        let forwards = self.stores.domains().forwards(app).await?;
         let closed = environments.closed(environment).await?;
         let closed = closed.map(|closed| closed.message);
         // Those it may serve: a domain is not taken by asking for it.
@@ -2461,6 +2464,7 @@ impl Deployer {
                 force_https = false;
             }
             routes.push(Route {
+                forward: forwards.get(&domain.id).cloned(),
                 domain: domain.hostname,
                 app,
                 upstreams: upstreams.to_vec(),

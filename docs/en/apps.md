@@ -687,6 +687,10 @@ again, then deploy.
   the server. A domain nobody proved keeps out nobody: who proves it takes it.
 - With `proxy.acme_email`, each domain gets a Let's Encrypt certificate (HTTP-01)
   once verified, renewed by itself; HTTP redirects to HTTPS.
+- `www.shop.com` leads to `shop.com`, or the other way round: one touch adds it on the *Domains &
+  SSL* tab, `hostrix domains shop add www.shop.com --forward-to shop.com`, or `PUT
+  /v1/apps/:id/domains/:hostname/forward` for a domain that is there. Its visitors go to the same
+  page (308), and the search engines keep one address.
 
 ## Functions
 

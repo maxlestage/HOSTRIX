@@ -330,6 +330,9 @@ it publishes it as a GitHub release of this repository only when
   `DELETE /v1/repositories/servers/:server`.
 - **What failed, and why, from the phone**: the tab *Requests* of an application shows its last
   requests, the failed and the slow ones apart, each with the lines its logs have about it.
+- **`www.shop.com` leads to `shop.com`**, or the other way round: added in one touch from the
+  phone, `hostrix domains shop add … --forward-to …`, `forward_to` in
+  `POST /v1/apps/:id/domains`, `PUT` and `DELETE /v1/apps/:id/domains/:hostname/forward`.
 - **A site closed for works** from the phone, with one's own message or one that HOSTRIX writes in
   the language of the visitor; its people still come in, and it goes on running behind.
   `hostrix close` and `hostrix open`; `PUT` and `DELETE /v1/apps/:id/environments/:env/closed`.

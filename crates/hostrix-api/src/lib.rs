@@ -628,6 +628,16 @@ pub const ROUTES: &[RouteSpec] = &[
         "/v1/apps/:id/domains/:hostname",
         Access::Needs(Permission::ManageDomains),
     ),
+    route(
+        "PUT",
+        "/v1/apps/:id/domains/:hostname/forward",
+        Access::Needs(Permission::ManageDomains),
+    ),
+    route(
+        "DELETE",
+        "/v1/apps/:id/domains/:hostname/forward",
+        Access::Needs(Permission::ManageDomains),
+    ),
     route("GET", "/v1/metrics", Access::Needs(Permission::ViewMetrics)),
     route(
         "GET",

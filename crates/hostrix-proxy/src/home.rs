@@ -71,6 +71,7 @@ impl HttpProxy {
             access: Default::default(),
             unlisted: false,
             closed: None,
+            forward: None,
         };
         let mut homes = self
             .homes

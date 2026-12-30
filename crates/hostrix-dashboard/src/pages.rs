@@ -151,6 +151,31 @@ impl Dashboard {
         );
     }
 
+    /// Adds `www`, that sends its visitors to `domain`.
+    pub fn add_www(&mut self, www: &str, domain: &model::Domain) {
+        let Some(name) = self.shown_app() else { return };
+        let mut body = serde_json::json!({ "hostname": www, "forward_to": domain.hostname });
+        if self.domain_env != "production" {
+            body["environment"] = self.domain_env.as_str().into();
+        }
+        let path = format!("/v1/apps/{name}/domains");
+        self.ask(
+            Key::DomainChanged(name),
+            "POST",
+            path,
+            Some(body.to_string()),
+        );
+    }
+
+    /// Has `hostname` send its visitors to `to`; `None`: it shows the site.
+    pub fn forward_domain(&mut self, hostname: &str, to: Option<&str>) {
+        let Some(name) = self.shown_app() else { return };
+        let path = format!("/v1/apps/{name}/domains/{hostname}/forward");
+        let body = to.map(|to| serde_json::json!({ "to": to }).to_string());
+        let method = if to.is_some() { "PUT" } else { "DELETE" };
+        self.ask(Key::DomainChanged(name), method, path, body);
+    }
+
     /// Checks the DNS of `hostname` again.
     pub fn verify_domain(&mut self, hostname: &str) {
         let Some(name) = self.shown_app() else { return };

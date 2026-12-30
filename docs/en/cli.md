@@ -70,7 +70,7 @@ server; `--server` wins over them.
 | `restart <app>`, `scale <app> [--instances] [--memory-mib] [--cpu-millis]` | Starts again; changes the size |
 | `logs <app> [-f] [--grep] [--instance] [--limit]` | The lines written; `-f` goes on with the new ones |
 | `env <app> [--env] [set\|unset\|import\|apply]` | The [variables](apps.md#variables) of an application: `set NAME=value` (`set NAME` asks for it), `unset NAME`, `import <file>`; `--apply` deploys again with them |
-| `domains <app> [add\|verify\|remove <hostname>]` | The domains of an application |
+| `domains <app> [add\|verify\|forward\|remove <hostname>]` | The domains of an application |
 | `triggers <app>`, `executions <app> [--state STATE] [--source SOURCE] [--name NAME] [--limit N]`, `executions <app> show\|retry\|cancel ID` | [What calls an application without a visitor](apps.md#calls-without-a-visitor): its queues, its events, its hours, its workflows; what became of each call, one tried again, one stopped |
 | `backups <app> [now\|policy\|off]` | The backups an application has of its own: its policy and those kept; one now; how often, what is kept and where |
 | `backups <app> check [<name>]` | One of them (the last one) restored aside, to know that it can be |

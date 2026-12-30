@@ -115,6 +115,28 @@ pub struct Domain {
     /// Until when the certificate is valid.
     #[serde(default)]
     pub tls_expires_at: Option<String>,
+    /// The domain its visitors are sent to; `None`: it shows the site.
+    #[serde(default)]
+    pub forwards_to: Option<String>,
+}
+
+impl Domain {
+    /// The name with `www.`, for a name that people type without: `shop.com`,
+    /// `shop.co.uk`, not `blog.shop.com`.
+    pub fn with_www(&self) -> Option<String> {
+        let labels: Vec<&str> = self.hostname.split('.').collect();
+        let bare = match labels[..] {
+            [name, _] => name != "*",
+            [name, second, country] => {
+                const SECONDS: [&str; 9] = [
+                    "co", "com", "net", "org", "gov", "ac", "edu", "asso", "gouv",
+                ];
+                name != "www" && name != "*" && country.len() == 2 && SECONDS.contains(&second)
+            }
+            _ => false,
+        };
+        bare.then(|| format!("www.{}", self.hostname))
+    }
 }
 
 /// An application with its domains.
