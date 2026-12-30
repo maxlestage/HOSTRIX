@@ -9,7 +9,7 @@
 //! for app in hostrix.apps().await? {
 //!     println!("{} ({})", app.name, app.id);
 //! }
-//! hostrix.deploy("shop", "production", None).await?;
+//! hostrix.deploy("shop", "production", None, false).await?;
 //! # Ok(())
 //! # }
 //! ```
@@ -50,13 +50,14 @@ use models::{
     BucketListing, BucketSettings, Catalog, CatalogEdition, Cluster, ClusterDetail,
     ClusterEnrollment, ClusterOrder, ClusterWork, CollectedEntry, ComplianceRule, CopiesOf,
     CreatedToken, DatabaseAddress, DatabaseBackups, DatabaseEngine, DatabaseSize, DatabaseUsage,
-    Deploying, Deployment, Disk, Domain, DomainChecked, Edge, Enrollment, EnvironmentDetail,
-    Exchanged, Execution, ExecutionQuery, Health, Incident, IncidentDetail, IncidentQuery, Info,
-    Installation, Installed, JoinNetwork, LogLine, LogQuery, MachineConsole, MachineHost,
-    MachineImage, MachineSize, MachineSnapshot, MachineUsage, ManagedDatabase, Me, NetworkChange,
-    NetworkChecked, NetworkWelcome, NewApp, NewDatabase, NewDisk, NewInstallation, NewMachine,
-    NewNetworkPeer, NewObjectKey, Node, ObjectKey, ObjectLink, ObjectQuery, Organization, Plugin,
-    PluginOffer, PluginRevocation, Plugins, PrivateNetwork, ProvenanceKey, Purge, Purged,
+    Deploying, Deployment, Disk, Domain, DomainChecked, Download, Edge, Enrollment,
+    EnvironmentDetail, Exchanged, Execution, ExecutionQuery, Health, Incident, IncidentDetail,
+    IncidentQuery, Info, Installation, Installed, JoinNetwork, LogDestination, LogLine, LogQuery,
+    MachineConsole, MachineHost, MachineImage, MachineSize, MachineSnapshot, MachineUsage,
+    ManagedDatabase, Me, NetworkChange, NetworkChecked, NetworkWelcome, NewApp, NewDatabase,
+    NewDisk, NewInstallation, NewMachine, NewNetworkPeer, NewObjectKey, Node, ObjectKey,
+    ObjectLink, ObjectQuery, Organization, Plugin, PluginOffer, PluginRevocation, Plugins,
+    PrivateNetwork, ProjectVariables, ProjectVariablesChanged, ProvenanceKey, Purge, Purged,
     QuorumState, QuorumTicket, Recovery, RecoveryOverview, Region, Release, Restarting, Restorable,
     RollingBack, RotatedKey, Scale, SecurityIncident, ServerKey, ServiceAccount, SignedIn,
     StartExecution, Status, Token, TokenLimits, Triggers, Trust, Updates, Uplink, Variables,
@@ -97,6 +98,14 @@ pub enum Error {
     Api(Problem),
     /// The answer is not what this version of the client reads.
     Decode(String),
+}
+
+/// The route of where the logs of `app` go, or those of all.
+fn destination(app: Option<&str>) -> Vec<&str> {
+    match app {
+        Some(app) => vec!["v1", "apps", app, "logs", "destination"],
+        None => vec!["v1", "server", "logs"],
+    }
 }
 
 impl Error {
@@ -1052,11 +1061,12 @@ impl Client {
         app: &str,
         environment: &str,
         commit: Option<&str>,
+        rebuild: bool,
     ) -> Result<Deploying> {
-        let body = match commit {
-            Some(commit) => serde_json::json!({ "commit": commit }),
-            None => serde_json::json!({}),
-        };
+        let mut body = serde_json::json!({ "rebuild": rebuild });
+        if let Some(commit) = commit {
+            body["commit"] = commit.into();
+        }
         self.call(
             Method::POST,
             &["v1", "apps", app, "environments", environment, "deploy"],
@@ -1165,6 +1175,25 @@ impl Client {
             .map(drop)
     }
 
+    /// Gives the address another service calls to have an environment built
+    /// and deployed again; the one before leads nowhere any more.
+    pub async fn add_deploy_hook(
+        &self,
+        app: &str,
+        environment: &str,
+    ) -> Result<models::DeployHook> {
+        let path = ["v1", "apps", app, "environments", environment, "hook"];
+        self.call(Method::PUT, &path, &[], NOTHING).await
+    }
+
+    /// Takes it back.
+    pub async fn remove_deploy_hook(&self, app: &str, environment: &str) -> Result<()> {
+        let path = ["v1", "apps", app, "environments", environment, "hook"];
+        self.send(Method::DELETE, &path, &[], NOTHING)
+            .await
+            .map(drop)
+    }
+
     /// The variables of an environment written in HOSTRIX: the secrets
     /// without their value.
     pub async fn variables(&self, app: &str, environment: &str) -> Result<Variables> {
@@ -1189,6 +1218,29 @@ impl Client {
             Some(change),
         )
         .await
+    }
+
+    /// The variables that a project gives to all its applications: the
+    /// secrets without their value.
+    pub async fn project_variables(
+        &self,
+        organization: &str,
+        project: &str,
+    ) -> Result<ProjectVariables> {
+        let path = ["v1", "organizations", organization, "projects", project];
+        self.get(&[&path[..], &["variables"]].concat(), &[]).await
+    }
+
+    /// Changes some of them.
+    pub async fn change_project_variables(
+        &self,
+        organization: &str,
+        project: &str,
+        change: &VariablesChange,
+    ) -> Result<ProjectVariablesChanged> {
+        let path = ["v1", "organizations", organization, "projects", project];
+        let path = [&path[..], &["variables"]].concat();
+        self.call(Method::PATCH, &path, &[], Some(change)).await
     }
 
     // What HOSTRIX calls of an application without a visitor.
@@ -1273,6 +1325,31 @@ impl Client {
             query.push(("limit", limit.to_string()));
         }
         self.get(&["v1", "apps", app, "logs"], &query).await
+    }
+
+    /// Where the logs of an application go as they are written, or, without
+    /// one, those of all of them.
+    pub async fn log_destination(&self, app: Option<&str>) -> Result<LogDestination> {
+        self.get(&destination(app), &[]).await
+    }
+
+    /// Sends them to `address`, opened by `headers`, from now on: once it
+    /// took a test.
+    pub async fn send_logs(
+        &self,
+        app: Option<&str>,
+        address: &str,
+        headers: &std::collections::BTreeMap<String, String>,
+    ) -> Result<LogDestination> {
+        let body = serde_json::json!({ "address": address, "headers": headers });
+        self.call(Method::PUT, &destination(app), &[], Some(&body))
+            .await
+    }
+
+    /// Sends them there no longer.
+    pub async fn keep_logs_here(&self, app: Option<&str>) -> Result<LogDestination> {
+        self.call(Method::DELETE, &destination(app), &[], NOTHING)
+            .await
     }
 
     /// Waits up to `wait_secs` for lines after the line numbered `after`,
@@ -2317,6 +2394,46 @@ impl Client {
         let path = ["v1", "organizations", organization, "databases", name];
         let path = [&path[..], &["address"]].concat();
         self.call(Method::POST, &path, &[], NOTHING).await
+    }
+
+    /// Has all a database holds written in one file; its `exported` says
+    /// when it is there.
+    pub async fn export_database(&self, organization: &str, name: &str) -> Result<ManagedDatabase> {
+        let path = ["v1", "organizations", organization, "databases", name];
+        let path = [&path[..], &["export"]].concat();
+        self.call(Method::POST, &path, &[], NOTHING).await
+    }
+
+    /// The address of that file, for an hour.
+    pub async fn take_database_export(&self, organization: &str, name: &str) -> Result<Download> {
+        let path = ["v1", "organizations", organization, "databases", name];
+        let path = [&path[..], &["export", "link"]].concat();
+        self.call(Method::POST, &path, &[], NOTHING).await
+    }
+
+    /// Takes the file of an address made by this server, given to `write`
+    /// part after part; its size. Cut in the middle, it is an error.
+    pub async fn download(
+        &self,
+        file: &Download,
+        mut write: impl FnMut(&[u8]) -> std::io::Result<()>,
+    ) -> Result<u64> {
+        let transport = |e: reqwest::Error| Error::Transport(e.without_url().to_string());
+        let parts: Vec<&str> = file.path.split('/').filter(|one| !one.is_empty()).collect();
+        let request = self.http.get(self.url(&parts, &[]));
+        // As long as it takes.
+        let request = request.timeout(Duration::from_secs(24 * 3600));
+        let mut response = request.send().await.map_err(transport)?;
+        if !response.status().is_success() {
+            let why = format!("the file is not given: {}", response.status());
+            return Err(Error::Transport(why));
+        }
+        let mut size = 0;
+        while let Some(part) = response.chunk().await.map_err(transport)? {
+            write(&part).map_err(|e| Error::Transport(format!("writing the file: {e}")))?;
+            size += part.len() as u64;
+        }
+        Ok(size)
     }
 
     /// What a database takes, now and since a day.

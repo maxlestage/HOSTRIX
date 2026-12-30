@@ -617,7 +617,7 @@ impl Core {
         let (Some((client, era)), Some(app)) = (self.client(), self.opened()) else {
             return;
         };
-        let answer = client.deploy(&app, environment, commit).await;
+        let answer = client.deploy(&app, environment, commit, false).await;
         self.told(era, answer.map(|_| Notice::DeployAsked { app }))
             .await;
     }

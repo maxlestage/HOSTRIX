@@ -615,13 +615,15 @@ pub fn own_dockerfile(dir: &Path) -> Option<&'static str> {
 }
 
 /// Builds the image of the project in `dir` and tags it `image`: from its
-/// own Dockerfile, else from one generated from `plan` and `requests`.
+/// own Dockerfile, else from one generated from `plan` and `requests`; when it
+/// is `fresh`, every command is run again even when nothing changed.
 pub async fn build(
     engine: &dyn ContainerEngine,
     dir: &Path,
     plan: &Plan,
     requests: &[RuntimeRequest],
     image: &str,
+    fresh: bool,
     logs: &dyn LogSink,
 ) -> HostrixResult<()> {
     let own = match &plan.dockerfile {
@@ -669,7 +671,7 @@ pub async fn build(
     .map_err(|e| HostrixError::other(e.to_string()))??;
     logs.line(&format!("sending a context of {} KiB", tar.len() / 1024));
     engine
-        .build_within(tar, &dockerfile, image, plan.build_limits, logs)
+        .build_within(tar, &dockerfile, image, plan.build_limits, fresh, logs)
         .await?;
     if own && engine.user_of(image).await?.is_none() {
         logs.line(&format!(

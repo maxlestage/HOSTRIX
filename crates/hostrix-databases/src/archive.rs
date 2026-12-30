@@ -207,6 +207,22 @@ pub fn number(engine: Engine, name: &str) -> Option<u64> {
     }
 }
 
+/// Keeps in `to` the logs that are in `from`: the same files, so that what is
+/// still written to them is kept too.
+pub fn keep(engine: Engine, from: &Path, to: &Path) -> HostrixResult<()> {
+    for (_, log) in logs(engine, from, 0)? {
+        let kept = to.join(log.file_name().unwrap_or_default());
+        match std::fs::hard_link(&log, &kept) {
+            // Its engine wrote a base in its place and removes it by itself,
+            // a little later: it was kept while it was written.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && !log.exists() => {}
+            Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e.into()),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 /// The logs of `dir` from the one numbered `first`, in order.
 pub fn logs(engine: Engine, dir: &Path, first: u64) -> HostrixResult<Vec<(u64, PathBuf)>> {
     let mut all = Vec::new();
@@ -446,6 +462,33 @@ mod tests {
         archive.line(1).until = Some(at(100));
         archive.line(2).bases = vec![base(101), base(150)];
         archive
+    }
+
+    #[test]
+    fn a_log_its_engine_removes_at_that_moment_is_no_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let (from, to) = (dir.path().join("from"), dir.path().join("to"));
+        for folder in [&from, &to] {
+            std::fs::create_dir(folder).unwrap();
+        }
+        let over = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while !over.load(std::sync::atomic::Ordering::Relaxed) {
+                    for number in 0..20 {
+                        let log = from.join(format!("appendonly.aof.{number}.incr.aof"));
+                        std::fs::write(&log, "a").unwrap();
+                        std::fs::remove_file(log).unwrap();
+                    }
+                }
+            });
+            let kept = (0..3000).try_for_each(|_| keep(Engine::Valkey, &from, &to));
+            over.store(true, std::sync::atomic::Ordering::Relaxed);
+            kept.unwrap();
+        });
+        // Nowhere to keep them is one.
+        std::fs::write(from.join("appendonly.aof.30.incr.aof"), "a").unwrap();
+        assert!(keep(Engine::Valkey, &from, &dir.path().join("none")).is_err());
     }
 
     #[test]

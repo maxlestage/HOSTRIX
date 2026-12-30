@@ -223,6 +223,9 @@ pub struct Toolbox {
     pub build_timeout: Duration,
     /// Keeps the compiler caches between builds of an application.
     pub build_cache: Option<BuildCache>,
+    /// Builds from the start: what the compilers kept is not put back, and what
+    /// they keep now replaces it.
+    pub fresh: bool,
     /// Confines the commands of the build (bubblewrap, cgroups): none runs
     /// them as they are.
     pub confiner: Option<std::sync::Arc<dyn hostrix_build::Confiner>>,
@@ -624,7 +627,7 @@ pub fn pipeline(
             requests,
         })
         .then(incremental::RestoreIncremental {
-            cache: toolbox.build_cache.clone(),
+            cache: toolbox.build_cache.clone().filter(|_| !toolbox.fresh),
             owner: owner.clone(),
             stack: plan.stack,
             member: plan.member.clone(),
@@ -687,6 +690,7 @@ impl Toolbox {
             artifacts: artifacts.into(),
             build_timeout: Duration::from_secs(1800),
             build_cache: None,
+            fresh: false,
             confiner: None,
         }
     }

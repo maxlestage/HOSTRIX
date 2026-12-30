@@ -176,6 +176,9 @@ fn short(commit: &str) -> &str {
 }
 
 pub(crate) fn draw(d: &mut Dashboard, ui: &mut egui::Ui) {
+    if let Some(address) = d.to_open.take() {
+        ui.ctx().open_url(egui::OpenUrl::same_tab(address));
+    }
     egui::ScrollArea::vertical()
         .auto_shrink(false)
         .show(ui, |ui| {

@@ -330,7 +330,7 @@ pub struct Deployment {
     pub status: String,
     /// The step it is at.
     pub step: i64,
-    /// `push`, `manual`, `rollback` or `recovery`.
+    /// `push`, `manual`, `rollback`, `recovery` or `hook`.
     pub trigger: String,
     /// The release it made.
     pub release: Option<String>,
@@ -379,6 +379,20 @@ pub struct Deploying {
     pub environment: String,
     /// The commit asked for; none: the head of the branch.
     pub commit: Option<String>,
+    /// Built again, even when nothing changed.
+    #[serde(default)]
+    pub rebuild: bool,
+}
+
+/// The address another service calls to have an environment deployed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeployHook {
+    /// What follows `/v1/hooks/` in it: said once.
+    pub token: String,
+    /// The address, when the server knows its own.
+    pub url: Option<String>,
+    /// Since when.
+    pub since: DateTime<Utc>,
 }
 
 /// `POST /v1/apps/:id/rollback`: what it goes back to.
@@ -661,6 +675,9 @@ pub struct Variable {
     /// A secret of the application, which this environment has not its own of.
     #[serde(default)]
     pub inherited: bool,
+    /// Given by its project to all its applications.
+    #[serde(default)]
+    pub shared: bool,
     /// Its value was revoked: given to nothing until it is set again.
     #[serde(default)]
     pub revoked: bool,
@@ -716,6 +733,90 @@ pub struct VariablesChanged {
     /// The variables now.
     #[serde(flatten)]
     pub now: Variables,
+}
+
+/// All a database held, in one file to be taken away.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DatabaseExport {
+    /// When it was asked.
+    pub at: DateTime<Utc>,
+    /// The size of the file, once it is there.
+    pub bytes: Option<u64>,
+    /// Why it is not there.
+    pub error: Option<String>,
+    /// Until when it is kept.
+    pub until: DateTime<Utc>,
+}
+
+/// The address of a file, for whoever has it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Download {
+    /// On the server.
+    pub path: String,
+    /// Whole, when the server knows its own address.
+    pub url: Option<String>,
+    /// The name of the file.
+    pub name: String,
+    /// Until when it works.
+    pub until: DateTime<Utc>,
+}
+
+/// Where logs are sent as they are written.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LogDestination {
+    /// Where they go; none: nowhere.
+    pub to: Option<LogPlace>,
+    /// The server that the logs of all the applications go to.
+    pub all_to: Option<String>,
+}
+
+/// A service outside the server that receives logs, and how it goes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LogPlace {
+    /// Its address, without what follows `?`.
+    pub address: String,
+    /// The names of the headers that open it.
+    pub headers: Vec<String>,
+    /// Lines that went since the server started.
+    pub sent: u64,
+    /// Lines the place never took.
+    pub lost: u64,
+    /// When some went for the last time.
+    pub last_at: Option<DateTime<Utc>>,
+    /// Since when nothing goes.
+    pub failing_since: Option<DateTime<Utc>>,
+    /// Why the last ones did not go.
+    pub error: Option<String>,
+}
+
+/// The variables that a project gives to all its applications.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectVariables {
+    /// The project.
+    pub project: String,
+    /// By name.
+    pub variables: Vec<Variable>,
+    /// The applications they are given to.
+    pub apps: Vec<String>,
+    /// Something changed since what runs in one of them was made.
+    pub pending: bool,
+}
+
+/// What a change to the variables of a project did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectVariablesChanged {
+    /// Those set.
+    pub set: Vec<String>,
+    /// Those forgotten.
+    pub unset: Vec<String>,
+    /// Of the `.env` file, left aside: set by HOSTRIX itself (`PORT`), or a
+    /// secret without a value.
+    pub ignored: Vec<String>,
+    /// Whether deployments were asked for.
+    pub applied: bool,
+    /// The variables now.
+    #[serde(flatten)]
+    pub now: ProjectVariables,
 }
 
 /// How much an environment is given: what is `None` is left as it is when
@@ -1433,6 +1534,9 @@ pub struct ManagedDatabase {
     /// The last time it took what another one holds, or was to.
     #[serde(default)]
     pub imported: Option<DatabaseImported>,
+    /// All it held, in one file to be taken away.
+    #[serde(default)]
+    pub exported: Option<DatabaseExport>,
     /// The later versions the server knows, the nearest first.
     #[serde(default)]
     pub newer: Vec<String>,

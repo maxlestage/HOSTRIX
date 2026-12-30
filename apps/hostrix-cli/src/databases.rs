@@ -4,7 +4,8 @@ use chrono::{DateTime, NaiveDateTime, Utc};
 use clap::{Args, Subcommand};
 use hostrix_sdk::Client;
 use hostrix_sdk::models::{
-    DatabaseBackups, DatabaseEngine, DatabaseSize, DatabaseUsage, ManagedDatabase, NewDatabase,
+    DatabaseBackups, DatabaseEngine, DatabaseExport, DatabaseSize, DatabaseUsage, ManagedDatabase,
+    NewDatabase,
 };
 
 use crate::machines::organization;
@@ -135,6 +136,15 @@ enum Action {
         /// Its name again: nothing is replaced without it.
         #[arg(long, value_name = "NAME")]
         confirm: String,
+    },
+    /// Takes away all it holds, in one file that any server of its engine
+    /// reads: compressed SQL, or a dump of Valkey and Redis.
+    Export {
+        /// Its name.
+        name: String,
+        /// The file to write; `NAME.sql.gz`, or `NAME.rdb`, here.
+        #[arg(long, value_name = "FILE")]
+        to: Option<std::path::PathBuf>,
     },
     /// Has it, empty, take what another one holds, hosted elsewhere: its
     /// address is asked, or read from the input.
@@ -280,6 +290,9 @@ pub async fn run(hostrix: &Client, out: &Out, asked: Databases) -> Done {
             }
             hostrix.restore_database(&org, &name, at).await?
         }
+        Some(Action::Export { name, to }) => {
+            return export(hostrix, out, &org, &name, to).await;
+        }
         Some(Action::Import { name }) => {
             let asked = "Address (postgresql://user:password@host:5432/name)";
             let from = crate::ask(asked, true)?;
@@ -361,6 +374,66 @@ fn databases(all: &[ManagedDatabase]) -> String {
 
 fn when(at: DateTime<Utc>) -> String {
     at.format("%Y-%m-%d %H:%M:%S").to_string()
+}
+
+/// Has it written, waits for it, then takes it.
+async fn export(
+    hostrix: &Client,
+    out: &Out,
+    org: &str,
+    name: &str,
+    to: Option<std::path::PathBuf>,
+) -> Done {
+    use std::io::Write as _;
+    if let Some(to) = to.as_ref().filter(|to| to.exists()) {
+        let there = format!("{} is there already: nothing is replaced", to.display());
+        return Err(Failure::usage(there));
+    }
+    let mut now = hostrix.export_database(org, name).await?;
+    loop {
+        match now.exported {
+            Some(it) if it.bytes.is_some() => break,
+            Some(DatabaseExport {
+                error: Some(why), ..
+            }) => return Err(Failure::usage(format!("{name}: {why}"))),
+            _ => {}
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        now = hostrix.database(org, name).await?;
+    }
+    let file = hostrix.take_database_export(org, name).await?;
+    // Its name comes from the server: never a path.
+    let own = file.name.replace(['/', '\\'], "-");
+    let to = to.unwrap_or_else(|| own.into());
+    let cannot = |e: std::io::Error| Failure::usage(format!("{}: {e}", to.display()));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    let mut written = options.open(&to).map_err(cannot)?;
+    let took = hostrix.download(&file, |part| written.write_all(part));
+    let took = match took.await {
+        Ok(size) => written.sync_all().map(|()| size).map_err(cannot),
+        Err(error) => Err(error.into()),
+    };
+    let size = match took {
+        Ok(size) => size,
+        Err(error) => {
+            // Half of it would be taken for all of it.
+            let _ = std::fs::remove_file(&to);
+            return Err(error);
+        }
+    };
+    let done = serde_json::json!({ "file": to, "bytes": size });
+    out.show(&done, |_| {
+        format!(
+            "{name}: all it holds is in {} ({size} bytes)\n",
+            to.display()
+        )
+    })
 }
 
 fn backups(kept: &DatabaseBackups) -> String {

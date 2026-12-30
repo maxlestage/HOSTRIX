@@ -183,6 +183,26 @@ struct Inner {
     since: Mutex<HashMap<(ResourceId, String), Instant>>,
     /// The servers that answered since the start.
     met: Mutex<HashSet<String>>,
+    /// What is taken out of them, for their owners.
+    exports: Mutex<HashMap<ResourceId, Export>>,
+}
+
+/// How much of that file is read at once: what another server sends in one
+/// message.
+const PART: u32 = 512 * 1024;
+
+/// All a database holds, in one file its owner takes away.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Export {
+    /// When it was asked.
+    pub at: DateTime<Utc>,
+    /// Its size, once it is there; or why it is not.
+    pub done: Option<Result<u64, String>>,
+}
+
+impl Export {
+    /// How long it is kept.
+    pub const KEPT: chrono::Duration = chrono::Duration::hours(24);
 }
 
 impl std::fmt::Debug for Databases {
@@ -301,6 +321,7 @@ impl Databases {
             standing: Mutex::default(),
             since: Mutex::default(),
             met: Mutex::default(),
+            exports: Mutex::default(),
         }))
     }
 
@@ -592,6 +613,58 @@ impl Databases {
             Some(name) => self.host(&name)?.backups(database.id).await,
             None => Ok(DatabaseBackups::default()),
         }
+    }
+
+    /// Has all that one holds written in one file, to be taken away: it
+    /// takes a while, [`Databases::export_of`] says when it is there.
+    pub fn export(&self, database: &Resource) -> HostrixResult<Export> {
+        let spec: DatabaseSpec = database.spec()?;
+        let host = spec.seen.host.as_deref().filter(|_| spec.seen.ready);
+        let host = host
+            .ok_or_else(|| HostrixError::Conflict(format!("`{}` does not run", database.name)))?;
+        let host = self.host(host)?;
+        let export = Export {
+            at: Utc::now(),
+            done: None,
+        };
+        {
+            let mut all = lock(&self.0.exports);
+            if all.get(&database.id).is_some_and(|one| one.done.is_none()) {
+                return Err(HostrixError::Conflict("it is being done already".into()));
+            }
+            all.insert(database.id, export.clone());
+        }
+        let (this, id) = (self.clone(), database.id);
+        tokio::spawn(async move {
+            let done = host.export(id).await.map_err(|error| error.to_string());
+            if let Some(export) = lock(&this.0.exports).get_mut(&id) {
+                export.done = Some(done);
+            }
+        });
+        Ok(export)
+    }
+
+    /// What was last taken out of one, as long as it is kept.
+    pub fn export_of(&self, id: ResourceId) -> Option<Export> {
+        let all = lock(&self.0.exports);
+        let one = all
+            .get(&id)
+            .filter(|one| one.done.is_none() || Utc::now() - one.at < Export::KEPT);
+        one.cloned()
+    }
+
+    /// The name of that file.
+    pub fn export_name(database: &Resource) -> HostrixResult<String> {
+        let spec: DatabaseSpec = database.spec()?;
+        let ending = engines::exported_as(spec.engine);
+        Ok(format!("{}.{ending}", database.name))
+    }
+
+    /// What that file holds after its `from` first bytes: a part of it.
+    pub async fn exported(&self, database: &Resource, from: u64) -> HostrixResult<Vec<u8>> {
+        let spec: DatabaseSpec = database.spec()?;
+        let host = spec.seen.host.unwrap_or_default();
+        self.host(&host)?.exported(database.id, from, PART).await
     }
 
     /// Keeps what each wrote since the last time, and copies whole those
@@ -1455,6 +1528,7 @@ impl Databases {
                 lock(&self.0.troubles).remove(&id);
                 lock(&self.0.looks).remove(&id);
                 lock(&self.0.origins).remove(&id);
+                lock(&self.0.exports).remove(&id);
                 lock(&self.0.since).retain(|(of, _), _| *of != id);
                 lock(&self.0.said).retain(|(of, _)| *of != id);
                 tracing::info!(%id, name = %gone.resource.name, "removed");

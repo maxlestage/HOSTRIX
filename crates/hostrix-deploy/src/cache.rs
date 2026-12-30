@@ -12,11 +12,12 @@
 //! - **Parallel builds**: at most `builds.max_parallel` at once on the
 //!   server; the others wait for a slot, and say so in their log.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use hostrix_contracts::model::ExecutionMode;
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
+use hostrix_core::id::EnvironmentId;
 use hostrix_detector::needs::Needs;
 use hostrix_manifest::plan::Plan;
 use sha2::{Digest, Sha256};
@@ -31,6 +32,21 @@ pub struct Caches {
     detections: Arc<Mutex<VecDeque<(String, Plan, Needs)>>>,
     slots: Arc<Semaphore>,
     max_parallel: usize,
+    again: Arc<Mutex<BTreeSet<EnvironmentId>>>,
+}
+
+/// An environment that waits to be built again.
+#[derive(Debug)]
+pub struct Again {
+    of: EnvironmentId,
+    all: Arc<Mutex<BTreeSet<EnvironmentId>>>,
+}
+
+impl Drop for Again {
+    fn drop(&mut self) {
+        let mut all = self.all.lock().unwrap_or_else(PoisonError::into_inner);
+        all.remove(&self.of);
+    }
 }
 
 impl Default for Caches {
@@ -47,7 +63,18 @@ impl Caches {
             detections: Arc::default(),
             slots: Arc::new(Semaphore::new(max_parallel)),
             max_parallel,
+            again: Arc::default(),
         }
+    }
+
+    /// `environment` waits to be built again, until this is dropped; `None`:
+    /// it already does, and once is enough.
+    pub fn again(&self, environment: EnvironmentId) -> Option<Again> {
+        let mut all = self.again.lock().unwrap_or_else(PoisonError::into_inner);
+        all.insert(environment).then(|| Again {
+            of: environment,
+            all: Arc::clone(&self.again),
+        })
     }
 
     /// How many builds may run at once.

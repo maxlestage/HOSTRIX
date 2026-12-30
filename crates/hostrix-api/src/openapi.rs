@@ -2124,6 +2124,17 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ),
     )
     .schema(
+        "DeployAsked",
+        object(
+            &["environment", "commit", "rebuild"],
+            json!({
+                "environment": { "type": "string" },
+                "commit": { "type": ["string", "null"] },
+                "rebuild": { "type": "boolean" }
+            }),
+        ),
+    )
+    .schema(
         "EnvironmentDetail",
         object(
             &["id", "name", "current_release", "created_at", "settings", "bounds"],
@@ -2135,7 +2146,11 @@ fn schemas(spec: OpenApi) -> OpenApi {
                 "settings": schema("EnvironmentSettings"),
                 "bounds": schema("ScaleBounds"),
                 "closed": closed_or_not(),
-                "locked_since": nullable_date()
+                "locked_since": nullable_date(),
+                "hook": { "oneOf": [
+                    object(&["since", "used_at"], json!({ "since": date(), "used_at": nullable_date() })),
+                    { "type": "null" }
+                ] }
             }),
         ),
     )
@@ -2286,18 +2301,53 @@ fn schemas(spec: OpenApi) -> OpenApi {
             json!({
                 "environment": { "type": "string" },
                 "variables": { "type": "array", "items": object(
-                    &["name", "value", "secret", "inherited", "revoked"],
+                    &["name", "value", "secret", "inherited", "shared", "revoked"],
                     json!({
                         "name": { "type": "string" },
                         "value": { "type": ["string", "null"], "description": "Null for a secret: it never comes back." },
                         "secret": { "type": "boolean" },
                         "inherited": { "type": "boolean", "description": "A secret of the application, which this environment has not its own of." },
+                        "shared": { "type": "boolean", "description": "Given by its project to all its applications." },
                         "revoked": { "type": "boolean", "description": "It is given to nothing until it is set again." }
                     }),
                 ) },
                 "pending": { "type": "boolean", "description": "Something changed since the release that runs was made: `apply` to use it." }
             }),
         ),
+    )
+    .schema(
+        "ProjectVariables",
+        object(
+            &["project", "variables", "apps", "pending"],
+            json!({
+                "project": { "type": "string" },
+                "variables": { "type": "array", "items": object(
+                    &["name", "value", "secret", "inherited", "shared", "revoked"],
+                    json!({
+                        "name": { "type": "string" },
+                        "value": { "type": ["string", "null"], "description": "Null for a secret: it never comes back." },
+                        "secret": { "type": "boolean" },
+                        "inherited": { "type": "boolean" },
+                        "shared": { "type": "boolean" },
+                        "revoked": { "type": "boolean" }
+                    }),
+                ) },
+                "apps": { "type": "array", "items": { "type": "string" }, "description": "The applications they are given to, those shown to who asks." },
+                "pending": { "type": "boolean", "description": "Something changed since what runs in one of them was made: `apply` to use it." }
+            }),
+        ),
+    )
+    .schema(
+        "ProjectVariablesChanged",
+        json!({ "allOf": [schema("ProjectVariables"), object(
+            &["set", "unset", "ignored", "applied"],
+            json!({
+                "set": { "type": "array", "items": { "type": "string" } },
+                "unset": { "type": "array", "items": { "type": "string" } },
+                "ignored": { "type": "array", "items": { "type": "string" }, "description": "Of `dotenv`, left aside: set by HOSTRIX itself (`PORT`), or a secret without a value." },
+                "applied": { "type": "boolean", "description": "Deployments were asked for." }
+            }),
+        )] }),
     )
     .schema(
         "VariablesChanged",
@@ -2401,7 +2451,7 @@ fn schemas(spec: OpenApi) -> OpenApi {
                 "id": { "type": "string" },
                 "environment": { "type": ["string", "null"], "description": "The name of its environment; null: it was deleted." },
                 "commit": { "type": "string" },
-                "trigger": { "type": "string", "enum": ["push", "manual", "rollback", "recovery"] },
+                "trigger": { "type": "string", "enum": ["push", "manual", "rollback", "recovery", "hook"] },
                 "status": { "type": "string", "enum": ["queued", "running", "succeeded", "failed", "cancelled"] },
                 "step": { "type": "integer", "description": "The step reached, 1 to 19." },
                 "release": { "type": ["string", "null"] },
@@ -2844,7 +2894,7 @@ fn schemas(spec: OpenApi) -> OpenApi {
     .schema(
         "ManagedDatabase",
         object(
-            &["id", "name", "engine", "engine_version", "running_version", "state", "version", "capacity", "power", "ready", "host", "port", "note", "apps", "unsaved", "restored", "importing", "imported", "newer", "updated", "standbys", "following", "switched", "created_at"],
+            &["id", "name", "engine", "engine_version", "running_version", "state", "version", "capacity", "power", "ready", "host", "port", "note", "apps", "unsaved", "restored", "importing", "imported", "exported", "newer", "updated", "standbys", "following", "switched", "created_at"],
             json!({
                 "id": { "type": "string" },
                 "name": { "type": "string", "description": "That of its user and of what it opens too, dashes made underscores." },
@@ -2891,6 +2941,18 @@ fn schemas(spec: OpenApi) -> OpenApi {
                             "tables": { "type": "integer" },
                             "left_out": { "type": "array", "items": { "type": "string" }, "description": "The extensions the other one has, that this one does not know." },
                             "error": { "type": ["string", "null"], "description": "Why nothing arrived." }
+                        })),
+                        { "type": "null" }
+                    ]
+                },
+                "exported": {
+                    "description": "All it held then, in one file to be taken away.",
+                    "oneOf": [
+                        object(&["at", "bytes", "error", "until"], json!({
+                            "at": { "type": "string", "format": "date-time" },
+                            "bytes": { "type": ["integer", "null"], "description": "The size of the file, once it is there." },
+                            "error": { "type": ["string", "null"], "description": "Why it is not there." },
+                            "until": { "type": "string", "format": "date-time", "description": "Until when it is kept." }
                         })),
                         { "type": "null" }
                     ]
@@ -3703,6 +3765,46 @@ fn schemas(spec: OpenApi) -> OpenApi {
             json!({
                 "server": { "type": "string", "description": "Like `gitlab.com`." },
                 "apps": { "type": "array", "items": { "type": "string" }, "description": "The applications deployed from it." }
+            }),
+        ),
+    )
+    .schema(
+        "Download",
+        object(
+            &["path", "url", "name", "until"],
+            json!({
+                "path": { "type": "string", "description": "On this server." },
+                "url": { "type": ["string", "null"], "description": "Whole, when this HOSTRIX knows its own address." },
+                "name": { "type": "string", "description": "The name of the file." },
+                "until": { "type": "string", "format": "date-time" }
+            }),
+        ),
+    )
+    .schema(
+        "LogPlace",
+        object(
+            &["address", "headers", "sent", "lost", "last_at", "failing_since", "error"],
+            json!({
+                "address": { "type": "string", "description": "Its address, without what follows `?`." },
+                "headers": { "type": "array", "items": { "type": "string" }, "description": "The names of the headers that open it." },
+                "sent": { "type": "integer", "description": "Lines that went since the server started." },
+                "lost": { "type": "integer", "description": "Lines the place never took." },
+                "last_at": { "type": ["string", "null"], "format": "date-time", "description": "When some went for the last time." },
+                "failing_since": { "type": ["string", "null"], "format": "date-time", "description": "Since when nothing goes." },
+                "error": { "type": ["string", "null"], "description": "Why the last ones did not go." }
+            }),
+        ),
+    )
+    .schema(
+        "LogDestination",
+        object(
+            &["to", "all_to"],
+            json!({
+                "to": {
+                    "description": "Where they go; null: nowhere.",
+                    "oneOf": [schema("LogPlace"), { "type": "null" }]
+                },
+                "all_to": { "type": ["string", "null"], "description": "The server that the logs of all the applications go to." }
             }),
         ),
     )
@@ -5246,6 +5348,41 @@ fn describe(method: &str, path: &str) -> Operation {
             .response(204, "Deleted")
             .response_json(409, "It still has applications", schema("Problem")),
         ),
+        ("GET", "/v1/organizations/:org/projects/:project/variables") => missing(ok(
+            project(org(op.summary("The variables a project gives to all its applications")
+                .description(
+                    "The plain ones with their value, the secrets without it. What an application \
+                     has of its own, in its `hostrix.toml` or written in HOSTRIX, is given in \
+                     their place.",
+                )
+                .tag("organizations")
+                .operation_id("getProjectVariables"))),
+            "The variables, by name",
+            schema("ProjectVariables"),
+        )),
+        ("PATCH", "/v1/organizations/:org/projects/:project/variables") => missing(invalid(ok(
+            project(org(op.summary("Writes variables that a project gives to all its applications")
+                .description(
+                    "As for an environment of an application: those named change, the others stay. \
+                     They are used from the next deployment of each application, or at once with \
+                     `apply` (all those that run are deployed again, the same commit). Secrets \
+                     take `manage_secrets` too. Audited, without the values.",
+                )
+                .tag("organizations")
+                .operation_id("changeProjectVariables")
+                .body(body(&[], json!({
+                    "set": { "type": "object", "additionalProperties": { "type": "string" } },
+                    "dotenv": { "type": "string", "description": "The text of a `.env` file." },
+                    "secret": { "type": "array", "items": { "type": "string" }, "description": "Those set that are secrets." },
+                    "plain": { "type": "array", "items": { "type": "string" }, "description": "Those set that are not, whatever their name." },
+                    "unset": { "type": "array", "items": { "type": "string" } },
+                    "apply": { "type": "boolean" }
+                }))))),
+            "What changed, and the variables now",
+            schema("ProjectVariablesChanged"),
+        )))
+        .response_json(409, "A secret is not made plain: unset it first", schema("Problem"))
+        .response_json(503, "The server keeps no secrets", schema("Problem")),
         ("GET", "/v1/organizations/:org/projects/:project/access") => missing(ok(
             project(org(op.summary("Who has a role on a project")
                 .tag("organizations")
@@ -5274,7 +5411,8 @@ fn describe(method: &str, path: &str) -> Operation {
                 .description(
                     "It changes who has access to it: it takes managing the access of the \
                      application, and managing the applications of the project it goes to. \
-                     Coming into an organisation counts against its quota.",
+                     Coming into an organisation counts against its quota. What it runs with that \
+                     the project it leaves gave it becomes its own.",
                 )
                 .tag("organizations")
                 .operation_id("putApp")
@@ -5288,7 +5426,7 @@ fn describe(method: &str, path: &str) -> Operation {
         .response_json(409, "The quota of applications is reached", schema("Problem")),
         ("DELETE", "/v1/apps/:id/project") => missing(
             app_id(op.summary("Takes an application out of its project")
-                .description("It is of the installation alone again.")
+                .description("It is of the installation alone again. What it runs with that the project gave it becomes its own.")
                 .tag("organizations")
                 .operation_id("takeApp"))
             .response(204, "Taken out"),
@@ -6466,6 +6604,78 @@ fn describe(method: &str, path: &str) -> Operation {
             "The new lines",
             list_of("LogLine"),
         ))),
+        ("GET", "/v1/apps/:id/logs/destination") => missing(ok(
+            app_id(op.summary("Where the logs of an application are sent")
+                    .description("How many lines went since the server started, and why none goes any more. What \
+                         opens the place is never shown.")
+                    .tag("apps")
+                    .operation_id("whereGoAppLogs"))
+            .response_json(503, "The server keeps no logs", schema("Problem")),
+            "Where they go, and how it goes",
+            schema("LogDestination"),
+        )),
+        ("PUT", "/v1/apps/:id/logs/destination") => missing(invalid(ok(
+            app_id(op.summary("Sends the logs of an application to a service outside this server")
+                    .description(
+                        "In OpenTelemetry over HTTP (protobuf), as they are written, from now on: `/v1/logs` \
+                         is added to the address when it is not there. On the Internet only, reached by HTTPS. A test line is sent first: \
+                         nothing is kept when it is not taken. Audited.",
+                    )
+                    .tag("apps")
+                    .operation_id("sendAppLogs")
+                    .body(body(&["address"], json!({
+                        "address": { "type": "string", "description": "The address the service gives, like `https://otlp.example.com`." },
+                        "headers": { "type": "object", "additionalProperties": { "type": "string", "format": "password" }, "description": "What opens it, by the name of the header." }
+                    }))))
+            .response_json(503, "The server keeps no logs", schema("Problem")),
+            "Where they go from now on",
+            schema("LogDestination"),
+        ))),
+        ("DELETE", "/v1/apps/:id/logs/destination") => missing(ok(
+            app_id(op.summary("No longer sends the logs of an application elsewhere")
+                    .description("What was sent stays there. Audited.")
+                    .tag("apps")
+                    .operation_id("keepAppLogsHere"))
+            .response_json(503, "The server keeps no logs", schema("Problem")),
+            "Where they still go",
+            schema("LogDestination"),
+        )),
+        ("GET", "/v1/server/logs") => ok(
+            op.summary("Where the logs of all the applications are sent")
+                    .description("How many lines went since the server started, and why none goes any more. What \
+                         opens the place is never shown.")
+                    .tag("system")
+                    .operation_id("whereGoAllLogs")
+            .response_json(503, "The server keeps no logs", schema("Problem")),
+            "Where they go, and how it goes",
+            schema("LogDestination"),
+        ),
+        ("PUT", "/v1/server/logs") => invalid(ok(
+            op.summary("Sends the logs of all the applications to a service outside this server")
+                    .description(
+                        "In OpenTelemetry over HTTP (protobuf), as they are written, from now on: `/v1/logs` \
+                         is added to the address when it is not there. On this server, on its network or on the Internet. A test line is sent first: \
+                         nothing is kept when it is not taken. Audited.",
+                    )
+                    .tag("system")
+                    .operation_id("sendAllLogs")
+                    .body(body(&["address"], json!({
+                        "address": { "type": "string", "description": "The address the service gives, like `https://otlp.example.com`." },
+                        "headers": { "type": "object", "additionalProperties": { "type": "string", "format": "password" }, "description": "What opens it, by the name of the header." }
+                    })))
+            .response_json(503, "The server keeps no logs", schema("Problem")),
+            "Where they go from now on",
+            schema("LogDestination"),
+        )),
+        ("DELETE", "/v1/server/logs") => missing(ok(
+            op.summary("No longer sends the logs of all the applications elsewhere")
+                    .description("What was sent stays there. Audited.")
+                    .tag("system")
+                    .operation_id("keepAllLogsHere")
+            .response_json(503, "The server keeps no logs", schema("Problem")),
+            "Where they still go",
+            schema("LogDestination"),
+        )),
         ("GET", "/v1/apps/:id/logs/live") => missing(invalid(
             app_id(
                 op.summary("The logs of an application as it writes them (WebSocket)")
@@ -6780,18 +6990,17 @@ fn describe(method: &str, path: &str) -> Operation {
                 op.summary("Deploys an environment")
                     .description(
                         "`commit`, or the tip of the branch the environment follows (its own, else \
-                         that of the application). Answered at once (202); follow it with the \
+                         that of the application); `rebuild`: built again from the start, even \
+                         when nothing changed in its files. Answered at once (202); follow it with the \
                          `deployment_*` events. The other environments keep running. Audited.",
                     )
                     .tag("apps")
                     .operation_id("deployEnvironment")
                     .body(body(&[], json!({
-                        "commit": { "type": "string", "description": "40 hexadecimal digits." }
+                        "commit": { "type": "string", "description": "40 hexadecimal digits." },
+                        "rebuild": { "type": "boolean", "default": false }
                     })))
-                    .response_json(202, "Asked for", object(&["environment", "commit"], json!({
-                        "environment": { "type": "string" },
-                        "commit": { "type": ["string", "null"] }
-                    }))),
+                    .response_json(202, "Asked for", schema("DeployAsked")),
             )),
         )),
         ("POST", "/v1/apps/:id/environments/:env/scale") => missing(invalid(
@@ -6835,7 +7044,7 @@ fn describe(method: &str, path: &str) -> Operation {
                         "Those named change, the others stay. Whether one is a secret: what \
                          `secret` or `plain` says, or what it is already, or what its name or its \
                          value looks like. A secret set in production is given to every environment \
-                         without its own. They are used from the next deployment, or at once with \
+                         without its own; what the project gives stays in the project. They are used from the next deployment, or at once with \
                          `apply` (the commit that runs, deployed again). Secrets take \
                          `manage_secrets` too. Audited, without the values.",
                     )
@@ -6929,6 +7138,46 @@ fn describe(method: &str, path: &str) -> Operation {
                     .response(204, "Not asked for any more"),
             )),
         ),
+        ("PUT", "/v1/apps/:id/environments/:env/hook") => missing(
+            env_name(app_id(
+                op.summary("Gives the address that deploys an environment")
+                    .description(
+                        "Another service (a CMS, a clock) calls it with a `POST`: the environment is \
+                         built again from the tip of its branch, even when nothing changed in its \
+                         files, and deployed. What is secret in it is said once; the address before \
+                         leads nowhere any more. Audited.",
+                    )
+                    .tag("apps")
+                    .operation_id("addDeployHook")
+                    .response_json(201, "The address", object(&["token", "url", "since"], json!({
+                        "token": { "type": "string", "description": "What follows `/v1/hooks/`; said once." },
+                        "url": { "type": ["string", "null"], "description": "Whole, when `api.public_url` is set." },
+                        "since": date()
+                    }))),
+            )),
+        ),
+        ("DELETE", "/v1/apps/:id/environments/:env/hook") => missing(
+            env_name(app_id(
+                op.summary("Takes back the address that deploys an environment")
+                    .description("It leads nowhere any more. There was none: nothing changes. Audited.")
+                    .tag("apps")
+                    .operation_id("removeDeployHook")
+                    .response(204, "Taken back"),
+            )),
+        ),
+        ("POST", "/v1/hooks/:key") => missing(invalid(
+            op.summary("Deploys the environment of this address")
+                .description(
+                    "The address made by `PUT /v1/apps/:id/environments/:env/hook`: whoever has it \
+                     can only have this environment built again from the tip of its branch, and \
+                     deployed. What is sent is not read. Called while a deployment runs, one more \
+                     follows it, however many times it was called. Audited.",
+                )
+                .tag("apps")
+                .operation_id("callDeployHook")
+                .path_param("key", "What is secret in the address", json!({ "type": "string" }))
+                .response_json(202, "Asked for", schema("DeployAsked")),
+        )),
         ("GET", "/v1/apps/:id/autoscaling") => missing(
             app_id(
                 op.summary("How production scales by itself")
@@ -8358,6 +8607,33 @@ fn describe(method: &str, path: &str) -> Operation {
                     "from": { "type": "string", "description": "`postgresql://user:password@host:5432/name`, or `mysql://…`; `?sslmode=require` for all to be encrypted." }
                 }))),
         )),
+        ("POST", "/v1/organizations/:org/databases/:database/export") => database_asked(
+            op.summary("Has all a database holds written in one file, to be taken away")
+                .description(
+                    "`exported` says when it is there: compressed SQL that any server of its engine reads \
+                     under any name, or, for Valkey and Redis, a file they start on. It goes on meanwhile. \
+                     The file is kept a day, and replaces the one before. Audited.",
+                )
+                .operation_id("exportDatabase"),
+        ),
+        ("POST", "/v1/organizations/:org/databases/:database/export/link") => of_database(
+            op.summary("Gives the address of that file")
+                .description(
+                    "It works for an hour, for whoever has it: a browser, or `curl`. Audited.",
+                )
+                .operation_id("takeDatabaseExport")
+                .response_json(201, "Its address", schema("Download"))
+                .response_json(409, "Nothing is there to be taken", schema("Problem")),
+        ),
+        ("GET", "/v1/downloads/:key") => missing(
+            op.summary("The file of this address")
+                .description("The address made by `POST /v1/organizations/:org/databases/:database/export/link`: whoever has it takes the file.")
+                .tag("databases")
+                .operation_id("download")
+                .path_param("key", "What is secret in the address", json!({ "type": "string" }))
+                .response_json(503, "This server runs no databases", schema("Problem"))
+                .response(200, "The file"),
+        ),
         ("POST", "/v1/organizations/:org/databases/:database/update") => database_asked(invalid(
             op.summary("Gives a database a later version")
                 .description(

@@ -650,6 +650,22 @@ its address and health. It goes when the pull request is closed, or
 With the GitHub App, its address is said in the pull request, in one comment
 kept up to date.
 
+### An address that deploys it
+
+A site whose texts are written elsewhere (Contentful, Strapi, Sanity, WordPress…) reads them when
+it is built: nothing in its repository says that they changed. Give it an address that deploys it,
+in the “Settings” tab of the application or with `hostrix hook shop`, and paste it where the other
+service has its *webhooks*: at each `POST`, the site is built again from the tip of its branch and
+put online.
+
+The address is shown once: another one replaces it, `hostrix hook shop --remove` takes it back.
+Whoever has it can only have this environment built again; what is sent with the call is not read.
+Called ten times while a deployment runs, one follows it.
+
+Such a build starts over: neither the artifact of the same files, nor what the compiler or the
+bundler kept, nor the layers of the image are used again. “Build everything again”, next to
+*Deploy*, or `hostrix deploy shop --rebuild`, does the same by hand.
+
 ## What the project needs
 
 At each deployment, HOSTRIX reads what the project seems to need and proposes
@@ -870,6 +886,14 @@ curl -X PATCH …/v1/apps/shop/environments/production/variables -d '{"set": {"L
   the secrets.
 - **Each environment has its own** plain variables; a secret set in production is
   given to the others too, unless they have one of the same name.
+- **Shared by a project**: what several applications need (the address of an API,
+  the key of a mail service) is written once for the project, and given to all of
+  its applications, those to come too: *the whole project* in the same tab,
+  `hostrix env shop --project set API_URL=https://api.shop.com` or
+  `PATCH /v1/organizations/:org/projects/:project/variables`. What an application
+  has of its own, in `hostrix.toml` or here, is given in its place. With `--apply`,
+  all those that run are deployed again. An application that leaves the project
+  keeps those it runs with.
 - **When**: at the next deployment, or at once with `--apply` ("Save and
   apply"): the commit that runs is deployed again.
 - `PORT`, `HOST` and `HOSTRIX_*` are set by HOSTRIX: refused, or left aside in a
@@ -943,6 +967,26 @@ without a tag are removed after each deployment.
 - `GET /v1/apps/:id/usage`: what the application used over the last days
   (see below).
 - In the dashboard, the same, on a phone too.
+
+### Logs sent elsewhere
+
+The journals of the server are rotated, and go with it. To keep them longer, or search them
+with the rest, HOSTRIX sends each line as it is written to a service of logs that takes
+OpenTelemetry over HTTP: Grafana, Datadog, a collector of your own…
+
+- Those of an application: *Logs → Send them elsewhere*, `hostrix logs-to ADDRESS --app APP
+  --header NAME=VALUE`, or `PUT /v1/apps/:id/logs/destination` with
+  `{"address": "https://…", "headers": {"authorization": "…"}}`. Its address is on the Internet, in `https://`.
+- Those of all the applications: the page *The server*, `hostrix logs-to ADDRESS`, or `PUT
+  /v1/server/logs`; this one may be on the network of the server. A line goes to both.
+- The service gives the address (`/v1/logs` is added when it is missing) and the header that opens
+  it (`authorization`, `dd-api-key` for Datadog…). A test line is sent first: nothing is kept if it is refused.
+- Each line comes with the name of the application (`service.name`), its instance
+  (`service.instance.id`) and its time. The secrets are hidden in it as they are here.
+- A service that no longer answers is asked again, at most every five minutes: what it misses waits
+  in the journals, as long as they are kept, and goes in order. The page says since when nothing goes, and why.
+- The headers are never shown again; they are kept in `secrets/log-places.json`, for `hostrixd`
+  alone, and go in the sealed backups.
 
 ### Requests, as the proxy sees them
 

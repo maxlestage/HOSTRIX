@@ -502,12 +502,18 @@ async fn client_with_every_role() -> (tempfile::TempDir, TestClient, Vec<(Role, 
 }
 
 async fn state_with_every_role() -> (tempfile::TempDir, ApiState, Vec<(Role, String)>) {
+    state_with_every_role_at(ManualClock::default()).await
+}
+
+async fn state_with_every_role_at(
+    clock: ManualClock,
+) -> (tempfile::TempDir, ApiState, Vec<(Role, String)>) {
     let dir = tempfile::tempdir().unwrap();
     let mut o = DatabaseOptions::new(dir.path().join("db"), dir.path().join("key"));
     o.sync = false;
     let db = Database::open(o).unwrap();
     migrations::migrate(&db).await.unwrap();
-    let stores = Stores::new(Arc::new(db), Arc::new(ManualClock::default()));
+    let stores = Stores::new(Arc::new(db), Arc::new(clock));
     let mut state = ApiState::new(stores);
     // A few hundred requests from one address: above the default limit.
     state.rate_limit = (10_000, 10_000);
@@ -4384,6 +4390,120 @@ async fn an_application_is_backed_up_as_asked() {
     assert_eq!(res.status(), 503);
 }
 
+/// A service of logs in memory: it takes what `opened` opens.
+#[derive(Debug, Default)]
+struct LogService {
+    apps: std::sync::Mutex<std::collections::HashMap<hostrix_core::id::AppId, String>>,
+    got: std::sync::Mutex<Vec<(String, bool)>>,
+}
+
+#[async_trait::async_trait]
+impl hostrix_logs::elsewhere::Sender for LogService {
+    async fn send(
+        &self,
+        place: &hostrix_logs::elsewhere::Place,
+        outside: bool,
+        _: Vec<u8>,
+    ) -> Result<(), hostrix_logs::elsewhere::Refused> {
+        if place.headers.get("x-key").map(String::as_str) != Some("opened") {
+            let why = "it answers 401".to_owned();
+            return Err(hostrix_logs::elsewhere::Refused::Later(why));
+        }
+        self.got.lock().unwrap().push((place.url.clone(), outside));
+        Ok(())
+    }
+}
+
+#[async_trait::async_trait]
+impl hostrix_logs::elsewhere::Named for LogService {
+    async fn names(
+        &self,
+    ) -> HostrixResult<std::collections::HashMap<hostrix_core::id::AppId, String>> {
+        Ok(self.apps.lock().unwrap().clone())
+    }
+}
+
+#[tokio::test]
+async fn logs_go_elsewhere_for_who_may_send_them() {
+    use hostrix_database::stores::NewApp;
+
+    let (dir, mut state, tokens) = state_with_every_role().await;
+    let stores = state.stores.clone();
+    let shop = stores.apps().create(NewApp::new("shop")).await.unwrap();
+    let service = Arc::new(LogService::default());
+    let logs = hostrix_logs::LogStore::new(dir.path().join("logs"));
+    let keys = dir.path().join("keys");
+    let elsewhere = hostrix_logs::elsewhere::Elsewhere::open(
+        logs.clone(),
+        &keys,
+        service.clone(),
+        service.clone(),
+    );
+    let elsewhere = Arc::new(elsewhere.unwrap());
+    state.elsewhere = Some(Arc::clone(&elsewhere));
+    let client = TestClient::new(app(state));
+    let of = |role: Role| {
+        let (_, token) = tokens.iter().find(|(one, _)| *one == role).unwrap();
+        token.clone()
+    };
+    let (viewer, admin) = (of(Role::Viewer), of(Role::Admin));
+    let own = "/v1/apps/shop/logs/destination";
+    let all = "/v1/server/logs";
+    let put = |path: &'static str, who: &str, address: &str, key: &str| {
+        let body = serde_json::json!({ "address": address, "headers": { "X-Key": key } });
+        client.put(path).header("authorization", who).json(&body)
+    };
+    let address = "https://otlp.example.com/in?team=7";
+    assert_eq!(put(own, &viewer, address, "opened").await.status(), 403);
+    assert_eq!(put(all, &viewer, address, "opened").await.status(), 403);
+    let refused = put(own, &admin, address, "wrong").await;
+    assert_eq!(refused.status(), 400);
+    assert!(refused.text().contains("401"));
+    // An application reaches no network but the Internet.
+    let near = "http://127.0.0.1:4318";
+    assert_eq!(put(own, &admin, near, "opened").await.status(), 400);
+
+    assert_eq!(put(own, &admin, address, "opened").await.status(), 200);
+    assert_eq!(put(all, &admin, near, "opened").await.status(), 200);
+    let kept = service.got.lock().unwrap().clone();
+    let at = |url: &str, outside| (url.to_owned(), outside);
+    let own_url = "https://otlp.example.com/in/v1/logs?team=7";
+    assert_eq!(
+        kept,
+        [
+            at(own_url, true),
+            at("http://127.0.0.1:4318/v1/logs", false)
+        ]
+    );
+
+    // Who reads the logs knows where they go, not what opens it.
+    (service.apps.lock().unwrap()).insert(shop.id, shop.name.clone());
+    logs.append(shop.id, None, &["ready".to_owned()]).unwrap();
+    assert_eq!(elsewhere.pass().await.unwrap(), 2);
+    let seen = client.get(own).header("authorization", &viewer).await;
+    assert!(!seen.text().contains("opened") && !seen.text().contains("team"));
+    let seen: Value = seen.json();
+    assert_eq!(seen["to"]["address"], "https://otlp.example.com/in/v1/logs");
+    assert_eq!(seen["to"]["headers"], serde_json::json!(["x-key"]));
+    assert_eq!(
+        (&seen["to"]["sent"], &seen["all_to"]),
+        (&1.into(), &"127.0.0.1".into())
+    );
+    let of_all = client.get(all).header("authorization", &viewer).await;
+    assert_eq!(of_all.status(), 403);
+
+    for (path, status) in [(own, 200), (own, 404), (all, 200), (all, 404)] {
+        let gone = client.delete(path).header("authorization", &admin).await;
+        assert_eq!(gone.status(), status, "{path}");
+    }
+    let trail = stores.audit().list(&Default::default()).await.unwrap();
+    let trail = format!("{trail:?}");
+    assert!(!trail.contains("opened") && !trail.contains("team=7"));
+    for action in ["logs.destination\"", "logs.destination.remove"] {
+        assert_eq!(trail.matches(action).count(), 2, "{action}");
+    }
+}
+
 #[tokio::test]
 async fn logs_are_searched_and_followed() {
     use hostrix_database::stores::NewApp;
@@ -5643,8 +5763,31 @@ async fn environments_are_added_changed_deployed_and_deleted() {
     assert_eq!(asked.len(), 2);
     assert!(matches!(
         &asked[1].kind,
-        EventKind::DeployRequested { environment, commit: Some(_) } if environment == "staging"
+        EventKind::DeployRequested { environment, commit: Some(_), .. } if environment == "staging"
     ));
+
+    // By the address another service has: all of it built again.
+    let made: Value = client
+        .put("/v1/apps/shop/environments/staging/hook")
+        .header("authorization", &token)
+        .await
+        .json();
+    let at = format!("/v1/hooks/{}", made["token"].as_str().unwrap());
+    // Whatever that service says of it, in its own way.
+    let called = client
+        .post(&at)
+        .header("content-type", "application/vnd.cms.v1+json")
+        .body("../../<script> not json ".repeat(100_000))
+        .await;
+    assert_eq!(called.status(), 202, "{}", called.text());
+    let asked = bus.history(&Filter::all().app(app_id).kind("deploy_requested"));
+    let last = EventKind::DeployRequested {
+        environment: "staging".into(),
+        commit: None,
+        rebuild: true,
+        hook: true,
+    };
+    assert_eq!(asked[2].kind, last);
 
     // Bounds, then scaled within them.
     let bounds = client
@@ -7697,6 +7840,31 @@ mod organizations {
         assert_eq!(w.status("DELETE", lock, ana, none).await, 204);
         let (_, seen) = w.get("/v1/apps/store", ana).await;
         assert_eq!(seen["environments"][0]["locked_since"], Value::Null);
+
+        // The address that deploys it: shown once, another replaces it, and
+        // whoever has it does nothing else.
+        let hook = "/v1/apps/store/environments/production/hook";
+        let none = serde_json::json!({});
+        let (status, first) = w.call("PUT", hook, ana, none.clone()).await;
+        assert_eq!(status, 201, "{first}");
+        let (_, second) = w.call("PUT", hook, ana, none.clone()).await;
+        let at = |made: &Value| format!("/v1/hooks/{}", made["token"].as_str().unwrap());
+        for (path, status) in [
+            (at(&first), 404),
+            ("/v1/hooks/hxd_nothing".to_owned(), 404),
+            // It has no repository yet, and says so.
+            (at(&second), 400),
+        ] {
+            let called = w.client.post(&path).body("not { json").await;
+            assert_eq!(called.status(), status, "{path}");
+        }
+        let (_, seen) = w.get("/v1/apps/store/environments", ana).await;
+        assert_eq!(seen[0]["hook"]["since"], second["since"]);
+        assert!(seen[0]["hook"]["used_at"].is_string(), "{seen}");
+        assert!(!seen.to_string().contains("hxd_"), "{seen}");
+        assert_eq!(w.status("DELETE", hook, ana, none.clone()).await, 204);
+        assert_eq!(w.status("DELETE", hook, ana, none).await, 204);
+        assert_eq!(w.client.post(&at(&second)).await.status(), 404);
 
         // No environment of its applications above two instances.
         let bounds = "/v1/apps/store/environments/production/bounds";
@@ -10038,13 +10206,15 @@ mod variables {
         _dir: tempfile::TempDir,
         stores: Stores,
         events: Arc<EventBus>,
+        clock: ManualClock,
         client: TestClient,
         tokens: Vec<(Role, String)>,
     }
 
     impl Setup {
         async fn new() -> Self {
-            let (dir, mut state, tokens) = state_with_every_role().await;
+            let clock = ManualClock::default();
+            let (dir, mut state, tokens) = state_with_every_role_at(clock.clone()).await;
             let keys = hostrix_secrets::Keyring::open(&dir.path().join("vault")).unwrap();
             state.secrets = Some(hostrix_secrets::Vault::new(state.stores.clone(), keys));
             let (stores, events) = (state.stores.clone(), Arc::clone(&state.events));
@@ -10057,6 +10227,7 @@ mod variables {
                 _dir: dir,
                 stores,
                 events,
+                clock,
                 client: TestClient::new(app(state)),
                 tokens,
             }
@@ -10188,15 +10359,13 @@ mod variables {
         assert_eq!(said(&answer), ["API_TOKEN^", "LOG_LEVEL=debug"]);
     }
 
-    #[tokio::test]
-    async fn what_runs_is_deployed_again_when_asked() {
-        let s = Setup::new().await;
-        let shop = s.stores.apps().by_name("shop").await.unwrap();
-        let production = s.stores.environments().named(shop.id, "production").await;
+    /// `app` runs in production, given `env` and `secrets`.
+    async fn runs(stores: &Stores, app: AppId, env: Value, secrets: Value) {
+        let production = stores.environments().named(app, "production").await;
         let production = production.unwrap();
-        let build = s.stores.builds().create(shop.id, &"a".repeat(40)).await;
+        let build = stores.builds().create(app, &"a".repeat(40)).await;
         let build = build.unwrap().id;
-        s.stores.builds().start(build).await.unwrap();
+        stores.builds().start(build).await.unwrap();
         let artifact = hostrix_contracts::model::Artifact {
             build,
             location: "hostrix/shop:1".into(),
@@ -10204,19 +10373,30 @@ mod variables {
             mode: hostrix_contracts::model::ExecutionMode::Container,
             start_command: None,
         };
-        s.stores
-            .builds()
-            .finish(build, Ok(&artifact))
-            .await
-            .unwrap();
-        let releases = s.stores.releases();
-        let release = releases.create(production.id, build, &json!({})).await;
-        let environments = s.stores.environments();
+        stores.builds().finish(build, Ok(&artifact)).await.unwrap();
+        let config = json!({
+            "schema": 1, "artifact": artifact, "mode": "container", "mode_decided_by": "server",
+            "mode_reasons": [], "stack": "docker", "framework": null, "port": null,
+            "instances": 1, "health": null, "limits": { "memory_mib": null, "cpu_millis": null },
+            "env": env, "secrets": secrets, "volumes": [], "commit": "a".repeat(40),
+            "branch": null,
+        });
+        hostrix_release::ReleaseConfig::parse(&config.to_string()).unwrap();
+        let releases = stores.releases();
+        let release = releases.create(production.id, build, &config).await;
+        let environments = stores.environments();
         let release = release.unwrap().id;
         environments
             .set_current_release(production.id, release)
             .await
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn what_runs_is_deployed_again_when_asked() {
+        let s = Setup::new().await;
+        let shop = s.stores.apps().by_name("shop").await.unwrap();
+        runs(&s.stores, shop.id, json!({}), json!([])).await;
         assert_eq!(s.get(PATH).await["pending"], false);
 
         let answer = s
@@ -10228,6 +10408,109 @@ mod variables {
             panic!("{asked:?}");
         };
         assert_eq!(commit.as_deref(), Some("a".repeat(40).as_str()));
+    }
+
+    #[tokio::test]
+    async fn a_project_gives_variables_to_all_its_applications() {
+        const SHARED: &str = "/v1/organizations/acme/projects/web/variables";
+        let s = Setup::new().await;
+        let organizations = s.stores.organizations();
+        let acme = organizations.create("acme", "Acme", None).await.unwrap();
+        let web = organizations.create_project(acme.id, "web", None).await;
+        let web = web.unwrap().id;
+        let shop = s.stores.apps().by_name("shop").await.unwrap().id;
+        let mut api = NewApp::new("api");
+        api.repository = Some("max/api".into());
+        let api = s.stores.apps().create(api).await.unwrap().id;
+        for app in [shop, api] {
+            organizations.put(app, Some(web)).await.unwrap();
+        }
+        let empty = json!({
+            "project": "web", "variables": [], "apps": ["shop", "api"], "pending": false,
+        });
+        assert_eq!(s.get(SHARED).await, empty);
+
+        let body = json!({ "set": {
+            "API_URL": "https://api.shop.com", "MAIL_TOKEN": "tok-mail", "REGION": "eu",
+        } });
+        let answer = s.done(SHARED, body).await;
+        let all = ["API_URL=https://api.shop.com", "MAIL_TOKEN*", "REGION=eu"];
+        assert_eq!(said(&answer), all);
+        for path in [PATH, STAGING] {
+            let seen = s.get(path).await;
+            assert_eq!(said(&seen), all);
+            let list = seen["variables"].as_array().unwrap().iter();
+            assert!(list.into_iter().all(|one| one["shared"] == true));
+        }
+        // Its own, there: as secret as that of the project.
+        let answer = s
+            .done(
+                PATH,
+                json!({ "set": { "REGION": "fr", "MAIL_TOKEN": "tok-own" } }),
+            )
+            .await;
+        assert_eq!(said(&answer)[1..], ["MAIL_TOKEN*", "REGION=fr"]);
+        assert_eq!(answer["variables"][2]["shared"], false);
+        let theirs = s
+            .get("/v1/apps/api/environments/production/variables")
+            .await;
+        assert_eq!(said(&theirs), all);
+        let (status, _) = s
+            .change(Role::Developer, PATH, json!({ "unset": ["API_URL"] }))
+            .await;
+        assert_eq!(status, 409, "it is the project's");
+        let answer = s
+            .done(PATH, json!({ "unset": ["REGION", "MAIL_TOKEN"] }))
+            .await;
+        assert_eq!(said(&answer), all, "that of the project again");
+
+        // All those that run are deployed again.
+        runs(
+            &s.stores,
+            shop,
+            json!({ "API_URL": "https://api.shop.com" }),
+            json!(["MAIL_TOKEN"]),
+        )
+        .await;
+        assert_eq!(s.get(SHARED).await["pending"], false);
+        s.clock.advance(std::time::Duration::from_secs(1));
+        let answer = s
+            .done(SHARED, json!({ "unset": ["REGION"], "apply": true }))
+            .await;
+        assert_eq!(answer["pending"], true, "until it is deployed: {answer}");
+        assert_eq!(s.get(PATH).await["pending"], true);
+        let asked = s.events.history(&Filter::all().kind("deploy_requested"));
+        assert_eq!(asked.len(), 1, "the other runs nowhere: {asked:?}");
+        assert_eq!(asked[0].app, Some(shop));
+
+        // Out of the project, it keeps what it runs with.
+        let owner = s.token(Role::Owner);
+        let out = s.client.delete("/v1/apps/shop/project");
+        let out = out.header("authorization", owner).await;
+        assert_eq!(out.status(), 204, "{}", out.text());
+        let kept = s.get(PATH).await;
+        assert_eq!(said(&kept), all[..2]);
+        assert_eq!(kept["variables"][0]["shared"], false);
+
+        for (expected, role, body) in [
+            (400, Role::Developer, json!({})),
+            (400, Role::Developer, json!({ "set": { "PORT": "1" } })),
+            (404, Role::Developer, json!({ "unset": ["NOPE"] })),
+            (
+                409,
+                Role::Developer,
+                json!({ "set": { "MAIL_TOKEN": "x" }, "plain": ["MAIL_TOKEN"] }),
+            ),
+            (403, Role::Viewer, json!({ "set": { "A": "1" } })),
+            (403, Role::Guest, json!({ "set": { "A": "1" } })),
+        ] {
+            let (status, answer) = s.change(role, SHARED, body.clone()).await;
+            assert_eq!(status, expected, "{role:?} {body}: {answer}");
+        }
+        let log = s.stores.audit().list(&Default::default()).await.unwrap();
+        let noted = log.iter().filter(|e| e.action == "project.variables");
+        assert_eq!(noted.count(), 2);
+        assert!(log.iter().all(|e| !e.details.contains("tok-")));
     }
 
     #[tokio::test]
@@ -11922,6 +12205,40 @@ mod machines {
         );
         let (_, log) = w.get("/v1/audit", admin).await;
         assert!(!log.to_string().contains("hidden"));
+
+        // Taken away, by who may read its address: a file, at an address
+        // of its own.
+        let export = format!("{path}/export");
+        let link = format!("{export}/link");
+        assert_eq!(w.status("POST", &link, developer, Value::Null).await, 409);
+        assert_eq!(w.status("POST", &export, guest, Value::Null).await, 403);
+        let (status, one) = w.call("POST", &export, developer, Value::Null).await;
+        assert_eq!(status, 202, "{one}");
+        documented::conforms(&doc, "POST", &format!("{route}/export"), 202, &one);
+        let bytes = loop {
+            let (_, one) = w.get(path, developer).await;
+            documented::conforms(&doc, "GET", route, 200, &one);
+            if let Some(bytes) = one["exported"]["bytes"].as_u64() {
+                break bytes;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        };
+        let (status, file) = w.call("POST", &link, developer, Value::Null).await;
+        assert_eq!((status, &file["name"]), (201, &"shop-db.sql.gz".into()));
+        documented::conforms(&doc, "POST", &format!("{route}/export/link"), 201, &file);
+        let at = file["path"].as_str().unwrap();
+        for _ in 0..2 {
+            let took = w.client.get(at).await;
+            assert_eq!(took.status(), 200);
+            assert_eq!(took.bytes().len() as u64, bytes);
+            let said = took.headers()["content-disposition"].to_str().unwrap();
+            assert_eq!(said, "attachment; filename=\"shop-db.sql.gz\"");
+        }
+        let (status, other) = w.get("/v1/downloads/hxf_other", developer).await;
+        assert_eq!(status, 404);
+        assert!(!other.to_string().contains("hxf_"));
+        let (_, log) = w.get("/v1/audit", admin).await;
+        assert!(!log.to_string().contains("hxf_"));
 
         // Backed up, then put back: by who may remove it, its name said.
         let backups = format!("{path}/backups");

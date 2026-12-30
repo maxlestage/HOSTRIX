@@ -13,7 +13,11 @@
 //! - **searched** ([`LogStore::search`]): by text, instance, period, the
 //!   last ones by default, the compressed ones included;
 //! - **followed live** ([`LogStore::follow`]): the lines after a number,
-//!   waiting for them when there are none yet (long polling).
+//!   waiting for them when there are none yet (long polling);
+//! - **sent elsewhere** ([`elsewhere`]): to a service of logs, as they are
+//!   written.
+
+pub mod elsewhere;
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
@@ -97,22 +101,111 @@ impl std::fmt::Debug for LogStore {
     }
 }
 
-fn read_lines(path: &Path) -> HostrixResult<Vec<LogLine>> {
-    let file = match std::fs::File::open(path) {
-        Ok(file) => file,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(e.into()),
-    };
-    let reader: Box<dyn Read> = if path.extension().is_some_and(|e| e == "gz") {
-        Box::new(flate2::read::GzDecoder::new(file))
-    } else {
-        Box::new(file)
-    };
-    Ok(BufReader::new(reader)
-        .lines()
-        .map_while(Result::ok)
-        .filter_map(|l| serde_json::from_str(&l).ok())
-        .collect())
+/// A journal, opened: it stays whole for who reads it, even set aside or
+/// forgotten meanwhile.
+struct Journal {
+    file: std::fs::File,
+    compressed: bool,
+}
+
+impl Journal {
+    fn open(path: &Path) -> HostrixResult<Option<Self>> {
+        match std::fs::File::open(path) {
+            Ok(file) => Ok(Some(Self {
+                file,
+                compressed: path.extension().is_some_and(|e| e == "gz"),
+            })),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// Its lines numbered after `after`, in order, as long as `take` goes on;
+    /// whether it did to the end.
+    fn after(mut self, after: u64, mut take: impl FnMut(LogLine) -> bool) -> HostrixResult<bool> {
+        let reader: Box<dyn Read> = if self.compressed {
+            Box::new(flate2::read::GzDecoder::new(self.file))
+        } else {
+            let from = near(&mut self.file, after)?;
+            self.file.seek(SeekFrom::Start(from))?;
+            Box::new(self.file)
+        };
+        let lines = BufReader::new(reader).lines().map_while(Result::ok);
+        let mut lines = lines
+            .filter_map(|line| serde_json::from_str::<LogLine>(&line).ok())
+            .filter(|line| line.seq > after);
+        Ok(lines.all(&mut take))
+    }
+
+    /// Its lines, the last first, as long as `take` goes on; whether it did
+    /// to the beginning.
+    fn back(mut self, mut take: impl FnMut(LogLine) -> bool) -> HostrixResult<bool> {
+        if self.compressed {
+            let mut lines = Vec::new();
+            self.after(0, |line| {
+                lines.push(line);
+                true
+            })?;
+            return Ok(lines.into_iter().rev().all(take));
+        }
+        let mut before = self.file.metadata()?.len();
+        // What was read of a line whose start was not.
+        let mut end: Vec<u8> = Vec::new();
+        while before > 0 {
+            let size = before.min(BLOCK);
+            before -= size;
+            self.file.seek(SeekFrom::Start(before))?;
+            let mut block = Vec::new();
+            let mut part = Read::by_ref(&mut self.file).take(size);
+            part.read_to_end(&mut block)?;
+            block.append(&mut end);
+            let mut whole = &block[..];
+            if before > 0 {
+                let Some(first) = block.iter().position(|b| *b == b'\n') else {
+                    end = block;
+                    continue;
+                };
+                end = block[..first].to_vec();
+                whole = &block[first + 1..];
+            }
+            let lines = whole.rsplit(|b| *b == b'\n');
+            let mut lines = lines.filter_map(|line| serde_json::from_slice(line).ok());
+            if !lines.all(&mut take) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+}
+
+/// How much of a journal is read at once, when it is not read whole.
+const BLOCK: u64 = 64 * 1024;
+
+/// A place in `file`, a journal, before the first line numbered after
+/// `after`, and not far from it.
+fn near(file: &mut std::fs::File, after: u64) -> std::io::Result<u64> {
+    let (mut low, mut high) = (0, file.metadata()?.len());
+    while high - low > BLOCK {
+        let middle = low + (high - low) / 2;
+        file.seek(SeekFrom::Start(middle))?;
+        let mut reader = BufReader::new(Read::by_ref(file));
+        let mut cut = Vec::new();
+        let start = middle + reader.read_until(b'\n', &mut cut)? as u64;
+        let mut line = Vec::new();
+        if start < high {
+            reader.read_until(b'\n', &mut line)?;
+        }
+        match serde_json::from_slice::<LogLine>(&line) {
+            Ok(line) if line.seq <= after => low = start,
+            _ => high = middle,
+        }
+    }
+    Ok(low)
+}
+
+/// The number of the last line of a journal set aside, which is its name.
+fn last_of(path: &Path) -> Option<u64> {
+    path.file_name()?.to_str()?.split('.').next()?.parse().ok()
 }
 
 impl LogStore {
@@ -156,16 +249,18 @@ impl LogStore {
         self.dir.join(app.to_string())
     }
 
-    /// The compressed journals of `app`, the oldest first.
+    /// The journals of `app` set aside, the oldest first.
     fn rotated(&self, app: AppId) -> Vec<PathBuf> {
         let mut files: Vec<PathBuf> = std::fs::read_dir(self.folder(app))
             .into_iter()
             .flatten()
             .flatten()
             .map(|e| e.path())
-            .filter(|p| p.extension().is_some_and(|e| e == "gz"))
+            .filter(|p| last_of(p).is_some())
             .collect();
+        // `N.log`, then `N.log.gz`: until it is whole, the first is there too.
         files.sort();
+        files.dedup_by_key(|path| last_of(path));
         files
     }
 
@@ -174,11 +269,19 @@ impl LogStore {
         if let std::collections::hash_map::Entry::Vacant(entry) = apps.entry(app) {
             // Numbers go on from the last line kept.
             let current = self.folder(app).join("current.log");
-            let mut seq = read_lines(&current)?.last().map_or(0, |l| l.seq);
-            if seq == 0
-                && let Some(last) = self.rotated(app).last()
-            {
-                seq = read_lines(last)?.last().map_or(0, |l| l.seq);
+            let mut seq = 0;
+            if let Some(journal) = Journal::open(&current)? {
+                journal.back(|line| {
+                    seq = line.seq;
+                    false
+                })?;
+            }
+            if seq == 0 {
+                seq = self
+                    .rotated(app)
+                    .last()
+                    .and_then(|p| last_of(p))
+                    .unwrap_or(0);
             }
             let size = std::fs::metadata(&current).map_or(0, |m| m.len());
             entry.insert(AppLog {
@@ -276,25 +379,60 @@ impl LogStore {
     pub fn search(&self, app: AppId, query: &Query) -> HostrixResult<Vec<LogLine>> {
         let limit = query.limit.unwrap_or(200).clamp(1, MAX_LINES);
         let lowered = query.text.as_ref().map(|t| t.to_lowercase());
-        let mut files = self.rotated(app);
-        files.push(self.folder(app).join("current.log"));
-        let mut found: std::collections::VecDeque<LogLine> = std::collections::VecDeque::new();
-        for file in files {
-            for line in read_lines(&file)? {
-                if !query.matches(&line, lowered.as_deref()) {
-                    continue;
-                }
-                found.push_back(line);
-                if found.len() > limit {
-                    if query.after.is_some() {
-                        found.pop_back();
-                        return Ok(found.into());
+        // Opened before the others are listed: set aside meanwhile, its lines
+        // are met twice rather than never.
+        let current = Journal::open(&self.folder(app).join("current.log"))?;
+        let mut aside = self.rotated(app);
+        let mut found: Vec<LogLine> = Vec::new();
+        if let Some(after) = query.after {
+            let mut last = after;
+            let mut take = |line: LogLine| {
+                if line.seq > last {
+                    last = line.seq;
+                    if query.matches(&line, lowered.as_deref()) {
+                        found.push(line);
                     }
-                    found.pop_front();
+                }
+                found.len() < limit
+            };
+            aside.retain(|path| last_of(path).is_some_and(|last| last > after));
+            for path in aside {
+                if let Some(journal) = Journal::open(&path)?
+                    && !journal.after(after, &mut take)?
+                {
+                    return Ok(found);
                 }
             }
+            if let Some(journal) = current {
+                journal.after(after, &mut take)?;
+            }
+            return Ok(found);
         }
-        Ok(found.into())
+        // From the last: most of the time, nothing else is read.
+        let mut first = u64::MAX;
+        let mut take = |line: LogLine| {
+            if query.since.is_some_and(|since| line.at < since) {
+                return false;
+            }
+            if line.seq < first {
+                first = line.seq;
+                if query.matches(&line, lowered.as_deref()) {
+                    found.push(line);
+                }
+            }
+            found.len() < limit
+        };
+        let mut more = match current {
+            Some(journal) => journal.back(&mut take)?,
+            None => true,
+        };
+        while more && let Some(path) = aside.pop() {
+            if let Some(journal) = Journal::open(&path)? {
+                more = journal.back(&mut take)?;
+            }
+        }
+        found.reverse();
+        Ok(found)
     }
 
     /// The lines of `app` after `after`; when there are none yet, waits up
@@ -333,6 +471,11 @@ impl LogStore {
             }
             _ => Ok(Vec::new()),
         }
+    }
+
+    /// The number of the last line of `app`; 0 without any.
+    pub fn last(&self, app: AppId) -> HostrixResult<u64> {
+        self.with_app(app, |log| log.seq)
     }
 
     /// Forgets the logs of `app` (it is deleted).

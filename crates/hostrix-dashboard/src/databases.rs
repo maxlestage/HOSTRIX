@@ -96,6 +96,9 @@ pub struct Database {
     /// The last time it went to another version, or was to.
     #[serde(default)]
     pub updated: Option<Updated>,
+    /// All it held, in one file to be taken away.
+    #[serde(default)]
+    pub exported: Option<Exported>,
     /// On how many other servers a copy is to follow it.
     #[serde(default)]
     pub standbys: u32,
@@ -105,6 +108,24 @@ pub struct Database {
     /// The last time one took its place, or was to.
     #[serde(default)]
     pub switched: Option<Switched>,
+}
+
+/// All it held, in one file to be taken away.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Exported {
+    /// When it was asked.
+    pub at: String,
+    /// Its size, once it is there.
+    pub bytes: Option<u64>,
+    /// Why it is not.
+    pub error: Option<String>,
+}
+
+/// The address of a file.
+#[derive(Deserialize)]
+struct Download {
+    path: String,
+    url: Option<String>,
 }
 
 /// A copy of a database that follows it on another server.
@@ -198,8 +219,17 @@ fn instant(typed: &str) -> Option<String> {
 }
 
 impl Database {
+    /// Whether what it holds is being written in a file.
+    fn exporting(&self) -> bool {
+        let one = self.exported.as_ref();
+        one.is_some_and(|it| it.bytes.is_none() && it.error.is_none())
+    }
+
     /// Whether nothing is on its way.
     fn settled(&self) -> bool {
+        if self.exporting() {
+            return false;
+        }
         match self.state.as_str() {
             "active" => self.ready == (self.power == "on") && self.importing.is_none(),
             state => state == "failed",
@@ -468,6 +498,13 @@ impl Dashboard {
         self.change_database("POST", &what, Some(body));
     }
 
+    /// Asks for the file of what one holds.
+    pub fn take_database_file(&mut self, name: &str) {
+        self.said = None;
+        let path = self.of_databases(&format!("/{}/export/link", model::encode(name)));
+        self.ask(Key::DatabaseFile, "POST", path, None);
+    }
+
     /// Has the one chosen take what the database at the address typed holds.
     pub fn import_database(&mut self) {
         let Some((name, from)) = &self.databases.form.importing else {
@@ -537,6 +574,19 @@ impl Dashboard {
                     _ => {}
                 }
             }
+            Key::DatabaseFile => match parse::<Download>(answer) {
+                Load::Loaded(file) => {
+                    let base = self.platform.address().unwrap_or_default();
+                    let whole = format!("{}{}", base.trim_end_matches('/'), file.path);
+                    self.to_open = Some(if base.is_empty() {
+                        file.url.unwrap_or(whole)
+                    } else {
+                        whole
+                    });
+                }
+                Load::Failed(why) => self.said = Some((false, why)),
+                _ => {}
+            },
             Key::DatabaseChanged => {
                 self.databases.form.sending = false;
                 match answer {
@@ -730,6 +780,7 @@ fn one(d: &mut Dashboard, ui: &mut egui::Ui, database: &Database) {
         ui.label(RichText::new(text).color(red()));
     }
     arriving(ui, database);
+    leaving(d, ui, database);
     if following(d, ui, database) || database.state == "deleting" {
         return;
     }
@@ -851,6 +902,29 @@ fn one(d: &mut Dashboard, ui: &mut egui::Ui, database: &Database) {
     }
 }
 
+/// What was taken out of one, for its owner.
+fn leaving(d: &mut Dashboard, ui: &mut egui::Ui, database: &Database) {
+    let Some(it) = &database.exported else { return };
+    match (it.bytes, &it.error) {
+        (Some(bytes), _) => {
+            let (at, size) = (day_time(&it.at), model::bytes(bytes));
+            let text = fill(t("All it held on {} (UTC): {}, kept a day"), &[&at, &size]);
+            ui.label(RichText::new(text).color(muted()));
+            if ui.button(t("Download")).clicked() {
+                d.take_database_file(&database.name);
+            }
+        }
+        (None, Some(why)) => {
+            let text = fill(t("Its data was not taken out: {}"), &[why]);
+            ui.label(RichText::new(text).color(red()));
+        }
+        (None, None) => {
+            let text = t("All it holds is being written in a file.");
+            ui.label(RichText::new(text).color(amber()));
+        }
+    }
+}
+
 /// What one takes from another, hosted elsewhere.
 fn arriving(ui: &mut egui::Ui, database: &Database) {
     if let Some(from) = &database.importing {
@@ -961,6 +1035,10 @@ fn buttons(d: &mut Dashboard, ui: &mut egui::Ui, database: &Database) {
         }
         if database.ready && ui.button(t("Back it up now")).clicked() {
             d.ask_of_database(name, "backups");
+        }
+        let export = egui::Button::new(t("Take its data away"));
+        if database.ready && ui.add_enabled(!database.exporting(), export).clicked() {
+            d.ask_of_database(name, "export");
         }
         for version in &database.newer {
             let label = fill(t("Update to {}"), &[version]);

@@ -139,6 +139,14 @@ ids! {
     ApiTokenId => "tok",
 }
 
+impl ProjectId {
+    /// What the secrets that a project gives to all its applications are kept
+    /// under: an application that is none.
+    pub const fn vault(&self) -> AppId {
+        AppId::from_uuid(*self.as_uuid())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

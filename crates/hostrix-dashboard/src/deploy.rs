@@ -87,6 +87,8 @@ pub struct Acting {
     pub environment: String,
     /// What is about to be done.
     pub act: Option<Act>,
+    /// Built again from the start.
+    pub rebuild: bool,
     /// The releases.
     pub releases: Load<Vec<Release>>,
     /// The version to go back to.
@@ -117,7 +119,8 @@ impl Dashboard {
                 self.acting.scale = Default::default();
                 self.estimate();
             }
-            Act::Deploy | Act::Restart => {}
+            Act::Deploy => self.acting.rebuild = false,
+            Act::Restart => {}
         }
     }
 
@@ -165,7 +168,7 @@ impl Dashboard {
         let (path, body) = match act {
             Act::Deploy => (
                 format!("/v1/apps/{app}/environments/{environment}/deploy"),
-                Some(serde_json::json!({})),
+                Some(serde_json::json!({ "rebuild": self.acting.rebuild })),
             ),
             Act::Restart => (
                 format!("/v1/apps/{app}/restart{}", self.of_place('?')),
@@ -276,6 +279,8 @@ pub(crate) fn section(d: &mut Dashboard, ui: &mut egui::Ui, environments: &[Stri
             Act::Deploy => {
                 let text = t("The last commit of its branch is built, then put in service in {}. What runs goes on until it is healthy.");
                 ui.label(fill(text, &[&d.acting.environment]));
+                let again = t("Build everything again, even if nothing changed");
+                ui.checkbox(&mut d.acting.rebuild, again);
                 true
             }
             Act::Restart => {

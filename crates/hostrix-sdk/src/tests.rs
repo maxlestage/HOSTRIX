@@ -344,7 +344,7 @@ async fn applications_are_made_deployed_read_and_deleted() {
     );
     assert_eq!(too_many.status, 400);
     // Without a repository there is nothing to deploy from: said, not sent.
-    let no_source = refused(hostrix.deploy("shop", "production", None).await);
+    let no_source = refused(hostrix.deploy("shop", "production", None, false).await);
     assert!(matches!(no_source.status, 400 | 409 | 503), "{no_source:?}");
     assert!(hostrix.deployments("shop", None).await.is_ok());
 
@@ -951,6 +951,14 @@ fn every_model_reads_what_the_reference_promises() {
         "what a deployment answers",
         &answered("post", "/v1/apps/{id}/environments/{env}/deploy", "202"),
     );
+    reads::<DeployHook>(
+        &doc,
+        "the address that deploys",
+        &answered("put", "/v1/apps/{id}/environments/{env}/hook", "201"),
+    );
+    reads::<LogDestination>(&doc, "LogDestination", &named("LogDestination"));
+    reads::<Download>(&doc, "Download", &named("Download"));
+    reads::<LogPlace>(&doc, "LogPlace", &named("LogPlace"));
     reads::<Restarting>(
         &doc,
         "what a restart answers",

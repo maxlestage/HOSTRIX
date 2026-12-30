@@ -1072,6 +1072,17 @@ impl hostrix_executions::Places for CallPlaces {
     }
 }
 
+/// The names the logs are sent elsewhere under.
+struct LogNames(Stores);
+
+#[async_trait::async_trait]
+impl hostrix_logs::elsewhere::Named for LogNames {
+    async fn names(&self) -> HostrixResult<std::collections::HashMap<AppId, String>> {
+        let apps = self.0.apps().list().await?;
+        Ok(apps.into_iter().map(|app| (app.id, app.name)).collect())
+    }
+}
+
 /// How often what the instances write is collected.
 const COLLECTED_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
 /// How many of the last lines of a command are its answer.
@@ -1333,6 +1344,7 @@ fn deployer(
                 ))),
                 cgroups: cgroups.clone(),
                 offline: config.builds.network == "none",
+                fresh: false,
             },
         },
     )?;
@@ -1342,6 +1354,7 @@ fn deployer(
         cache: Some(dependencies(config)),
         artifacts: paths.builds().join("packaged"),
         build_timeout: std::time::Duration::from_secs(u64::from(config.builds.timeout_secs)),
+        fresh: false,
         build_cache: Some(hostrix_buildpacks::BuildCache::new(
             paths.builds().join("compiled"),
         )),
@@ -3020,6 +3033,15 @@ async fn run(
     // The logs of the applications, collected from their instances.
     let logs = hostrix_logs::LogStore::new(config.paths.logs().join("apps")).masking(masks);
     api_state.logs = Some(logs.clone());
+    // They go elsewhere too, when someone says where.
+    let elsewhere = Arc::new(hostrix_logs::elsewhere::Elsewhere::open(
+        logs.clone(),
+        &config.paths.secrets(),
+        Arc::new(LogNames(stores.clone())),
+        Arc::new(hostrix_logs::elsewhere::Http::new()?),
+    )?);
+    api_state.elsewhere = Some(Arc::clone(&elsewhere));
+    let sending_logs = tokio::spawn(elsewhere.run(stopped.clone()));
     api_state.storage = Some(storage.clone());
     // The domains: verified by the DNS of the system, sub-domains under
     // the base domain.
@@ -3899,6 +3921,8 @@ async fn run(
     if let Some(exporting) = exporting {
         stopping.end("the traces", exporting).await;
     }
+    // How far the logs went elsewhere is kept.
+    stopping.end("the logs sent elsewhere", sending_logs).await;
     // What the plugins did today is written before the last entry.
     stopping.end("the plugins", following_plugins).await;
     stores

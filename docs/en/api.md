@@ -89,7 +89,7 @@ use hostrix_sdk::{Client, models::{LogQuery, NewApp}};
 let mut hostrix = Client::new("https://hostrix.example.com")?;
 hostrix.sign_in("you@example.com", "…", None).await?;   // or .with_token("…")
 let app = hostrix.create_app(&NewApp::named("shop")).await?;
-hostrix.deploy("shop", "production", None).await?;
+hostrix.deploy("shop", "production", None, false).await?;
 for line in hostrix.logs("shop", &LogQuery::default()).await? {
     println!("{}", line.line);
 }
@@ -269,6 +269,8 @@ exists or not.
 | `POST /v1/organizations/:org/projects` | manage_apps |
 | `GET /v1/organizations/:org/projects/:project` | view_apps |
 | `DELETE /v1/organizations/:org/projects/:project` | delete_apps |
+| `GET /v1/organizations/:org/projects/:project/variables` | view_apps |
+| `PATCH /v1/organizations/:org/projects/:project/variables` | manage_apps |
 | `GET /v1/organizations/:org/projects/:project/access` | manage_access |
 | `PUT /v1/organizations/:org/projects/:project/access/:user` | manage_access |
 | `DELETE /v1/organizations/:org/projects/:project/access/:user` | manage_access |
@@ -304,6 +306,12 @@ exists or not.
 | `GET /v1/apps/:id/logs` | view_logs |
 | `GET /v1/apps/:id/logs/follow` | view_logs |
 | `GET /v1/apps/:id/logs/live` | view_logs |
+| `GET /v1/apps/:id/logs/destination` | view_logs |
+| `PUT /v1/apps/:id/logs/destination` | manage_apps |
+| `DELETE /v1/apps/:id/logs/destination` | manage_apps |
+| `GET /v1/server/logs` | manage_settings |
+| `PUT /v1/server/logs` | manage_settings |
+| `DELETE /v1/server/logs` | manage_settings |
 | `GET /v1/apps/:id/traces` | view_logs |
 | `GET /v1/apps/:id/traces/:trace` | view_logs |
 | `GET /v1/apps/:id/metrics` | view_metrics |
@@ -346,6 +354,8 @@ exists or not.
 | `DELETE /v1/apps/:id/environments/:env/closed` | deploy |
 | `PUT /v1/apps/:id/environments/:env/password` | deploy |
 | `DELETE /v1/apps/:id/environments/:env/password` | deploy |
+| `PUT /v1/apps/:id/environments/:env/hook` | deploy |
+| `DELETE /v1/apps/:id/environments/:env/hook` | deploy |
 | `GET /v1/apps/:id/autoscaling` | view_apps |
 | `PUT /v1/apps/:id/autoscaling` | deploy |
 | `GET /v1/apps/:id/nodes` | view_apps |
@@ -430,6 +440,8 @@ exists or not.
 | `POST /v1/organizations/:org/databases/:database/backups` | manage_apps |
 | `POST /v1/organizations/:org/databases/:database/restore` | delete_apps |
 | `POST /v1/organizations/:org/databases/:database/import` | manage_apps |
+| `POST /v1/organizations/:org/databases/:database/export` | manage_secrets |
+| `POST /v1/organizations/:org/databases/:database/export/link` | manage_secrets |
 | `POST /v1/organizations/:org/databases/:database/update` | manage_apps |
 | `PUT /v1/organizations/:org/databases/:database/standbys` | manage_apps |
 | `POST /v1/organizations/:org/databases/:database/switch` | manage_apps |
@@ -524,6 +536,8 @@ exists or not.
 | `DELETE /v1/alerts/channels/:channel` | manage_settings |
 | `POST /v1/events/ticket` | view_apps |
 | `GET /v1/events` | view_apps |
+| `POST /v1/hooks/:key` | public (whoever has the address) |
+| `GET /v1/downloads/:key` | public (whoever has the address) |
 | `POST /v1/webhooks/github` | public (signed by GitHub) |
 | `GET /v1/github` | manage_apps |
 | `POST /v1/github/connect` | manage_settings |

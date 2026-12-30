@@ -289,6 +289,9 @@ impl Program {
         if limits.offline {
             command.arg("--network=none");
         }
+        if limits.fresh {
+            command.arg("--no-cache");
+        }
         if let Some(Held(cgroup)) = &held {
             // As the engine names it: from the root of the tree.
             let mount = Path::new(hostrix_build_isolation::CGROUP_MOUNT);

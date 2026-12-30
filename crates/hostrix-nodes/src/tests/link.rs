@@ -288,7 +288,9 @@ async fn a_region_joins_says_what_it_runs_and_does_what_it_is_asked() {
         region.requests(),
         [EventKind::DeployRequested {
             environment: "production".into(),
-            commit: Some(SECOND.into())
+            commit: Some(SECOND.into()),
+            rebuild: false,
+            hook: false
         }]
     );
     let entries = region.world.stores.audit();

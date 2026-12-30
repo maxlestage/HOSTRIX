@@ -670,6 +670,22 @@ su dirección y su salud. Se va al cerrarse la pull request, o
 Con la App de GitHub, su dirección se dice en la pull request, en un solo
 comentario al día.
 
+### Una dirección que lo despliega
+
+Un sitio cuyos textos se escriben en otra parte (Contentful, Strapi, Sanity, WordPress…) los lee
+cuando se construye: nada en su repositorio dice que han cambiado. Dele una dirección que lo
+despliega, en la pestaña «Ajustes» de la aplicación o con `hostrix hook shop`, y péguela donde el
+otro servicio tiene sus *webhooks*: a cada `POST`, el sitio se construye de nuevo desde la punta de
+su rama y se pone en línea.
+
+La dirección solo se muestra una vez: otra la reemplaza, `hostrix hook shop --remove` la retira.
+Quien la tiene solo puede hacer construir de nuevo este entorno; lo que se envía con la llamada no
+se lee. Llamada diez veces durante un despliegue, uno solo lo sigue.
+
+Una construcción así empieza de cero: no se reutilizan ni el artefacto de los mismos archivos, ni
+lo que guardó el compilador o el empaquetador, ni las capas de la imagen. «Construirlo todo de
+nuevo», junto a *Desplegar*, o `hostrix deploy shop --rebuild`, hace lo mismo a mano.
+
 ## Lo que necesita el proyecto
 
 En cada despliegue, HOSTRIX lee lo que el proyecto parece necesitar y lo
@@ -892,6 +908,15 @@ curl -X PATCH …/v1/apps/shop/environments/production/variables -d '{"set": {"L
   luego los secretos.
 - **Cada entorno tiene las suyas**; un secreto definido en producción se da
   también a los demás, salvo que tengan uno del mismo nombre.
+- **Compartidas por un proyecto**: lo que varias aplicaciones necesitan (la
+  dirección de una API, la clave de un servicio de correo) se escribe una vez para
+  el proyecto, y se da a todas sus aplicaciones, también a las que vendrán: *todo el
+  proyecto* en la misma pestaña, `hostrix env shop --project set
+  API_URL=https://api.shop.com` o
+  `PATCH /v1/organizations/:org/projects/:project/variables`. Lo que una
+  aplicación tiene propio, en `hostrix.toml` o aquí, se da en su lugar. Con
+  `--apply`, todas las que funcionan se despliegan de nuevo. Una aplicación que
+  deja el proyecto conserva aquellas con las que funciona.
 - **Cuándo**: en el siguiente despliegue, o enseguida con `--apply` («Guardar y
   aplicar»): el commit que funciona se vuelve a desplegar.
 - `PORT`, `HOST` y `HOSTRIX_*` las define HOSTRIX: se rechazan, o se dejan aparte
@@ -967,6 +992,26 @@ entorno) y las que no tienen etiqueta se eliminan tras cada despliegue.
 - `GET /v1/apps/:id/usage`: lo que la aplicación usó en los últimos días (ver
   abajo).
 - En el panel, lo mismo, también en el teléfono.
+
+### Registros enviados a otro lugar
+
+Los registros del servidor se renuevan, y desaparecen con él. Para guardarlos más tiempo, o
+buscarlos con lo demás, HOSTRIX envía cada línea en cuanto se escribe a un servicio de registros
+que recibe OpenTelemetry por HTTP: Grafana, Datadog, un colector suyo…
+
+- Los de una aplicación: *Registros → Enviarlos a otro lugar*, `hostrix logs-to DIRECCIÓN --app APP
+  --header NOMBRE=VALOR`, o `PUT /v1/apps/:id/logs/destination` con
+  `{"address": "https://…", "headers": {"authorization": "…"}}`. Su dirección está en Internet, en `https://`.
+- Los de todas las aplicaciones: la página *El servidor*, `hostrix logs-to DIRECCIÓN`, o `PUT
+  /v1/server/logs`; esta puede estar en la red del servidor. Una línea va a las dos.
+- El servicio da la dirección (`/v1/logs` se añade si falta) y la cabecera que lo abre
+  (`authorization`, `dd-api-key` para Datadog…). Primero se envía una línea de prueba: no se guarda nada si se rechaza.
+- Cada línea lleva el nombre de la aplicación (`service.name`), su instancia
+  (`service.instance.id`) y su hora. Los secretos se ocultan en ella como aquí.
+- A un servicio que ya no responde se le vuelve a preguntar, cada cinco minutos como máximo: lo que
+  le falta espera en los registros, mientras se guarden, y sale en orden. La página dice desde cuándo no sale nada, y por qué.
+- Las cabeceras no se vuelven a mostrar; se guardan en `secrets/log-places.json`, solo para
+  `hostrixd`, y van en las copias selladas.
 
 ### Las peticiones, vistas desde el proxy
 

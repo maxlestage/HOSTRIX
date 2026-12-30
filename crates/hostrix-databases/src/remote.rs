@@ -8,6 +8,8 @@
 //!   a database of elsewhere reaches it at a port of the loopback too,
 //!   whose connections come back here ([`Dial`]).
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
 use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 use std::ops::RangeInclusive;
@@ -186,6 +188,17 @@ pub enum Call {
     Used {
         id: ResourceId,
     },
+    Export {
+        id: ResourceId,
+    },
+    Exported {
+        id: ResourceId,
+        from: u64,
+        most: u32,
+    },
+    Unexport {
+        id: ResourceId,
+    },
 }
 
 impl Call {
@@ -193,6 +206,7 @@ impl Call {
         match self {
             Self::Offers | Self::Databases | Self::Used { .. } | Self::Backups { .. } => SAID,
             Self::BackUp { .. }
+            | Self::Export { .. }
             | Self::Restore { .. }
             | Self::Import { .. }
             | Self::Update { .. }
@@ -210,6 +224,7 @@ impl Call {
             | Self::Databases
             | Self::Used { .. }
             | Self::Backups { .. }
+            | Self::Exported { .. }
             | Self::Lead { .. } => None,
             Self::Prepare { plan }
             | Self::Start { plan }
@@ -223,6 +238,7 @@ impl Call {
                 Some((*id, Kind::Changes))
             }
             Self::BackUp { id, .. } => Some((*id, Kind::Copies)),
+            Self::Export { id } | Self::Unexport { id } => Some((*id, Kind::Exports)),
         }
     }
 }
@@ -233,6 +249,8 @@ enum Kind {
     Changes,
     /// It may take hours: it is stopped, or removed, meanwhile.
     Copies,
+    /// The same, for its owner to take away.
+    Exports,
 }
 
 fn unread(error: &serde_json::Error) -> HostrixError {
@@ -450,6 +468,20 @@ impl DatabaseHost for Remote {
     async fn used(&self, id: ResourceId) -> HostrixResult<DatabaseUse> {
         self.ask(Call::Used { id }).await
     }
+
+    async fn export(&self, id: ResourceId) -> HostrixResult<u64> {
+        self.ask(Call::Export { id }).await
+    }
+
+    async fn exported(&self, id: ResourceId, from: u64, most: u32) -> HostrixResult<Vec<u8>> {
+        let part: String = self.ask(Call::Exported { id, from, most }).await?;
+        let part = BASE64.decode(part);
+        part.map_err(|e| HostrixError::other(format!("not what was expected: {e}")))
+    }
+
+    async fn unexport(&self, id: ResourceId) -> HostrixResult<()> {
+        self.ask(Call::Unexport { id }).await
+    }
 }
 
 /// Where one that follows a database of elsewhere reaches it.
@@ -583,6 +615,11 @@ impl Served {
                 written(())
             }
             Call::Used { id } => written(host.used(id).await?),
+            Call::Export { id } => written(host.export(id).await?),
+            Call::Exported { id, from, most } => {
+                written(BASE64.encode(host.exported(id, from, most).await?))
+            }
+            Call::Unexport { id } => written(host.unexport(id).await?),
         }
     }
 }

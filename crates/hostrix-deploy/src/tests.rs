@@ -1530,6 +1530,60 @@ async fn a_rollback_brings_the_earlier_release_back_in_one_action() {
 }
 
 #[tokio::test]
+async fn what_its_project_gives_is_below_what_the_application_has() {
+    let mut world = world().await;
+    let vault = hostrix_secrets::Vault::new(
+        world.stores.clone(),
+        hostrix_secrets::Keyring::with_key(hostrix_secrets::MasterKey::generate().unwrap()),
+    );
+    let mut deployer = world.deployer.clone();
+    deployer.secrets = Some(vault.clone());
+    let organizations = world.stores.organizations();
+    let acme = organizations.create("acme", "Acme", None).await.unwrap().id;
+    let project = organizations.create_project(acme, "web", None).await;
+    let project = project.unwrap().id;
+    organizations.put(world.app, Some(project)).await.unwrap();
+    let plain = [("REGION", "eu"), ("LEVEL", "info"), ("SIZE", "small")];
+    let plain = plain.map(|(name, value)| (name.to_owned(), value.to_owned()));
+    organizations
+        .set_variables(project, &plain.into())
+        .await
+        .unwrap();
+    for name in ["SHARED_KEY", "OWN_KEY"] {
+        let value = Secret::new(format!("{name}-value"));
+        vault
+            .set(project.vault(), name, &value, None)
+            .await
+            .unwrap();
+    }
+    // Its own: in the repository, and written in HOSTRIX.
+    let own = MANIFEST.replace(
+        "[health]",
+        "[env]\nLEVEL = \"debug\"\nOWN_KEY = \"plainly\"\n[health]",
+    );
+    world.origin.commit("hostrix.toml", &own);
+    let environments = world.stores.environments();
+    let production = environments.production(world.app).await.unwrap();
+    let mut settings = environments.settings(production.id).await.unwrap();
+    settings.env = r#"{"SIZE":"large"}"#.into();
+    environments.set_settings(settings).await.unwrap();
+
+    let commit = world.origin.commits.last().unwrap().clone();
+    let done = deployer
+        .deploy(world.app, &commit, Trigger::Manual)
+        .await
+        .unwrap();
+    let release = world.stores.releases().get(done.release).await.unwrap();
+    let frozen = ReleaseConfig::parse(&release.config).unwrap();
+    let given = |name: &str| frozen.env.get(name).map(String::as_str);
+    assert_eq!(given("REGION"), Some("eu"));
+    assert_eq!(given("LEVEL"), Some("debug"));
+    assert_eq!(given("SIZE"), Some("large"));
+    assert_eq!(given("OWN_KEY"), Some("plainly"));
+    assert_eq!(frozen.secrets, ["SHARED_KEY"]);
+}
+
+#[tokio::test]
 async fn secrets_go_where_they_are_needed_never_in_logs_nor_artifacts() {
     use hostrix_secrets::{Revoke, Stage, Uses};
     let mut world = world().await;
@@ -2756,6 +2810,44 @@ async fn the_same_files_with_the_same_settings_are_built_once() {
             .await
             .contains("built from 1")
     );
+
+    // What it reads elsewhere may have changed: built again when it is asked.
+    // Asked three times while another goes on, once; three times at once, too.
+    let turn = world.deployer.turn_of(world.app);
+    let going = turn.lock().await;
+    let mut asked = Vec::new();
+    for _ in 0..3 {
+        let deployer = world.deployer.clone();
+        let (app, commit) = (world.app, first_commit.clone());
+        asked.push(tokio::spawn(async move {
+            deployer
+                .rebuild_requested(app, "production", Some(&commit), Trigger::Hook)
+                .await
+        }));
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    drop(going);
+    let mut done = Vec::new();
+    for one in asked {
+        done.extend(one.await.unwrap().unwrap());
+    }
+    assert_eq!(done.len(), 1);
+    assert_eq!(step(&done[0], 7).status, StepStatus::Succeeded);
+    let release = world.stores.releases().get(done[0].release).await.unwrap();
+    assert_ne!(release.build, first_build);
+    let deployments = world.stores.deployments();
+    let last = deployments.recent(world.app, 1).await.unwrap().remove(0);
+    assert_eq!(last.trigger, Trigger::Hook);
+    let ask = || {
+        let deployer = &world.deployer;
+        deployer.rebuild_requested(world.app, "production", None, Trigger::Hook)
+    };
+    let (one, two, three) = tokio::join!(ask(), ask(), ask());
+    let done = [one, two, three].map(|asked| asked.unwrap());
+    let done: Vec<Deployed> = done.into_iter().flatten().collect();
+    assert_eq!(done.len(), 1);
+    let release = world.stores.releases().get(done[0].release).await.unwrap();
+    let first_build = release.build;
 
     // Another commit with the same files (a change, then its revert): reused.
     world.origin.commit("VERSION", "2");

@@ -309,6 +309,47 @@ async fn a_database_takes_what_another_holds() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn all_a_database_holds_is_taken_away() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = server();
+    let world = world(&dir, &server).await;
+    let id = world.make("shop-db", Engine::Postgresql).await;
+    let one = world.get(id).await.0;
+    let early = world.databases.export(&one).unwrap_err();
+    assert_eq!(early.kind(), ErrorKind::Conflict);
+    world.databases.settle().await.unwrap();
+    let one = world.get(id).await.0;
+    assert!(world.databases.export_of(id).is_none());
+    assert_eq!(world.databases.export(&one).unwrap().done, None);
+    assert_eq!(
+        world.databases.export(&one).unwrap_err().kind(),
+        ErrorKind::Conflict
+    );
+    let done = async || loop {
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        if let Some(done) = world.databases.export_of(id).unwrap().done {
+            break done;
+        }
+    };
+    let bytes = done().await.unwrap();
+    let mut file = Vec::new();
+    while (file.len() as u64) < bytes {
+        let part = world.databases.exported(&one, file.len() as u64).await;
+        file.extend(part.unwrap());
+    }
+    assert!(file.starts_with(b"all of ") && file.len() > 700);
+    let end = world.databases.exported(&one, bytes).await.unwrap();
+    assert!(end.is_empty());
+    let name = hostrix_databases::Databases::export_name(&one).unwrap();
+    assert_eq!(name, "shop-db.sql.gz");
+
+    // The one before is replaced, even by none.
+    server.away(Some("on fire"));
+    world.databases.export(&one).unwrap();
+    assert!(done().await.unwrap_err().contains("on fire"));
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_database_is_backed_up_and_put_back() {
     let dir = tempfile::tempdir().unwrap();
     let server = server();
@@ -646,6 +687,12 @@ async fn the_databases_of_another_server_are_reached_from_here() {
     assert_ne!(at.port(), here);
     assert!(tokio::net::TcpStream::connect(at).await.is_ok());
     assert!(far.start(&plan).await.is_err());
+    // What it holds, through the messages of the servers.
+    let bytes = far.export(plan.id).await.unwrap();
+    let part = far.exported(plan.id, 0, 1 << 20).await.unwrap();
+    assert!(!part.is_empty() && part.len() as u64 <= bytes);
+    far.unexport(plan.id).await.unwrap();
+    assert!(far.exported(plan.id, 0, 10).await.is_err());
     assert!(!far.copies());
     far.promote(&plan).await.unwrap();
     far.remove(plan.id).await.unwrap();

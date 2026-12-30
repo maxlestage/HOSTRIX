@@ -773,7 +773,16 @@ mod images {
             let mut plan = plan_for(dir.path())?;
             plan.take_from_image(dir.path())?;
             let engine_ref = engine.as_ref();
-            build(engine_ref, dir.path(), &plan, &[], "hostrix/a:1", &NullLogs).await?;
+            build(
+                engine_ref,
+                dir.path(),
+                &plan,
+                &[],
+                "hostrix/a:1",
+                false,
+                &NullLogs,
+            )
+            .await?;
             let (_, file, sent) = engine.builds().remove(0);
             HostrixResult::Ok((file, sent, plan.port, plan.mode))
         };
@@ -818,6 +827,7 @@ mod images {
             &plan,
             &[],
             "hostrix/a:1",
+            false,
             &NullLogs,
         )
         .await
@@ -841,6 +851,7 @@ mod images {
             &plan,
             &requests,
             "hostrix/b:1",
+            false,
             &NullLogs,
         )
         .await
@@ -871,7 +882,7 @@ mod images {
         let plan = plan_for(app.path()).unwrap();
         let logs = Lines::default();
         let tag = tag(AppId::new(), BuildId::new());
-        build(&engine, app.path(), &plan, &[], &tag, &logs)
+        build(&engine, app.path(), &plan, &[], &tag, false, &logs)
             .await
             .unwrap();
         let built = api.lock().unwrap().built.clone();
@@ -1073,6 +1084,7 @@ async fn an_image_is_built_within_the_limits_of_builds() {
         timeout: Some(Duration::from_secs(60)),
         cgroups: None,
         offline: true,
+        fresh: false,
     };
     let engine = DockerEngine::connect(socket.to_str().unwrap()).unwrap();
     let engine = engine.with_build_limits(limits);
@@ -1097,7 +1109,7 @@ async fn an_image_is_built_within_the_limits_of_builds() {
             memory_mib: Some(memory_mib),
             ..Default::default()
         };
-        let built = engine.build_within(context, "Dockerfile", "shop:1", limits, &NullLogs);
+        let built = engine.build_within(context, "Dockerfile", "shop:1", limits, false, &NullLogs);
         built.await.unwrap();
         let asked = api.lock().unwrap().build_queries.last().unwrap().clone();
         assert!(asked.contains(wanted), "{wanted}: {asked}");

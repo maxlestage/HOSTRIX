@@ -90,7 +90,7 @@ fn lock(app: &str, place: &str) -> String {
 }
 
 /// Which environment it is about, when there are several.
-fn which(ui: &mut egui::Ui, places: &[String], place: &mut String) {
+pub(crate) fn which(ui: &mut egui::Ui, places: &[String], place: &mut String) {
     if !places.contains(place)
         && let Some(first) = places.first()
     {

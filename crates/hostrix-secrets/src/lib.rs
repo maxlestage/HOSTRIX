@@ -529,12 +529,16 @@ pub struct Revoked {
     pub held_by: Vec<String>,
 }
 
+/// What comes before the name of a secret that the project of an application
+/// gives it.
+const OF_PROJECT: &str = "project:";
+
 /// The secrets given at a stage, by variable: their names and versions,
 /// never a value.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Names {
-    /// By variable: the name of the secret it comes from (`TOKEN`, or
-    /// `TOKEN@staging`) and its version.
+    /// By variable: the name of the secret it comes from (`TOKEN`,
+    /// `TOKEN@staging`, or `project:TOKEN`) and its version.
     pub given: BTreeMap<String, (String, i64)>,
     /// The variables not given because their secret was revoked.
     pub revoked: BTreeSet<String>,
@@ -544,6 +548,20 @@ impl Names {
     /// The variables given.
     pub fn variables(&self) -> BTreeSet<String> {
         self.given.keys().cloned().collect()
+    }
+
+    /// The variables given by the project of the application.
+    pub fn of_project(&self) -> BTreeSet<String> {
+        let shared = |(name, _): &&(String, i64)| name.starts_with(OF_PROJECT);
+        let shared = self.given.iter().filter(|(_, from)| shared(from));
+        shared.map(|(variable, _)| variable.clone()).collect()
+    }
+
+    /// Leaves out what the project gives and the application has of its `own`.
+    pub fn yield_to(&mut self, own: &BTreeSet<String>) {
+        for variable in self.of_project().intersection(own) {
+            self.given.remove(variable);
+        }
     }
 
     /// The secrets given, with their versions.
@@ -559,6 +577,16 @@ pub struct Given {
     pub values: BTreeMap<String, String>,
     /// Where they come from.
     pub names: Names,
+}
+
+impl Given {
+    /// Leaves out what the project gives and the application has of its `own`.
+    pub fn yield_to(&mut self, own: &BTreeSet<String>) {
+        self.names.yield_to(own);
+        let given = &self.names.given;
+        self.values
+            .retain(|variable, _| given.contains_key(variable));
+    }
 }
 
 /// Never a value.
@@ -579,6 +607,12 @@ pub struct Vault {
     /// master key: nothing is wrapped by a key on its way out.
     turning: Arc<tokio::sync::RwLock<()>>,
     masks: Masks,
+}
+
+/// The name of `record`, as `app` is given it.
+fn source(app: AppId, record: &hostrix_database::models::SecretRecord) -> String {
+    let project = if record.app == app { "" } else { OF_PROJECT };
+    format!("{project}{}", record.name)
 }
 
 fn sealed(record: &hostrix_database::models::SecretRecord) -> SealedSecret {
@@ -1011,9 +1045,9 @@ impl Vault {
     }
 
     /// The secret each variable comes from at `stage` in `environment`:
-    /// those of every environment (`NAME`), replaced by those of this one
-    /// (`NAME@environment`), but those not given at this stage. Nothing is
-    /// decrypted.
+    /// those of the project, replaced by those of every environment (`NAME`),
+    /// replaced by those of this one (`NAME@environment`), but those not
+    /// given at this stage. Nothing is decrypted.
     async fn resolve(
         &self,
         app: AppId,
@@ -1023,27 +1057,32 @@ impl Vault {
         BTreeMap<String, hostrix_database::models::SecretRecord>,
         BTreeSet<String>,
     )> {
-        let uses = self.uses(app).await?;
-        let mut shared = BTreeMap::new();
-        let mut own = BTreeMap::new();
-        // By name, the newest version first: the first met is the current.
-        for record in self.stores.secrets().of_app(app).await? {
-            let (variable, into) = match record.name.split_once('@') {
-                None => (record.name.clone(), &mut shared),
-                Some((variable, scope)) if scope == environment => (variable.to_owned(), &mut own),
-                Some(_) => continue,
-            };
-            into.entry(variable).or_insert(record);
+        let home = self.stores.organizations().home_of(app).await?;
+        let project = home.map(|home| home.project.vault());
+        let mut found = BTreeMap::new();
+        let mut uses = BTreeMap::new();
+        for holder in project.into_iter().chain([app]) {
+            let mut shared = BTreeMap::new();
+            let mut own = BTreeMap::new();
+            // By name, the newest version first: the first met is the current.
+            for record in self.stores.secrets().of_app(holder).await? {
+                let (variable, into) = match record.name.split_once('@') {
+                    None => (record.name.clone(), &mut shared),
+                    Some((variable, scope)) if scope == environment => {
+                        (variable.to_owned(), &mut own)
+                    }
+                    Some(_) => continue,
+                };
+                into.entry(variable).or_insert(record);
+            }
+            found.append(&mut shared);
+            found.append(&mut own);
+            uses.insert(holder, self.uses(holder).await?);
         }
-        shared.extend(own);
         let mut revoked = BTreeSet::new();
-        shared.retain(|variable, record| {
-            if !uses
-                .get(&record.name)
-                .copied()
-                .unwrap_or_default()
-                .at(stage)
-            {
+        found.retain(|variable, record| {
+            let decided = uses.get(&record.app).and_then(|of| of.get(&record.name));
+            if !decided.copied().unwrap_or_default().at(stage) {
                 return false;
             }
             if record.revoked() {
@@ -1052,7 +1091,7 @@ impl Vault {
             }
             true
         });
-        Ok((shared, revoked))
+        Ok((found, revoked))
     }
 
     /// The variables the secrets of `app` give at `stage` in `environment`,
@@ -1062,7 +1101,10 @@ impl Vault {
         Ok(Names {
             given: records
                 .into_iter()
-                .map(|(variable, record)| (variable, (record.name, record.version)))
+                .map(|(variable, record)| {
+                    let from = (source(app, &record), record.version);
+                    (variable, from)
+                })
                 .collect(),
             revoked,
         })
@@ -1082,14 +1124,15 @@ impl Vault {
             ..Given::default()
         };
         for (variable, record) in records {
-            let value = keyring.open_secret(app, &record.name, record.version, &sealed(&record))?;
+            let value =
+                keyring.open_secret(record.app, &record.name, record.version, &sealed(&record))?;
             given
                 .values
                 .insert(variable.clone(), value.expose().clone());
             given
                 .names
                 .given
-                .insert(variable, (record.name, record.version));
+                .insert(variable, (source(app, &record), record.version));
         }
         // What an instance is given, it may print: hidden in its lines.
         if stage == Stage::Run {

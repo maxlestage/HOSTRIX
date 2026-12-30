@@ -49,7 +49,7 @@ use std::process::ExitCode;
 use clap::{CommandFactory, Parser, Subcommand};
 use hostrix_sdk::models::{
     AppBackups, AppChange, IncidentQuery, LogLine, LogQuery, NewApp, Recovery, Region, Room, Scale,
-    Updates, Variables, VariablesChange,
+    Updates, Variable, Variables, VariablesChange,
 };
 use hostrix_sdk::{Client, Error};
 use serde::Serialize;
@@ -237,6 +237,9 @@ enum Command {
         /// when not said.
         #[arg(long)]
         commit: Option<String>,
+        /// Builds it again from the start, even when nothing changed.
+        #[arg(long)]
+        rebuild: bool,
         /// Waits for the deployment to end; exits with 1 when it fails.
         #[arg(long)]
         wait: bool,
@@ -457,6 +460,19 @@ enum Command {
         #[arg(long, default_value = "production")]
         env: String,
     },
+    /// Gives the address another service (a CMS, a clock) calls to have an
+    /// environment built and deployed again; it is shown once, and the one
+    /// before leads nowhere any more.
+    Hook {
+        /// The application.
+        app: String,
+        /// The environment.
+        #[arg(long, default_value = "production")]
+        env: String,
+        /// Takes it back instead: it leads nowhere any more.
+        #[arg(long)]
+        remove: bool,
+    },
     /// Asks the visitors of a site for no password any more.
     Unlock {
         /// The application.
@@ -533,6 +549,9 @@ enum Command {
         /// The environment.
         #[arg(long, default_value = "production", global = true)]
         env: String,
+        /// Those that its project gives to all its applications.
+        #[arg(long, conflicts_with = "env", global = true)]
+        project: bool,
         #[command(subcommand)]
         action: Option<EnvAction>,
     },
@@ -552,6 +571,22 @@ enum Command {
         /// How many lines.
         #[arg(long)]
         limit: Option<u32>,
+    },
+    /// Where the logs are sent as they are written, outside the server; with
+    /// an address, sends them there from now on. Without `--app`: those of all
+    /// the applications.
+    LogsTo {
+        /// The address the service gives for OpenTelemetry over HTTP.
+        address: Option<String>,
+        /// Those of this application only.
+        #[arg(long)]
+        app: Option<String>,
+        /// A header that opens it: `NAME=VALUE`, or `NAME` to be asked for it.
+        #[arg(long = "header", value_name = "NAME=VALUE", requires = "address")]
+        headers: Vec<String>,
+        /// Sends them there no longer.
+        #[arg(long, conflicts_with = "address")]
+        remove: bool,
     },
     /// The domains of an application, or `add`, `verify`, `remove`.
     Domains {
@@ -912,6 +947,34 @@ fn log_line(line: &LogLine) -> String {
     )
 }
 
+/// Where logs go, in words.
+fn logs_to(now: &hostrix_sdk::models::LogDestination, app: Option<&str>) -> String {
+    let whose = app.map_or("all the applications".to_owned(), str::to_owned);
+    let mut text = match &now.to {
+        None => format!("the logs of {whose} are sent nowhere of their own\n"),
+        Some(place) => {
+            let lost = match place.lost {
+                0 => String::new(),
+                lost => format!(", {lost} never taken"),
+            };
+            let mut text = format!(
+                "the logs of {whose} go to {}\n{} lines sent since the server started{lost}\n",
+                place.address, place.sent
+            );
+            if let Some(error) = &place.error {
+                let since = place.failing_since.map(day_time);
+                let since = since.map_or(String::new(), |at| format!(" since {at}"));
+                text += &format!("failing{since}: {error}\n");
+            }
+            text
+        }
+    };
+    if let (Some(_), Some(all)) = (app, &now.all_to) {
+        text += &format!("with those of all the applications, they go to {all}\n");
+    }
+    text
+}
+
 /// Asks something on the terminal; `hidden` is not shown while typed.
 fn ask(question: &str, hidden: bool) -> Result<String, Failure> {
     let stdin = std::io::stdin();
@@ -1027,7 +1090,27 @@ impl Session {
     }
 }
 
+/// Runs with room enough: describing every command takes more than the
+/// stack a program has on Windows, or a thread anywhere.
+fn roomy(what: impl FnOnce() -> ExitCode + Send + 'static) -> ExitCode {
+    let thread = std::thread::Builder::new().stack_size(16 << 20);
+    match thread.spawn(what).map(std::thread::JoinHandle::join) {
+        Ok(Ok(code)) => code,
+        // What stopped it is already said.
+        Ok(Err(_)) => ExitCode::FAILURE,
+        Err(e) => {
+            eprintln!("hostrix: {e}");
+            ExitCode::from(UNREACHED)
+        }
+    }
+}
+
 fn main() -> ExitCode {
+    roomy(asked)
+}
+
+/// Does what the command line asks.
+fn asked() -> ExitCode {
     let cli = Cli::parse();
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -1450,15 +1533,16 @@ async fn served(session: &Session, command: Command) -> Done {
             app,
             env,
             commit,
+            rebuild,
             wait,
             timeout,
         } => {
             deploy(
                 &hostrix,
                 out,
-                &app,
-                &env,
+                (&app, &env),
                 commit.as_deref(),
+                rebuild,
                 wait.then_some(timeout),
             )
             .await
@@ -1558,6 +1642,24 @@ async fn served(session: &Session, command: Command) -> Done {
                 )
             })
         }
+        Command::Hook { app, env, remove } => {
+            if remove {
+                hostrix.remove_deploy_hook(&app, &env).await?;
+                return out.show(&serde_json::json!({ "hook": false }), |_| {
+                    format!("no address deploys {app} ({env}) any more\n")
+                });
+            }
+            let hook = hostrix.add_deploy_hook(&app, &env).await?;
+            let base = hostrix.address().trim_end_matches('/');
+            out.show(&hook, |hook| {
+                let here = format!("{base}/v1/hooks/{}", hook.token);
+                format!(
+                    "{}\nA POST there builds {app} ({env}) again and deploys it. It is not shown \
+                     again.\n",
+                    hook.url.as_ref().unwrap_or(&here)
+                )
+            })
+        }
         Command::Unlock { app, env } => {
             hostrix.unlock_site(&app, &env).await?;
             out.show(&serde_json::json!({ "locked": false }), |_| {
@@ -1600,7 +1702,39 @@ async fn served(session: &Session, command: Command) -> Done {
             };
             logs(&hostrix, out, &app, &which, follow).await
         }
-        Command::Env { app, env, action } => variables(&hostrix, out, &app, &env, action).await,
+        Command::LogsTo {
+            address,
+            app,
+            headers,
+            remove,
+        } => {
+            let app = app.as_deref();
+            let now = match address {
+                Some(address) => {
+                    let mut opens = std::collections::BTreeMap::new();
+                    for header in headers {
+                        let (name, value) = match header.split_once('=') {
+                            Some((name, value)) => (name.to_owned(), value.to_owned()),
+                            None => (header.clone(), ask(&header, true)?),
+                        };
+                        opens.insert(name, value);
+                    }
+                    hostrix.send_logs(app, &address, &opens).await?
+                }
+                None if remove => hostrix.keep_logs_here(app).await?,
+                None => hostrix.log_destination(app).await?,
+            };
+            out.show(&now, |now| logs_to(now, app))
+        }
+        Command::Env {
+            app,
+            project: true,
+            action,
+            ..
+        } => shared(&hostrix, out, &app, action).await,
+        Command::Env {
+            app, env, action, ..
+        } => variables(&hostrix, out, &app, &env, action).await,
         Command::Domains { app, action } => domains(&hostrix, out, &app, action).await,
         Command::Backups { app, action } => backups(&hostrix, out, &app, action).await,
         Command::Updates => out.show(&hostrix.updates().await?, updates_text),
@@ -1776,9 +1910,9 @@ async fn served(session: &Session, command: Command) -> Done {
 async fn deploy(
     hostrix: &Client,
     out: &Out,
-    app: &str,
-    env: &str,
+    (app, env): (&str, &str),
     commit: Option<&str>,
+    rebuild: bool,
     wait: Option<u64>,
 ) -> Done {
     // What was last, to tell the new one apart.
@@ -1786,7 +1920,7 @@ async fn deploy(
         Some(_) => hostrix.deployments(app, Some(1)).await?.into_iter().next(),
         None => None,
     };
-    let queued = hostrix.deploy(app, env, commit).await?;
+    let queued = hostrix.deploy(app, env, commit, rebuild).await?;
     let Some(timeout) = wait else {
         return out.show(&queued, |_| {
             format!("{app} ({env}) is queued for deployment; follow it with `hostrix deployments {app}`\n")
@@ -2219,12 +2353,12 @@ fn variables_change(action: EnvAction) -> Result<VariablesChange, Failure> {
     Ok(change)
 }
 
-fn variables_text(app: &str, view: &Variables) -> String {
-    if view.variables.is_empty() {
-        return format!("No variable: hostrix env {app} set NAME=value\n");
+/// `variables` as a table, or how to write the first with `command`.
+fn variables_table(command: &str, variables: &[Variable]) -> String {
+    if variables.is_empty() {
+        return format!("No variable: {command} set NAME=value\n");
     }
-    let rows: Vec<Vec<String>> = view
-        .variables
+    let rows: Vec<Vec<String>> = variables
         .iter()
         .map(|v| {
             let value = match &v.value {
@@ -2234,15 +2368,36 @@ fn variables_text(app: &str, view: &Variables) -> String {
                 None if v.inherited => "(secret, of the application)".to_owned(),
                 None => "(secret)".to_owned(),
             };
-            vec![v.name.clone(), value]
+            let from = if v.shared { "the project" } else { "" };
+            vec![v.name.clone(), value, from.to_owned()]
         })
         .collect();
-    let mut text = table(&["NAME", "VALUE"], &rows);
+    if rows.iter().all(|row| row[2].is_empty()) {
+        let rows: Vec<Vec<String>> = rows.into_iter().map(|row| row[..2].to_vec()).collect();
+        return table(&["NAME", "VALUE"], &rows);
+    }
+    table(&["NAME", "VALUE", "FROM"], &rows)
+}
+
+fn variables_text(app: &str, view: &Variables) -> String {
+    let mut text = variables_table(&format!("hostrix env {app}"), &view.variables);
     if view.pending {
         text.push_str(&format!(
             "Changed since what runs was deployed: hostrix env {app} apply --env {}\n",
             view.environment
         ));
+    }
+    text
+}
+
+/// What a change did, name by name.
+fn changes_text(set: &[String], unset: &[String], ignored: &[String]) -> String {
+    let aside = "left aside (HOSTRIX sets it, or a secret without a value)";
+    let mut text = String::new();
+    for (what, names) in [("set", set), ("unset", unset), (aside, ignored)] {
+        if !names.is_empty() {
+            text.push_str(&format!("{what}: {}\n", names.join(", ")));
+        }
     }
     text
 }
@@ -2261,23 +2416,52 @@ async fn variables(
     let change = variables_change(action)?;
     let changed = hostrix.change_variables(app, env, &change).await?;
     out.show(&changed, |changed| {
-        let mut text = String::new();
-        for (what, names) in [
-            ("set", &changed.set),
-            ("unset", &changed.unset),
-            (
-                "left aside (HOSTRIX sets it, or a secret without a value)",
-                &changed.ignored,
-            ),
-        ] {
-            if !names.is_empty() {
-                text.push_str(&format!("{what}: {}\n", names.join(", ")));
-            }
-        }
+        let mut text = changes_text(&changed.set, &changed.unset, &changed.ignored);
         text.push_str(&if changed.applied {
             format!("{app} ({env}) is being deployed again with them\n")
         } else {
             format!("used from the next deployment, or now: hostrix env {app} apply --env {env}\n")
+        });
+        text
+    })
+}
+
+/// The variables that the project of `app` gives to all its applications.
+async fn shared(hostrix: &Client, out: &Out, app: &str, action: Option<EnvAction>) -> Done {
+    let at = hostrix.app(app).await?;
+    let (Some(organization), Some(project)) = (at.organization, at.project) else {
+        return Err(Failure::usage(format!(
+            "{app} is in no project: its variables are its own"
+        )));
+    };
+    let command = format!("hostrix env {app} --project");
+    let Some(action) = action else {
+        let view = hostrix.project_variables(&organization, &project).await?;
+        return out.show(&view, |view| {
+            let mut variables = view.variables.clone();
+            // All of them are.
+            variables.iter_mut().for_each(|one| one.shared = false);
+            let mut text = variables_table(&command, &variables);
+            text.push_str(&format!("Given to: {}\n", view.apps.join(", ")));
+            if view.pending {
+                text.push_str(&format!(
+                    "Changed since what runs was deployed: {command} apply\n"
+                ));
+            }
+            text
+        });
+    };
+    let change = variables_change(action)?;
+    let changed = hostrix
+        .change_project_variables(&organization, &project, &change)
+        .await?;
+    out.show(&changed, |changed| {
+        let mut text = changes_text(&changed.set, &changed.unset, &changed.ignored);
+        let apps = changed.now.apps.join(", ");
+        text.push_str(&if changed.applied {
+            format!("deployed again with them: {apps}\n")
+        } else {
+            format!("used from the next deployment of each ({apps}), or now: {command} apply\n")
         });
         text
     })
@@ -2504,22 +2688,30 @@ mod tests {
 
     #[test]
     fn the_command_line_is_well_formed() {
-        Cli::command().debug_assert();
+        let code = roomy(|| {
+            Cli::command().debug_assert();
+            ExitCode::SUCCESS
+        });
+        assert_eq!(code, ExitCode::SUCCESS);
     }
 
     #[test]
     fn every_command_is_documented() {
-        let docs = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs");
-        for language in ["en", "fr", "es"] {
-            let page = std::fs::read_to_string(docs.join(language).join("cli.md")).unwrap();
-            for command in Cli::command().get_subcommands() {
-                let name = command.get_name();
-                let there = page
-                    .split('`')
-                    .any(|code| code.split([' ', '[']).any(|word| word == name));
-                assert!(there, "docs/{language}/cli.md says nothing of {name}");
+        let code = roomy(|| {
+            let docs = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs");
+            for language in ["en", "fr", "es"] {
+                let page = std::fs::read_to_string(docs.join(language).join("cli.md")).unwrap();
+                for command in Cli::command().get_subcommands() {
+                    let name = command.get_name();
+                    let there = page
+                        .split('`')
+                        .any(|code| code.split([' ', '[']).any(|word| word == name));
+                    assert!(there, "docs/{language}/cli.md says nothing of {name}");
+                }
             }
-        }
+            ExitCode::SUCCESS
+        });
+        assert_eq!(code, ExitCode::SUCCESS);
     }
 
     #[test]

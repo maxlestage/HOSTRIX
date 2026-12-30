@@ -500,6 +500,18 @@ mod incremental {
         )
         .await;
         assert_eq!(statuses(&report)[1].1, StepStatus::Skipped);
+
+        // From the start: what was kept is not put back.
+        let last = project(&[manifest, ("src/main.rs", "9")]);
+        let fresh = Toolbox {
+            fresh: true,
+            ..toolbox.clone()
+        };
+        let steps = pipeline(app, &plan, Vec::new(), &fresh).unwrap();
+        let report = build(last.path(), &steps, build_env(&plan)).await;
+        assert_eq!(report.status, BuildStatus::Succeeded, "{:?}", report.error);
+        let runs = std::fs::read_to_string(last.path().join("target/runs")).unwrap();
+        assert_eq!(runs, "run\n");
     }
 
     #[test]

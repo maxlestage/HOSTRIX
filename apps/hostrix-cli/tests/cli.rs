@@ -25,6 +25,30 @@ struct Served {
     dir: tempfile::TempDir,
 }
 
+/// A service of logs that takes everything.
+#[derive(Debug)]
+struct Takes(Stores);
+
+#[async_trait::async_trait]
+impl hostrix_logs::elsewhere::Sender for Takes {
+    async fn send(
+        &self,
+        _: &hostrix_logs::elsewhere::Place,
+        _: bool,
+        _: Vec<u8>,
+    ) -> Result<(), hostrix_logs::elsewhere::Refused> {
+        Ok(())
+    }
+}
+
+#[async_trait::async_trait]
+impl hostrix_logs::elsewhere::Named for Takes {
+    async fn names(&self) -> HostrixResult<std::collections::HashMap<AppId, String>> {
+        let apps = self.0.apps().list().await?;
+        Ok(apps.into_iter().map(|app| (app.id, app.name)).collect())
+    }
+}
+
 /// The backups of the applications, sent to the folder `near` of `dir`,
 /// and the volumes they are of.
 fn app_backups(
@@ -108,6 +132,11 @@ where
     )));
     let logs = hostrix_logs::LogStore::new(dir.path().join("logs"));
     state.logs = Some(logs.clone());
+    let takes = Arc::new(Takes(stores.clone()));
+    let keys = dir.path().join("keys");
+    let elsewhere =
+        hostrix_logs::elsewhere::Elsewhere::open(logs.clone(), &keys, takes.clone(), takes);
+    state.elsewhere = Some(Arc::new(elsewhere.unwrap()));
     let dns = hostrix_domains::MemoryResolver::new();
     dns.set("shop.example.com", &["203.0.113.7"]);
     state.domains = Some(
@@ -382,6 +411,14 @@ async fn a_person_works_on_a_server_from_a_terminal() {
     assert_ne!(run(&["close", "shop", "--env", "nowhere"]).await.code, 0);
     assert!(ok!("unlock", "shop").out.contains("no password"));
 
+    // The address that deploys it, then none.
+    let hook = ok!("hook", "shop").out;
+    assert!(
+        hook.starts_with("http") && hook.contains("/v1/hooks/hxd_"),
+        "{hook}"
+    );
+    assert!(ok!("hook", "shop", "--remove").out.contains("any more"));
+
     // Logs, read and followed.
     let app: AppId = json[0]["id"].as_str().unwrap().parse().unwrap();
     served
@@ -392,6 +429,19 @@ async fn a_person_works_on_a_server_from_a_terminal() {
             &["listening on 8080".to_owned(), "GET / 200".to_owned()],
         )
         .unwrap();
+
+    // Sent elsewhere: its own, then those of all.
+    let says = |out: String, what: &str| assert!(out.contains(what), "{what}: {out}");
+    says(ok!("logs-to", "--app", "shop").out, "nowhere");
+    let otlp = "https://otlp.example.com/otlp";
+    let key = "dd-api-key=hidden-1";
+    let to = ok!("logs-to", otlp, "--app", "shop", "--header", key).out;
+    assert!(!to.contains("hidden-1"));
+    says(to, "of shop go to https://otlp.example.com/otlp/v1/logs");
+    ok!("logs-to", "https://all.example.com");
+    says(ok!("logs-to", "--app", "shop").out, "go to all.example.com");
+    says(ok!("logs-to", "--app", "shop", "--remove").out, "nowhere");
+    says(ok!("logs-to").out, "all the applications go to https://all");
 
     // Its own backups.
     assert!(ok!("backups", "shop").out.starts_with("off: "));
@@ -1365,6 +1415,30 @@ async fn variables_are_written_from_a_terminal() {
     assert_eq!(elsewhere.code, 4, "{}", elsewhere.err);
     let apply = run(&["env", "shop", "apply"], None).await;
     assert!(apply.err.contains("no repository"), "{}", apply.err);
+
+    // Those of its project, once it is in one.
+    let alone = run(&["env", "shop", "--project"], None).await;
+    assert_eq!(alone.code, 2, "{}", alone.err);
+    assert!(alone.err.contains("in no project"), "{}", alone.err);
+    let organizations = served.stores.organizations();
+    let acme = organizations.create("acme", "Acme", None).await.unwrap();
+    let project = organizations.create_project(acme.id, "web", None).await;
+    let shop = served.stores.apps().by_name("shop").await.unwrap().id;
+    let project = project.unwrap().id;
+    organizations.put(shop, Some(project)).await.unwrap();
+    let shared = run(
+        &["env", "shop", "--project", "set", "REGION=us", "TEAM=blue"],
+        None,
+    )
+    .await;
+    assert_eq!(shared.code, 0, "{}", shared.err);
+    assert!(shared.out.contains("(shop)"), "{}", shared.out);
+    let theirs = run(&["env", "shop", "--project"], None).await.out;
+    assert!(theirs.contains("REGION  us\n"), "{theirs}");
+    assert!(theirs.contains("Given to: shop\n"), "{theirs}");
+    let listed = run(&["env", "shop"], None).await.out;
+    assert!(listed.contains("TEAM") && listed.contains("the project"));
+    assert!(!listed.contains("us"), "its own first: {listed}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

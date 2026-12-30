@@ -432,6 +432,56 @@ async fn an_environment_has_its_own_values_over_the_shared_ones() {
     }
 }
 
+#[tokio::test]
+async fn a_project_gives_its_secrets_to_its_applications_below_their_own() {
+    let (_dir, stores, api, web) = world().await;
+    let vault = vault(&stores);
+    let organizations = stores.organizations();
+    let acme = organizations.create("acme", "Acme", None).await.unwrap().id;
+    let shop = organizations
+        .create_project(acme, "shop", None)
+        .await
+        .unwrap()
+        .id;
+    let set = async |app: AppId, name: &str, value: &str| {
+        vault.set(app, name, &secret(value), None).await.unwrap();
+    };
+    set(shop.vault(), "API_KEY", "of-the-project").await;
+    set(shop.vault(), "MAIL_KEY", "mail").await;
+    set(api, "API_KEY", "of-api").await;
+    // In no project, nothing is given.
+    assert_eq!(vault.values(web).await.unwrap(), BTreeMap::new());
+    for app in [api, web] {
+        organizations.put(app, Some(shop)).await.unwrap();
+    }
+    let value = |values: &BTreeMap<String, String>, name: &str| values[name].clone();
+    let of_api = vault.values(api).await.unwrap();
+    assert_eq!(value(&of_api, "API_KEY"), "of-api");
+    assert_eq!(value(&of_api, "MAIL_KEY"), "mail");
+    let of_web = vault.values_for(web, "staging").await.unwrap();
+    assert_eq!(value(&of_web, "API_KEY"), "of-the-project");
+
+    // Said by where it comes from; what the application writes plainly wins.
+    let mut given = vault.give(web, "production", Stage::Run).await.unwrap();
+    assert_eq!(given.names.given["API_KEY"], ("project:API_KEY".into(), 1));
+    given.yield_to(&["API_KEY".to_owned()].into());
+    assert_eq!(given.names.of_project(), ["MAIL_KEY".to_owned()].into());
+    assert_eq!(given.values.len(), 1);
+    let mut given = vault.give(api, "production", Stage::Run).await.unwrap();
+    given.yield_to(&["API_KEY".to_owned()].into());
+    assert_eq!(given.values.len(), 2, "a secret of its own stays");
+
+    // They open with another master key, and go with the project.
+    vault.rotate_master_key(None).await.unwrap();
+    assert_eq!(vault.values(web).await.unwrap().len(), 2);
+    for app in [api, web] {
+        organizations.put(app, None).await.unwrap();
+    }
+    organizations.delete_project(shop).await.unwrap();
+    assert!(vault.list(shop.vault()).await.unwrap().is_empty());
+    assert_eq!(vault.list(api).await.unwrap().len(), 1);
+}
+
 fn vault(stores: &Stores) -> Vault {
     Vault::new(
         stores.clone(),

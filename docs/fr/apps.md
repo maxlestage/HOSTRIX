@@ -688,6 +688,22 @@ son adresse et sa santé. Il part quand la pull request est fermée, ou
 Avec l'App GitHub, son adresse est dite dans la pull request, dans un seul
 commentaire tenu à jour.
 
+### Une adresse qui le déploie
+
+Un site dont les textes s'écrivent ailleurs (Contentful, Strapi, Sanity, WordPress…) les lit quand
+il est construit : rien, dans son dépôt, ne dit qu'ils ont changé. Donnez-lui une adresse qui le
+déploie, dans l'onglet « Réglages » de l'application ou avec `hostrix hook shop`, et collez-la là où
+l'autre service a ses *webhooks* : à chaque `POST`, le site est reconstruit depuis le bout de sa
+branche, puis mis en ligne.
+
+L'adresse n'est montrée qu'une fois : une autre la remplace, `hostrix hook shop --remove` la
+reprend. Qui l'a peut seulement faire reconstruire cet environnement ; ce qui est envoyé avec
+l'appel n'est pas lu. Appelée dix fois pendant un déploiement, un seul le suit.
+
+Une telle construction repart de zéro : ni l'artefact des mêmes fichiers, ni ce que le compilateur
+ou l'empaqueteur a gardé, ni les couches de l'image ne resservent. « Tout reconstruire », à côté de
+*Déployer*, ou `hostrix deploy shop --rebuild`, fait de même à la main.
+
 ## Ce dont le projet a besoin
 
 À chaque déploiement, HOSTRIX lit ce dont le projet semble avoir besoin et le
@@ -915,6 +931,15 @@ curl -X PATCH …/v1/apps/shop/environments/production/variables -d '{"set": {"L
   puis les secrets.
 - **Chaque environnement a les siennes** ; un secret défini en production est
   donné aux autres aussi, sauf s'ils en ont un du même nom.
+- **Partagées par un projet** : ce dont plusieurs applications ont besoin
+  (l'adresse d'une API, la clé d'un service d'e-mails) est écrit une fois pour le
+  projet, et donné à toutes ses applications, celles à venir aussi : *tout le
+  projet* dans le même onglet, `hostrix env shop --project set
+  API_URL=https://api.shop.com` ou
+  `PATCH /v1/organizations/:org/projects/:project/variables`. Ce qu'une
+  application a en propre, dans `hostrix.toml` ou ici, est donné à la place. Avec
+  `--apply`, toutes celles qui tournent sont redéployées. Une application qui
+  quitte le projet garde celles avec lesquelles elle tourne.
 - **Quand** : au déploiement suivant, ou tout de suite avec `--apply`
   (« Enregistrer et appliquer ») : le commit qui tourne est redéployé.
 - `PORT`, `HOST` et `HOSTRIX_*` sont définies par HOSTRIX : refusées, ou laissées
@@ -993,6 +1018,26 @@ supprimées après chaque déploiement.
 - `GET /v1/apps/:id/usage` : ce que l'application a utilisé ces derniers jours
   (voir ci-dessous).
 - Dans le tableau de bord, la même chose, sur téléphone aussi.
+
+### Journaux envoyés ailleurs
+
+Les journaux du serveur sont renouvelés, et disparaissent avec lui. Pour les garder plus
+longtemps, ou les chercher avec le reste, HOSTRIX envoie chaque ligne dès qu'elle est écrite à un
+service de journaux qui reçoit OpenTelemetry en HTTP : Grafana, Datadog, un collecteur à vous…
+
+- Ceux d'une application : *Journaux → Les envoyer ailleurs*, `hostrix logs-to ADRESSE --app APP
+  --header NOM=VALEUR`, ou `PUT /v1/apps/:id/logs/destination` avec
+  `{"address": "https://…", "headers": {"authorization": "…"}}`. Son adresse est sur Internet, en `https://`.
+- Ceux de toutes les applications : la page *Le serveur*, `hostrix logs-to ADRESSE`, ou `PUT
+  /v1/server/logs` ; celle-ci peut être sur le réseau du serveur. Une ligne va aux deux.
+- Le service donne l'adresse (`/v1/logs` est ajouté s'il manque) et l'en-tête qui l'ouvre
+  (`authorization`, `dd-api-key` pour Datadog…). Une ligne d'essai part d'abord : rien n'est gardé si elle est refusée.
+- Chaque ligne porte le nom de l'application (`service.name`), son instance
+  (`service.instance.id`) et son heure. Les secrets y sont cachés comme ici.
+- Un service qui ne répond plus est redemandé, toutes les cinq minutes au plus : ce qui lui manque
+  attend dans les journaux, tant qu'ils sont gardés, et part dans l'ordre. La page dit depuis quand plus rien ne part, et pourquoi.
+- Les en-têtes ne sont jamais réaffichés ; ils sont gardés dans `secrets/log-places.json`, pour
+  `hostrixd` seul, et vont dans les sauvegardes scellées.
 
 ### Les requêtes, vues du proxy
 

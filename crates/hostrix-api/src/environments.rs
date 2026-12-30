@@ -12,8 +12,12 @@
 //!   settings, from its next deployment;
 //! - `DELETE /v1/apps/:id/environments/:env`: deletes one but production,
 //!   its domains and settings; its instances stop (admins and owners);
-//! - `POST /v1/apps/:id/environments/:env/deploy` `{commit?}`: deploys it,
-//!   the tip of its branch when no commit is given (developers and above);
+//! - `POST /v1/apps/:id/environments/:env/deploy` `{commit?, rebuild?}`:
+//!   deploys it, the tip of its branch when no commit is given, built again
+//!   even when nothing changed with `rebuild` (developers and above);
+//! - `PUT /v1/apps/:id/environments/:env/hook`: gives the address another
+//!   service calls to have it built and deployed again (`crate::hooks`);
+//!   `DELETE`: takes it back (developers and above);
 //! - `POST /v1/apps/:id/environments/:env/scale` `{instances?, memory_mib?,
 //!   cpu_millis?}`: scales it by hand, within its bounds: the release
 //!   running is made again with these, nothing rebuilt, and the next
@@ -108,6 +112,8 @@ struct EnvironmentView {
     closed: Option<Closed>,
     /// Since when it asks its visitors for a password; none: it does not.
     locked_since: Option<DateTime<Utc>>,
+    /// The address that deploys it; none: it has none.
+    hook: Option<crate::hooks::HookView>,
 }
 
 /// An environment closed for works.
@@ -174,6 +180,12 @@ async fn view(req: &Request, environment: &Environment) -> HostrixResult<Environ
             .password(environment.id)
             .await?
             .map(|asked| asked.since),
+        hook: state(req)
+            .stores
+            .environments()
+            .hook(environment.id)
+            .await?
+            .map(Into::into),
     })
 }
 
@@ -289,12 +301,16 @@ async fn delete_environment(req: Request) -> Result<Response, ApiError> {
 struct Deploy {
     #[serde(default)]
     commit: Option<String>,
+    #[serde(default)]
+    rebuild: bool,
 }
 
+/// A deployment asked for.
 #[derive(Serialize)]
-struct DeployAsked {
-    environment: String,
-    commit: Option<String>,
+pub(crate) struct DeployAsked {
+    pub(crate) environment: String,
+    pub(crate) commit: Option<String>,
+    pub(crate) rebuild: bool,
 }
 
 async fn deploy_environment(req: Request) -> Result<Response, ApiError> {
@@ -316,6 +332,8 @@ async fn deploy_environment(req: Request) -> Result<Response, ApiError> {
         EventKind::DeployRequested {
             environment: environment.name.clone(),
             commit: input.commit.clone(),
+            rebuild: input.rebuild,
+            hook: false,
         },
     ));
     audit(
@@ -323,7 +341,11 @@ async fn deploy_environment(req: Request) -> Result<Response, ApiError> {
         who.user.id,
         "environment.deploy",
         &app,
-        serde_json::json!({ "environment": environment.name, "commit": input.commit }),
+        serde_json::json!({
+            "environment": environment.name,
+            "commit": input.commit,
+            "rebuild": input.rebuild,
+        }),
     )
     .await;
     Ok((
@@ -331,6 +353,7 @@ async fn deploy_environment(req: Request) -> Result<Response, ApiError> {
         Json(DeployAsked {
             environment: environment.name,
             commit: input.commit,
+            rebuild: input.rebuild,
         }),
     )
         .into_response())

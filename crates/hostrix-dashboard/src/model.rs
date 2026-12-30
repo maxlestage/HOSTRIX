@@ -150,6 +150,12 @@ pub struct AppDetail {
     /// Its environments.
     #[serde(default)]
     pub environments: Vec<Environment>,
+    /// Its organisation, when it is in a project.
+    #[serde(default)]
+    pub organization: Option<String>,
+    /// Its project.
+    #[serde(default)]
+    pub project: Option<String>,
 }
 
 /// An environment of an application.
