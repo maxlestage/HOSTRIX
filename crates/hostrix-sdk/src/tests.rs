@@ -956,6 +956,9 @@ fn every_model_reads_what_the_reference_promises() {
         "the address that deploys",
         &answered("put", "/v1/apps/{id}/environments/{env}/hook", "201"),
     );
+    reads::<LogDestination>(&doc, "LogDestination", &named("LogDestination"));
+    reads::<Download>(&doc, "Download", &named("Download"));
+    reads::<LogPlace>(&doc, "LogPlace", &named("LogPlace"));
     reads::<Restarting>(
         &doc,
         "what a restart answers",

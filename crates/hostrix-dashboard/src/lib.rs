@@ -67,6 +67,7 @@ pub mod regions;
 pub mod requests;
 pub mod restore;
 pub mod security;
+pub mod sending;
 pub mod services;
 pub mod settings;
 pub mod supply;
@@ -470,6 +471,9 @@ pub(crate) enum Key {
     Provider,
     /// Whether another one was taken.
     ProviderChosen,
+    /// Where the logs go, and another place chosen.
+    Sending,
+    SendingChosen,
     /// The backups of the server, and one asked now.
     Destination,
     DestinationAsked,
@@ -505,6 +509,7 @@ pub(crate) enum Key {
     /// Of that database.
     DatabaseAddress(String),
     DatabaseChanged,
+    DatabaseFile,
     BucketOrganizations,
     /// Those of an organisation.
     Buckets(String),
@@ -672,6 +677,17 @@ enum Arrived {
     Here(notify::Why, notify::Here),
 }
 
+/// The field being typed in, at the end of a frame and of the one before.
+#[derive(Default)]
+struct Typing {
+    frame: u64,
+    before: Option<egui::Id>,
+    now: Option<egui::Id>,
+    /// Whether the browser was still to forget, before this frame and after.
+    asked: bool,
+    asks: bool,
+}
+
 /// The dashboard.
 pub struct Dashboard {
     platform: Arc<dyn Platform>,
@@ -769,6 +785,7 @@ pub struct Dashboard {
     /// Light colors instead of dark ones.
     pub light: bool,
     painted: Option<(bool, Lang)>,
+    typing: Typing,
     /// Whether the menu is unfolded, on a phone.
     pub menu_open: bool,
     /// What is searched everywhere.
@@ -818,6 +835,10 @@ pub struct Dashboard {
     said_since: Option<(String, f64)>,
     /// The provider people sign in with.
     pub provider: provider::SignIn,
+    /// Where the logs are sent.
+    pub sending: sending::Sending,
+    /// An address to open at the next frame: a file to be taken.
+    pub to_open: Option<String>,
     /// The machine being added to the nodes.
     pub joining: joining::Form,
     /// The backups of the server.
@@ -923,6 +944,7 @@ impl Dashboard {
             lang,
             light,
             painted: None,
+            typing: Typing::default(),
             menu_open: false,
             search: String::new(),
             favorites,
@@ -948,6 +970,8 @@ impl Dashboard {
             joining: joining::Form::default(),
             said_since: None,
             provider: provider::SignIn::default(),
+            sending: sending::Sending::default(),
+            to_open: None,
             destination: destination::Destination::default(),
             gone: gone::Aside::default(),
             requests: requests::Requests::default(),
@@ -1279,6 +1303,7 @@ impl Dashboard {
         self.supply = supply::Supply::default();
         self.joining = joining::Form::default();
         self.provider = provider::SignIn::default();
+        self.sending = sending::Sending::default();
         self.destination = destination::Destination::default();
         self.gone = gone::Aside::default();
         self.requests = requests::Requests::default();
@@ -1331,6 +1356,7 @@ impl Dashboard {
                 );
                 self.address.seen = Load::Loading;
                 self.ask_address();
+                self.ask_sending(None);
             }
             Screen::Users => {
                 self.users = Load::Loading;
@@ -1735,11 +1761,32 @@ impl Dashboard {
             .rect_filled(screen, 0.0, ui::background());
         self.tick();
         ui::draw(self, ui);
+        self.leave_field(ui.ctx());
         if self.waiting() {
             // Answers come outside of a frame.
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(200));
         }
+    }
+
+    /// Has the browser forget what was typed in the field left: it would
+    /// come before the first letter of the next one, a password included.
+    /// egui asks for it itself, in the frame that changes of field; it is
+    /// lost when that frame is drawn twice, or says that nothing is typed in.
+    fn leave_field(&mut self, ctx: &egui::Context) {
+        let frame = ctx.cumulative_frame_nr();
+        if self.typing.frame != frame {
+            self.typing.frame = frame;
+            self.typing.before = self.typing.now;
+            self.typing.asked = self.typing.asks;
+        }
+        self.typing.now = ctx.memory(egui::Memory::focused);
+        let asks = self.typing.asked || self.typing.before != self.typing.now;
+        if asks {
+            ctx.memory_mut(egui::Memory::interrupt_ime);
+        }
+        // Heard once a field says it is typed in.
+        self.typing.asks = asks && ctx.output(|output| output.ime.is_none());
     }
 
     fn waiting(&self) -> bool {

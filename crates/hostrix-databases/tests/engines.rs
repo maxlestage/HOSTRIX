@@ -175,6 +175,37 @@ async fn lives(engine: Engine, docker: &Arc<DockerEngine>) {
     assert!(used.queries.is_some() && used.max_connections.unwrap() >= 40);
     assert!(used.up_secs.is_some() && used.connections.is_some());
 
+    // Taken away: a file that says all of it.
+    world.databases.export(&one).unwrap();
+    assert!(world.databases.export(&one).is_err(), "one at a time");
+    let bytes = loop {
+        match world.databases.export_of(id).unwrap().done {
+            Some(done) => break done.unwrap(),
+            None => tokio::time::sleep(std::time::Duration::from_millis(100)).await,
+        }
+    };
+    let mut file = Vec::new();
+    while (file.len() as u64) < bytes {
+        let part = world.databases.exported(&one, file.len() as u64).await;
+        file.extend(part.unwrap());
+    }
+    let called = hostrix_databases::Databases::export_name(&one).unwrap();
+    println!("{engine}: {called}, {bytes} bytes");
+    if called.ends_with(".sql.gz") {
+        let mut sql = String::new();
+        let mut reader = flate2::read::GzDecoder::new(&file[..]);
+        std::io::Read::read_to_string(&mut reader, &mut sql).unwrap();
+        assert!(sql.contains("CREATE TABLE"), "{sql}");
+        // Under any name, for any account.
+        assert!(!sql.contains("OWNER TO") && !sql.contains("CREATE DATABASE"));
+    } else {
+        let head = String::from_utf8_lossy(&file[..9]).into_owned();
+        assert!(
+            head.starts_with("REDIS") || head.starts_with("VALKEY"),
+            "{head}"
+        );
+    }
+
     // Another size: it starts again, its data there.
     let more = Capacity {
         memory_mib: 1024,

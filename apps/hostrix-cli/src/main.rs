@@ -572,6 +572,22 @@ enum Command {
         #[arg(long)]
         limit: Option<u32>,
     },
+    /// Where the logs are sent as they are written, outside the server; with
+    /// an address, sends them there from now on. Without `--app`: those of all
+    /// the applications.
+    LogsTo {
+        /// The address the service gives for OpenTelemetry over HTTP.
+        address: Option<String>,
+        /// Those of this application only.
+        #[arg(long)]
+        app: Option<String>,
+        /// A header that opens it: `NAME=VALUE`, or `NAME` to be asked for it.
+        #[arg(long = "header", value_name = "NAME=VALUE", requires = "address")]
+        headers: Vec<String>,
+        /// Sends them there no longer.
+        #[arg(long, conflicts_with = "address")]
+        remove: bool,
+    },
     /// The domains of an application, or `add`, `verify`, `remove`.
     Domains {
         /// The application.
@@ -931,6 +947,34 @@ fn log_line(line: &LogLine) -> String {
     )
 }
 
+/// Where logs go, in words.
+fn logs_to(now: &hostrix_sdk::models::LogDestination, app: Option<&str>) -> String {
+    let whose = app.map_or("all the applications".to_owned(), str::to_owned);
+    let mut text = match &now.to {
+        None => format!("the logs of {whose} are sent nowhere of their own\n"),
+        Some(place) => {
+            let lost = match place.lost {
+                0 => String::new(),
+                lost => format!(", {lost} never taken"),
+            };
+            let mut text = format!(
+                "the logs of {whose} go to {}\n{} lines sent since the server started{lost}\n",
+                place.address, place.sent
+            );
+            if let Some(error) = &place.error {
+                let since = place.failing_since.map(day_time);
+                let since = since.map_or(String::new(), |at| format!(" since {at}"));
+                text += &format!("failing{since}: {error}\n");
+            }
+            text
+        }
+    };
+    if let (Some(_), Some(all)) = (app, &now.all_to) {
+        text += &format!("with those of all the applications, they go to {all}\n");
+    }
+    text
+}
+
 /// Asks something on the terminal; `hidden` is not shown while typed.
 fn ask(question: &str, hidden: bool) -> Result<String, Failure> {
     let stdin = std::io::stdin();
@@ -1046,7 +1090,27 @@ impl Session {
     }
 }
 
+/// Runs with room enough: describing every command takes more than the
+/// stack a program has on Windows, or a thread anywhere.
+fn roomy(what: impl FnOnce() -> ExitCode + Send + 'static) -> ExitCode {
+    let thread = std::thread::Builder::new().stack_size(16 << 20);
+    match thread.spawn(what).map(std::thread::JoinHandle::join) {
+        Ok(Ok(code)) => code,
+        // What stopped it is already said.
+        Ok(Err(_)) => ExitCode::FAILURE,
+        Err(e) => {
+            eprintln!("hostrix: {e}");
+            ExitCode::from(UNREACHED)
+        }
+    }
+}
+
 fn main() -> ExitCode {
+    roomy(asked)
+}
+
+/// Does what the command line asks.
+fn asked() -> ExitCode {
     let cli = Cli::parse();
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -1637,6 +1701,30 @@ async fn served(session: &Session, command: Command) -> Done {
                 ..LogQuery::default()
             };
             logs(&hostrix, out, &app, &which, follow).await
+        }
+        Command::LogsTo {
+            address,
+            app,
+            headers,
+            remove,
+        } => {
+            let app = app.as_deref();
+            let now = match address {
+                Some(address) => {
+                    let mut opens = std::collections::BTreeMap::new();
+                    for header in headers {
+                        let (name, value) = match header.split_once('=') {
+                            Some((name, value)) => (name.to_owned(), value.to_owned()),
+                            None => (header.clone(), ask(&header, true)?),
+                        };
+                        opens.insert(name, value);
+                    }
+                    hostrix.send_logs(app, &address, &opens).await?
+                }
+                None if remove => hostrix.keep_logs_here(app).await?,
+                None => hostrix.log_destination(app).await?,
+            };
+            out.show(&now, |now| logs_to(now, app))
         }
         Command::Env {
             app,
@@ -2600,22 +2688,30 @@ mod tests {
 
     #[test]
     fn the_command_line_is_well_formed() {
-        Cli::command().debug_assert();
+        let code = roomy(|| {
+            Cli::command().debug_assert();
+            ExitCode::SUCCESS
+        });
+        assert_eq!(code, ExitCode::SUCCESS);
     }
 
     #[test]
     fn every_command_is_documented() {
-        let docs = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs");
-        for language in ["en", "fr", "es"] {
-            let page = std::fs::read_to_string(docs.join(language).join("cli.md")).unwrap();
-            for command in Cli::command().get_subcommands() {
-                let name = command.get_name();
-                let there = page
-                    .split('`')
-                    .any(|code| code.split([' ', '[']).any(|word| word == name));
-                assert!(there, "docs/{language}/cli.md says nothing of {name}");
+        let code = roomy(|| {
+            let docs = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs");
+            for language in ["en", "fr", "es"] {
+                let page = std::fs::read_to_string(docs.join(language).join("cli.md")).unwrap();
+                for command in Cli::command().get_subcommands() {
+                    let name = command.get_name();
+                    let there = page
+                        .split('`')
+                        .any(|code| code.split([' ', '[']).any(|word| word == name));
+                    assert!(there, "docs/{language}/cli.md says nothing of {name}");
+                }
             }
-        }
+            ExitCode::SUCCESS
+        });
+        assert_eq!(code, ExitCode::SUCCESS);
     }
 
     #[test]

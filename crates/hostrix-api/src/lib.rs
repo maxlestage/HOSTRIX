@@ -85,6 +85,7 @@ pub mod copies;
 pub mod dashboard;
 pub mod databases;
 pub mod destination;
+pub mod destinations;
 pub mod disks;
 pub mod domains;
 pub mod doors;
@@ -855,6 +856,36 @@ pub const ROUTES: &[RouteSpec] = &[
     ),
     route(
         "GET",
+        "/v1/apps/:id/logs/destination",
+        Access::Needs(Permission::ViewLogs),
+    ),
+    route(
+        "PUT",
+        "/v1/apps/:id/logs/destination",
+        Access::Needs(Permission::ManageApps),
+    ),
+    route(
+        "DELETE",
+        "/v1/apps/:id/logs/destination",
+        Access::Needs(Permission::ManageApps),
+    ),
+    route(
+        "GET",
+        "/v1/server/logs",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
+        "PUT",
+        "/v1/server/logs",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
+        "DELETE",
+        "/v1/server/logs",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
+        "GET",
         "/v1/apps/:id/volumes",
         Access::Needs(Permission::ViewApps),
     ),
@@ -1304,6 +1335,17 @@ pub const ROUTES: &[RouteSpec] = &[
         "/v1/organizations/:org/databases/:database/restore",
         Access::Needs(Permission::DeleteApps),
     ),
+    route(
+        "POST",
+        "/v1/organizations/:org/databases/:database/export",
+        Access::Needs(Permission::ManageSecrets),
+    ),
+    route(
+        "POST",
+        "/v1/organizations/:org/databases/:database/export/link",
+        Access::Needs(Permission::ManageSecrets),
+    ),
+    route("GET", "/v1/downloads/:key", Access::Public),
     route(
         "POST",
         "/v1/organizations/:org/databases/:database/import",
@@ -1888,6 +1930,8 @@ pub struct ApiState {
     pub events: Arc<EventBus>,
     /// The tickets of the WebSocket, for browsers.
     pub tickets: events::Tickets,
+    /// The files that may be taken now.
+    pub downloads: databases::Downloads,
     /// How often the credential of a WebSocket is checked again.
     pub recheck_every: std::time::Duration,
     /// The GitHub App, when it is configured.
@@ -1970,6 +2014,8 @@ pub struct ApiState {
     pub plugins: Option<Arc<hostrix_plugins::Plugins>>,
     /// The logs of the applications.
     pub logs: Option<hostrix_logs::LogStore>,
+    /// Where the logs are sent as they are written.
+    pub elsewhere: Option<Arc<hostrix_logs::elsewhere::Elsewhere>>,
     /// The canary releases under way (those of the deployer).
     pub canaries: hostrix_release::canary::Canaries,
     /// What the server and its applications use.
@@ -2030,6 +2076,7 @@ impl ApiState {
             proxy_proof: None,
             events: EventBus::new(256, 1000),
             tickets: events::Tickets::default(),
+            downloads: databases::Downloads::default(),
             recheck_every: events::RECHECK_EVERY,
             github: None,
             github_link: None,
@@ -2067,6 +2114,7 @@ impl ApiState {
             services: None,
             plugins: None,
             logs: None,
+            elsewhere: None,
             metrics: None,
             runtimes: None,
             engine: None,
@@ -2487,6 +2535,7 @@ pub fn app(state: ApiState) -> App {
     destination::routes(&mut app);
     plugins::routes(&mut app);
     network::routes(&mut app);
+    destinations::routes(&mut app);
     logs::routes(&mut app);
     live::routes(&mut app);
     inventory::routes(&mut app);

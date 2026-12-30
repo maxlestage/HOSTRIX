@@ -694,6 +694,44 @@ pub fn next_log(engine: Engine) -> Option<Order> {
     }
 }
 
+/// How the file of [`export`] ends.
+pub fn exported_as(engine: Engine) -> &'static str {
+    match engine {
+        Engine::Postgresql | Engine::Mariadb | Engine::Mysql => "sql.gz",
+        Engine::Valkey | Engine::Redis => "rdb",
+    }
+}
+
+/// What writes all a database holds in `file`, for any server of its engine,
+/// under any name and for any account: SQL, compressed; for Valkey and
+/// Redis, a file they start on.
+pub fn export(engine: Engine, name: &str, port: u16, file: &str) -> Order {
+    let account = account(name);
+    let dump = match engine {
+        Engine::Postgresql => format!("pg_dump --no-owner --no-privileges {account}"),
+        Engine::Mariadb | Engine::Mysql => {
+            let program = match engine {
+                Engine::Mariadb => "mariadb-dump",
+                _ => "mysqldump",
+            };
+            let gtid = match engine {
+                Engine::Mariadb => "",
+                _ => " --set-gtid-purged=OFF",
+            };
+            format!(
+                "{program} --defaults-extra-file={CONF}/root.cnf{gtid} --single-transaction \
+                 --quick --no-tablespaces --routines --events --triggers --hex-blob {account}"
+            )
+        }
+        Engine::Valkey | Engine::Redis => {
+            let copy = format!("--rdb {file}");
+            return order(&["sh", "-c", &speak(engine, port, &copy)], "");
+        }
+    };
+    let dump = format!("set -o pipefail; {dump} | gzip > {file}");
+    order(&["bash", "-c", &dump], "")
+}
+
 /// What writes all a database holds, and what is said of it, in the file
 /// `file`, for a PostgreSQL of another series to read.
 pub fn dump(name: &str, file: &str) -> Order {

@@ -311,6 +311,12 @@ Sin él, la respuesta es 403, exista o no la aplicación.
 | `GET /v1/apps/:id/logs` | view_logs |
 | `GET /v1/apps/:id/logs/follow` | view_logs |
 | `GET /v1/apps/:id/logs/live` | view_logs |
+| `GET /v1/apps/:id/logs/destination` | view_logs |
+| `PUT /v1/apps/:id/logs/destination` | manage_apps |
+| `DELETE /v1/apps/:id/logs/destination` | manage_apps |
+| `GET /v1/server/logs` | manage_settings |
+| `PUT /v1/server/logs` | manage_settings |
+| `DELETE /v1/server/logs` | manage_settings |
 | `GET /v1/apps/:id/traces` | view_logs |
 | `GET /v1/apps/:id/traces/:trace` | view_logs |
 | `GET /v1/apps/:id/metrics` | view_metrics |
@@ -439,6 +445,8 @@ Sin él, la respuesta es 403, exista o no la aplicación.
 | `POST /v1/organizations/:org/databases/:database/backups` | manage_apps |
 | `POST /v1/organizations/:org/databases/:database/restore` | delete_apps |
 | `POST /v1/organizations/:org/databases/:database/import` | manage_apps |
+| `POST /v1/organizations/:org/databases/:database/export` | manage_secrets |
+| `POST /v1/organizations/:org/databases/:database/export/link` | manage_secrets |
 | `POST /v1/organizations/:org/databases/:database/update` | manage_apps |
 | `PUT /v1/organizations/:org/databases/:database/standbys` | manage_apps |
 | `POST /v1/organizations/:org/databases/:database/switch` | manage_apps |
@@ -534,6 +542,7 @@ Sin él, la respuesta es 403, exista o no la aplicación.
 | `POST /v1/events/ticket` | view_apps |
 | `GET /v1/events` | view_apps |
 | `POST /v1/hooks/:key` | público (quien tiene la dirección) |
+| `GET /v1/downloads/:key` | público (quien tiene la dirección) |
 | `POST /v1/webhooks/github` | público (firmado por GitHub) |
 | `GET /v1/github` | manage_apps |
 | `POST /v1/github/connect` | manage_settings |

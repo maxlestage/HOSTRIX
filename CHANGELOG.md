@@ -330,6 +330,18 @@ it publishes it as a GitHub release of this repository only when
   `DELETE /v1/repositories/servers/:server`.
 - **What failed, and why, from the phone**: the tab *Requests* of an application shows its last
   requests, the failed and the slow ones apart, each with the lines its logs have about it.
+- **All a database holds, taken away** in one file, from a phone too: *Take its data away*,
+  `hostrix databases export`, `POST /v1/organizations/:org/databases/:database/export`. Compressed
+  SQL that any server of its engine reads; an RDB file for Valkey and Redis.
+- **On a phone, a field no longer begins with what was typed in the one before**, when a page was
+  being placed as it was touched: a password could be refused, or an address kept in a secret.
+- **The logs sent elsewhere** as they are written, to any service that takes OpenTelemetry over
+  HTTP (Grafana, Datadog, a collector…): those of an application, from its tab *Logs*, or of all of
+  them, from the page of the server; `hostrix logs-to`, `PUT /v1/apps/:id/logs/destination`, `PUT
+  /v1/server/logs`. In order, each at least once; what a service misses while it does not answer is
+  sent when it does.
+- **Reading the logs no longer reads the whole journals**: the last lines, and those that follow
+  live, are found at once however much was written.
 - **Variables shared by a project**: written once, found by all its applications, below what each
   has of its own: *the whole project* in the tab *Variables*, `hostrix env APP --project` or
   `PATCH /v1/organizations/:org/projects/:project/variables`.

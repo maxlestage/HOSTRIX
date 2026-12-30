@@ -1868,6 +1868,7 @@ fn every_text_has_its_french_and_its_spanish() {
         include_str!("notify.rs"),
         include_str!("offline.rs"),
         include_str!("organizations.rs"),
+        include_str!("sending.rs"),
         include_str!("settings.rs"),
         include_str!("welcome.rs"),
         include_str!("web.rs"),
@@ -2912,7 +2913,7 @@ fn the_databases_have_their_page() {
             "updated": {"from": "17.12", "to": "18.7", "at": "2026-12-23T18:00:00Z",
                 "error": "it does not start"},
             "restored": {"to": null, "at": "2026-12-23T18:00:00Z", "error": "damaged"},
-            "importing": null,
+            "importing": null, "exported": null,
             "imported": {"from": "a-quite-long-name.eu-central-1.example.com/shop", "at": "2026-12-23T18:00:00Z",
                 "tables": 0, "left_out": [], "error": "nobody answers there"},
             "standbys": 1,
@@ -2981,6 +2982,42 @@ fn the_databases_have_their_page() {
     frames(&mut dashboard);
     let used = dashboard.databases.used.clone().unwrap().1;
     assert!(matches!(used, Load::Loaded(used) if used.connections == Some(2)));
+
+    // Its data, taken away: a file, once it is there.
+    let export = format!("{all}/store/export");
+    let taken = |bytes: Option<u64>| {
+        let mut one = database(false);
+        one[0]["exported"] = serde_json::json!({
+            "at": "2026-12-30T05:00:00Z", "bytes": bytes, "error": null,
+            "until": "2026-12-31T05:00:00Z",
+        });
+        one
+    };
+    fake.answer(&export, Ok("{}".into()));
+    fake.ok(all, taken(None));
+    dashboard.ask_of_database("store", "export");
+    frames(&mut dashboard);
+    sent(&export, "POST");
+    fake.ok(all, taken(Some(12_000_000)));
+    dashboard.databases.form.asked_at = -60.0;
+    frames(&mut dashboard);
+    assert!(
+        matches!(&dashboard.databases.all, Load::Loaded(all) if all[0].exported.as_ref().unwrap().bytes.is_some())
+    );
+    let link = format!("{export}/link");
+    fake.ok(
+        &link,
+        serde_json::json!({
+            "path": "/v1/downloads/hxf_1", "url": null, "name": "store.sql.gz",
+            "until": "2026-12-30T06:00:00Z",
+        }),
+    );
+    dashboard.take_database_file("store");
+    dashboard.receive();
+    let at = dashboard.to_open.clone().unwrap();
+    assert!(at.ends_with("/v1/downloads/hxf_1"), "{at}");
+    frames(&mut dashboard);
+    assert_eq!(dashboard.to_open, None);
 
     // The data of another one, by its address.
     let import = format!("{all}/store/import");

@@ -45,7 +45,10 @@ impl Dashboard {
                 self.settings.typed = None;
                 self.ask_settings(&name);
             }
-            AppTab::Logs => self.search_logs(),
+            AppTab::Logs => {
+                self.search_logs();
+                self.ask_sending(Some(&name));
+            }
             AppTab::Requests => self.ask_requests(),
             AppTab::Metrics => {
                 self.app_metrics = Load::Loading;

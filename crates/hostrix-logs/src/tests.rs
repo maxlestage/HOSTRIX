@@ -8,6 +8,14 @@ use hostrix_runtime::MemoryRuntime;
 
 use super::*;
 
+/// As many lines as may be.
+fn all() -> Query {
+    Query {
+        limit: Some(MAX_LINES),
+        ..Query::default()
+    }
+}
+
 fn lines(texts: &[&str]) -> Vec<String> {
     texts.iter().map(|t| (*t).to_owned()).collect()
 }
@@ -95,6 +103,56 @@ fn lines_are_numbered_and_searched() {
             .unwrap()
             .is_empty()
     );
+}
+
+#[test]
+fn a_long_journal_is_not_read_whole() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = LogStore::new(dir.path()).rotating(600_000, 3);
+    let app = AppId::new();
+    // Lines of every length, some longer than what is read at once.
+    let text = |n: u64| match n % 500 {
+        0 => format!("{n} {}", "long ".repeat(30_000)),
+        _ => format!("{n} {}", "x".repeat((n % 97) as usize)),
+    };
+    for part in 0..30 {
+        let part: Vec<String> = (part * 100 + 1..=part * 100 + 100).map(text).collect();
+        store.append(app, None, &part).unwrap();
+    }
+    assert!(store.rotated(app).len() >= 2, "{:?}", store.rotated(app));
+    let kept = store.search(app, &all()).unwrap();
+    let (first, last) = (kept[0].seq, 3000);
+    assert_eq!(kept.last().unwrap().seq, last);
+    for line in &kept {
+        assert_eq!(line.line, text(line.seq));
+    }
+    // Found wherever they are, as if all had been read.
+    for after in (first - 1..=last).step_by(37).chain([0, last - 1, last]) {
+        let query = Query {
+            after: Some(after),
+            limit: Some(3),
+            ..Query::default()
+        };
+        let found: Vec<u64> = (store.search(app, &query).unwrap().iter())
+            .map(|line| line.seq)
+            .collect();
+        let expected: Vec<u64> = (first.max(after + 1)..=last).take(3).collect();
+        assert_eq!(found, expected, "after {after}");
+    }
+    let query = Query {
+        limit: Some(700),
+        ..Query::default()
+    };
+    let found = store.search(app, &query).unwrap();
+    assert_eq!(found, kept[kept.len() - 700..]);
+    // The numbers go on, read from the end of the last one.
+    let again = LogStore::new(dir.path());
+    let line = again.append(app, None, &lines(&["more"])).unwrap();
+    assert_eq!(line[0].seq, last + 1);
+    // One being compressed is read as it was, once.
+    let aside = store.rotated(app).pop().unwrap();
+    std::fs::write(aside.with_extension(""), "").unwrap();
+    assert_eq!(store.rotated(app).pop().unwrap(), aside.with_extension(""));
 }
 
 #[test]

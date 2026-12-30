@@ -968,6 +968,26 @@ without a tag are removed after each deployment.
   (see below).
 - In the dashboard, the same, on a phone too.
 
+### Logs sent elsewhere
+
+The journals of the server are rotated, and go with it. To keep them longer, or search them
+with the rest, HOSTRIX sends each line as it is written to a service of logs that takes
+OpenTelemetry over HTTP: Grafana, Datadog, a collector of your own…
+
+- Those of an application: *Logs → Send them elsewhere*, `hostrix logs-to ADDRESS --app APP
+  --header NAME=VALUE`, or `PUT /v1/apps/:id/logs/destination` with
+  `{"address": "https://…", "headers": {"authorization": "…"}}`. Its address is on the Internet, in `https://`.
+- Those of all the applications: the page *The server*, `hostrix logs-to ADDRESS`, or `PUT
+  /v1/server/logs`; this one may be on the network of the server. A line goes to both.
+- The service gives the address (`/v1/logs` is added when it is missing) and the header that opens
+  it (`authorization`, `dd-api-key` for Datadog…). A test line is sent first: nothing is kept if it is refused.
+- Each line comes with the name of the application (`service.name`), its instance
+  (`service.instance.id`) and its time. The secrets are hidden in it as they are here.
+- A service that no longer answers is asked again, at most every five minutes: what it misses waits
+  in the journals, as long as they are kept, and goes in order. The page says since when nothing goes, and why.
+- The headers are never shown again; they are kept in `secrets/log-places.json`, for `hostrixd`
+  alone, and go in the sealed backups.
+
 ### Requests, as the proxy sees them
 
 The proxy counts every request it is the application's to answer: those of

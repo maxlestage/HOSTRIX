@@ -735,6 +735,60 @@ pub struct VariablesChanged {
     pub now: Variables,
 }
 
+/// All a database held, in one file to be taken away.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DatabaseExport {
+    /// When it was asked.
+    pub at: DateTime<Utc>,
+    /// The size of the file, once it is there.
+    pub bytes: Option<u64>,
+    /// Why it is not there.
+    pub error: Option<String>,
+    /// Until when it is kept.
+    pub until: DateTime<Utc>,
+}
+
+/// The address of a file, for whoever has it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Download {
+    /// On the server.
+    pub path: String,
+    /// Whole, when the server knows its own address.
+    pub url: Option<String>,
+    /// The name of the file.
+    pub name: String,
+    /// Until when it works.
+    pub until: DateTime<Utc>,
+}
+
+/// Where logs are sent as they are written.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LogDestination {
+    /// Where they go; none: nowhere.
+    pub to: Option<LogPlace>,
+    /// The server that the logs of all the applications go to.
+    pub all_to: Option<String>,
+}
+
+/// A service outside the server that receives logs, and how it goes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LogPlace {
+    /// Its address, without what follows `?`.
+    pub address: String,
+    /// The names of the headers that open it.
+    pub headers: Vec<String>,
+    /// Lines that went since the server started.
+    pub sent: u64,
+    /// Lines the place never took.
+    pub lost: u64,
+    /// When some went for the last time.
+    pub last_at: Option<DateTime<Utc>>,
+    /// Since when nothing goes.
+    pub failing_since: Option<DateTime<Utc>>,
+    /// Why the last ones did not go.
+    pub error: Option<String>,
+}
+
 /// The variables that a project gives to all its applications.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectVariables {
@@ -1480,6 +1534,9 @@ pub struct ManagedDatabase {
     /// The last time it took what another one holds, or was to.
     #[serde(default)]
     pub imported: Option<DatabaseImported>,
+    /// All it held, in one file to be taken away.
+    #[serde(default)]
+    pub exported: Option<DatabaseExport>,
     /// The later versions the server knows, the nearest first.
     #[serde(default)]
     pub newer: Vec<String>,

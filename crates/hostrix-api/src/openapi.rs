@@ -2894,7 +2894,7 @@ fn schemas(spec: OpenApi) -> OpenApi {
     .schema(
         "ManagedDatabase",
         object(
-            &["id", "name", "engine", "engine_version", "running_version", "state", "version", "capacity", "power", "ready", "host", "port", "note", "apps", "unsaved", "restored", "importing", "imported", "newer", "updated", "standbys", "following", "switched", "created_at"],
+            &["id", "name", "engine", "engine_version", "running_version", "state", "version", "capacity", "power", "ready", "host", "port", "note", "apps", "unsaved", "restored", "importing", "imported", "exported", "newer", "updated", "standbys", "following", "switched", "created_at"],
             json!({
                 "id": { "type": "string" },
                 "name": { "type": "string", "description": "That of its user and of what it opens too, dashes made underscores." },
@@ -2941,6 +2941,18 @@ fn schemas(spec: OpenApi) -> OpenApi {
                             "tables": { "type": "integer" },
                             "left_out": { "type": "array", "items": { "type": "string" }, "description": "The extensions the other one has, that this one does not know." },
                             "error": { "type": ["string", "null"], "description": "Why nothing arrived." }
+                        })),
+                        { "type": "null" }
+                    ]
+                },
+                "exported": {
+                    "description": "All it held then, in one file to be taken away.",
+                    "oneOf": [
+                        object(&["at", "bytes", "error", "until"], json!({
+                            "at": { "type": "string", "format": "date-time" },
+                            "bytes": { "type": ["integer", "null"], "description": "The size of the file, once it is there." },
+                            "error": { "type": ["string", "null"], "description": "Why it is not there." },
+                            "until": { "type": "string", "format": "date-time", "description": "Until when it is kept." }
                         })),
                         { "type": "null" }
                     ]
@@ -3753,6 +3765,46 @@ fn schemas(spec: OpenApi) -> OpenApi {
             json!({
                 "server": { "type": "string", "description": "Like `gitlab.com`." },
                 "apps": { "type": "array", "items": { "type": "string" }, "description": "The applications deployed from it." }
+            }),
+        ),
+    )
+    .schema(
+        "Download",
+        object(
+            &["path", "url", "name", "until"],
+            json!({
+                "path": { "type": "string", "description": "On this server." },
+                "url": { "type": ["string", "null"], "description": "Whole, when this HOSTRIX knows its own address." },
+                "name": { "type": "string", "description": "The name of the file." },
+                "until": { "type": "string", "format": "date-time" }
+            }),
+        ),
+    )
+    .schema(
+        "LogPlace",
+        object(
+            &["address", "headers", "sent", "lost", "last_at", "failing_since", "error"],
+            json!({
+                "address": { "type": "string", "description": "Its address, without what follows `?`." },
+                "headers": { "type": "array", "items": { "type": "string" }, "description": "The names of the headers that open it." },
+                "sent": { "type": "integer", "description": "Lines that went since the server started." },
+                "lost": { "type": "integer", "description": "Lines the place never took." },
+                "last_at": { "type": ["string", "null"], "format": "date-time", "description": "When some went for the last time." },
+                "failing_since": { "type": ["string", "null"], "format": "date-time", "description": "Since when nothing goes." },
+                "error": { "type": ["string", "null"], "description": "Why the last ones did not go." }
+            }),
+        ),
+    )
+    .schema(
+        "LogDestination",
+        object(
+            &["to", "all_to"],
+            json!({
+                "to": {
+                    "description": "Where they go; null: nowhere.",
+                    "oneOf": [schema("LogPlace"), { "type": "null" }]
+                },
+                "all_to": { "type": ["string", "null"], "description": "The server that the logs of all the applications go to." }
             }),
         ),
     )
@@ -6552,6 +6604,78 @@ fn describe(method: &str, path: &str) -> Operation {
             "The new lines",
             list_of("LogLine"),
         ))),
+        ("GET", "/v1/apps/:id/logs/destination") => missing(ok(
+            app_id(op.summary("Where the logs of an application are sent")
+                    .description("How many lines went since the server started, and why none goes any more. What \
+                         opens the place is never shown.")
+                    .tag("apps")
+                    .operation_id("whereGoAppLogs"))
+            .response_json(503, "The server keeps no logs", schema("Problem")),
+            "Where they go, and how it goes",
+            schema("LogDestination"),
+        )),
+        ("PUT", "/v1/apps/:id/logs/destination") => missing(invalid(ok(
+            app_id(op.summary("Sends the logs of an application to a service outside this server")
+                    .description(
+                        "In OpenTelemetry over HTTP (protobuf), as they are written, from now on: `/v1/logs` \
+                         is added to the address when it is not there. On the Internet only, reached by HTTPS. A test line is sent first: \
+                         nothing is kept when it is not taken. Audited.",
+                    )
+                    .tag("apps")
+                    .operation_id("sendAppLogs")
+                    .body(body(&["address"], json!({
+                        "address": { "type": "string", "description": "The address the service gives, like `https://otlp.example.com`." },
+                        "headers": { "type": "object", "additionalProperties": { "type": "string", "format": "password" }, "description": "What opens it, by the name of the header." }
+                    }))))
+            .response_json(503, "The server keeps no logs", schema("Problem")),
+            "Where they go from now on",
+            schema("LogDestination"),
+        ))),
+        ("DELETE", "/v1/apps/:id/logs/destination") => missing(ok(
+            app_id(op.summary("No longer sends the logs of an application elsewhere")
+                    .description("What was sent stays there. Audited.")
+                    .tag("apps")
+                    .operation_id("keepAppLogsHere"))
+            .response_json(503, "The server keeps no logs", schema("Problem")),
+            "Where they still go",
+            schema("LogDestination"),
+        )),
+        ("GET", "/v1/server/logs") => ok(
+            op.summary("Where the logs of all the applications are sent")
+                    .description("How many lines went since the server started, and why none goes any more. What \
+                         opens the place is never shown.")
+                    .tag("system")
+                    .operation_id("whereGoAllLogs")
+            .response_json(503, "The server keeps no logs", schema("Problem")),
+            "Where they go, and how it goes",
+            schema("LogDestination"),
+        ),
+        ("PUT", "/v1/server/logs") => invalid(ok(
+            op.summary("Sends the logs of all the applications to a service outside this server")
+                    .description(
+                        "In OpenTelemetry over HTTP (protobuf), as they are written, from now on: `/v1/logs` \
+                         is added to the address when it is not there. On this server, on its network or on the Internet. A test line is sent first: \
+                         nothing is kept when it is not taken. Audited.",
+                    )
+                    .tag("system")
+                    .operation_id("sendAllLogs")
+                    .body(body(&["address"], json!({
+                        "address": { "type": "string", "description": "The address the service gives, like `https://otlp.example.com`." },
+                        "headers": { "type": "object", "additionalProperties": { "type": "string", "format": "password" }, "description": "What opens it, by the name of the header." }
+                    })))
+            .response_json(503, "The server keeps no logs", schema("Problem")),
+            "Where they go from now on",
+            schema("LogDestination"),
+        )),
+        ("DELETE", "/v1/server/logs") => missing(ok(
+            op.summary("No longer sends the logs of all the applications elsewhere")
+                    .description("What was sent stays there. Audited.")
+                    .tag("system")
+                    .operation_id("keepAllLogsHere")
+            .response_json(503, "The server keeps no logs", schema("Problem")),
+            "Where they still go",
+            schema("LogDestination"),
+        )),
         ("GET", "/v1/apps/:id/logs/live") => missing(invalid(
             app_id(
                 op.summary("The logs of an application as it writes them (WebSocket)")
@@ -8483,6 +8607,33 @@ fn describe(method: &str, path: &str) -> Operation {
                     "from": { "type": "string", "description": "`postgresql://user:password@host:5432/name`, or `mysql://…`; `?sslmode=require` for all to be encrypted." }
                 }))),
         )),
+        ("POST", "/v1/organizations/:org/databases/:database/export") => database_asked(
+            op.summary("Has all a database holds written in one file, to be taken away")
+                .description(
+                    "`exported` says when it is there: compressed SQL that any server of its engine reads \
+                     under any name, or, for Valkey and Redis, a file they start on. It goes on meanwhile. \
+                     The file is kept a day, and replaces the one before. Audited.",
+                )
+                .operation_id("exportDatabase"),
+        ),
+        ("POST", "/v1/organizations/:org/databases/:database/export/link") => of_database(
+            op.summary("Gives the address of that file")
+                .description(
+                    "It works for an hour, for whoever has it: a browser, or `curl`. Audited.",
+                )
+                .operation_id("takeDatabaseExport")
+                .response_json(201, "Its address", schema("Download"))
+                .response_json(409, "Nothing is there to be taken", schema("Problem")),
+        ),
+        ("GET", "/v1/downloads/:key") => missing(
+            op.summary("The file of this address")
+                .description("The address made by `POST /v1/organizations/:org/databases/:database/export/link`: whoever has it takes the file.")
+                .tag("databases")
+                .operation_id("download")
+                .path_param("key", "What is secret in the address", json!({ "type": "string" }))
+                .response_json(503, "This server runs no databases", schema("Problem"))
+                .response(200, "The file"),
+        ),
         ("POST", "/v1/organizations/:org/databases/:database/update") => database_asked(invalid(
             op.summary("Gives a database a later version")
                 .description(

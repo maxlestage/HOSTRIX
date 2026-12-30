@@ -50,18 +50,19 @@ use models::{
     BucketListing, BucketSettings, Catalog, CatalogEdition, Cluster, ClusterDetail,
     ClusterEnrollment, ClusterOrder, ClusterWork, CollectedEntry, ComplianceRule, CopiesOf,
     CreatedToken, DatabaseAddress, DatabaseBackups, DatabaseEngine, DatabaseSize, DatabaseUsage,
-    Deploying, Deployment, Disk, Domain, DomainChecked, Edge, Enrollment, EnvironmentDetail,
-    Exchanged, Execution, ExecutionQuery, Health, Incident, IncidentDetail, IncidentQuery, Info,
-    Installation, Installed, JoinNetwork, LogLine, LogQuery, MachineConsole, MachineHost,
-    MachineImage, MachineSize, MachineSnapshot, MachineUsage, ManagedDatabase, Me, NetworkChange,
-    NetworkChecked, NetworkWelcome, NewApp, NewDatabase, NewDisk, NewInstallation, NewMachine,
-    NewNetworkPeer, NewObjectKey, Node, ObjectKey, ObjectLink, ObjectQuery, Organization, Plugin,
-    PluginOffer, PluginRevocation, Plugins, PrivateNetwork, ProjectVariables,
-    ProjectVariablesChanged, ProvenanceKey, Purge, Purged, QuorumState, QuorumTicket, Recovery,
-    RecoveryOverview, Region, Release, Restarting, Restorable, RollingBack, RotatedKey, Scale,
-    SecurityIncident, ServerKey, ServiceAccount, SignedIn, StartExecution, Status, Token,
-    TokenLimits, Triggers, Trust, Updates, Uplink, Variables, VariablesChange, VariablesChanged,
-    VirtualMachine, VulnerabilityCount, VulnerabilityWaiver, WholeExecution, WholeInstallation,
+    Deploying, Deployment, Disk, Domain, DomainChecked, Download, Edge, Enrollment,
+    EnvironmentDetail, Exchanged, Execution, ExecutionQuery, Health, Incident, IncidentDetail,
+    IncidentQuery, Info, Installation, Installed, JoinNetwork, LogDestination, LogLine, LogQuery,
+    MachineConsole, MachineHost, MachineImage, MachineSize, MachineSnapshot, MachineUsage,
+    ManagedDatabase, Me, NetworkChange, NetworkChecked, NetworkWelcome, NewApp, NewDatabase,
+    NewDisk, NewInstallation, NewMachine, NewNetworkPeer, NewObjectKey, Node, ObjectKey,
+    ObjectLink, ObjectQuery, Organization, Plugin, PluginOffer, PluginRevocation, Plugins,
+    PrivateNetwork, ProjectVariables, ProjectVariablesChanged, ProvenanceKey, Purge, Purged,
+    QuorumState, QuorumTicket, Recovery, RecoveryOverview, Region, Release, Restarting, Restorable,
+    RollingBack, RotatedKey, Scale, SecurityIncident, ServerKey, ServiceAccount, SignedIn,
+    StartExecution, Status, Token, TokenLimits, Triggers, Trust, Updates, Uplink, Variables,
+    VariablesChange, VariablesChanged, VirtualMachine, VulnerabilityCount, VulnerabilityWaiver,
+    WholeExecution, WholeInstallation,
 };
 
 /// How long an answer is waited for, unless said otherwise.
@@ -97,6 +98,14 @@ pub enum Error {
     Api(Problem),
     /// The answer is not what this version of the client reads.
     Decode(String),
+}
+
+/// The route of where the logs of `app` go, or those of all.
+fn destination(app: Option<&str>) -> Vec<&str> {
+    match app {
+        Some(app) => vec!["v1", "apps", app, "logs", "destination"],
+        None => vec!["v1", "server", "logs"],
+    }
 }
 
 impl Error {
@@ -1318,6 +1327,31 @@ impl Client {
         self.get(&["v1", "apps", app, "logs"], &query).await
     }
 
+    /// Where the logs of an application go as they are written, or, without
+    /// one, those of all of them.
+    pub async fn log_destination(&self, app: Option<&str>) -> Result<LogDestination> {
+        self.get(&destination(app), &[]).await
+    }
+
+    /// Sends them to `address`, opened by `headers`, from now on: once it
+    /// took a test.
+    pub async fn send_logs(
+        &self,
+        app: Option<&str>,
+        address: &str,
+        headers: &std::collections::BTreeMap<String, String>,
+    ) -> Result<LogDestination> {
+        let body = serde_json::json!({ "address": address, "headers": headers });
+        self.call(Method::PUT, &destination(app), &[], Some(&body))
+            .await
+    }
+
+    /// Sends them there no longer.
+    pub async fn keep_logs_here(&self, app: Option<&str>) -> Result<LogDestination> {
+        self.call(Method::DELETE, &destination(app), &[], NOTHING)
+            .await
+    }
+
     /// Waits up to `wait_secs` for lines after the line numbered `after`,
     /// and answers them (none when nothing was written meanwhile). Called
     /// in a loop with the number of the last line read, it follows the
@@ -2360,6 +2394,46 @@ impl Client {
         let path = ["v1", "organizations", organization, "databases", name];
         let path = [&path[..], &["address"]].concat();
         self.call(Method::POST, &path, &[], NOTHING).await
+    }
+
+    /// Has all a database holds written in one file; its `exported` says
+    /// when it is there.
+    pub async fn export_database(&self, organization: &str, name: &str) -> Result<ManagedDatabase> {
+        let path = ["v1", "organizations", organization, "databases", name];
+        let path = [&path[..], &["export"]].concat();
+        self.call(Method::POST, &path, &[], NOTHING).await
+    }
+
+    /// The address of that file, for an hour.
+    pub async fn take_database_export(&self, organization: &str, name: &str) -> Result<Download> {
+        let path = ["v1", "organizations", organization, "databases", name];
+        let path = [&path[..], &["export", "link"]].concat();
+        self.call(Method::POST, &path, &[], NOTHING).await
+    }
+
+    /// Takes the file of an address made by this server, given to `write`
+    /// part after part; its size. Cut in the middle, it is an error.
+    pub async fn download(
+        &self,
+        file: &Download,
+        mut write: impl FnMut(&[u8]) -> std::io::Result<()>,
+    ) -> Result<u64> {
+        let transport = |e: reqwest::Error| Error::Transport(e.without_url().to_string());
+        let parts: Vec<&str> = file.path.split('/').filter(|one| !one.is_empty()).collect();
+        let request = self.http.get(self.url(&parts, &[]));
+        // As long as it takes.
+        let request = request.timeout(Duration::from_secs(24 * 3600));
+        let mut response = request.send().await.map_err(transport)?;
+        if !response.status().is_success() {
+            let why = format!("the file is not given: {}", response.status());
+            return Err(Error::Transport(why));
+        }
+        let mut size = 0;
+        while let Some(part) = response.chunk().await.map_err(transport)? {
+            write(&part).map_err(|e| Error::Transport(format!("writing the file: {e}")))?;
+            size += part.len() as u64;
+        }
+        Ok(size)
     }
 
     /// What a database takes, now and since a day.

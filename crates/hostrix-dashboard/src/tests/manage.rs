@@ -1339,6 +1339,76 @@ fn what_is_typed_goes_on_while_the_page_changes_above() {
 }
 
 #[test]
+fn nothing_typed_in_a_field_follows_in_the_next_one() {
+    let fake = server();
+    let mut d = Dashboard::new(fake.clone());
+    let ctx = egui::Context::default();
+    // A page drawn twice before it is shown, as egui does to place things.
+    let height = std::cell::Cell::new(844.0);
+    let twice = |d: &mut Dashboard, at: Option<egui::Pos2>| {
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at.unwrap_or_default(),
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let events = at.map(|at| vec![egui::Event::PointerMoved(at), button(true), button(false)]);
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(390.0, height.get()),
+            )),
+            events: events.unwrap_or_default(),
+            ..egui::RawInput::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| {
+            d.show(ui);
+            if ui.ctx().current_pass_index() == 0 {
+                ui.ctx().request_discard("to be placed");
+            }
+        });
+        output.textures_delta.clear();
+        output
+    };
+    twice(&mut d, None);
+    let page = twice(&mut d, None);
+    let under = |label: &str| {
+        let place = page.shapes.iter().find_map(|one| match &one.shape {
+            egui::Shape::Text(text) if text.galley.text() == label => Some(text.pos),
+            _ => None,
+        });
+        place.unwrap() + egui::vec2(20.0, 38.0)
+    };
+    // What the browser keeps of a field is forgotten when another is
+    // touched, and only then: it hides the keyboard of a phone.
+    let forgets = |output: egui::FullOutput| {
+        let ime = output.platform_output.ime;
+        ime.map(|ime| (ime.purpose, ime.should_interrupt_composition))
+    };
+    let (email, password) = (under("E-mail"), under("Password"));
+    use egui::IMEPurpose::{Normal, Password};
+    assert_eq!(forgets(twice(&mut d, Some(email))), Some((Normal, true)));
+    assert_eq!(forgets(twice(&mut d, None)), Some((Normal, false)));
+    assert_eq!(
+        forgets(twice(&mut d, Some(password))),
+        Some((Password, true))
+    );
+    assert_eq!(forgets(twice(&mut d, None)), Some((Password, false)));
+    // Still to be done when the field touched was not on the screen yet.
+    let now = ctx.memory(egui::Memory::focused).unwrap();
+    twice(&mut d, Some(email));
+    let other = ctx.memory(egui::Memory::focused).unwrap();
+    ctx.memory_mut(|memory| memory.request_focus(now));
+    twice(&mut d, None);
+    height.set(1.0);
+    ctx.memory_mut(|memory| memory.request_focus(other));
+    assert_eq!(forgets(twice(&mut d, None)), None);
+    height.set(844.0);
+    assert_eq!(forgets(twice(&mut d, None)), Some((Normal, true)));
+    assert_eq!(forgets(twice(&mut d, None)), Some((Normal, false)));
+}
+
+#[test]
 fn what_an_action_said_is_seen_wherever_the_page_is() {
     let fake = server();
     let (mut d, ctx) = with_apps(&fake);
@@ -1810,4 +1880,69 @@ fn the_data_of_an_application_is_brought_back_from_its_page() {
     assert_eq!(sent(&fake, "PUT", path), body);
     narrow(&mut d, &ctx);
     assert!(matches!(d.said, Some((true, _))));
+}
+
+#[test]
+fn logs_are_sent_elsewhere_from_a_phone() {
+    let fake = server();
+    let (mut d, ctx) = with_apps(&fake);
+    let own = "/v1/apps/shop/logs/destination";
+    let to = |to: serde_json::Value| serde_json::json!({ "to": to, "all_to": "all.example.com" });
+    let place = |error: Option<&str>| {
+        serde_json::json!({
+            "address": "https://otlp.example.com/v1/logs", "headers": ["authorization"],
+            "sent": 1204, "lost": 3, "last_at": "2026-12-30T05:00:00Z",
+            "failing_since": error.map(|_| "2026-12-30T05:10:00Z"), "error": error,
+        })
+    };
+    fake.ok(own, to(serde_json::Value::Null));
+    d.open(Screen::App("shop".into()));
+    d.open_tab(AppTab::Logs);
+    d.sending.open = true;
+    narrow(&mut d, &ctx);
+    assert_eq!(count(&fake, "GET", own), 1);
+    assert!(matches!(&d.sending.seen, Load::Loaded(seen) if seen.to.is_none()));
+    assert_eq!(d.sending.form.headers[0].0, "Authorization");
+    assert_eq!(d.sending.form.body(), None);
+
+    d.sending.form.address = " https://otlp.example.com ".into();
+    d.sending.form.headers[0].1 = "Bearer hidden".into();
+    d.sending.form.headers.push(Default::default());
+    let refused = Failure {
+        status: 400,
+        message: "the test was not taken: it answers 401".into(),
+    };
+    fake.answer(own, Err(refused));
+    d.send_logs();
+    let body = serde_json::json!({
+        "address": "https://otlp.example.com",
+        "headers": { "Authorization": "Bearer hidden" },
+    });
+    assert_eq!(sent(&fake, "PUT", own), body);
+    narrow(&mut d, &ctx);
+    assert!(matches!(d.said, Some((false, _))) && !d.sending.form.address.is_empty());
+
+    // It goes, then no longer: said even when it is folded.
+    fake.ok(own, to(place(None)));
+    d.send_logs();
+    narrow(&mut d, &ctx);
+    assert!(matches!(d.said, Some((true, _))) && d.sending.form.address.is_empty());
+    fake.ok(own, to(place(Some("it cannot be reached"))));
+    d.ask_sending(Some("shop"));
+    d.sending.open = false;
+    narrow(&mut d, &ctx);
+    d.sending.open = true;
+    narrow(&mut d, &ctx);
+    d.keep_logs_here();
+    assert_eq!(count(&fake, "DELETE", own), 1);
+
+    // Those of all, on the page of the server.
+    let all = "/v1/server/logs";
+    fake.ok(all, to(place(None)));
+    d.open(Screen::Server);
+    narrow(&mut d, &ctx);
+    narrow(&mut d, &ctx);
+    assert!(matches!(&d.sending.seen, Load::Loaded(seen) if seen.to.is_some()));
+    d.keep_logs_here();
+    assert_eq!(count(&fake, "DELETE", all), 1);
 }

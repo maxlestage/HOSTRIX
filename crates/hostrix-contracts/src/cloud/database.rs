@@ -589,6 +589,17 @@ pub trait DatabaseHost: Send + Sync {
     /// Takes it away with its data. Gone already: nothing.
     async fn remove(&self, id: ResourceId) -> HostrixResult<()>;
 
+    /// Writes all it holds now in one file that another server of its engine
+    /// reads, in place of the one before; its size. It answers.
+    async fn export(&self, id: ResourceId) -> HostrixResult<u64>;
+
+    /// What that file holds after its `from` first bytes, `most` of them at
+    /// most; nothing at its end.
+    async fn exported(&self, id: ResourceId, from: u64, most: u32) -> HostrixResult<Vec<u8>>;
+
+    /// Forgets that file; without one, does nothing.
+    async fn unexport(&self, id: ResourceId) -> HostrixResult<()>;
+
     /// What it takes now.
     async fn used(&self, id: ResourceId) -> HostrixResult<DatabaseUse>;
 }

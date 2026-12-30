@@ -71,6 +71,7 @@ pub(crate) fn logs(d: &mut Dashboard, ui: &mut egui::Ui) {
             d.set_following(follow);
         }
     });
+    crate::sending::part(d, ui);
     if loading(ui, &d.logs) {
         return;
     }
@@ -500,6 +501,7 @@ pub(crate) fn server(d: &mut Dashboard, ui: &mut egui::Ui) {
         #[allow(clippy::cast_precision_loss)]
         curve(ui, &memory, now.memory_total as f64, amber());
     }
+    crate::sending::part(d, ui);
     ui.add_space(8.0);
     ui.label(RichText::new(t("The server")).strong());
     if loading(ui, &d.status) {

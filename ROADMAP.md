@@ -646,3 +646,6 @@ Objectif : prouver, puis publier.
 - [x] 48.87 Un site qui vient de Netlify, Cloudflare Pages ou Vercel n’a rien à changer : `_redirects`, `_headers`, `netlify.toml` et `vercel.json` sont lus
 - [x] 48.88 Un site dont les textes s’écrivent ailleurs (Contentful, Strapi, Sanity…) est reconstruit quand ils changent, par une adresse donnée depuis le téléphone ; « Tout reconstruire »
 - [x] 48.89 Des variables partagées par toutes les applications d’un projet, écrites une fois depuis le téléphone ; ce que chacune a en propre passe devant
+- [x] 48.90 Les journaux envoyés ailleurs au fur et à mesure (OpenTelemetry : Grafana, Datadog, un collecteur…), ceux d’une application ou de toutes, choisis depuis le téléphone ; ils se lisent sans relire tout ce qui a été écrit
+- [x] 48.91 Emporter tout ce que contient une base dans un seul fichier, lisible par n’importe quel serveur de son moteur, depuis le téléphone ou un terminal
+- [x] 48.92 Un champ ne commence plus par ce qui a été tapé dans le précédent, sur un téléphone, quand la page bouge pendant qu’on la touche

@@ -27,6 +27,8 @@ struct Pretended {
     restored: Vec<Option<DateTime<Utc>>>,
     /// What it took from elsewhere, and which time.
     imported: Option<(u64, DatabaseArrived)>,
+    /// What was taken out of it.
+    exported: Option<Vec<u8>>,
     /// What it was made to follow, each time.
     sources: Vec<DatabaseSource>,
 }
@@ -194,6 +196,7 @@ impl DatabaseHost for SimulatedServer {
             bases: Vec::new(),
             restored: Vec::new(),
             imported: None,
+            exported: None,
             sources: Vec::new(),
         };
         state.all.insert(plan.id, made);
@@ -361,6 +364,30 @@ impl DatabaseHost for SimulatedServer {
     async fn remove(&self, id: ResourceId) -> HostrixResult<()> {
         self.lock().all.remove(&id);
         Ok(())
+    }
+
+    async fn export(&self, id: ResourceId) -> HostrixResult<u64> {
+        self.at(id, |it| {
+            if it.status.state != DatabaseState::Ready {
+                return Err(HostrixError::Conflict("it does not answer yet".into()));
+            }
+            let all = format!("all of {}", it.status.version).repeat(100);
+            it.exported = Some(all.into_bytes());
+            Ok(it.exported.as_ref().map_or(0, |all| all.len() as u64))
+        })?
+    }
+
+    async fn exported(&self, id: ResourceId, from: u64, most: u32) -> HostrixResult<Vec<u8>> {
+        let all = self.at(id, |it| it.exported.clone())?;
+        let all = all.ok_or_else(|| HostrixError::not_found("export of", id))?;
+        let from = usize::try_from(from).unwrap_or(usize::MAX);
+        // In small parts: whoever reads it has to ask again.
+        let most = (most as usize).min(700);
+        Ok(all.into_iter().skip(from).take(most).collect())
+    }
+
+    async fn unexport(&self, id: ResourceId) -> HostrixResult<()> {
+        self.at(id, |it| it.exported = None)
     }
 
     async fn used(&self, id: ResourceId) -> HostrixResult<DatabaseUse> {

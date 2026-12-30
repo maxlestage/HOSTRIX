@@ -15,6 +15,7 @@ hostrix-container = { workspace = true }
 hostrix-network = { workspace = true }
 hostrix-secrets = { workspace = true }
 async-trait = { workspace = true }
+base64 = { workspace = true }
 chrono = { workspace = true }
 flate2 = { workspace = true }
 futures-util = { workspace = true }

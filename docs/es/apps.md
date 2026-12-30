@@ -993,6 +993,26 @@ entorno) y las que no tienen etiqueta se eliminan tras cada despliegue.
   abajo).
 - En el panel, lo mismo, también en el teléfono.
 
+### Registros enviados a otro lugar
+
+Los registros del servidor se renuevan, y desaparecen con él. Para guardarlos más tiempo, o
+buscarlos con lo demás, HOSTRIX envía cada línea en cuanto se escribe a un servicio de registros
+que recibe OpenTelemetry por HTTP: Grafana, Datadog, un colector suyo…
+
+- Los de una aplicación: *Registros → Enviarlos a otro lugar*, `hostrix logs-to DIRECCIÓN --app APP
+  --header NOMBRE=VALOR`, o `PUT /v1/apps/:id/logs/destination` con
+  `{"address": "https://…", "headers": {"authorization": "…"}}`. Su dirección está en Internet, en `https://`.
+- Los de todas las aplicaciones: la página *El servidor*, `hostrix logs-to DIRECCIÓN`, o `PUT
+  /v1/server/logs`; esta puede estar en la red del servidor. Una línea va a las dos.
+- El servicio da la dirección (`/v1/logs` se añade si falta) y la cabecera que lo abre
+  (`authorization`, `dd-api-key` para Datadog…). Primero se envía una línea de prueba: no se guarda nada si se rechaza.
+- Cada línea lleva el nombre de la aplicación (`service.name`), su instancia
+  (`service.instance.id`) y su hora. Los secretos se ocultan en ella como aquí.
+- A un servicio que ya no responde se le vuelve a preguntar, cada cinco minutos como máximo: lo que
+  le falta espera en los registros, mientras se guarden, y sale en orden. La página dice desde cuándo no sale nada, y por qué.
+- Las cabeceras no se vuelven a mostrar; se guardan en `secrets/log-places.json`, solo para
+  `hostrixd`, y van en las copias selladas.
+
 ### Las peticiones, vistas desde el proxy
 
 El proxy cuenta cada petición que le toca responder a la aplicación: las de

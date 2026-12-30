@@ -1019,6 +1019,26 @@ supprimées après chaque déploiement.
   (voir ci-dessous).
 - Dans le tableau de bord, la même chose, sur téléphone aussi.
 
+### Journaux envoyés ailleurs
+
+Les journaux du serveur sont renouvelés, et disparaissent avec lui. Pour les garder plus
+longtemps, ou les chercher avec le reste, HOSTRIX envoie chaque ligne dès qu'elle est écrite à un
+service de journaux qui reçoit OpenTelemetry en HTTP : Grafana, Datadog, un collecteur à vous…
+
+- Ceux d'une application : *Journaux → Les envoyer ailleurs*, `hostrix logs-to ADRESSE --app APP
+  --header NOM=VALEUR`, ou `PUT /v1/apps/:id/logs/destination` avec
+  `{"address": "https://…", "headers": {"authorization": "…"}}`. Son adresse est sur Internet, en `https://`.
+- Ceux de toutes les applications : la page *Le serveur*, `hostrix logs-to ADRESSE`, ou `PUT
+  /v1/server/logs` ; celle-ci peut être sur le réseau du serveur. Une ligne va aux deux.
+- Le service donne l'adresse (`/v1/logs` est ajouté s'il manque) et l'en-tête qui l'ouvre
+  (`authorization`, `dd-api-key` pour Datadog…). Une ligne d'essai part d'abord : rien n'est gardé si elle est refusée.
+- Chaque ligne porte le nom de l'application (`service.name`), son instance
+  (`service.instance.id`) et son heure. Les secrets y sont cachés comme ici.
+- Un service qui ne répond plus est redemandé, toutes les cinq minutes au plus : ce qui lui manque
+  attend dans les journaux, tant qu'ils sont gardés, et part dans l'ordre. La page dit depuis quand plus rien ne part, et pourquoi.
+- Les en-têtes ne sont jamais réaffichés ; ils sont gardés dans `secrets/log-places.json`, pour
+  `hostrixd` seul, et vont dans les sauvegardes scellées.
+
 ### Les requêtes, vues du proxy
 
 Le proxy compte chaque requête à laquelle c'est à l'application de répondre :

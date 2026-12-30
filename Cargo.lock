@@ -4387,6 +4387,7 @@ name = "hostrix-databases"
 version = "0.2.0"
 dependencies = [
  "async-trait",
+ "base64 0.23.1",
  "chrono",
  "flate2",
  "futures-util",
@@ -4669,12 +4670,15 @@ dependencies = [
 name = "hostrix-logs"
 version = "0.2.0"
 dependencies = [
+ "async-trait",
  "chrono",
  "flate2",
+ "futures-util",
  "hostrix-contracts",
  "hostrix-core",
  "hostrix-events",
  "hostrix-runtime",
+ "reqwest",
  "serde",
  "serde_json",
  "tempfile",

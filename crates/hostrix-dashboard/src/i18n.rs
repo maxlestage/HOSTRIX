@@ -3248,6 +3248,91 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
         "Supprime les anciennes constructions, images et caches",
         "Elimina construcciones, imágenes y cachés antiguas",
     ),
+    (
+        "Send them elsewhere",
+        "Les envoyer ailleurs",
+        "Enviarlos a otro lugar",
+    ),
+    (
+        "No longer reaching {}",
+        "{} n'est plus joint",
+        "Ya no se llega a {}",
+    ),
+    (
+        "The logs of all the applications",
+        "Les journaux de toutes les applications",
+        "Los registros de todas las aplicaciones",
+    ),
+    (
+        "As they are written, to a service of logs (Grafana, Datadog, a collector of OpenTelemetry…): kept as long as you want, and still there if this server is lost.",
+        "Au fur et à mesure, vers un service de journaux (Grafana, Datadog, un collecteur OpenTelemetry…) : gardés aussi longtemps que vous le voulez, et toujours là si ce serveur est perdu.",
+        "A medida que se escriben, a un servicio de registros (Grafana, Datadog, un colector de OpenTelemetry…): guardados tanto tiempo como quiera, y a salvo si este servidor se pierde.",
+    ),
+    (
+        "Those of all the applications go to {}",
+        "Ceux de toutes les applications vont à {}",
+        "Los de todas las aplicaciones van a {}",
+    ),
+    ("They go to {}", "Ils vont à {}", "Van a {}"),
+    (
+        "{} lines since the server started",
+        "{} lignes depuis le démarrage du serveur",
+        "{} líneas desde el arranque del servidor",
+    ),
+    (
+        "{} lines never taken",
+        "{} lignes jamais acceptées",
+        "{} líneas nunca aceptadas",
+    ),
+    (
+        "Nothing goes since {}: {}",
+        "Plus rien ne part depuis {} : {}",
+        "No sale nada desde {}: {}",
+    ),
+    (
+        "Send them there no longer",
+        "Ne plus les y envoyer",
+        "Dejar de enviarlos allí",
+    ),
+    (
+        "The address it gives for OpenTelemetry (OTLP) over HTTP",
+        "L'adresse qu'il donne pour OpenTelemetry (OTLP) en HTTP",
+        "La dirección que da para OpenTelemetry (OTLP) por HTTP",
+    ),
+    (
+        "The header that opens it, as it gives it",
+        "L'en-tête qui l'ouvre, comme il le donne",
+        "La cabecera que lo abre, como la da",
+    ),
+    ("its name", "son nom", "su nombre"),
+    ("its value", "sa valeur", "su valor"),
+    ("Another header", "Un autre en-tête", "Otra cabecera"),
+    (
+        "Send a test there and replace it",
+        "Y envoyer un essai et le remplacer",
+        "Enviar una prueba y sustituirlo",
+    ),
+    (
+        "Take its data away",
+        "Emporter ses données",
+        "Llevarse sus datos",
+    ),
+    (
+        "All it held on {} (UTC): {}, kept a day",
+        "Tout ce qu'elle contenait le {} (UTC) : {}, gardé un jour",
+        "Todo lo que contenía el {} (UTC): {}, guardado un día",
+    ),
+    ("Download", "Télécharger", "Descargar"),
+    (
+        "Its data was not taken out: {}",
+        "Ses données n'ont pas été sorties : {}",
+        "No se han sacado sus datos: {}",
+    ),
+    (
+        "All it holds is being written in a file.",
+        "Tout ce qu'elle contient s'écrit dans un fichier.",
+        "Todo lo que contiene se está escribiendo en un archivo.",
+    ),
     ("Done.", "C'est fait.", "Hecho."),
     (
         "Each of these codes signs you in once. They are shown only now.",

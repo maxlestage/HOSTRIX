@@ -45,6 +45,10 @@ const PIDS: u32 = 1024;
 const ANSWER: Duration = Duration::from_secs(5);
 /// The file of a copy that says what it is.
 const COPIED: &str = "about.json";
+/// The folder of what is taken out of a database, in its archive.
+const EXPORT: &str = "export";
+/// How long it is kept.
+const EXPORT_KEPT: Duration = Duration::from_secs(24 * 3600);
 /// How old the newest base of a database gets.
 const BASE_HOURS: i64 = 24;
 /// Valkey and Redis read all they were asked since their last base when
@@ -963,6 +967,11 @@ impl Server {
     }
 
     /// The password of who administers a database, made once.
+    /// What was taken out of a database.
+    fn export_file(&self, id: ResourceId) -> PathBuf {
+        self.folder(id).join("archive").join(EXPORT).join("all")
+    }
+
     pub(crate) fn root(&self, dir: &Path) -> HostrixResult<String> {
         let file = dir.join("conf/root");
         match std::fs::read_to_string(&file) {
@@ -1089,6 +1098,12 @@ impl DatabaseHost for Server {
             return Err(HostrixError::Conflict("it does not answer yet".into()));
         }
         self.link(id, &about)?;
+        let old = std::fs::metadata(self.export_file(id))
+            .and_then(|it| it.modified())
+            .is_ok_and(|at| at.elapsed().is_ok_and(|age| age >= EXPORT_KEPT));
+        if old {
+            self.unexport(id).await?;
+        }
         let (_, archive) = self.archive(id)?;
         if now || self.due(id, &about, &archive) {
             self.base(id, &about).await?;
@@ -1348,6 +1363,44 @@ impl DatabaseHost for Server {
             _ => {}
         }
         match std::fs::remove_dir_all(&dir) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+            _ => Ok(()),
+        }
+    }
+
+    async fn export(&self, id: ResourceId) -> HostrixResult<u64> {
+        let about = self.known(id)?;
+        if !about.made || about.restoring.is_some() {
+            return Err(HostrixError::Conflict("it does not answer yet".into()));
+        }
+        empty(&self.folder(id).join("archive").join(EXPORT))?;
+        let file = format!("{ARCHIVE}/{EXPORT}/all");
+        let order = engines::export(about.engine, &about.name, about.port, &file);
+        let done = self.done(id, &order).await;
+        let size = done.and_then(|_| Ok(std::fs::metadata(self.export_file(id))?.len()));
+        if size.is_err() {
+            self.unexport(id).await?;
+        }
+        size
+    }
+
+    async fn exported(&self, id: ResourceId, from: u64, most: u32) -> HostrixResult<Vec<u8>> {
+        use tokio::io::{AsyncReadExt as _, AsyncSeekExt as _};
+        self.known(id)?;
+        let mut file = match tokio::fs::File::open(self.export_file(id)).await {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Err(HostrixError::not_found("export of", id));
+            }
+            file => file?,
+        };
+        file.seek(std::io::SeekFrom::Start(from)).await?;
+        let mut part = Vec::new();
+        file.take(u64::from(most)).read_to_end(&mut part).await?;
+        Ok(part)
+    }
+
+    async fn unexport(&self, id: ResourceId) -> HostrixResult<()> {
+        match std::fs::remove_dir_all(self.folder(id).join("archive").join(EXPORT)) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
             _ => Ok(()),
         }

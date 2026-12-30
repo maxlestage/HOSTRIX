@@ -77,6 +77,22 @@ hostrix databases import shop-db   # l'adresse est demandée : postgresql://util
   journal, et n'est écrite nulle part une fois que c'est fait.
 - Ce que gardent Valkey et Redis n'est pas apporté : les applications l'écrivent à nouveau.
 
+### Emportée
+
+Ce que contient une base part avec vous, en entier, dans un seul fichier : *Emporter ses données*,
+puis **Télécharger**, depuis un téléphone aussi ; ou :
+
+```bash
+hostrix databases export shop-db                # écrit shop-db.sql.gz ici
+gzip -dc shop-db.sql.gz | psql "postgresql://…"   # n'importe où ailleurs
+```
+
+- Du SQL compressé pour PostgreSQL, MariaDB et MySQL, sans son nom ni son compte : tout serveur de
+  son moteur le lit. Pour Valkey et Redis, un fichier RDB sur lequel ils démarrent.
+- Elle continue pendant ce temps, et le fichier est ce qu'elle contenait au début.
+- Le fichier reste un jour sur le serveur, qui doit avoir la place. L'adresse qui le donne vaut une
+  heure : qui l'a lit tout. Chacune est écrite dans le journal d'audit.
+
 ### Comme elle était à n'importe quelle seconde
 
 Chaque base est copiée en entier tous les jours, en marche, et tout ce qu'elle écrit est gardé
