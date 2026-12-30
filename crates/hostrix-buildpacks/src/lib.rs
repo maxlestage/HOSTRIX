@@ -41,11 +41,11 @@ use hostrix_manifest::Plan;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Package {
     /// What the build produced (a file, a folder, or `dir/*.jar`), and the
-    /// folders read at run time when they exist.
+    /// folders or files read at run time when they exist.
     Output {
         /// The output, relative to the project.
         output: String,
-        /// Folders kept beside it.
+        /// Folders and files kept beside it.
         alongside: &'static [&'static str],
     },
     /// The whole project, but for these folders.
@@ -67,6 +67,9 @@ const RUNTIME_FOLDERS: &[&str] = &[
     "locales",
     "i18n",
 ];
+
+/// What says which addresses of a site lead elsewhere, beside its folder.
+const SITE_RULES: &[&str] = &["netlify.toml", "vercel.json"];
 
 /// How a language is built.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -188,7 +191,7 @@ fn by_stack(plan: &Plan) -> Buildpack {
             ],
             package: Package::Output {
                 output: output("."),
-                alongside: &[],
+                alongside: SITE_RULES,
             },
         },
         Stack::Wasm => Buildpack {
@@ -538,7 +541,7 @@ impl Step for PackageStep {
                         }
                         let mut kept = found.clone();
                         for folder in *alongside {
-                            if project.join(folder).is_dir() {
+                            if output != "." && project.join(folder).exists() {
                                 kept.push((*folder).to_owned());
                             }
                         }

@@ -258,6 +258,26 @@ async fn jars_are_found_by_pattern_and_static_sites_by_folder() {
     let artifact = Path::new(&report.values["artifact"]).to_path_buf();
     assert!(artifact.join("index.html").is_file());
     assert!(!artifact.join(".git").exists());
+
+    // What says how its addresses answer goes along, when it is beside.
+    let dir = project(&[
+        (
+            "hostrix.toml",
+            "[app]\nstack = \"static\"\n[build]\noutput = \"public\"\n",
+        ),
+        ("public/index.html", "<h1>hi</h1>"),
+        ("netlify.toml", ""),
+        ("notes.txt", "mine"),
+    ]);
+    let plan = plan_for(dir.path()).unwrap();
+    let toolbox = Toolbox::bare(artifacts.path());
+    let steps = pipeline(AppId::new(), &plan, Vec::new(), &toolbox).unwrap();
+    let report = build(dir.path(), &steps, build_env(&plan)).await;
+    assert_eq!(report.status, BuildStatus::Succeeded, "{:?}", report.error);
+    let artifact = Path::new(&report.values["artifact"]);
+    assert!(artifact.join("public/index.html").is_file());
+    assert!(artifact.join("netlify.toml").is_file());
+    assert!(!artifact.join("notes.txt").exists());
 }
 
 #[tokio::test]

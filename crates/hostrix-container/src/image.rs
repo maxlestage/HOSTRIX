@@ -385,7 +385,8 @@ fn site() -> String {
         // container without that right.
         "RUN setcap -r /usr/bin/caddy && {}\n\
          RUN find /www -mindepth 1 -name '.*' ! -name .well-known -prune -exec rm -rf {{}} + && \
-         rm -f /www/hostrix.toml && {}{}\n\
+         rm -f /www/hostrix.toml /www/_redirects /www/_headers /www/netlify.toml \
+         /www/vercel.json && {}{}\n\
          ENV XDG_CONFIG_HOME=/tmp XDG_DATA_HOME=/tmp\n",
         written(&format!("{CADDY}{SITE_SERVER}"), "/etc/caddy/Caddyfile"),
         missing.join("el").trim_end(),

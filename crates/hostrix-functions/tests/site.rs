@@ -4,14 +4,15 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use bytes::Bytes;
 use hostrix_functions::{Answer, Site};
 use http::{Method, Request};
-use http_body_util::BodyExt as _;
+use http_body_util::{BodyExt as _, Empty, Full};
 
 fn site(files: &[(&str, &str)]) -> (tempfile::TempDir, Arc<Site>) {
     let dir = tempfile::tempdir().unwrap();
     write(dir.path(), files);
-    let site = Arc::new(Site::open(dir.path()).unwrap());
+    let site = Arc::new(Site::open(dir.path(), dir.path()).unwrap());
     (dir, site)
 }
 
@@ -23,12 +24,18 @@ fn write(dir: &Path, files: &[(&str, &str)]) {
     }
 }
 
+fn nothing() -> Empty<Bytes> {
+    Empty::new()
+}
+
 async fn ask(site: &Arc<Site>, path: &str, headers: &[(&str, &str)]) -> Answer {
     let mut request = Request::builder().uri(path);
     for (name, value) in headers {
         request = request.header(*name, *value);
     }
-    Arc::clone(site).answer(request.body(()).unwrap()).await
+    Arc::clone(site)
+        .answer(request.body(nothing()).unwrap())
+        .await
 }
 
 fn header<'a>(answer: &'a Answer, name: &str) -> &'a str {
@@ -227,7 +234,11 @@ async fn a_part_of_a_film_is_given() {
 async fn only_what_reads_is_allowed() {
     let (_dir, site) = site(&[("index.html", "home")]);
     let of = |method: Method| {
-        let request = Request::builder().method(method).uri("/").body(()).unwrap();
+        let request = Request::builder()
+            .method(method)
+            .uri("/")
+            .body(nothing())
+            .unwrap();
         Arc::clone(&site).answer(request)
     };
     let head = of(Method::HEAD).await;
@@ -236,5 +247,84 @@ async fn only_what_reads_is_allowed() {
     let post = of(Method::POST).await;
     assert_eq!(header(&post, "allow"), "GET, HEAD");
     assert_eq!(post.status(), 405);
-    assert!(Site::open(Path::new("/nowhere/at/all")).is_err());
+    assert!(Site::open(Path::new("/nowhere/at/all"), Path::new("/")).is_err());
+}
+
+#[tokio::test]
+async fn what_a_site_says_of_its_addresses_is_followed() {
+    // Another server, that says what it was asked.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let there = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            let service = hyper::service::service_fn(|request: Request<_>| async move {
+                let (parts, body): (_, hyper::body::Incoming) = request.into_parts();
+                let sent = body.collect().await.unwrap().to_bytes();
+                let told = parts.headers.contains_key("x-hostrix-email");
+                let said = format!(
+                    "{} {} {} {told}",
+                    parts.method,
+                    parts.uri,
+                    String::from_utf8_lossy(&sent)
+                );
+                let answer = http::Response::builder().status(201).header("x-api", "yes");
+                Ok::<_, std::convert::Infallible>(
+                    answer.body(Full::new(Bytes::from(said))).unwrap(),
+                )
+            });
+            let stream = hyper_util::rt::TokioIo::new(stream);
+            let served =
+                hyper::server::conn::http1::Builder::new().serve_connection(stream, service);
+            tokio::spawn(served);
+        }
+    });
+    let redirects = format!(
+        "/old /about 301\n\
+         /about /never 301\n\
+         /shop/* /about 200\n\
+         /gone /lost.html 410\n\
+         /api/* http://{there}/v1/:splat 200\n\
+         /down/* http://127.0.0.1:1/:splat 200\n"
+    );
+    let (_dir, site) = site(&[
+        ("index.html", "home"),
+        ("about.html", "about"),
+        ("lost.html", "lost"),
+        ("_redirects", &redirects),
+        ("_headers", "/*\n  X-Frame-Options: DENY\n"),
+        ("vercel.json", "{}"),
+    ]);
+    let old = ask(&site, "/old/?a=1", PAGE).await;
+    assert_eq!(header(&old, "location"), "/about?a=1");
+    assert_eq!(header(&old, "cache-control"), "public, max-age=3600");
+    assert_eq!(old.status(), 301);
+    for (path, status, text) in [
+        ("/about", 200, "about"),
+        ("/shop/a/b", 200, "about"),
+        ("/gone", 410, "lost"),
+        ("/_redirects", 404, "Not found.\n"),
+        ("/vercel.json", 404, "Not found.\n"),
+        ("/api/%2e%2e/admin", 404, "Not found.\n"),
+    ] {
+        let answer = ask(&site, path, PAGE).await;
+        if status == 200 {
+            assert_eq!(header(&answer, "x-frame-options"), "DENY");
+        }
+        assert_eq!(read(answer).await, (status, text.to_owned()), "{path}");
+    }
+    // What another server answers, whatever is asked of it; who comes in is
+    // not its business.
+    let told = &[("x-hostrix-email", "ana@example.com"), ("host", "shop.com")];
+    let answer = ask(&site, "/api/users?page=2", told).await;
+    assert_eq!(header(&answer, "x-api"), "yes");
+    let (status, said) = read(answer).await;
+    assert_eq!((status, &*said), (201, "GET /v1/users?page=2  false"));
+    let post = Request::builder().method(Method::POST).uri("/api/users");
+    let post = post.body(Full::new(Bytes::from_static(b"ana"))).unwrap();
+    let (_, said) = read(Arc::clone(&site).answer(post).await).await;
+    assert_eq!(said, "POST /v1/users ana false");
+    assert_eq!(ask(&site, "/down/x", &[]).await.status(), 502);
+    let via = "1.1 hostrix-site";
+    let around = &[("via", via), ("via", via), ("via", via)];
+    assert_eq!(ask(&site, "/api/x", around).await.status(), 508);
 }

@@ -219,6 +219,25 @@ construction (Vite, Astro, Hugo…), est servi par HOSTRIX lui-même, nativement
 
 Dans un conteneur, [Caddy](https://caddyserver.com) fait de même.
 
+**Ce qu'il dit de ses adresses** est lu comme Netlify, Cloudflare Pages et Vercel le font écrire :
+`_redirects` et `_headers` dans le dossier du site, `netlify.toml` ou `vercel.json` à côté. Un site
+qui vient de là n'a rien à changer.
+
+```text
+/ancienne-page   /nouvelle-page        # 301 ; une page du site passe toujours avant
+/blog/:annee/*   /news/:splat  302
+/shop/*          /shop.html    200     # montrée, sans changer l'adresse
+/api/*           https://api.example.com/:splat  200   # un autre serveur répond
+/                /fr/          302  Language=fr
+/*               https://www.example.com/:splat  301!  # même quand il y a une page
+```
+
+Les en-têtes de `_headers` accompagnent chaque réponse du site, et l'emportent sur ceux de HOSTRIX
+(`Cache-Control` aussi). Ce qui est demandé à un autre serveur ne dit ni qui entre ni son
+[identité](#réservée-aux-siens). Ce qui n'est pas compris (une condition sur un pays, une expression
+régulière, `has`) est laissé de côté, et les journaux de l'application le disent à son démarrage.
+Dans un conteneur, ces fichiers ne sont pas lus.
+
 Une instance est prévenue qu'elle sert le public : `NODE_ENV=production` pour
 Node.js, `RAILS_ENV` et `RACK_ENV` pour Ruby, `MIX_ENV` pour Elixir, `APP_ENV=prod` pour Symfony, `GIN_MODE=release` pour Gin, et
 `PHP_CLI_SERVER_WORKERS=4` pour le serveur de PHP (combien de visiteurs il sert

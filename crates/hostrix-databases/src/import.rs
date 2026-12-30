@@ -440,8 +440,8 @@ mod tests {
     #[test]
     fn an_address_is_read() {
         let pg = |address: &str| Origin::read(Engine::Postgresql, address);
-        let read = pg(" postgres://a%40b:p@s%2Fs%25@db.example.com/shop?sslmode=require&x=y\n");
-        let read = read.unwrap();
+        let given = " postgres://a%40b:p@s%2Fs%25@db.example.com/shop?sslmode=require&x=y\n"; // pragma: allowlist secret (made up)
+        let read = pg(given).unwrap();
         assert_eq!(read.name(), "db.example.com/shop");
         assert_eq!((read.user.as_str(), read.port), ("a@b", 5432));
         assert_eq!(read.password, "p@s/s%");

@@ -28,6 +28,7 @@
 mod command;
 mod guest;
 mod outbound;
+mod rules;
 mod site;
 
 pub use command::{asked, run};

@@ -564,6 +564,7 @@ versions = [
       ["48.84" true false "`www.monsite.com` mène à `monsite.com` (ou l'inverse), ajouté d'un geste depuis le téléphone"]
       ["48.85" true false "Les données d’une base hébergée ailleurs (PostgreSQL, MariaDB, MySQL) viennent ici par son adresse, depuis le téléphone"]
       ["48.86" true false "Un mot de passe pour les visiteurs d’un site : le montrer à un client avant son ouverture, sans compte, depuis le téléphone"]
+      ["48.87" true false "Un site qui vient de Netlify, Cloudflare Pages ou Vercel n’a rien à changer : `_redirects`, `_headers`, `netlify.toml` et `vercel.json` sont lus"]
     ]]
   ]]
 ]
