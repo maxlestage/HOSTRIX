@@ -450,6 +450,7 @@ exists or not.
 | `GET /v1/organizations/:org/databases/:database/backups` | view_apps |
 | `POST /v1/organizations/:org/databases/:database/backups` | manage_apps |
 | `POST /v1/organizations/:org/databases/:database/restore` | delete_apps |
+| `POST /v1/organizations/:org/databases/:database/copy` | manage_apps |
 | `POST /v1/organizations/:org/databases/:database/import` | manage_apps |
 | `POST /v1/organizations/:org/databases/:database/export` | manage_secrets |
 | `POST /v1/organizations/:org/databases/:database/export/link` | manage_secrets |

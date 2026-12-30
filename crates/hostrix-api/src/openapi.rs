@@ -7055,6 +7055,7 @@ fn describe(method: &str, path: &str) -> Operation {
                     .operation_id("createEnvironment")
                     .body(body(&["name"], json!({
                         "name": { "type": "string", "description": "Lower-case letters, digits and dashes, a letter first, at most 32." },
+                        "from": { "type": ["string", "null"], "description": "Another environment (`production`), whose branch, size and plain variables it takes where they are not said here. Its secrets are not taken: those of production are given to every environment already." },
                         "branch": { "type": ["string", "null"] },
                         "auto_deploy": { "type": "boolean" },
                         "instances": { "type": ["integer", "null"] },
@@ -8636,7 +8637,8 @@ fn describe(method: &str, path: &str) -> Operation {
                 .body(json!({
                     "type": "object",
                     "properties": {
-                        "secret": { "type": ["string", "null"], "description": "The name of the secret; without it, `DATABASE_URL`, or `REDIS_URL` for Valkey and Redis." }
+                        "secret": { "type": ["string", "null"], "description": "The name of the secret; without it, `DATABASE_URL`, or `REDIS_URL` for Valkey and Redis." },
+                        "environment": { "type": ["string", "null"], "description": "The only environment that has it (`staging`), the others keeping theirs; without it, or `production`: every environment that has none of its own." }
                     }
                 })),
         )),
@@ -8697,6 +8699,19 @@ fn describe(method: &str, path: &str) -> Operation {
                 .body(body(&["confirm"], json!({
                     "at": { "type": ["string", "null"], "format": "date-time" },
                     "confirm": { "type": "string", "description": "The name of the database." }
+                }))),
+        )),
+        ("POST", "/v1/organizations/:org/databases/:database/copy") => database_asked(invalid(
+            op.summary("Makes a copy of a database, to try things on")
+                .description(
+                    "Another database, of its version and of its size, on the same server, that holds \
+                     what this one holds when the copy begins; this one goes on meanwhile. What is \
+                     written in one after is not in the other. `imported` of the new one says when it \
+                     is there. PostgreSQL, MariaDB and MySQL. Audited.",
+                )
+                .operation_id("copyDatabase")
+                .body(body(&["name"], json!({
+                    "name": { "type": "string", "maxLength": 40, "description": "The name of the new one." }
                 }))),
         )),
         ("POST", "/v1/organizations/:org/databases/:database/import") => database_asked(invalid(

@@ -658,3 +658,5 @@ Objectif : prouver, puis publier.
 - [x] 48.99 Une application faite d’une image peut suivre ses nouvelles versions toute seule (cherchées chaque heure), au choix ; une version qui ne répond pas n’est pas mise en ligne
 - [x] 48.100 Revenir à la valeur qu’avait un secret avant la dernière, depuis le téléphone, sans qu’elle sorte du serveur
 - [x] 48.101 Une page d’état publique (`/status/nom`), lisible sans compte : les applications choisies, leurs 30 derniers jours, leurs incidents et un mot aux visiteurs, faite depuis le téléphone
+- [x] 48.102 Copier une base de données et la donner à un seul environnement, depuis le téléphone : `staging` a les données de la production sans jamais y écrire
+- [x] 48.103 Créer un environnement à partir d’un autre : ses variables et sa taille, sauf ce qu’on dit

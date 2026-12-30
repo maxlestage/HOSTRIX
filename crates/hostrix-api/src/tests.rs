@@ -5935,6 +5935,29 @@ async fn environments_are_added_changed_deployed_and_deleted() {
         assert_eq!(res.status(), status, "{body}: {}", res.text());
     }
     assert!(stores.environments().named(app_id, "qa").await.is_err());
+    // Like another one, but for what is said.
+    let like = |from: &str| serde_json::json!({ "name": "qa", "from": from, "branch": "qa", "env": { "NAME": "qa" } });
+    for (from, status) in [("nowhere", 404), ("staging", 201)] {
+        let res = client
+            .post("/v1/apps/shop/environments")
+            .header("authorization", &token)
+            .json(&like(from))
+            .await;
+        assert_eq!(res.status(), status, "{}", res.text());
+        if status == 201 {
+            let made: Value = res.json();
+            let settings = &made["settings"];
+            assert_eq!(
+                (&settings["branch"], &settings["instances"]),
+                (&"qa".into(), &1.into())
+            );
+            assert_eq!(settings["auto_deploy"], false);
+            let env = serde_json::json!({ "LOG_LEVEL": "debug", "NAME": "qa" });
+            assert_eq!(settings["env"], env);
+        }
+    }
+    let qa = stores.environments().named(app_id, "qa").await.unwrap().id;
+    stores.environments().delete(qa).await.unwrap();
 
     let res = client
         .put("/v1/apps/shop/environments/staging")
@@ -12463,6 +12486,8 @@ mod machines {
         }
         let to = format!("{path}/apps/store");
         assert_eq!(w.status("PUT", &to, guest, Value::Null).await, 403);
+        let nowhere = serde_json::json!({ "environment": "nowhere" });
+        assert_eq!(w.status("PUT", &to, admin, nowhere).await, 404);
         let (status, given) = w.call("PUT", &to, admin, serde_json::json!({})).await;
         assert_eq!(status, 202, "{given}");
         documented::conforms(&doc, "PUT", &format!("{route}/apps/:app"), 202, &given);
@@ -12561,6 +12586,29 @@ mod machines {
             (&"node-1".into(), &true.into())
         );
         assert_eq!(one["switched"]["from"], "server");
+
+        // A copy of it, to try things on.
+        let copy = format!("{old}/copy");
+        let named = |name: &str| serde_json::json!({ "name": name });
+        assert_eq!(w.status("POST", &copy, guest, named("trial")).await, 403);
+        assert_eq!(w.status("POST", &copy, developer, named("No!")).await, 400);
+        let (status, one) = w.call("POST", &copy, developer, named("trial")).await;
+        assert_eq!(status, 202, "{one}");
+        documented::conforms(&doc, "POST", &format!("{route}/copy"), 202, &one);
+        assert_eq!(
+            (&one["name"], &one["importing"]),
+            (&"trial".into(), &"old".into())
+        );
+        assert_eq!(
+            w.status("POST", &copy, developer, named("trial")).await,
+            409
+        );
+        databases.settle().await.unwrap();
+        let trial = "/v1/organizations/acme/databases/trial";
+        let (_, one) = w.get(trial, developer).await;
+        documented::conforms(&doc, "GET", route, 200, &one);
+        assert_eq!(one["imported"]["error"], Value::Null, "{one}");
+        assert_eq!(one["host"], "node-1");
 
         // What another one holds: its address is seen by nobody after.
         let import = format!("{old}/import");

@@ -1403,6 +1403,11 @@ pub const ROUTES: &[RouteSpec] = &[
     route("GET", "/v1/downloads/:key", Access::Public),
     route(
         "POST",
+        "/v1/organizations/:org/databases/:database/copy",
+        Access::Needs(Permission::ManageApps),
+    ),
+    route(
+        "POST",
         "/v1/organizations/:org/databases/:database/import",
         Access::Needs(Permission::ManageApps),
     ),

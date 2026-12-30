@@ -2440,6 +2440,27 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
         "dicho a todos ahora (o nada)",
     ),
     (
+        "Only one of its environments has it (or nothing: all of them)",
+        "Un seul de ses environnements l'a (ou rien : tous)",
+        "Solo uno de sus entornos la tiene (o nada: todos)",
+    ),
+    (
+        "With the variables and the size of production",
+        "Avec les variables et la taille de la production",
+        "Con las variables y el tamaño de producción",
+    ),
+    (
+        "The name of the copy",
+        "Le nom de la copie",
+        "El nombre de la copia",
+    ),
+    (
+        "Another database, that holds what this one holds now. What is written in one after is not in the other: give the copy to a trial application or environment.",
+        "Une autre base, qui contient ce que celle-ci contient maintenant. Ce qui est écrit ensuite dans l'une n'est pas dans l'autre : donnez la copie à une application ou à un environnement d'essai.",
+        "Otra base, que contiene lo que esta contiene ahora. Lo que se escriba después en una no está en la otra: dé la copia a una aplicación o a un entorno de prueba.",
+    ),
+    ("Make a copy", "Faire une copie", "Hacer una copia"),
+    (
         "Back to its value before",
         "Revenir à sa valeur d'avant",
         "Volver a su valor anterior",

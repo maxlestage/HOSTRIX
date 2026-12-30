@@ -15,6 +15,7 @@
 //! - `GET`, `POST …/:database/backups`: what it can be put back from, and one
 //!   more now;
 //! - `POST …/:database/restore`: as it was at the end of a second;
+//! - `POST …/:database/copy`: another one, that holds what it holds now;
 //! - `POST …/:database/import`: what another one, hosted elsewhere, holds;
 //! - `POST …/:database/export`: all it holds in one file, to be taken away;
 //!   `POST …/export/link` gives the address of that file, for an hour
@@ -523,6 +524,8 @@ async fn change_password(req: Request) -> Result<Response, ApiError> {
 struct GivenInput {
     /// The secret it reads the address in; none: that of the engine.
     secret: Option<String>,
+    /// The only environment that has it; none: all of them.
+    environment: Option<String>,
 }
 
 async fn give_database(req: Request) -> Result<Response, ApiError> {
@@ -545,7 +548,11 @@ async fn give_database(req: Request) -> Result<Response, ApiError> {
     }
     let spec: DatabaseSpec = database.spec()?;
     let secret = input.secret;
-    let secret = secret.unwrap_or_else(|| spec.engine.variable().to_owned());
+    let mut secret = secret.unwrap_or_else(|| spec.engine.variable().to_owned());
+    if let Some(of) = input.environment.filter(|of| of != "production") {
+        stores.environments().named(app.id, &of).await?;
+        secret = format!("{secret}@{of}");
+    }
     let permission = Permission::ManageSecrets;
     let ask = Ask::Give(app.id, secret);
     asked(req, permission, "database.give", None, ask).await
@@ -640,6 +647,22 @@ async fn restore_database(req: Request) -> Result<Response, ApiError> {
 struct Elsewhere {
     /// Its address, with its user and its password.
     from: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Twin {
+    /// The name of the new one.
+    name: String,
+}
+
+async fn copy_database(req: Request) -> Result<Response, ApiError> {
+    let (caller, organization, databases, database) =
+        database_of(&req, Permission::ManageApps).await?;
+    let twin: Twin = body(&req).await?;
+    let (key, by) = (key(&req, &caller.who)?, Some(caller.who.user.id));
+    let made = databases.copy(key, by, &database, twin.name).await?;
+    answer(&req, &caller, "database.copy", &organization, made).await
 }
 
 async fn import_database(req: Request) -> Result<Response, ApiError> {
@@ -815,6 +838,8 @@ pub fn routes(app: &mut App) {
         .doc(operation("POST", export));
     let take = "/v1/organizations/:org/databases/:database/export/link";
     app.post(take, give_export).doc(operation("POST", take));
+    let copy = "/v1/organizations/:org/databases/:database/copy";
+    app.post(copy, copy_database).doc(operation("POST", copy));
     let import = "/v1/organizations/:org/databases/:database/import";
     app.post(import, import_database)
         .doc(operation("POST", import));

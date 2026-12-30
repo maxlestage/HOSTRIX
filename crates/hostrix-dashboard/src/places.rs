@@ -56,6 +56,8 @@ pub struct Typed {
     pub branch: String,
     /// Whether each push there puts it online.
     pub auto: bool,
+    /// Whether a new one starts without the variables of production.
+    pub bare: bool,
 }
 
 /// The part of the tab.
@@ -85,6 +87,7 @@ impl Dashboard {
             what: detail.app.repository.clone().unwrap_or_default(),
             branch: detail.app.branch.clone(),
             auto: detail.app.auto_deploy,
+            bare: false,
         })
     }
 
@@ -125,6 +128,9 @@ impl Dashboard {
         let mut body = serde_json::json!({ "name": new.what.trim(), "auto_deploy": new.auto });
         if !new.branch.trim().is_empty() {
             body["branch"] = new.branch.trim().into();
+        }
+        if !new.bare {
+            body["from"] = "production".into();
         }
         self.manage("POST", format!("/v1/apps/{app}/environments"), Some(body));
     }
@@ -293,6 +299,12 @@ pub(crate) fn others(d: &mut Dashboard, ui: &mut egui::Ui, app: &str) {
         if !new.branch.trim().is_empty() {
             ui.checkbox(&mut new.auto, t("Put online at each push"));
         }
+        let mut like = !new.bare;
+        ui.checkbox(
+            &mut like,
+            t("With the variables and the size of production"),
+        );
+        new.bare = !like;
         let ready = !new.what.trim().is_empty() && !d.managing.sending;
         let create = egui::Button::new(t("Create"));
         if ui.add_enabled(ready, create).clicked() {
@@ -324,6 +336,7 @@ fn one(d: &mut Dashboard, ui: &mut egui::Ui, app: &str, place: &Place) {
                 what: place.name.clone(),
                 branch: place.settings.branch.clone().unwrap_or_default(),
                 auto: place.settings.auto_deploy,
+                bare: false,
             });
         }
         let id = format!("environment {}", place.name);

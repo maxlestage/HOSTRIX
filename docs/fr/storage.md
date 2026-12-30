@@ -55,6 +55,28 @@ hostrix databases show shop-db                           # ce qu'elle prend
 - Pour une personne, `hostrix databases address shop-db` donne une adresse qui marche depuis le
   serveur ; depuis votre ordinateur, par `ssh -L`. C'est écrit dans le journal d'audit.
 
+### Une copie, pour essayer
+
+Un environnement autre que la production reçoit la base de la production, comme ses autres
+secrets : ce qu'on essaie dans `staging` est alors fait aux vraies données. *Faire une copie* dans
+le tableau de bord, ou :
+
+```bash
+hostrix databases copy shop-db shop-staging-db
+hostrix databases give shop-staging-db shop --environment staging
+```
+
+- La copie contient ce que l'autre contient quand elle commence, sur le même serveur, avec la même
+  version et la même taille ; l'autre continue pendant ce temps. Ce qui est écrit ensuite dans
+  l'une n'est pas dans l'autre.
+- **Donnée à un seul environnement**, elle est son `DATABASE_URL` à lui, dès son prochain
+  déploiement ; la production garde la sienne. Une application a une même base une seule fois :
+  dans tous ses environnements, ou dans un.
+- Elle contient les vraies données, celles des personnes comprises : supprimez-la quand elle ne
+  sert plus.
+- PostgreSQL, MariaDB et MySQL. Ce que gardent Valkey et Redis, les applications l'écrivent à
+  nouveau.
+
 ### Apportée d'ailleurs
 
 Une base PostgreSQL, MariaDB ou MySQL hébergée ailleurs vient ici par son adresse, entière :

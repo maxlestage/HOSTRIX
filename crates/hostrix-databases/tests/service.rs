@@ -309,6 +309,64 @@ async fn a_database_takes_what_another_holds() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_copy_holds_what_the_other_held() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = server();
+    let world = world(&dir, &server).await;
+    let id = world.make("shop-db", Engine::Postgresql).await;
+    let copy = async |key: &str, id, name: &str| {
+        let source = world.get(id).await.0;
+        let made = world.databases.copy(key, None, &source, name.into());
+        made.await.map(|made| made.resource.id)
+    };
+    let early = copy("a", id, "early").await.unwrap_err();
+    assert!(early.to_string().contains("does not answer"), "{early}");
+    world.databases.settle().await.unwrap();
+    let address = "postgres://u:p@db.example.com/old";
+    let holds = DatabaseArrived {
+        tables: 7,
+        left_out: Vec::new(),
+    };
+    server.elsewhere(address, holds.clone());
+    let from = Ask::Import(Secret::new(address.to_owned()));
+    world.ask(id, from).await.unwrap();
+    world.databases.settle().await.unwrap();
+
+    let twin = copy("b", id, "staging-db").await.unwrap();
+    world.databases.settle().await.unwrap();
+    let ((one, spec), (source, of)) = (world.get(twin).await, world.get(id).await);
+    let done = spec.seen.imported.clone().unwrap();
+    assert_eq!((done.error, done.arrived), (None, holds));
+    assert_eq!((done.from.as_str(), spec.seen.imports), ("shop-db", 1));
+    assert_eq!(
+        (one.capacity, &spec.version),
+        (source.capacity, &of.version)
+    );
+    assert_eq!(spec.seen.host, of.seen.host);
+
+    // For one environment alone: production keeps its own.
+    let shop = world.app("shop").await;
+    let give = |name: &str| Ask::Give(shop, name.to_owned());
+    world.ask(id, give("DATABASE_URL")).await.unwrap();
+    world.ask(twin, give("DATABASE_URL@staging")).await.unwrap();
+    assert!(world.ask(twin, give("DATABASE_URL@")).await.is_err());
+    world.databases.settle().await.unwrap();
+    let theirs = world.secret(shop, "DATABASE_URL").await.unwrap();
+    let mine = world.secret(shop, "DATABASE_URL@staging").await.unwrap();
+    assert!(
+        theirs.contains("shop") && mine.contains("staging"),
+        "{mine}"
+    );
+
+    // The name is taken; and what a cache keeps is not copied.
+    assert!(copy("c", id, "staging-db").await.is_err());
+    let cache = world.make("cache", Engine::Valkey).await;
+    world.databases.settle().await.unwrap();
+    let error = copy("d", cache, "other").await.unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidInput);
+}
+
+#[tokio::test(start_paused = true)]
 async fn all_a_database_holds_is_taken_away() {
     let dir = tempfile::tempdir().unwrap();
     let server = server();

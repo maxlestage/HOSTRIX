@@ -364,6 +364,35 @@ pub(crate) fn read_count(said: &str) -> HostrixResult<(u64, u64)> {
         .ok_or_else(|| HostrixError::other("what it holds is not said"))
 }
 
+/// Writes in `file` all that `name`, of this server, holds, as
+/// [`Origin::fetch`] does.
+pub(crate) fn fetch_here(engine: Engine, name: &str, port: u16, file: &str) -> Order {
+    let account = engines::account(name);
+    match engine {
+        Engine::Postgresql => run(
+            &format!(
+                "exec pg_dump -Fc --no-owner --no-acl --no-publications --no-subscriptions \
+                 -d {account} > {file}"
+            ),
+            &[],
+            "",
+        ),
+        _ => engines::export(engine, name, port, file),
+    }
+}
+
+/// Asks PostgreSQL which extensions `name` has, each after its schema.
+pub(crate) fn extensions(name: &str) -> Order {
+    let account = engines::account(name);
+    run(
+        &format!("exec psql -XAtqv ON_ERROR_STOP=1 -d {account}"),
+        &[],
+        "SELECT n.nspname || '/' || e.extname FROM pg_extension e \
+         JOIN pg_namespace n ON n.oid = e.extnamespace \
+         WHERE n.nspname <> 'pg_catalog' ORDER BY 1;\n",
+    )
+}
+
 /// Asks PostgreSQL which extensions it has.
 pub(crate) fn available() -> Order {
     let sql = "SELECT name FROM pg_available_extensions;\n";

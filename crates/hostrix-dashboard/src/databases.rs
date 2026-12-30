@@ -283,8 +283,12 @@ pub struct DatabaseForm {
     pub restoring: Option<(String, String)>,
     /// The one about to take what another holds, and the address typed.
     pub importing: Option<(String, String)>,
+    /// The one about to be copied, and the name typed for the copy.
+    pub copying: Option<(String, String)>,
     /// The one being given, and the application typed.
     pub giving: Option<(String, String)>,
+    /// The only environment that is to have it; none typed: all of them.
+    pub environment: String,
     /// Something was sent, and is not answered.
     pub sending: bool,
     /// When it was last read again.
@@ -304,7 +308,9 @@ impl Default for DatabaseForm {
             switching: None,
             restoring: None,
             importing: None,
+            copying: None,
             giving: None,
+            environment: String::new(),
             sending: false,
             asked_at: 0.0,
         }
@@ -425,7 +431,12 @@ impl Dashboard {
         if let Some((name, app)) = &self.databases.form.giving {
             let app = model::encode(app.trim());
             let what = format!("/{}/apps/{app}", model::encode(name));
-            self.change_database("PUT", &what, Some("{}".into()));
+            let of = self.databases.form.environment.trim();
+            let body = match of.is_empty() {
+                true => serde_json::json!({}),
+                false => serde_json::json!({ "environment": of }),
+            };
+            self.change_database("PUT", &what, Some(body.to_string()));
         }
     }
 
@@ -522,6 +533,16 @@ impl Dashboard {
         self.change_database("POST", &what, Some(body));
     }
 
+    /// Makes the copy whose name was typed.
+    pub fn copy_database(&mut self) {
+        let Some((name, copy)) = &self.databases.form.copying else {
+            return;
+        };
+        let body = serde_json::json!({ "name": copy.trim() }).to_string();
+        let what = format!("/{}/copy", model::encode(name));
+        self.change_database("POST", &what, Some(body));
+    }
+
     /// Asks for the address of one.
     pub fn show_database_address(&mut self, name: &str) {
         if std::mem::replace(&mut self.databases.form.sending, true) {
@@ -605,6 +626,7 @@ impl Dashboard {
                         form.switching = None;
                         form.restoring = None;
                         form.importing = None;
+                        form.copying = None;
                         form.giving = None;
                         self.read_databases();
                     }
@@ -862,11 +884,36 @@ fn one(d: &mut Dashboard, ui: &mut egui::Ui, database: &Database) {
         });
         return;
     }
+    let copying = &mut d.databases.form.copying;
+    if let Some((_, copy)) = copying.as_mut().filter(|it| it.0 == database.name) {
+        ui.label(t("The name of the copy"));
+        ui.add(crate::ui::field(copy).desired_width(ui.available_width()));
+        let text = t(
+            "Another database, that holds what this one holds now. What is written in one after is not in the other: give the copy to a trial application or environment.",
+        );
+        ui.label(RichText::new(text).color(muted()));
+        let typed = !copy.trim().is_empty();
+        ui.horizontal_wrapped(|ui| {
+            let button = egui::Button::new(t("Confirm"));
+            if ui.add_enabled(typed && !sending, button).clicked() {
+                d.copy_database();
+            }
+            if ui.button(t("Cancel")).clicked() {
+                d.databases.form.copying = None;
+            }
+        });
+        return;
+    }
     let giving = &mut d.databases.form.giving;
     if let Some((_, app)) = giving.as_mut().filter(|g| g.0 == database.name) {
         ui.label(t("The application, of the same organisation"));
         ui.add(crate::ui::field(app).desired_width(ui.available_width()));
         let typed = !app.trim().is_empty();
+        ui.label(t(
+            "Only one of its environments has it (or nothing: all of them)",
+        ));
+        let of = crate::ui::field(&mut d.databases.form.environment).hint_text("staging");
+        ui.add(of.desired_width(ui.available_width()));
         ui.horizontal_wrapped(|ui| {
             let button = egui::Button::new(t("Confirm"));
             if ui.add_enabled(typed && !sending, button).clicked() {
@@ -1021,6 +1068,7 @@ fn buttons(d: &mut Dashboard, ui: &mut egui::Ui, database: &Database) {
     if database.state != "failed" {
         if ui.button(t("Give it to an application")).clicked() {
             d.databases.form.giving = Some((name.clone(), String::new()));
+            d.databases.form.environment.clear();
         }
         let sql = ["postgresql", "mariadb", "mysql"].contains(&database.engine.as_str());
         let empty = database.importing.is_none()
@@ -1030,6 +1078,9 @@ fn buttons(d: &mut Dashboard, ui: &mut egui::Ui, database: &Database) {
                 .is_none_or(|it| it.error.is_some());
         if sql && empty && database.ready && ui.button(t("Bring data from elsewhere")).clicked() {
             d.databases.form.importing = Some((name.clone(), String::new()));
+        }
+        if sql && database.ready && ui.button(t("Make a copy")).clicked() {
+            d.databases.form.copying = Some((name.clone(), format!("{name}-copy")));
         }
         if ui.button(t("Usage")).clicked() {
             d.measure_database(name);

@@ -3010,8 +3010,33 @@ fn the_databases_have_their_page() {
     fake.ok(all, database(true));
     dashboard.give_database();
     frames(&mut dashboard);
-    sent(&given, "PUT");
+    assert_eq!(sent(&given, "PUT"), serde_json::json!({}));
     assert!(matches!(&dashboard.databases.all, Load::Loaded(all) if all[0].apps.len() == 1));
+    // To one of its environments alone.
+    dashboard.databases.form.giving = Some(("store".into(), "shop".into()));
+    dashboard.databases.form.environment = " staging ".into();
+    frames(&mut dashboard);
+    fake.answer(&given, Ok("{}".into()));
+    fake.ok(all, database(true));
+    dashboard.give_database();
+    frames(&mut dashboard);
+    assert_eq!(
+        sent(&given, "PUT"),
+        serde_json::json!({ "environment": "staging" })
+    );
+    // A copy, to try things on.
+    let copy = format!("{all}/store/copy");
+    dashboard.databases.form.copying = Some(("store".into(), "store-copy ".into()));
+    frames(&mut dashboard);
+    fake.answer(&copy, Ok("{}".into()));
+    fake.ok(all, database(true));
+    dashboard.copy_database();
+    frames(&mut dashboard);
+    assert_eq!(
+        sent(&copy, "POST"),
+        serde_json::json!({ "name": "store-copy" })
+    );
+    assert!(dashboard.databases.form.copying.is_none());
     fake.answer(&given, Ok("{}".into()));
     fake.ok(all, database(false));
     dashboard.take_database_back("store", "shop");

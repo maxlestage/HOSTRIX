@@ -335,6 +335,9 @@ it publishes it as a GitHub release of this repository only when
   it says; each deployment pins its digest. It may be updated by itself when a new one is published.
 - **Dockerfiles start from private images** (`ghcr.io`, GitLab, Docker Hub…): an account for each
   registry, tried first, given from the page GitHub.
+- **A new environment starts like production**: its variables and its size, unless you say otherwise.
+- **A copy of a database**, to try things on: `staging` has the data of production without touching
+  it. A database is given to one environment alone too (`--environment staging`).
 - **A status page for everybody**, without an account: the applications chosen, their last 30 days,
   their incidents and a word to visitors, made in *Organisations*.
 - **A secret goes back to its value before** from the dashboard, without coming out of the server.

@@ -627,7 +627,8 @@ recibe una línea de texto, como antes.
 
 Cada aplicación tiene `production`, y tantos otros entornos como se quiera
 (`development`, `staging`, `preview-42`…): `POST /v1/apps/:id/environments`
-con `{"name": "staging", "branch": "develop", "auto_deploy": true}`. Cada uno
+con `{"name": "staging", "branch": "develop", "auto_deploy": true}`; con
+`"from": "production"`, tiene sus variables y su tamaño donde usted no dice nada. Cada uno
 tiene sus versiones e instancias (desplegar uno nunca detiene otro), sus
 dominios (`"environment": "staging"` al añadirlos), sus secretos
 (`API_KEY@staging` sustituye ahí a `API_KEY`), sus volúmenes (fuera de

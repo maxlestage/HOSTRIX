@@ -294,6 +294,20 @@ impl DatabaseHost for SimulatedServer {
         })?
     }
 
+    async fn copy(
+        &self,
+        plan: &DatabasePlan,
+        nth: u64,
+        from: ResourceId,
+    ) -> HostrixResult<DatabaseArrived> {
+        let holds = self.at(from, |it| it.imported.clone())?;
+        let holds = holds.map(|(_, arrived)| arrived).unwrap_or_default();
+        self.at(plan.id, |it| {
+            let arrived = it.imported.get_or_insert((nth, holds));
+            arrived.1.clone()
+        })
+    }
+
     async fn update(&self, plan: &DatabasePlan) -> HostrixResult<()> {
         self.back_up(plan.id, 365, true).await?;
         if self.lock().broken.as_ref() == Some(&plan.version) {

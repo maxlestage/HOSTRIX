@@ -172,6 +172,10 @@ pub struct DatabaseSpec {
     /// The server it goes to; none: the one that is the least behind.
     #[serde(default)]
     pub switch_to: Option<String>,
+    /// The one it is a copy of: the first thing it takes is what that one
+    /// holds, on the same server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy_of: Option<ResourceId>,
     /// The applications it is given to, and the secret each reads its
     /// address in.
     #[serde(default)]
@@ -195,6 +199,7 @@ impl DatabaseSpec {
             restore_to: None,
             imports: 0,
             import_from: None,
+            copy_of: None,
             updates: 0,
             update_to: None,
             standbys: 0,
@@ -218,7 +223,13 @@ impl DatabaseSpec {
             )));
         }
         let fine = |name: &String| {
-            (1..=100).contains(&name.len())
+            // Of one environment: `DATABASE_URL@staging`.
+            let (name, of) = name.split_once('@').unwrap_or((name, "production"));
+            !of.is_empty()
+                && of
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+                && (1..=100).contains(&name.len())
                 && !name.starts_with(|c: char| c.is_ascii_digit())
                 && name
                     .bytes()
@@ -547,6 +558,16 @@ pub trait DatabaseHost: Send + Sync {
         plan: &DatabasePlan,
         nth: u64,
         from: Option<&Secret<String>>,
+    ) -> HostrixResult<DatabaseArrived>;
+
+    /// Has it take what `from`, on this host and of its engine, holds now:
+    /// as [`import`](Self::import), but for the address. `from` goes on
+    /// meanwhile; when one of them does not answer yet, it is a conflict.
+    async fn copy(
+        &self,
+        plan: &DatabasePlan,
+        nth: u64,
+        from: ResourceId,
     ) -> HostrixResult<DatabaseArrived>;
 
     /// Brings its data to the version of `plan`, later than its own, a

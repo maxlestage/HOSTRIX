@@ -1026,6 +1026,29 @@ async fn takes_another(engine: Engine, docker: &Arc<DockerEngine>) {
     let again = take(&address).await.error.unwrap();
     assert!(again.contains("not empty"), "{again}");
 
+    // A copy, that both write in apart.
+    let source = world.get(id).await.0;
+    let twin = world.databases.copy("twin", None, &source, "twin".into());
+    let twin = twin.await.unwrap().resource.id;
+    settled(&world, twin).await;
+    let give = Ask::Give(shop, "ADDRESS@staging".into());
+    world.ask(twin, give).await.unwrap();
+    settled(&world, twin).await;
+    let done = world.get(twin).await.1.seen.imported.unwrap();
+    println!("{engine}: copied: {done:?}");
+    assert_eq!((done.error, done.arrived.tables), (None, 1));
+    let its = world.secret(shop, "ADDRESS@staging").await.unwrap();
+    let name = format!("{}-i", container(twin));
+    let in_twin = async |what: &str| {
+        let ran = speak_in(docker, &name, engine, &its, what).await;
+        assert_eq!(ran.code, 0, "{ran:?}");
+        String::from_utf8_lossy(&ran.out).trim().to_owned()
+    };
+    assert_eq!(in_twin(asked).await, said(asked).await);
+    in_twin("DELETE FROM fruits WHERE id = 2;\n").await;
+    assert_ne!(in_twin(asked).await, said(asked).await);
+    assert!(!folder.join(format!("archive/copy-{twin}")).exists());
+
     // One that ends in the middle leaves nothing.
     let other = world.make("other", engine).await;
     settled(&world, other).await;
@@ -1075,7 +1098,7 @@ async fn takes_another(engine: Engine, docker: &Arc<DockerEngine>) {
     settled(&world, other).await;
     let done = world.get(other).await.1.seen.imported.unwrap();
     assert_eq!((done.error, done.arrived.tables), (None, 1));
-    for id in [id, other] {
+    for id in [id, twin, other] {
         server.remove(id).await.unwrap();
     }
     drop(there);

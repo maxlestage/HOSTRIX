@@ -359,6 +359,48 @@ impl Databases {
         Ok(made)
     }
 
+    /// Makes `name`, that will hold what `source` holds when it is there:
+    /// of its version and of its size, on its server. What is written in one
+    /// after is not in the other.
+    pub async fn copy(
+        &self,
+        key: impl Into<String>,
+        by: Option<UserId>,
+        source: &Resource,
+        name: String,
+    ) -> HostrixResult<Applied> {
+        let of: DatabaseSpec = source.spec()?;
+        let theirs = &source.name;
+        if matches!(of.engine, Engine::Valkey | Engine::Redis) {
+            return Err(HostrixError::invalid(format!(
+                "what {} keeps is not copied: the applications write it again",
+                of.engine.title()
+            )));
+        }
+        if !of.seen.ready || of.imports > of.seen.imports {
+            return Err(HostrixError::Conflict(format!(
+                "`{theirs}` does not answer now: start it, or ask again in a moment"
+            )));
+        }
+        if name.len() > 40 {
+            return Err(HostrixError::invalid("a name has 40 characters at most"));
+        }
+        let version = of.seen.version.unwrap_or(of.version);
+        let mut spec = DatabaseSpec::new(of.engine, version);
+        spec.copy_of = Some(source.id);
+        spec.imports = 1;
+        spec.import_from = Some(theirs.clone());
+        let mut resource = NewResource::new(ResourceKind::Database, name)
+            .pending()
+            .taking(source.capacity)
+            .spec(&spec)?;
+        resource.organization = source.organization;
+        let operation = Operation::create(key, resource).by(by);
+        let made = self.0.parts.store.apply(&operation).await?;
+        self.0.asked.notify_one();
+        Ok(made)
+    }
+
     /// Whether a host gives as much, empty.
     async fn fits(&self, capacity: &Capacity) -> HostrixResult<()> {
         let mut most = None;
@@ -868,6 +910,12 @@ impl Databases {
         }
     }
 
+    /// The server a database is on, if it is there.
+    async fn beside(&self, id: ResourceId) -> Option<String> {
+        let one = self.0.parts.store.get(id).await.ok()?;
+        one.spec::<DatabaseSpec>().ok()?.seen.host
+    }
+
     /// The host of one, chosen now when it has none and written before
     /// anything is made there. None: nothing can be done for now.
     async fn placed(
@@ -892,15 +940,25 @@ impl Databases {
         if resource.state == ResourceState::Failed {
             return None;
         }
-        // On this server: the copies elsewhere of the others are not made.
-        let here = |name: &String| self.0.parts.hosts.contains_key(name);
+        // On this server; what copies another, on that of the other one.
+        let beside = match spec.copy_of {
+            Some(source) => self.beside(source).await,
+            None => None,
+        };
+        let here = |name: &String| match &beside {
+            Some(there) => name == there,
+            None => self.0.parts.hosts.contains_key(name),
+        };
         let fits = free.iter().filter(|it| here(it.0));
         let fits = fits.filter_map(|(name, free)| {
             let left = free.less(&resource.capacity)?;
             Some((left.memory_mib, name.clone(), left))
         });
         let Some((_, name, left)) = fits.max_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1))) else {
-            let why = "no server has room for it: it waits";
+            let why = match &beside {
+                Some(_) => "the server of the one it copies has no room for it: it waits",
+                None => "no server has room for it: it waits",
+            };
             let note = |seen: &mut DatabaseSeen| seen.note = Some(why.to_owned());
             self.say(resource.id, note, None).await;
             return None;
@@ -1130,10 +1188,13 @@ impl Databases {
             });
             seen.updates = spec.updates;
         }
-        if ready && spec.imports > seen.imports && !self.import(host, &plan, spec, seen).await {
+        let arrives = |seen: &mut DatabaseSeen| {
             seen.note = Some("what it takes from another one still arrives".to_owned());
             seen.ready = true;
-            return Ok(false);
+            Ok(false)
+        };
+        if ready && spec.imports > seen.imports && !self.import(host, &plan, spec, seen).await {
+            return arrives(seen);
         }
         if ready && spec.switches > seen.switches {
             seen.switches = spec.switches;
@@ -1146,6 +1207,11 @@ impl Databases {
         if spec.power == Power::On && !runs {
             host.start(&plan).await?;
             ready = self.wait(host, id, seen).await?;
+            // A copy is never seen empty.
+            let copies = ready && spec.copy_of.is_some() && spec.imports > seen.imports;
+            if copies && !self.import(host, &plan, spec, seen).await {
+                return arrives(seen);
+            }
         }
         seen.restarts = spec.restarts;
         seen.ready = ready;
@@ -1185,7 +1251,11 @@ impl Databases {
         let nth = spec.imports;
         let origin = lock(&self.0.origins).remove(&plan.id);
         let origin = origin.filter(|one| one.0 == nth).map(|one| one.1);
-        let done = host.import(plan, nth, origin.as_ref()).await;
+        // The first thing a copy takes; it needs no address.
+        let done = match spec.copy_of.filter(|_| nth == 1) {
+            Some(source) => host.copy(plan, nth, source).await,
+            None => host.import(plan, nth, origin.as_ref()).await,
+        };
         let (arrived, error) = match done {
             Ok(arrived) => (arrived, None),
             Err(HostrixError::Conflict(_)) if origin.is_none() => return false,
@@ -1306,7 +1376,8 @@ impl Databases {
             {
                 Ok(_) => {
                     let before = seen.given.insert(*app, secret.clone());
-                    if before.as_ref() == Some(secret) {
+                    // Another environment has it from its next deployment.
+                    if before.as_ref() == Some(secret) && !secret.contains('@') {
                         // The one its instances have opens nothing now.
                         let clock = self.0.parts.clock.as_ref();
                         let again = Event::new(

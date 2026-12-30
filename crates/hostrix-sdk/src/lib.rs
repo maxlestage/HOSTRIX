@@ -2371,10 +2371,11 @@ impl Client {
         name: &str,
         app: &str,
         secret: Option<&str>,
+        environment: Option<&str>,
     ) -> Result<ManagedDatabase> {
         let path = ["v1", "organizations", organization, "databases", name];
         let path = [&path[..], &["apps", app]].concat();
-        let body = serde_json::json!({ "secret": secret });
+        let body = serde_json::json!({ "secret": secret, "environment": environment });
         self.call(Method::PUT, &path, &[], Some(&body)).await
     }
 
@@ -2471,6 +2472,19 @@ impl Client {
         let path = ["v1", "organizations", organization, "databases", name];
         let path = [&path[..], &["backups"]].concat();
         self.get(&path, &[]).await
+    }
+
+    /// Makes `copy`, another database that holds what `name` holds now.
+    pub async fn copy_database(
+        &self,
+        organization: &str,
+        name: &str,
+        copy: &str,
+    ) -> Result<ManagedDatabase> {
+        let path = ["v1", "organizations", organization, "databases", name];
+        let path = [&path[..], &["copy"]].concat();
+        let body = serde_json::json!({ "name": copy });
+        self.call(Method::POST, &path, &[], Some(&body)).await
     }
 
     /// Has a database, empty, take what the one at the address `from` holds,
