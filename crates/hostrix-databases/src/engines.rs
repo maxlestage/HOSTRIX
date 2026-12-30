@@ -808,7 +808,7 @@ fn speak(engine: Engine, port: u16, what: &str) -> String {
 }
 
 /// The program that speaks to MariaDB or MySQL, as who administers it.
-fn sql(engine: Engine) -> Vec<String> {
+pub(crate) fn sql(engine: Engine) -> Vec<String> {
     let program = match engine {
         Engine::Mariadb => "mariadb",
         _ => "mysql",

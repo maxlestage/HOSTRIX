@@ -84,6 +84,12 @@ pub struct Database {
     /// The last time it was put back, or was to be.
     #[serde(default)]
     pub restored: Option<Restored>,
+    /// Where the one is whose data is arriving.
+    #[serde(default)]
+    pub importing: Option<String>,
+    /// The last time it took what another one holds, or was to.
+    #[serde(default)]
+    pub imported: Option<Imported>,
     /// The later versions there are, the nearest first.
     #[serde(default)]
     pub newer: Vec<String>,
@@ -143,6 +149,19 @@ pub struct Restored {
     pub error: Option<String>,
 }
 
+/// How a database taking what another one holds went.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Imported {
+    /// Where the other one is.
+    pub from: String,
+    /// How many tables arrived.
+    pub tables: u64,
+    /// The extensions this one does not know.
+    pub left_out: Vec<String>,
+    /// Why nothing arrived.
+    pub error: Option<String>,
+}
+
 /// What a database can be put back from.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Backups {
@@ -182,7 +201,7 @@ impl Database {
     /// Whether nothing is on its way.
     fn settled(&self) -> bool {
         match self.state.as_str() {
-            "active" => self.ready == (self.power == "on"),
+            "active" => self.ready == (self.power == "on") && self.importing.is_none(),
             state => state == "failed",
         }
     }
@@ -232,6 +251,8 @@ pub struct DatabaseForm {
     pub switching: Option<(String, String)>,
     /// The one about to be put back, and the date typed.
     pub restoring: Option<(String, String)>,
+    /// The one about to take what another holds, and the address typed.
+    pub importing: Option<(String, String)>,
     /// The one being given, and the application typed.
     pub giving: Option<(String, String)>,
     /// Something was sent, and is not answered.
@@ -252,6 +273,7 @@ impl Default for DatabaseForm {
             updating: None,
             switching: None,
             restoring: None,
+            importing: None,
             giving: None,
             sending: false,
             asked_at: 0.0,
@@ -446,6 +468,16 @@ impl Dashboard {
         self.change_database("POST", &what, Some(body));
     }
 
+    /// Has the one chosen take what the database at the address typed holds.
+    pub fn import_database(&mut self) {
+        let Some((name, from)) = &self.databases.form.importing else {
+            return;
+        };
+        let body = serde_json::json!({ "from": from.trim() }).to_string();
+        let what = format!("/{}/import", model::encode(name));
+        self.change_database("POST", &what, Some(body));
+    }
+
     /// Asks for the address of one.
     pub fn show_database_address(&mut self, name: &str) {
         if std::mem::replace(&mut self.databases.form.sending, true) {
@@ -515,6 +547,7 @@ impl Dashboard {
                         form.updating = None;
                         form.switching = None;
                         form.restoring = None;
+                        form.importing = None;
                         form.giving = None;
                         self.read_databases();
                     }
@@ -696,6 +729,7 @@ fn one(d: &mut Dashboard, ui: &mut egui::Ui, database: &Database) {
         let text = fill(t("It did not go to the version {}: {}"), &[to, why]);
         ui.label(RichText::new(text).color(red()));
     }
+    arriving(ui, database);
     if following(d, ui, database) || database.state == "deleting" {
         return;
     }
@@ -745,6 +779,31 @@ fn one(d: &mut Dashboard, ui: &mut egui::Ui, database: &Database) {
         back(d, ui, database);
         return;
     }
+    let importing = &mut d.databases.form.importing;
+    if let Some((_, from)) = importing.as_mut().filter(|it| it.0 == database.name) {
+        ui.label(t("The address of the other database"));
+        let example = match database.engine.as_str() {
+            "postgresql" => "postgresql://user:password@host/name",
+            _ => "mysql://user:password@host/name",
+        };
+        let field = crate::ui::field(from).hint_text(example);
+        ui.add(field.desired_width(ui.available_width()));
+        let text = t(
+            "All it holds is copied here, and it is only read. What is written there meanwhile does not follow: close your site for works first.",
+        );
+        ui.label(RichText::new(text).color(muted()));
+        let typed = !from.trim().is_empty();
+        ui.horizontal_wrapped(|ui| {
+            let button = egui::Button::new(t("Confirm"));
+            if ui.add_enabled(typed && !sending, button).clicked() {
+                d.import_database();
+            }
+            if ui.button(t("Cancel")).clicked() {
+                d.databases.form.importing = None;
+            }
+        });
+        return;
+    }
     let giving = &mut d.databases.form.giving;
     if let Some((_, app)) = giving.as_mut().filter(|g| g.0 == database.name) {
         ui.label(t("The application, of the same organisation"));
@@ -789,6 +848,30 @@ fn one(d: &mut Dashboard, ui: &mut egui::Ui, database: &Database) {
                 d.databases.address = None;
             }
         });
+    }
+}
+
+/// What one takes from another, hosted elsewhere.
+fn arriving(ui: &mut egui::Ui, database: &Database) {
+    if let Some(from) = &database.importing {
+        let text = fill(t("What {} holds is arriving"), &[from]);
+        ui.label(RichText::new(text).color(amber()));
+        return;
+    }
+    let Some(done) = &database.imported else {
+        return;
+    };
+    if let Some(why) = &done.error {
+        let text = fill(t("Nothing arrived from {}: {}"), &[&done.from, why]);
+        ui.label(RichText::new(text).color(red()));
+        return;
+    }
+    let text = t("It has what {} held: {} table(s)");
+    let text = fill(text, &[&done.from, &done.tables.to_string()]);
+    ui.label(RichText::new(text).color(muted()));
+    if !done.left_out.is_empty() {
+        let text = fill(t("Extensions not here: {}"), &[&done.left_out.join(", ")]);
+        ui.label(RichText::new(text).color(amber()));
     }
 }
 
@@ -858,6 +941,15 @@ fn buttons(d: &mut Dashboard, ui: &mut egui::Ui, database: &Database) {
         if ui.button(t("Give it to an application")).clicked() {
             d.databases.form.giving = Some((name.clone(), String::new()));
         }
+        let sql = ["postgresql", "mariadb", "mysql"].contains(&database.engine.as_str());
+        let empty = database.importing.is_none()
+            && database
+                .imported
+                .as_ref()
+                .is_none_or(|it| it.error.is_some());
+        if sql && empty && database.ready && ui.button(t("Bring data from elsewhere")).clicked() {
+            d.databases.form.importing = Some((name.clone(), String::new()));
+        }
         if ui.button(t("Usage")).clicked() {
             d.measure_database(name);
         }
@@ -923,9 +1015,9 @@ fn new_database(d: &mut Dashboard, ui: &mut egui::Ui) {
     });
     ui.horizontal_wrapped(|ui| {
         ui.label(t("Memory, in GiB"));
-        ui.add(crate::ui::field(&mut form.memory).desired_width(48.0));
+        ui.add(crate::ui::field(&mut form.memory).desired_width(64.0));
         ui.label(t("Disk, in GiB"));
-        ui.add(crate::ui::field(&mut form.disk).desired_width(48.0));
+        ui.add(crate::ui::field(&mut form.disk).desired_width(64.0));
     });
     ui.add_space(6.0);
     let sized = mib(&form.memory).is_some() && mib(&form.disk).is_some();

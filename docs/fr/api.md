@@ -299,6 +299,8 @@ existe ou non.
 | `POST /v1/apps/:id/domains` | manage_domains |
 | `POST /v1/apps/:id/domains/:hostname/verify` | manage_domains |
 | `DELETE /v1/apps/:id/domains/:hostname` | manage_domains |
+| `PUT /v1/apps/:id/domains/:hostname/forward` | manage_domains |
+| `DELETE /v1/apps/:id/domains/:hostname/forward` | manage_domains |
 | `GET /v1/apps/:id/environments/:env/variables` | view_apps |
 | `PATCH /v1/apps/:id/environments/:env/variables` | manage_apps |
 | `GET /v1/apps/:id/secrets` | view_apps |
@@ -350,6 +352,8 @@ existe ou non.
 | `PUT /v1/apps/:id/environments/:env/bounds` | deploy |
 | `PUT /v1/apps/:id/environments/:env/closed` | deploy |
 | `DELETE /v1/apps/:id/environments/:env/closed` | deploy |
+| `PUT /v1/apps/:id/environments/:env/password` | deploy |
+| `DELETE /v1/apps/:id/environments/:env/password` | deploy |
 | `GET /v1/apps/:id/autoscaling` | view_apps |
 | `PUT /v1/apps/:id/autoscaling` | deploy |
 | `GET /v1/apps/:id/nodes` | view_apps |
@@ -433,6 +437,7 @@ existe ou non.
 | `GET /v1/organizations/:org/databases/:database/backups` | view_apps |
 | `POST /v1/organizations/:org/databases/:database/backups` | manage_apps |
 | `POST /v1/organizations/:org/databases/:database/restore` | delete_apps |
+| `POST /v1/organizations/:org/databases/:database/import` | manage_apps |
 | `POST /v1/organizations/:org/databases/:database/update` | manage_apps |
 | `PUT /v1/organizations/:org/databases/:database/standbys` | manage_apps |
 | `POST /v1/organizations/:org/databases/:database/switch` | manage_apps |

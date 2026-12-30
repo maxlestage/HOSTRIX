@@ -440,6 +440,24 @@ pub struct ProvedDomain {
     pub since: DateTime<Utc>,
 }
 
+/// A domain that sends its visitors to another one of its application
+/// (`www.shop.com` to `shop.com`).
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "forwarded_domains")]
+pub struct ForwardedDomain {
+    /// The record.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// The domain.
+    #[memoire(unique)]
+    pub domain: DomainId,
+    /// Its application.
+    #[memoire(index)]
+    pub app: AppId,
+    /// The host name they are sent to.
+    pub target: String,
+}
+
 /// A signed-in session of the dashboard. Only the SHA-256 of its token is
 /// kept: a copy of the database signs nobody in.
 #[derive(Model, Debug, Clone, PartialEq)]
@@ -894,6 +912,23 @@ pub struct ClosedSite {
     pub environment: EnvironmentId,
     /// What they read; empty: what HOSTRIX says by itself.
     pub message: String,
+    /// Since when.
+    pub since: DateTime<Utc>,
+}
+
+/// An environment whose visitors are asked for a password: whoever knows it
+/// comes in, without an account.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "site_passwords")]
+pub struct SitePassword {
+    /// The record.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// The environment.
+    #[memoire(unique)]
+    pub environment: EnvironmentId,
+    /// Its hash (Argon2id).
+    pub hash: String,
     /// Since when.
     pub since: DateTime<Utc>,
 }

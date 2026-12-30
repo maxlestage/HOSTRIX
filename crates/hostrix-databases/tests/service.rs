@@ -8,10 +8,11 @@ use std::sync::Arc;
 
 use common::World;
 use hostrix_contracts::cloud::{
-    Capacity, CopySource as _, DatabaseHost, DatabasePlan, DatabaseState, DatabaseUse, Engine,
-    ResourceId, ResourceKind, ResourceState,
+    Capacity, Change, CopySource as _, DatabaseArrived, DatabaseHost, DatabasePlan, DatabaseState,
+    DatabaseUse, Engine, Operation, ResourceId, ResourceKind, ResourceState, ResourceStore as _,
 };
 use hostrix_contracts::prelude::*;
+use hostrix_core::secret::Secret;
 use hostrix_databases::simulated::SimulatedServer;
 use hostrix_databases::{Ask, NewDatabase};
 use hostrix_network::{Network, ServicePorts};
@@ -245,6 +246,66 @@ async fn only_those_it_was_given_to_reach_it() {
     world.ask(id, Ask::TakeBack(shop)).await.unwrap();
     world.databases.settle().await.unwrap();
     assert!(!network.reaches(shop, as_app));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_database_takes_what_another_holds() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = server();
+    let world = world(&dir, &server).await;
+    let id = world.make("shop-db", Engine::Postgresql).await;
+    let address = "postgres://u:hidden@db.example.com/old";
+    let import = |address: &str| Ask::Import(Secret::new(address.to_owned()));
+    let early = world.ask(id, import(address)).await.unwrap_err();
+    assert!(early.to_string().contains("does not answer yet"));
+    world.databases.settle().await.unwrap();
+
+    // Nobody there: it is said, once.
+    world.ask(id, import(address)).await.unwrap();
+    let twice = world.ask(id, import(address)).await.unwrap_err();
+    assert_eq!(twice.kind(), ErrorKind::Conflict);
+    world.databases.settle().await.unwrap();
+    world.databases.settle().await.unwrap();
+    let imported = async || world.get(id).await.1.seen.imported.unwrap();
+    assert!(imported().await.error.unwrap().contains("nobody answers"));
+
+    // HOSTRIX stopped before: the address is no longer known.
+    let (one, mut spec) = world.get(id).await;
+    spec.imports += 1;
+    let change = Change::Update {
+        id,
+        expect: Some(one.version),
+        spec: Some(serde_json::to_value(&spec).unwrap()),
+        capacity: None,
+    };
+    let resources = world.stores.resources();
+    resources
+        .apply(&Operation::new("again", change))
+        .await
+        .unwrap();
+    world.databases.settle().await.unwrap();
+    assert!(imported().await.error.unwrap().contains("ask again"));
+
+    let holds = DatabaseArrived {
+        tables: 12,
+        left_out: vec!["vector".into()],
+    };
+    server.elsewhere(address, holds.clone());
+    world.ask(id, import(address)).await.unwrap();
+    world.databases.settle().await.unwrap();
+    let done = imported().await;
+    assert_eq!((done.error, done.arrived), (None, holds));
+    assert_eq!(done.from, "db.example.com/old");
+    let (one, spec) = world.get(id).await;
+    assert_eq!((one.state, spec.seen.ready), (ResourceState::Active, true));
+    let said = world.alerts.take();
+    assert_eq!(said.len(), 3, "{said:?}");
+    let all = format!("{said:?}{}", serde_json::to_string(&spec).unwrap());
+    assert!(said[2].contains("12 table(s)") && !all.contains("hidden"));
+
+    let cache = world.make("cache", Engine::Valkey).await;
+    world.databases.settle().await.unwrap();
+    assert!(world.ask(cache, import("redis://h/0")).await.is_err());
 }
 
 #[tokio::test(start_paused = true)]

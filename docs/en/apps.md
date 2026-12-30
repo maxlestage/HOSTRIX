@@ -205,6 +205,25 @@ is served by HOSTRIX itself, natively:
 
 In a container, [Caddy](https://caddyserver.com) does the same.
 
+**What it says of its addresses** is read as Netlify, Cloudflare Pages and Vercel have it written:
+`_redirects` and `_headers` in the folder of the site, `netlify.toml` or `vercel.json` beside it.
+A site that comes from there has nothing to change.
+
+```text
+/old-page        /new-page             # 301; a page of the site always comes before
+/blog/:year/*    /news/:splat  302
+/shop/*          /shop.html    200     # shown, without changing the address
+/api/*           https://api.example.com/:splat  200   # another server answers
+/                /fr/          302  Language=fr
+/*               https://www.example.com/:splat  301!  # even when there is a page
+```
+
+The headers of `_headers` go with each answer of the site, and win over those of HOSTRIX
+(`Cache-Control` too). What another server is asked carries neither who comes in nor their
+[identity](#reserved-to-its-people). What is not understood (a condition on a country, a regular
+expression, `has`) is left aside, and the logs of the application say it when it starts. In a
+container, these files are not read.
+
 An instance is told that it serves the public: `NODE_ENV=production` for
 Node.js, `RAILS_ENV` and `RACK_ENV` for Ruby, `MIX_ENV` for Elixir, `APP_ENV=prod` for Symfony, `GIN_MODE=release` for Gin, and
 `PHP_CLI_SERVER_WORKERS=4` for the server of PHP (how many visitors it answers
@@ -535,6 +554,21 @@ What to know:
 - The calls between applications by the internal network do not pass by the
   proxy: `[network] between_apps` decides for them.
 
+### A password for its visitors
+
+To show a site to a customer before it is ready, without an account for them: *A password for its
+visitors*, in the “Settings” tab of the application, `hostrix lock shop`, or
+`PUT /v1/apps/:id/environments/:env/password`. Everybody else reads a page that asks for it, in
+their language; whoever types it comes in for thirty days (`access.session_hours`, when the
+project says it). `hostrix unlock shop` opens the site again.
+
+- It is for one environment: production before its opening, a trial, a preview.
+- Its people still come in as themselves, by the link under the page, and programs with a key.
+- Another password: everybody is asked again, within seconds. It is kept hashed: nobody reads it
+  again, not even you. Ten wrong ones from an address, and it waits.
+- With `[access]` too, whoever has the password comes in **besides** the people it names, and the
+  application is told of nobody (no `X-Hostrix-User`).
+
 ## Closed for works
 
 *Close the site*, in the “Settings” tab of the application, `hostrix close shop --message "Back at
@@ -687,6 +721,10 @@ again, then deploy.
   the server. A domain nobody proved keeps out nobody: who proves it takes it.
 - With `proxy.acme_email`, each domain gets a Let's Encrypt certificate (HTTP-01)
   once verified, renewed by itself; HTTP redirects to HTTPS.
+- `www.shop.com` leads to `shop.com`, or the other way round: one touch adds it on the *Domains &
+  SSL* tab, `hostrix domains shop add www.shop.com --forward-to shop.com`, or `PUT
+  /v1/apps/:id/domains/:hostname/forward` for a domain that is there. Its visitors go to the same
+  page (308), and the search engines keep one address.
 
 ## Functions
 

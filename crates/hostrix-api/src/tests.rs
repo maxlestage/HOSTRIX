@@ -3887,18 +3887,86 @@ async fn domains_are_added_verified_and_removed() {
         assert_eq!(res.status(), status, "{hostname}: {}", res.text());
     }
 
+    // `www` leads to it: never in a circle, nor nowhere.
+    let send = async |method: &str, path: &str, body: Value| -> (u16, Value) {
+        let path = format!("/v1/apps/shop/domains{path}");
+        let asked = match method {
+            "PUT" => client.put(&path),
+            "DELETE" => client.delete(&path),
+            _ => client.post(&path),
+        };
+        let res = asked.header("authorization", &token).json(&body).await;
+        let status = res.status().into();
+        (
+            status,
+            serde_json::from_str(&res.text()).unwrap_or_default(),
+        )
+    };
+    let new = |name: &str, to: &str| serde_json::json!({ "hostname": name, "forward_to": to });
+    let (status, _) = send("POST", "", new("m.shop.com", "elsewhere.com")).await;
+    assert_eq!(status, 400);
+    let (status, www) = send("POST", "", new("www.shop.com", "shop.com")).await;
+    assert_eq!(
+        (status, &www["domain"]["forwards_to"]),
+        (201, &"shop.com".into())
+    );
+    let new = serde_json::json!({ "hostname": "new.com" });
+    assert_eq!(send("POST", "", new).await.0, 201);
+    let to = |name: &str| serde_json::json!({ "to": name });
+    for (path, name, status) in [
+        ("/shop.com/forward", "www.shop.com", 409),
+        ("/shop.com/forward", "shop.apps.example.com", 409),
+        ("/shop.com/forward", "shop.com", 400),
+        ("/shop.apps.example.com/forward", "www.shop.com", 409),
+        ("/nowhere.com/forward", "shop.com", 404),
+        ("/shop.com/forward", "new.com", 409),
+        ("/shop.apps.example.com/forward", " Shop.com ", 200),
+    ] {
+        let (got, said) = send("PUT", path, to(name)).await;
+        assert_eq!(got, status, "{path} {name}: {said}");
+    }
+    let listed = client.get("/v1/apps/shop").header("authorization", &token);
+    let listed: Value = listed.await.json();
+    let all = listed["domains"].as_array().unwrap();
+    assert_eq!(all.len(), 4, "not the one refused: {all:?}");
+    let sent = all.iter().filter(|d| d["forwards_to"] == "shop.com");
+    assert_eq!(sent.count(), 2);
+    for status in [204, 204] {
+        let none = Value::Null;
+        assert_eq!(
+            send("DELETE", "/www.shop.com/forward", none).await.0,
+            status
+        );
+    }
+
     let res = client
         .delete("/v1/apps/shop/domains/shop.com")
         .header("authorization", &token)
         .await;
     assert_eq!(res.status(), 204);
+    // Nothing leads to what is gone.
+    let left = client
+        .get("/v1/apps/shop/domains")
+        .header("authorization", &token);
+    let left: Value = left.await.json();
+    assert!(
+        left.as_array()
+            .unwrap()
+            .iter()
+            .all(|d| d["forwards_to"].is_null())
+    );
     let res = client
         .delete("/v1/apps/shop/domains/shop.com")
         .header("authorization", &token)
         .await;
     assert_eq!(res.status(), 404);
     let log = stores.audit().list(&Default::default()).await.unwrap();
-    for action in ["domain.add", "domain.verify", "domain.remove"] {
+    for action in [
+        "domain.add",
+        "domain.verify",
+        "domain.forward",
+        "domain.remove",
+    ] {
         assert!(log.iter().any(|e| e.action == action), "{action}");
     }
 
@@ -4602,6 +4670,7 @@ async fn the_requests_the_proxy_counted_for_an_application() {
             access: Default::default(),
             unlisted: false,
             closed: None,
+            forward: None,
         })
         .await
         .unwrap();
@@ -6180,6 +6249,7 @@ async fn what_answers_before_an_application_is_shown_and_emptied() {
             access: Default::default(),
             unlisted: false,
             closed: None,
+            forward: None,
         })
         .await
         .unwrap();
@@ -7606,6 +7676,27 @@ mod organizations {
         assert_eq!(w.status("DELETE", door, ana, none).await, 204);
         let (_, seen) = w.get("/v1/apps/store", ana).await;
         assert_eq!(seen["environments"][0]["closed"], Value::Null);
+
+        // Its visitors asked for a password, then for none: neither by who
+        // only looks, and it is never given back.
+        let lock = "/v1/apps/store/environments/production/password";
+        let short = serde_json::json!({ "password": "  abc12  " });
+        assert_eq!(w.status("PUT", lock, ana, short).await, 400);
+        let typed = serde_json::json!({ "password": "open sesame" });
+        let (status, locked) = w.call("PUT", lock, ana, typed).await;
+        assert_eq!(status, 200, "{locked}");
+        for (path, at) in [
+            ("/v1/apps/store", "/environments/0/locked_since"),
+            ("/v1/apps/store/environments", "/0/locked_since"),
+        ] {
+            let (_, seen) = w.get(path, ana).await;
+            assert_eq!(seen.pointer(at), Some(&locked["locked_since"]), "{path}");
+        }
+        let none = serde_json::json!({});
+        assert_eq!(w.status("DELETE", lock, ana, none.clone()).await, 204);
+        assert_eq!(w.status("DELETE", lock, ana, none).await, 204);
+        let (_, seen) = w.get("/v1/apps/store", ana).await;
+        assert_eq!(seen["environments"][0]["locked_since"], Value::Null);
 
         // No environment of its applications above two instances.
         let bounds = "/v1/apps/store/environments/production/bounds";
@@ -11795,6 +11886,43 @@ mod machines {
         );
         assert_eq!(one["switched"]["from"], "server");
 
+        // What another one holds: its address is seen by nobody after.
+        let import = format!("{old}/import");
+        let from = |from: &str| serde_json::json!({ "from": from });
+        let address = "postgres://u:hidden@db.example.com/shop";
+        assert_eq!(w.status("POST", &import, guest, from(address)).await, 403);
+        for wrong in [
+            "db.example.com",
+            "mysql://u:hidden@h/x",
+            "postgres://u:hidden@localhost/x",
+        ] {
+            let (status, said) = w.call("POST", &import, developer, from(wrong)).await;
+            assert!(
+                status == 400 && !said.to_string().contains("hidden"),
+                "{said}"
+            );
+        }
+        let (status, one) = w.call("POST", &import, developer, from(address)).await;
+        assert_eq!(status, 202, "{one}");
+        documented::conforms(&doc, "POST", &format!("{route}/import"), 202, &one);
+        assert_eq!(one["importing"], "db.example.com/shop");
+        assert_eq!(
+            w.status("POST", &import, developer, from(address)).await,
+            409
+        );
+        databases.settle().await.unwrap();
+        let (_, one) = w.get(old, developer).await;
+        documented::conforms(&doc, "GET", route, 200, &one);
+        assert_eq!(one["importing"], Value::Null);
+        assert!(
+            one["imported"]["error"]
+                .as_str()
+                .unwrap()
+                .contains("nobody answers")
+        );
+        let (_, log) = w.get("/v1/audit", admin).await;
+        assert!(!log.to_string().contains("hidden"));
+
         // Backed up, then put back: by who may remove it, its name said.
         let backups = format!("{path}/backups");
         let back = format!("{path}/restore");
@@ -13166,7 +13294,7 @@ mod doors {
     use std::net::SocketAddr;
     use std::time::Duration;
 
-    use hostrix_contracts::access::{AccessPolicy, People};
+    use hostrix_contracts::access::{AccessPolicy, Doors, People};
     use hostrix_contracts::model::Route;
     use hostrix_database::stores::NewApp;
     use hostrix_oidc::issuer::Issuer;
@@ -13227,13 +13355,25 @@ mod doors {
     }
 
     async fn get(at: SocketAddr, path: &str, headers: &[(&str, &str)]) -> Got {
+        send(at, "GET", path, headers, "").await
+    }
+
+    async fn send(
+        at: SocketAddr,
+        method: &str,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: &str,
+    ) -> Got {
         let mut stream = tokio::net::TcpStream::connect(at).await.unwrap();
-        let mut asked =
-            format!("GET {path} HTTP/1.1\r\nhost: Shop.example.com:8080\r\nconnection: close\r\n");
+        let mut asked = format!(
+            "{method} {path} HTTP/1.1\r\nhost: Shop.example.com:8080\r\nconnection: close\r\n"
+        );
         for (name, value) in headers {
             asked.push_str(&format!("{name}: {value}\r\n"));
         }
         asked.push_str("\r\n");
+        asked.push_str(body);
         stream.write_all(asked.as_bytes()).await.unwrap();
         let mut text = String::new();
         stream.read_to_string(&mut text).await.unwrap();
@@ -13251,6 +13391,159 @@ mod doors {
     }
 
     const PAGE: (&str, &str) = ("accept", "text/html,*/*");
+
+    /// Sends the form of the password page.
+    async fn type_in(at: SocketAddr, form: &str) -> Got {
+        let length = form.len().to_string();
+        let kind = "application/x-www-form-urlencoded";
+        let headers = [PAGE, ("content-type", kind), ("content-length", &length)];
+        send(at, "POST", "/.hostrix/enter", &headers, form).await
+    }
+
+    #[tokio::test]
+    async fn a_site_is_shown_to_whoever_has_its_password() {
+        let (_dir, mut state, roles) = state_with_every_role().await;
+        let stores = state.stores.clone();
+        let shop = stores.apps().create(NewApp::new("shop")).await.unwrap();
+        let production = stores.environments().of_app(shop.id).await.unwrap()[0].id;
+        let domains = stores.domains();
+        domains.add(production, "shop.example.com").await.unwrap();
+        let places = stores.environments();
+        let lock = async |password: &str| {
+            let hash = hostrix_auth::hash_password(password).await.unwrap();
+            places.lock(production, hash).await.unwrap();
+        };
+        lock("open & sesame").await;
+
+        let (_stop, stopped) = tokio::sync::watch::channel(false);
+        let served = async |state: &ApiState| {
+            let proxy = HttpProxy::new();
+            let listener = hostrix_proxy::listen("127.0.0.1:0".parse().unwrap()).unwrap();
+            let at = listener.local_addr().unwrap();
+            let grace = Duration::from_secs(1);
+            tokio::spawn(proxy.clone().serve(listener, stopped.clone(), grace));
+            proxy.set_gate(Arc::new(crate::doors::Door::new(state.clone())));
+            (proxy, at)
+        };
+        let instance = told().await.to_string();
+        let route = |closed: Option<&str>| Route {
+            domain: "shop.example.com".into(),
+            app: shop.id,
+            upstreams: vec![instance.clone()],
+            force_https: false,
+            weights: Vec::new(),
+            paths: Vec::new(),
+            balance: Default::default(),
+            sticky: false,
+            edge: Default::default(),
+            access: AccessPolicy {
+                people: Some(People::Members),
+                public: Vec::new(),
+                session_hours: Some(24),
+            },
+            unlisted: false,
+            closed: closed.map(str::to_owned),
+            forward: None,
+        };
+
+        // Without an address of its own, HOSTRIX asks for the password alone.
+        let (proxy, at) = served(&state).await;
+        proxy.set_route(route(None)).await.unwrap();
+        let asked = get(at, "/orders?page=2", &[PAGE, ("accept-language", "fr")]).await;
+        assert_eq!(asked.status, 401);
+        assert!(asked.body.contains("mot de passe"), "{}", asked.body);
+        assert!(asked.body.contains("value=\"/orders?page=2\""));
+        assert!(!asked.body.contains("/.hostrix/door"));
+        // What is not a page is told so.
+        let told_so = get(at, "/orders", &[]).await;
+        assert_eq!(told_so.status, 401);
+        assert!(told_so.body.contains("password"), "{}", told_so.body);
+
+        // A wrong one, then the right one: back to the page asked for.
+        let wrong = type_in(at, "to=%2Forders%3Fpage%3D2&password=sesame").await;
+        assert_eq!(wrong.status, 401);
+        assert!(wrong.body.contains("not the password"), "{}", wrong.body);
+        assert!(wrong.body.contains("value=\"/orders?page=2\""));
+        let form = "to=%2Forders%3Fpage%3D2&password=open+%26+sesame";
+        let right = type_in(at, form).await;
+        assert_eq!(
+            (right.status, &*right.headers["location"]),
+            (303, "/orders?page=2")
+        );
+        assert!(right.headers["set-cookie"].contains("Max-Age=86400"));
+        let held = right.cookie();
+        let inside = get(at, "/orders", &[("cookie", &held)]).await;
+        assert_eq!(inside.status, 200);
+        // The application is told of nobody, and does not see the cookie.
+        assert_eq!(inside.told("cookie"), None);
+        assert_eq!(inside.told("x-hostrix-email"), None);
+        // Never elsewhere, and never without the right signature.
+        for to in [
+            "%2F%2Fevil.example.com%2F",
+            "https%3A%2F%2Fevil.example.com",
+        ] {
+            let sent = type_in(at, &format!("to={to}&password=open+%26+sesame")).await;
+            let to = &sent.headers["location"];
+            assert!(to.starts_with('/') && !to.starts_with("//"), "{to}");
+        }
+        let until = held.split('.').nth(1).unwrap();
+        let later = held.replace(until, "99999999999");
+        let cut = held[..held.len() - 2].to_owned();
+        for forged in [later, cut, "hostrix_door=guest.9.é".into()] {
+            let headers = [PAGE, ("cookie", forged.as_str())];
+            assert_eq!(get(at, "/", &headers).await.status, 401, "{forged}");
+        }
+        // The page looked at again asks again.
+        let again = get(at, "/.hostrix/enter", &[PAGE]).await;
+        assert_eq!((again.status, &*again.headers["location"]), (303, "/"));
+
+        // Tried over and over: not for ever, and nobody else is kept out.
+        let mut tried = 0;
+        while type_in(at, "to=%2F&password=nothing").await.status == 401 {
+            tried += 1;
+            assert!(tried < 20);
+        }
+        assert_eq!(type_in(at, form).await.status, 429);
+        assert_eq!(get(at, "/", &[("cookie", &held)]).await.status, 200);
+
+        // Its people sign in from there, or show a key.
+        let issuer = "https://hostrix.example.com";
+        let issuer = Issuer::new(&[4; 32], issuer, stores.clock().clone()).unwrap();
+        state.issuer = Some(Arc::new(issuer));
+        let (proxy, at) = served(&state).await;
+        proxy.set_route(route(None)).await.unwrap();
+        let asked = get(at, "/", &[PAGE]).await;
+        assert!(
+            asked.body.contains("href=\"/.hostrix/door\""),
+            "{}",
+            asked.body
+        );
+        let door = get(at, "/.hostrix/door", &[PAGE]).await;
+        assert_eq!(door.status, 303);
+        assert!(door.headers["location"].starts_with("https://hostrix.example.com/?open="));
+        let viewer = roles.iter().find(|(role, _)| *role == Role::Viewer);
+        let key = viewer.unwrap().1.trim_start_matches("Bearer ").to_owned();
+        let program = get(at, "/", &[("x-hostrix-token", &key)]).await;
+        assert_eq!(program.status, 200);
+        assert!(program.told("x-hostrix-email").is_some());
+
+        // Closed for works: the password opens nothing.
+        proxy.set_route(route(Some("Back at noon."))).await.unwrap();
+        for sent in [
+            get(at, "/", &[PAGE, ("cookie", &held)]).await,
+            type_in(at, form).await,
+        ] {
+            assert_eq!(sent.status, 503);
+            assert!(sent.body.contains("Back at noon."), "{}", sent.body);
+        }
+
+        // Another password: everybody is asked again.
+        lock("another one").await;
+        let (proxy, at) = served(&state).await;
+        proxy.set_route(route(None)).await.unwrap();
+        let asked = get(at, "/", &[PAGE, ("cookie", &held)]).await;
+        assert_eq!(asked.status, 401);
+    }
 
     #[tokio::test]
     async fn an_application_that_asks_is_entered_by_its_people() {
@@ -13297,6 +13590,7 @@ mod doors {
             },
             unlisted: false,
             closed: None,
+            forward: None,
         };
         let instance = told().await.to_string();
         let with = |people| Route {
@@ -13471,7 +13765,13 @@ mod doors {
         assert_eq!(program.status, 200);
         // Nothing said: HOSTRIX says it.
         proxy
-            .close(&["shop.example.com".to_owned()], Some(String::new()))
+            .doors(
+                &["shop.example.com".to_owned()],
+                Doors {
+                    closed: Some(String::new()),
+                    access: None,
+                },
+            )
             .await
             .unwrap();
         let read = get(at, "/", &french).await;

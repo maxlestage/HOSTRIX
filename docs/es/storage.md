@@ -55,6 +55,28 @@ hostrix databases show shop-db                           # lo que ocupa
 - Para una persona, `hostrix databases address shop-db` da una dirección que funciona desde el
   servidor; desde su ordenador, con `ssh -L`. Queda escrito en el registro de auditoría.
 
+### Traída de otro sitio
+
+Una base PostgreSQL, MariaDB o MySQL alojada en otro sitio viene aquí por su dirección, entera:
+tablas, vistas, funciones, contadores. En el panel, *Bases de datos*, y luego **Traer datos de otro
+sitio**; o:
+
+```bash
+hostrix databases create shop-db postgresql
+hostrix databases import shop-db   # se pide la dirección: postgresql://usuario:contraseña@host/nombre
+```
+
+- **La otra solo se lee**, y esta tiene que estar vacía: nunca se escribe encima de nada. Si la
+  copia no llega al final, esta queda vacía de nuevo, y se dice por qué.
+- **Lo que se escribe allí mientras tanto no sigue**: cierre antes el sitio por obras
+  (`hostrix close shop`), traiga los datos, dé la base a la aplicación, vuelva a abrir.
+- PostgreSQL lee una base de su versión o de una anterior; MariaDB y MySQL leen las dos. Una
+  extensión que este PostgreSQL no conoce se deja, y se dice cuál.
+- La otra tiene que aceptar este servidor. Añada `?sslmode=require` para que todo vaya cifrado; su
+  certificado no se verifica. Su dirección, con su contraseña, no está en ningún registro, y no
+  queda escrita en ningún sitio una vez hecho.
+- Lo que guardan Valkey y Redis no se trae: las aplicaciones lo escriben de nuevo.
+
 ### Como estaba en cualquier segundo
 
 Cada base se copia entera todos los días, en marcha, y todo lo que escribe se guarda a medida que

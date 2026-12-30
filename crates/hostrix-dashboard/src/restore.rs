@@ -320,7 +320,7 @@ pub(crate) fn policy(d: &mut Dashboard, ui: &mut egui::Ui, known: &Backups) {
                         ui.add(
                             crate::ui::field(kept)
                                 .id_salt(("kept", what))
-                                .desired_width(48.0),
+                                .desired_width(64.0),
                         );
                     });
                 }

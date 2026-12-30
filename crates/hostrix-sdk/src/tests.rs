@@ -568,13 +568,13 @@ async fn the_server_is_watched_and_its_nodes_managed() {
     // Domains.
     assert!(hostrix.domains("shop").await.unwrap().is_empty());
     let added = hostrix
-        .add_domain("shop", "shop.example.com", None)
+        .add_domain("shop", "shop.example.com", None, None)
         .await
         .unwrap();
     assert_eq!(added.domain.hostname, "shop.example.com");
     assert!(added.domain.verified, "it points to the server");
     let elsewhere = hostrix
-        .add_domain("shop", "blog.example.com", Some("production"))
+        .add_domain("shop", "blog.example.com", Some("production"), None)
         .await
         .unwrap();
     let said = elsewhere.verification.unwrap();
@@ -593,7 +593,11 @@ async fn the_server_is_watched_and_its_nodes_managed() {
         vec![added.domain.clone()]
     );
     assert_eq!(hostrix.app("shop").await.unwrap().domains, [added.domain]);
-    let taken = refused(hostrix.add_domain("shop", "shop.example.com", None).await);
+    let taken = refused(
+        hostrix
+            .add_domain("shop", "shop.example.com", None, None)
+            .await,
+    );
     assert_eq!(taken.status, 409);
     hostrix
         .remove_domain("shop", "shop.example.com")

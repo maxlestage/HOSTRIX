@@ -911,7 +911,7 @@ fn sizes(ui: &mut egui::Ui, size: &mut Typed) {
             ui.add(
                 crate::ui::field(typed)
                     .id_salt(("size", whose, label))
-                    .desired_width(48.0),
+                    .desired_width(64.0),
             );
         }
     });

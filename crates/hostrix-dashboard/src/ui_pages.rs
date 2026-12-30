@@ -290,6 +290,7 @@ pub(crate) fn domains(d: &mut Dashboard, ui: &mut egui::Ui) {
         ui.label(RichText::new(t("No domain yet.")).color(muted()));
     }
     let (mut verify, mut remove) = (None, None);
+    let (mut forward, mut www) = (None, None);
     for domain in list {
         egui::Frame::group(ui.style()).show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -331,7 +332,48 @@ pub(crate) fn domains(d: &mut Dashboard, ui: &mut egui::Ui) {
                     remove = Some(domain.hostname.clone());
                 }
             });
+            if let Some(to) = &domain.forwards_to {
+                let text = fill(t("Sends its visitors to {}"), &[to]);
+                ui.label(RichText::new(text).color(muted()));
+                if ui.button(t("Show the site here too")).clicked() {
+                    forward = Some((domain.hostname.clone(), None));
+                }
+                return;
+            }
+            // The one the others lead to stays where it is.
+            let target = list
+                .iter()
+                .any(|one| one.forwards_to.as_ref() == Some(&domain.hostname));
+            let others = list.iter().filter(|one| {
+                one.environment == domain.environment
+                    && one.hostname != domain.hostname
+                    && one.forwards_to.is_none()
+                    && (one.verified || !domain.verified)
+                    && !one.hostname.starts_with('*')
+            });
+            for other in others.filter(|_| !target).take(3) {
+                let text = fill(t("Send its visitors to {}"), &[&other.hostname]);
+                if ui.add(egui::Button::new(text).wrap()).clicked() {
+                    forward = Some((domain.hostname.clone(), Some(other.hostname.clone())));
+                }
+            }
+            let full = domain.with_www();
+            let missing = |name: &String| !list.iter().any(|one| one.hostname == *name);
+            if let Some(name) = full.filter(missing) {
+                let text = fill(t("Add {}, that leads here"), &[&name]);
+                if ui.add(egui::Button::new(text).wrap()).clicked() {
+                    www = Some((name, domain.clone()));
+                }
+            }
         });
+    }
+    if let Some((name, domain)) = www {
+        d.add_www(&name, &domain);
+        return;
+    }
+    if let Some((hostname, to)) = forward {
+        d.forward_domain(&hostname, to.as_deref());
+        return;
     }
     if let Some(hostname) = verify {
         d.verify_domain(&hostname);

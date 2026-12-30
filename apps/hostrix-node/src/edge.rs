@@ -232,6 +232,7 @@ impl Edge {
                     access: Default::default(),
                     unlisted: false,
                     closed: None,
+                    forward: None,
                 },
             );
         }

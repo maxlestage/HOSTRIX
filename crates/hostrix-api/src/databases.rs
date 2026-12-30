@@ -15,6 +15,7 @@
 //! - `GET`, `POST …/:database/backups`: what it can be put back from, and one
 //!   more now;
 //! - `POST …/:database/restore`: as it was at the end of a second;
+//! - `POST …/:database/import`: what another one, hosted elsewhere, holds;
 //! - `POST …/:database/update`: a later version;
 //! - `PUT …/:database/standbys`: on how many other servers a copy follows it;
 //! - `POST …/:database/switch`: one of them takes its place.
@@ -26,10 +27,11 @@
 use std::collections::BTreeMap;
 
 use hostrix_contracts::cloud::{
-    Capacity, DatabaseBackups, DatabaseRestored, DatabaseSpec, DatabaseSwitched, DatabaseUpdated,
-    DatabaseUse, Engine, Power, Resource, ResourceId, ResourceState,
+    Capacity, DatabaseBackups, DatabaseImported, DatabaseRestored, DatabaseSpec, DatabaseSwitched,
+    DatabaseUpdated, DatabaseUse, Engine, Power, Resource, ResourceId, ResourceState,
 };
 use hostrix_contracts::prelude::*;
+use hostrix_core::secret::Secret;
 use hostrix_database::audit::{Actor, NewEntry};
 use hostrix_database::models::Organization;
 use hostrix_databases::{Applied, Ask, Databases, NewDatabase, catalog, engines};
@@ -136,6 +138,10 @@ struct DatabaseView {
     unsaved: Option<String>,
     /// The last time it was put back, or was to be.
     restored: Option<DatabaseRestored>,
+    /// Where the one is whose data is arriving.
+    importing: Option<String>,
+    /// The last time it took what another one holds, or was to.
+    imported: Option<DatabaseImported>,
     /// The later versions this server knows, the nearest first.
     newer: Vec<String>,
     /// The last time it went to another version, or was to.
@@ -170,6 +176,7 @@ struct Following {
 fn view(names: &BTreeMap<AppId, String>, database: Resource) -> HostrixResult<DatabaseView> {
     let spec: DatabaseSpec = database.spec()?;
     let seen = spec.seen;
+    let importing = spec.import_from.filter(|_| spec.imports > seen.imports);
     let apps = spec.apps.into_iter().map(|(app, secret)| GivenView {
         name: names.get(&app).cloned(),
         given: seen.given.get(&app) == Some(&secret),
@@ -194,6 +201,8 @@ fn view(names: &BTreeMap<AppId, String>, database: Resource) -> HostrixResult<Da
         note: seen.note,
         unsaved: seen.unsaved,
         restored: seen.restored,
+        importing,
+        imported: seen.imported,
         updated: seen.updated,
         standbys: spec.standbys,
         following: seen
@@ -585,6 +594,21 @@ async fn restore_database(req: Request) -> Result<Response, ApiError> {
     asked(req, permission, "database.restore", None, ask).await
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Elsewhere {
+    /// Its address, with its user and its password.
+    from: String,
+}
+
+async fn import_database(req: Request) -> Result<Response, ApiError> {
+    let permission = Permission::ManageApps;
+    database_of(&req, permission).await?;
+    let elsewhere: Elsewhere = body(&req).await?;
+    let ask = Ask::Import(Secret::new(elsewhere.from));
+    asked(req, permission, "database.import", None, ask).await
+}
+
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct Newer {
@@ -704,6 +728,9 @@ pub fn routes(app: &mut App) {
     let restore = "/v1/organizations/:org/databases/:database/restore";
     app.post(restore, restore_database)
         .doc(operation("POST", restore));
+    let import = "/v1/organizations/:org/databases/:database/import";
+    app.post(import, import_database)
+        .doc(operation("POST", import));
     let update = "/v1/organizations/:org/databases/:database/update";
     app.post(update, update_database)
         .doc(operation("POST", update));

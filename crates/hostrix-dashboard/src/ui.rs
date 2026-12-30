@@ -578,6 +578,7 @@ fn app(d: &mut Dashboard, ui: &mut egui::Ui, name: &str) {
     }
     let environments: Vec<String> = detail.environments.iter().map(|e| e.name.clone()).collect();
     ui.add_space(8.0);
+    crate::closed::those_locked(d, ui);
     crate::closed::those_closed(d, ui);
     crate::deploy::section(d, ui, &environments);
     ui.add_space(8.0);

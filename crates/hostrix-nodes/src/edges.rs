@@ -31,6 +31,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use hostrix_agent_protocol::{Command, Outcome};
+use hostrix_contracts::access::Doors;
 use hostrix_contracts::edge::{
     CacheCounts, EdgeCertificate, EdgeConfig, EdgeReport, EdgeRoute, EdgeTraffic, Purge,
 };
@@ -420,7 +421,7 @@ impl Edges {
                 .map(|a| a.port())
                 .collect();
             let mut here = self.0.cluster.get().map(|c| c.behind(&edge.name, &ports));
-            if route.access.people.is_some() || route.closed.is_some() {
+            if route.access.people.is_some() || route.closed.is_some() || route.forward.is_some() {
                 // Who enters is asked here, at each request: the edge keeps
                 // nothing, and reaches no instance by itself.
                 here = None;
@@ -592,8 +593,8 @@ impl Proxy for Edges {
         self.0.proxy.restore(before).await
     }
 
-    async fn close(&self, domains: &[String], closed: Option<String>) -> HostrixResult<()> {
-        self.0.proxy.close(domains, closed).await
+    async fn doors(&self, domains: &[String], doors: Doors) -> HostrixResult<()> {
+        self.0.proxy.doors(domains, doors).await
     }
 
     async fn serves_https(&self, domain: &str) -> bool {

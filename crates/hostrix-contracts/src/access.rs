@@ -9,6 +9,7 @@
 use std::net::IpAddr;
 
 use hostrix_core::id::AppId;
+use hostrix_core::secret::Secret;
 use serde::{Deserialize, Serialize};
 
 /// Where the pass of a visitor is given to an application protected: the
@@ -132,6 +133,28 @@ impl AccessPolicy {
     }
 }
 
+/// Who enters by the routes of an environment, whatever runs behind them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Doors {
+    /// Closed for works: what its visitors read.
+    pub closed: Option<String>,
+    /// Who enters when it is open; `None`: as before.
+    pub access: Option<AccessPolicy>,
+}
+
+impl Doors {
+    /// Puts them on `route`; `false`: they were on it.
+    pub fn put_on(&self, route: &mut crate::model::Route) -> bool {
+        let access = self.access.as_ref().unwrap_or(&route.access);
+        if route.closed == self.closed && route.access == *access {
+            return false;
+        }
+        route.access = access.clone();
+        route.closed.clone_from(&self.closed);
+        true
+    }
+}
+
 /// A request to an application protected.
 #[derive(Debug, Clone)]
 pub struct Visit {
@@ -155,6 +178,12 @@ pub struct Visit {
     pub key: Option<String>,
     /// The address of who asks.
     pub from: IpAddr,
+    /// Whether only its people come in here, whatever password its visitors
+    /// were given: closed for works, or by [`DOOR`].
+    pub team: bool,
+    /// What was sent from the page that asks for the password of the
+    /// visitors: a form, `password` and `to`.
+    pub typed: Option<Secret<String>>,
 }
 
 /// What a gate answers.
@@ -168,6 +197,15 @@ pub enum Verdict {
         to: String,
         /// The value of `Set-Cookie`.
         cookie: Option<String>,
+    },
+    /// The password of its visitors first, on a page.
+    Ask {
+        /// Whether the one just typed is not it.
+        wrong: bool,
+        /// Whether its people can sign in from there ([`DOOR`]).
+        team: bool,
+        /// Where they were going: a path of the application.
+        to: String,
     },
     /// No.
     Refuse {

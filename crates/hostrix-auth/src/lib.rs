@@ -76,8 +76,7 @@ pub mod throttle;
 pub mod totp;
 
 use hostrix_permissions::Barrier;
-use throttle::Throttle;
-pub use throttle::{Locked, ThrottleSettings};
+pub use throttle::{Locked, Throttle, ThrottleSettings, Trying};
 
 /// The start of a session token.
 pub const SESSION_PREFIX: &str = "hxs_";

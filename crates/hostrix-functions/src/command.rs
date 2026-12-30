@@ -89,7 +89,7 @@ fn address() -> HostrixResult<SocketAddr> {
 /// Serves the site of `folder` until it is asked to stop.
 fn shown(folder: &str) -> HostrixResult<()> {
     let address = address()?;
-    let site = Arc::new(Site::open(Path::new(folder))?);
+    let site = Arc::new(Site::open(Path::new(folder), &std::env::current_dir()?)?);
     tokio::runtime::Builder::new_multi_thread()
         // It waits for the disk and the network, no more.
         .worker_threads(2)
@@ -98,6 +98,7 @@ fn shown(folder: &str) -> HostrixResult<()> {
         .block_on(async {
             let listener = TcpListener::bind(address).await?;
             println!("the site listens on port {}", address.port());
+            site.says();
             let answer = move |request| Arc::clone(&site).answer(request);
             serve(listener, asked_to_stop(), answer).await;
             Ok(())

@@ -219,6 +219,25 @@ construction (Vite, Astro, Hugo…), est servi par HOSTRIX lui-même, nativement
 
 Dans un conteneur, [Caddy](https://caddyserver.com) fait de même.
 
+**Ce qu'il dit de ses adresses** est lu comme Netlify, Cloudflare Pages et Vercel le font écrire :
+`_redirects` et `_headers` dans le dossier du site, `netlify.toml` ou `vercel.json` à côté. Un site
+qui vient de là n'a rien à changer.
+
+```text
+/ancienne-page   /nouvelle-page        # 301 ; une page du site passe toujours avant
+/blog/:annee/*   /news/:splat  302
+/shop/*          /shop.html    200     # montrée, sans changer l'adresse
+/api/*           https://api.example.com/:splat  200   # un autre serveur répond
+/                /fr/          302  Language=fr
+/*               https://www.example.com/:splat  301!  # même quand il y a une page
+```
+
+Les en-têtes de `_headers` accompagnent chaque réponse du site, et l'emportent sur ceux de HOSTRIX
+(`Cache-Control` aussi). Ce qui est demandé à un autre serveur ne dit ni qui entre ni son
+[identité](#réservée-aux-siens). Ce qui n'est pas compris (une condition sur un pays, une expression
+régulière, `has`) est laissé de côté, et les journaux de l'application le disent à son démarrage.
+Dans un conteneur, ces fichiers ne sont pas lus.
+
 Une instance est prévenue qu'elle sert le public : `NODE_ENV=production` pour
 Node.js, `RAILS_ENV` et `RACK_ENV` pour Ruby, `MIX_ENV` pour Elixir, `APP_ENV=prod` pour Symfony, `GIN_MODE=release` pour Gin, et
 `PHP_CLI_SERVER_WORKERS=4` pour le serveur de PHP (combien de visiteurs il sert
@@ -566,6 +585,21 @@ doit être sûre de qui vient vérifie la signature.
 - Les appels entre applications par le réseau interne ne passent pas par le
   proxy : `[network] between_apps` décide pour eux.
 
+### Un mot de passe pour ses visiteurs
+
+Pour montrer un site à un client avant qu'il soit prêt, sans lui créer de compte : *Un mot de passe
+pour ses visiteurs*, dans l'onglet « Réglages » de l'application, `hostrix lock shop`, ou
+`PUT /v1/apps/:id/environments/:env/password`. Tous les autres lisent une page qui le demande, dans
+leur langue ; qui le tape entre pour trente jours (`access.session_hours`, quand le projet le dit).
+`hostrix unlock shop` rouvre le site.
+
+- C'est pour un environnement : la production avant son ouverture, un essai, un aperçu.
+- Les siens entrent toujours sous leur nom, par le lien sous la page, et les programmes avec une clé.
+- Un autre mot de passe : il est redemandé à tout le monde, en quelques secondes. Il est gardé haché :
+  personne ne le relit, même pas vous. Dix faux depuis une adresse, et elle attend.
+- Avec `[access]` aussi, qui a le mot de passe entre **en plus** de ceux qu'il nomme, et
+  l'application n'est informée de personne (pas de `X-Hostrix-User`).
+
 ## Fermée pour travaux
 
 *Fermer le site*, dans l'onglet « Réglages » de l'application, `hostrix close shop --message "De
@@ -728,6 +762,10 @@ refuser ou revenir dessus, puis déployer.
   prouvé ne bloque personne : qui le prouve le prend.
 - Avec `proxy.acme_email`, chaque domaine reçoit un certificat Let's Encrypt
   (HTTP-01) une fois vérifié, renouvelé tout seul ; HTTP redirige vers HTTPS.
+- `www.boutique.com` mène à `boutique.com`, ou l'inverse : un geste l'ajoute dans l'onglet
+  *Domaines et SSL*, ou `hostrix domains shop add www.boutique.com --forward-to boutique.com`, ou
+  `PUT /v1/apps/:id/domains/:hostname/forward` pour un domaine déjà là. Ses visiteurs arrivent sur
+  la même page (308), et les moteurs de recherche gardent une seule adresse.
 
 ## Fonctions
 

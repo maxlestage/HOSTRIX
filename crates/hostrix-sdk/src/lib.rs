@@ -1140,6 +1140,31 @@ impl Client {
             .map(drop)
     }
 
+    /// Asks the visitors of an environment for `password`: whoever knows it
+    /// comes in, without an account.
+    pub async fn lock_site(
+        &self,
+        app: &str,
+        environment: &str,
+        password: &str,
+    ) -> Result<models::LockedSite> {
+        self.call(
+            Method::PUT,
+            &["v1", "apps", app, "environments", environment, "password"],
+            &[],
+            Some(&serde_json::json!({ "password": password })),
+        )
+        .await
+    }
+
+    /// Asks them for none any more.
+    pub async fn unlock_site(&self, app: &str, environment: &str) -> Result<()> {
+        let path = ["v1", "apps", app, "environments", environment, "password"];
+        self.send(Method::DELETE, &path, &[], NOTHING)
+            .await
+            .map(drop)
+    }
+
     /// The variables of an environment written in HOSTRIX: the secrets
     /// without their value.
     pub async fn variables(&self, app: &str, environment: &str) -> Result<Variables> {
@@ -1657,15 +1682,34 @@ impl Client {
         self.get(&["v1", "apps", app, "domains"], &[]).await
     }
 
+    /// Has a domain send its visitors to another one of its application
+    /// (`www.shop.com` to `shop.com`); `None`: it shows the site itself.
+    pub async fn forward_domain(&self, app: &str, hostname: &str, to: Option<&str>) -> Result<()> {
+        let path = ["v1", "apps", app, "domains", hostname, "forward"];
+        match to {
+            Some(to) => {
+                let body = serde_json::json!({ "to": to });
+                self.send(Method::PUT, &path, &[], Some(&body)).await
+            }
+            None => self.send(Method::DELETE, &path, &[], NOTHING).await,
+        }
+        .map(drop)
+    }
+
     /// Gives an application a domain, leading to `environment` (its
-    /// production when not said). Its DNS is checked at once.
+    /// production when not said), that shows the site or sends its visitors
+    /// to the domain `forward_to`. Its DNS is checked at once.
     pub async fn add_domain(
         &self,
         app: &str,
         hostname: &str,
         environment: Option<&str>,
+        forward_to: Option<&str>,
     ) -> Result<DomainChecked> {
         let mut body = serde_json::json!({ "hostname": hostname });
+        if let Some(to) = forward_to {
+            body["forward_to"] = Value::from(to);
+        }
         if let Some(environment) = environment {
             body["environment"] = Value::from(environment);
         }
@@ -2291,6 +2335,20 @@ impl Client {
         let path = ["v1", "organizations", organization, "databases", name];
         let path = [&path[..], &["backups"]].concat();
         self.get(&path, &[]).await
+    }
+
+    /// Has a database, empty, take what the one at the address `from` holds,
+    /// hosted elsewhere: `postgresql://user:password@host:5432/name`.
+    pub async fn import_database(
+        &self,
+        organization: &str,
+        name: &str,
+        from: &str,
+    ) -> Result<ManagedDatabase> {
+        let path = ["v1", "organizations", organization, "databases", name];
+        let path = [&path[..], &["import"]].concat();
+        let body = serde_json::json!({ "from": from });
+        self.call(Method::POST, &path, &[], Some(&body)).await
     }
 
     /// Gives a database a later version, or the newest of a series; none:

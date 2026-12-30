@@ -938,20 +938,21 @@ fn schemas(spec: OpenApi) -> OpenApi {
         "Environment",
         object(
             &["id", "name", "current_release"],
-            json!({ "id": id("env"), "name": { "type": "string" }, "current_release": nullable("string"), "closed": closed_or_not() }),
+            json!({ "id": id("env"), "name": { "type": "string" }, "current_release": nullable("string"), "closed": closed_or_not(), "locked_since": nullable_date() }),
         ),
     )
     .schema(
         "Domain",
         object(
-            &["id", "hostname", "environment", "verified", "tls", "tls_expires_at"],
+            &["id", "hostname", "environment", "verified", "tls", "tls_expires_at", "forwards_to"],
             json!({
                 "id": id("dom"),
                 "hostname": { "type": "string" },
                 "environment": { "type": "string" },
                 "verified": { "type": "boolean" },
                 "tls": { "type": "string" },
-                "tls_expires_at": nullable_date()
+                "tls_expires_at": nullable_date(),
+                "forwards_to": { "type": ["string", "null"], "description": "The domain its visitors are sent to; null: it shows the site." }
             }),
         ),
     )
@@ -2133,7 +2134,8 @@ fn schemas(spec: OpenApi) -> OpenApi {
                 "created_at": date(),
                 "settings": schema("EnvironmentSettings"),
                 "bounds": schema("ScaleBounds"),
-                "closed": closed_or_not()
+                "closed": closed_or_not(),
+                "locked_since": nullable_date()
             }),
         ),
     )
@@ -2842,7 +2844,7 @@ fn schemas(spec: OpenApi) -> OpenApi {
     .schema(
         "ManagedDatabase",
         object(
-            &["id", "name", "engine", "engine_version", "running_version", "state", "version", "capacity", "power", "ready", "host", "port", "note", "apps", "unsaved", "restored", "newer", "updated", "standbys", "following", "switched", "created_at"],
+            &["id", "name", "engine", "engine_version", "running_version", "state", "version", "capacity", "power", "ready", "host", "port", "note", "apps", "unsaved", "restored", "importing", "imported", "newer", "updated", "standbys", "following", "switched", "created_at"],
             json!({
                 "id": { "type": "string" },
                 "name": { "type": "string", "description": "That of its user and of what it opens too, dashes made underscores." },
@@ -2875,6 +2877,20 @@ fn schemas(spec: OpenApi) -> OpenApi {
                             "to": { "type": ["string", "null"], "format": "date-time", "description": "As it was then; null: as it was last kept." },
                             "at": { "type": "string", "format": "date-time" },
                             "error": { "type": ["string", "null"], "description": "Why it was not: it is as it was before." }
+                        })),
+                        { "type": "null" }
+                    ]
+                },
+                "importing": { "type": ["string", "null"], "description": "Where the one is whose data is arriving." },
+                "imported": {
+                    "description": "The last time it took what another one holds, or was to.",
+                    "oneOf": [
+                        object(&["from", "at", "tables", "left_out", "error"], json!({
+                            "from": { "type": "string", "description": "Where it is: neither its user nor its password." },
+                            "at": { "type": "string", "format": "date-time" },
+                            "tables": { "type": "integer" },
+                            "left_out": { "type": "array", "items": { "type": "string" }, "description": "The extensions the other one has, that this one does not know." },
+                            "error": { "type": ["string", "null"], "description": "Why nothing arrived." }
                         })),
                         { "type": "null" }
                     ]
@@ -5467,7 +5483,8 @@ fn describe(method: &str, path: &str) -> Operation {
                     .operation_id("addDomain")
                     .body(body(&["hostname"], json!({
                         "hostname": { "type": "string", "description": "Like `shop.com` or `www.shop.com`." },
-                        "environment": { "type": "string", "description": "The environment it serves; `production` when not said." }
+                        "environment": { "type": "string", "description": "The environment it serves; `production` when not said." },
+                        "forward_to": { "type": "string", "description": "Another domain of the environment, that its visitors are sent to: `shop.com` for `www.shop.com`." }
                     })))
                     .response_json(201, "Added, with its verification", schema("DomainChecked"))
                     .response_json(409, "Used already, or reserved", schema("Problem"))
@@ -5487,6 +5504,32 @@ fn describe(method: &str, path: &str) -> Operation {
                     .response_json(503, "The server manages no domains", schema("Problem")),
             ))
             .response_json(200, "Its verification", schema("DomainChecked")),
+        ),
+        ("PUT", "/v1/apps/:id/domains/:hostname/forward") => missing(invalid(
+            hostname(app_id(
+                op.summary("Sends the visitors of a domain to another one")
+                    .description(
+                        "At the same path, with a permanent redirection (308) that browsers ask \
+                         again after an hour. The other one is of the same environment, and shows \
+                         the site itself. Audited.",
+                    )
+                    .tag("domains")
+                    .operation_id("forwardDomain")
+                    .body(body(&["to"], json!({
+                        "to": { "type": "string", "description": "Like `shop.com`, for `www.shop.com`." }
+                    })))
+                    .response_json(409, "One of them is already in another redirection", schema("Problem")),
+            ))
+            .response_json(200, "The domain", schema("Domain")),
+        )),
+        ("DELETE", "/v1/apps/:id/domains/:hostname/forward") => missing(
+            hostname(app_id(
+                op.summary("Has a domain show the site again")
+                    .description("Instead of sending its visitors to another one. Audited.")
+                    .tag("domains")
+                    .operation_id("unforwardDomain"),
+            ))
+            .response(204, "It shows the site"),
         ),
         ("DELETE", "/v1/apps/:id/domains/:hostname") => missing(
             hostname(app_id(
@@ -6853,6 +6896,37 @@ fn describe(method: &str, path: &str) -> Operation {
                     .tag("apps")
                     .operation_id("openSite")
                     .response(204, "Open"),
+            )),
+        ),
+        ("PUT", "/v1/apps/:id/environments/:env/password") => missing(invalid(
+            env_name(app_id(
+                op.summary("Asks the visitors of a site for a password")
+                    .description(
+                        "At once: a page asks for it, in the language of the visitor, and whoever \
+                         knows it comes in, without an account, for thirty days or as \
+                         `access.session_hours` says. The members of the application come in as \
+                         themselves, and programs with a key in `x-hostrix-token`. Another password: \
+                         everybody is asked again. It is kept hashed, and given back to nobody. \
+                         Audited.",
+                    )
+                    .tag("apps")
+                    .operation_id("lockSite")
+                    .body(body(&["password"], json!({
+                        "password": { "type": "string", "minLength": 6, "description": "What the visitors type." }
+                    })))
+                    .response_json(200, "Asked for", object(&["locked_since"], json!({ "locked_since": date() }))),
+            )),
+        )),
+        ("DELETE", "/v1/apps/:id/environments/:env/password") => missing(
+            env_name(app_id(
+                op.summary("Asks the visitors of a site for no password any more")
+                    .description(
+                        "It is what its `[access]` says again: open to everybody without one. \
+                         None was asked for: nothing changes. Audited.",
+                    )
+                    .tag("apps")
+                    .operation_id("unlockSite")
+                    .response(204, "Not asked for any more"),
             )),
         ),
         ("GET", "/v1/apps/:id/autoscaling") => missing(
@@ -8268,6 +8342,20 @@ fn describe(method: &str, path: &str) -> Operation {
                 .body(body(&["confirm"], json!({
                     "at": { "type": ["string", "null"], "format": "date-time" },
                     "confirm": { "type": "string", "description": "The name of the database." }
+                }))),
+        )),
+        ("POST", "/v1/organizations/:org/databases/:database/import") => database_asked(invalid(
+            op.summary("Has a database take what another one, hosted elsewhere, holds")
+                .description(
+                    "All of it: tables, views, functions. The other one is only read, and this one is \
+                     empty before; when it does not go to its end, it is empty again, and `imported` says \
+                     why. PostgreSQL reads PostgreSQL, of its version or an earlier one; MariaDB and MySQL \
+                     read both. The address, with its password, is written nowhere once it is done. What \
+                     is written there meanwhile does not follow. Audited.",
+                )
+                .operation_id("importDatabase")
+                .body(body(&["from"], json!({
+                    "from": { "type": "string", "description": "`postgresql://user:password@host:5432/name`, or `mysql://…`; `?sslmode=require` for all to be encrypted." }
                 }))),
         )),
         ("POST", "/v1/organizations/:org/databases/:database/update") => database_asked(invalid(

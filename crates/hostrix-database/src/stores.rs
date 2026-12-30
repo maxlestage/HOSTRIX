@@ -18,6 +18,7 @@
 //! # Ok(()) }
 //! ```
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
@@ -714,6 +715,10 @@ impl AppStore<'_> {
                             .filter(ClosedSite::ENVIRONMENT.eq(environment))
                             .execute(tx)
                             .await?;
+                        SitePassword::delete_many()
+                            .filter(SitePassword::ENVIRONMENT.eq(environment))
+                            .execute(tx)
+                            .await?;
                         AutoscalePolicy::delete_many()
                             .filter(AutoscalePolicy::ENVIRONMENT.eq(environment))
                             .execute(tx)
@@ -721,6 +726,10 @@ impl AppStore<'_> {
                     }
                     AppRepository::delete_many()
                         .filter(AppRepository::APP.eq(id))
+                        .execute(tx)
+                        .await?;
+                    ForwardedDomain::delete_many()
+                        .filter(ForwardedDomain::APP.eq(id))
                         .execute(tx)
                         .await?;
                     StrategyChoice::delete_many()
@@ -1703,6 +1712,44 @@ impl EnvironmentStore<'_> {
         Ok(gone > 0)
     }
 
+    /// The password `id` asks its visitors for; `None`: it asks for none.
+    pub async fn password(&self, id: EnvironmentId) -> HostrixResult<Option<SitePassword>> {
+        SitePassword::query()
+            .filter(SitePassword::ENVIRONMENT.eq(id))
+            .first(self.0.db())
+            .await
+            .map_err(db_error)
+    }
+
+    /// `id` asks its visitors for the password of this `hash`, instead of the
+    /// one before.
+    pub async fn lock(&self, id: EnvironmentId, hash: String) -> HostrixResult<SitePassword> {
+        self.get(id).await?;
+        let mut asked = SitePassword {
+            id: 0,
+            environment: id,
+            hash,
+            since: self.0.now(),
+        };
+        if let Some(before) = self.password(id).await? {
+            asked.id = before.id;
+            asked.update(self.0.db()).await.map_err(db_error)?;
+        } else {
+            asked.insert(self.0.db()).await.map_err(db_error)?;
+        }
+        Ok(asked)
+    }
+
+    /// `id` asks for none any more; `false`: it did not.
+    pub async fn unlock(&self, id: EnvironmentId) -> HostrixResult<bool> {
+        let gone = SitePassword::delete_many()
+            .filter(SitePassword::ENVIRONMENT.eq(id))
+            .execute(self.0.db())
+            .await
+            .map_err(db_error)?;
+        Ok(gone > 0)
+    }
+
     /// The fewest and the most instances of `id`; 1 and
     /// [`MAX_SCALE`] when nothing was said.
     pub async fn bounds(&self, id: EnvironmentId) -> HostrixResult<ScaleBounds> {
@@ -1889,6 +1936,14 @@ impl EnvironmentStore<'_> {
             .database()
             .transaction(|tx| {
                 Box::pin(async move {
+                    let its = Domain::query()
+                        .filter(Domain::ENVIRONMENT.eq(id))
+                        .all(tx)
+                        .await?;
+                    ForwardedDomain::delete_many()
+                        .filter(ForwardedDomain::DOMAIN.is_in(its.iter().map(|d| d.id)))
+                        .execute(tx)
+                        .await?;
                     Domain::delete_many()
                         .filter(Domain::ENVIRONMENT.eq(id))
                         .execute(tx)
@@ -1903,6 +1958,10 @@ impl EnvironmentStore<'_> {
                         .await?;
                     ClosedSite::delete_many()
                         .filter(ClosedSite::ENVIRONMENT.eq(id))
+                        .execute(tx)
+                        .await?;
+                    SitePassword::delete_many()
+                        .filter(SitePassword::ENVIRONMENT.eq(id))
                         .execute(tx)
                         .await?;
                     AutoscalePolicy::delete_many()
@@ -2415,8 +2474,80 @@ impl DomainStore<'_> {
         Ok(domains)
     }
 
-    /// Removes a domain.
+    /// Where the domains of `app` send their visitors, for those that do.
+    pub async fn forwards(&self, app: AppId) -> HostrixResult<BTreeMap<DomainId, String>> {
+        let found = ForwardedDomain::query()
+            .filter(ForwardedDomain::APP.eq(app))
+            .all(self.0.db())
+            .await
+            .map_err(db_error)?;
+        Ok(found.into_iter().map(|f| (f.domain, f.target)).collect())
+    }
+
+    /// Has `domain` send its visitors to `target`, another domain of its
+    /// environment that shows the site itself; `None`: it shows it again.
+    pub async fn forward(&self, domain: &Domain, target: Option<&str>) -> HostrixResult<()> {
+        let target = target.map(|name| name.trim().trim_end_matches('.').to_ascii_lowercase());
+        if let Some(target) = &target {
+            let forwards = self.forwards(domain.app).await?;
+            let all = self.of_app(domain.app).await?;
+            let there = all.iter().find(|one| one.hostname == *target);
+            let Some(there) = there.filter(|one| one.environment == domain.environment) else {
+                return Err(HostrixError::invalid(format!(
+                    "`{target}` is not a domain of the same environment: add it first"
+                )));
+            };
+            if there.id == domain.id || target.starts_with('*') {
+                return Err(HostrixError::invalid(format!(
+                    "{} cannot send its visitors to {target}",
+                    domain.hostname
+                )));
+            }
+            if forwards.contains_key(&there.id) {
+                return Err(HostrixError::Conflict(format!(
+                    "{target} sends its own visitors elsewhere"
+                )));
+            }
+            if forwards.values().any(|target| *target == domain.hostname) {
+                return Err(HostrixError::Conflict(format!(
+                    "another domain sends its visitors to {}",
+                    domain.hostname
+                )));
+            }
+        }
+        ForwardedDomain::delete_many()
+            .filter(ForwardedDomain::DOMAIN.eq(domain.id))
+            .execute(self.0.db())
+            .await
+            .map_err(db_error)?;
+        if let Some(target) = target {
+            let mut forward = ForwardedDomain {
+                id: 0,
+                domain: domain.id,
+                app: domain.app,
+                target,
+            };
+            forward.insert(self.0.db()).await.map_err(db_error)?;
+        }
+        Ok(())
+    }
+
+    /// Removes a domain; those that sent their visitors to it show the site
+    /// again.
     pub async fn remove(&self, id: DomainId) -> HostrixResult<()> {
+        if let Some(domain) = Domain::find(self.0.db(), id).await.map_err(db_error)? {
+            ForwardedDomain::delete_many()
+                .filter(ForwardedDomain::APP.eq(domain.app))
+                .filter(ForwardedDomain::TARGET.eq(domain.hostname))
+                .execute(self.0.db())
+                .await
+                .map_err(db_error)?;
+        }
+        ForwardedDomain::delete_many()
+            .filter(ForwardedDomain::DOMAIN.eq(id))
+            .execute(self.0.db())
+            .await
+            .map_err(db_error)?;
         ProvedDomain::delete_many()
             .filter(ProvedDomain::DOMAIN.eq(id))
             .execute(self.0.db())

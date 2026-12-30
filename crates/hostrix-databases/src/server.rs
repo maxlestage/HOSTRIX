@@ -11,7 +11,7 @@
 //! - **Made once**: an engine stopped in the middle of its very first start
 //!   begins it again; after that its files are never made again.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write as _;
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
@@ -22,8 +22,8 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use hostrix_container::{ContainerEngine, ContainerSpec, Ran};
 use hostrix_contracts::cloud::{
-    Capacity, CopyFile, DatabaseBackups, DatabaseHost, DatabasePlan, DatabaseSource, DatabaseState,
-    DatabaseStatus, DatabaseUse, Engine, ResourceId, ResourceKind,
+    Capacity, CopyFile, DatabaseArrived, DatabaseBackups, DatabaseHost, DatabasePlan,
+    DatabaseSource, DatabaseState, DatabaseStatus, DatabaseUse, Engine, ResourceId, ResourceKind,
 };
 use hostrix_contracts::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -32,6 +32,7 @@ use tokio::sync::Mutex;
 use crate::archive::{self, Archive, Base};
 use crate::catalog;
 use crate::engines::{self, ARCHIVE, CONF, DATA, Launch, Order};
+use crate::import::{self, Origin};
 use crate::standby::{Follows, Relay};
 
 /// The network of the databases: they do not reach each other there.
@@ -86,6 +87,17 @@ pub(crate) struct About {
     /// What it follows; none: it is the one written to.
     #[serde(default)]
     pub(crate) follows: Option<Follows>,
+    /// The last time it took what another one holds; loading, it is not whole
+    /// yet.
+    #[serde(default)]
+    pub(crate) import: Option<Import>,
+}
+
+/// Which time a database takes what another one holds, and how far it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Import {
+    nth: u64,
+    whole: bool,
 }
 
 /// The databases of this server.
@@ -99,6 +111,21 @@ pub struct Server {
     pub(crate) archiving: Mutex<()>,
     /// What brings those that follow to the ones they follow.
     pub(crate) relays: std::sync::Mutex<BTreeMap<ResourceId, Relay>>,
+    /// Those that take now what another one holds.
+    importing: std::sync::Mutex<BTreeSet<ResourceId>>,
+}
+
+/// One that takes what another one holds, until it is dropped.
+struct Importing<'a>(&'a Server, ResourceId);
+
+impl Drop for Importing<'_> {
+    fn drop(&mut self) {
+        crate::lock(&self.0.importing).remove(&self.1);
+        // The address of the other one goes with it.
+        let dir = self.0.folder(self.1);
+        let _ = std::fs::remove_file(dir.join("conf").join(import::FILE));
+        let _ = std::fs::remove_dir_all(dir.join("archive").join(import::FOLDER));
+    }
 }
 
 /// Writes a file whole, readable by its owner alone.
@@ -180,6 +207,7 @@ impl Server {
             engine,
             choosing: Mutex::default(),
             archiving: Mutex::default(),
+            importing: std::sync::Mutex::default(),
             relays: std::sync::Mutex::default(),
         })
     }
@@ -286,7 +314,7 @@ impl Server {
         id: ResourceId,
         about: &mut About,
     ) -> HostrixResult<DatabaseState> {
-        if about.restoring.is_some() {
+        if about.restoring.is_some() || self.cut(id, about) {
             return Ok(DatabaseState::Stopped);
         }
         let info = match self.engine.inspect(&self.container(id)).await {
@@ -312,6 +340,110 @@ impl Server {
                 Ok(DatabaseState::Crashed(format!("code {code}: {said}")))
             }
         }
+    }
+
+    /// Whether what it was taking from another one was cut in the middle.
+    fn cut(&self, id: ResourceId, about: &About) -> bool {
+        about.import.is_some_and(|import| !import.whole)
+            && !crate::lock(&self.importing).contains(&id)
+    }
+
+    /// Says how far one is with what it takes from another.
+    fn imports(&self, id: ResourceId, import: Option<Import>) -> HostrixResult<()> {
+        let mut about = self.known(id)?;
+        about.import = import;
+        self.keep(id, &about)
+    }
+
+    /// Takes away what did not arrive whole.
+    async fn clear(&self, id: ResourceId, about: &About) -> HostrixResult<()> {
+        if let Some(order) = import::clear(about.engine, &about.name) {
+            self.done(id, &order).await?;
+        }
+        self.imports(id, None)
+    }
+
+    /// What one holds, and the extensions left out of it.
+    async fn arrived_with(
+        &self,
+        id: ResourceId,
+        about: &About,
+        left_out: Vec<String>,
+    ) -> HostrixResult<DatabaseArrived> {
+        let said = self
+            .done(id, &import::count(about.engine, &about.name))
+            .await?;
+        let (tables, _) = import::read_count(&said)?;
+        Ok(DatabaseArrived { tables, left_out })
+    }
+
+    /// Brings here what the one at `origin` holds.
+    async fn bring(
+        &self,
+        plan: &DatabasePlan,
+        nth: u64,
+        origin: &Origin,
+    ) -> HostrixResult<DatabaseArrived> {
+        let (id, engine) = (plan.id, plan.engine);
+        let about = self.known(id)?;
+        let said = self.done(id, &import::count(engine, &plan.name)).await?;
+        let (_, all) = import::read_count(&said)?;
+        if all > 0 {
+            return Err(HostrixError::Conflict(format!(
+                "`{}` is not empty: what is elsewhere is brought in a new database",
+                plan.name
+            )));
+        }
+        let dir = self.folder(id);
+        write(
+            &dir.join("conf").join(import::FILE),
+            origin.file(engine)?.as_bytes(),
+        )?;
+        empty(&dir.join("archive").join(import::FOLDER))?;
+        let seen = import::Seen::read(&self.done(id, &origin.look(engine)).await?)?;
+        let series = catalog::numbers(&about.version).first().copied();
+        if series.is_some_and(|series| seen.series > series) {
+            return Err(HostrixError::Conflict(format!(
+                "the other one is a {} {}, later than this one: give this one that version first",
+                engine.title(),
+                seen.series
+            )));
+        }
+        let mib = seen.bytes >> 20;
+        if mib > about.capacity.disk_mib {
+            return Err(HostrixError::Conflict(format!(
+                "the other one takes {mib} MiB, and this one is given {}: give it more first",
+                about.capacity.disk_mib
+            )));
+        }
+        let mut with = seen.extensions;
+        let mut left_out = Vec::new();
+        if !with.is_empty() {
+            let here = self.done(id, &import::available()).await?;
+            let here: BTreeSet<&str> = here.lines().collect();
+            with.retain(|(_, name)| {
+                let known = here.contains(name.as_str());
+                if !known {
+                    left_out.push(name.clone());
+                }
+                known
+            });
+        }
+        self.done(id, &origin.fetch(engine)).await?;
+        self.imports(id, Some(Import { nth, whole: false }))?;
+        if let Err(error) = self
+            .done(id, &import::load(engine, &plan.name, &with))
+            .await
+        {
+            self.clear(id, &about).await?;
+            let left = match left_out.is_empty() {
+                true => String::new(),
+                false => format!(" (not here: {})", left_out.join(", ")),
+            };
+            return Err(HostrixError::Unavailable(format!("{error}{left}")));
+        }
+        self.imports(id, Some(Import { nth, whole: true }))?;
+        self.arrived_with(id, &about, left_out).await
     }
 
     /// A port no other database has.
@@ -896,6 +1028,7 @@ impl DatabaseHost for Server {
             line: 1,
             restoring: None,
             follows: None,
+            import: None,
         };
         self.keep(plan.id, &about)
     }
@@ -916,7 +1049,14 @@ impl DatabaseHost for Server {
         about.capacity = plan.capacity;
         self.keep(plan.id, &about)?;
         let launch = engines::launch(plan, about.port, &self.root(&dir)?, about.line);
-        self.begin(plan, &about, launch, true).await
+        self.begin(plan, &about, launch, true).await?;
+        if self.cut(plan.id, &about) {
+            // What was loading ended with its container.
+            self.awaited(plan.id, &about).await?;
+            self.clear(plan.id, &about).await?;
+            drop(Importing(self, plan.id));
+        }
+        Ok(())
     }
 
     async fn stop(&self, id: ResourceId, grace_secs: u32) -> HostrixResult<()> {
@@ -975,6 +1115,30 @@ impl DatabaseHost for Server {
         let (_, archive) = self.archive(plan.id)?;
         let (line, base) = archive.choose(to)?;
         self.go_back(plan, about, (line.number, base), to).await
+    }
+
+    async fn import(
+        &self,
+        plan: &DatabasePlan,
+        nth: u64,
+        from: Option<&Secret<String>>,
+    ) -> HostrixResult<DatabaseArrived> {
+        let about = self.known(plan.id)?;
+        if about.import == Some(Import { nth, whole: true }) {
+            return self.arrived_with(plan.id, &about, Vec::new()).await;
+        }
+        let from = from.ok_or_else(import::interrupted)?;
+        let origin = Origin::read(plan.engine, from.expose())?;
+        if !about.made || about.restoring.is_some() || about.follows.is_some() {
+            return Err(HostrixError::Conflict("it does not answer yet".into()));
+        }
+        if !crate::lock(&self.importing).insert(plan.id) {
+            return Err(HostrixError::Conflict(
+                "it takes another one already".into(),
+            ));
+        }
+        let _importing = Importing(self, plan.id);
+        self.bring(plan, nth, &origin).await
     }
 
     async fn update(&self, plan: &DatabasePlan) -> HostrixResult<()> {

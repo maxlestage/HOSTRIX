@@ -383,6 +383,10 @@ pub struct Route {
     /// an empty text); `None`: it is open.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub closed: Option<String>,
+    /// The domain its visitors are sent to (`shop.com` for `www.shop.com`),
+    /// at the same path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forward: Option<String>,
 }
 
 /// How a canary release takes the traffic: a share first, watched, then

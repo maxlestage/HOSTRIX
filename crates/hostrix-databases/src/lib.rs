@@ -30,6 +30,7 @@ pub mod archive;
 pub mod catalog;
 pub mod copies;
 pub mod engines;
+pub mod import;
 pub mod moving;
 pub mod relief;
 pub mod remote;
@@ -45,10 +46,10 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 pub use hostrix_contracts::cloud::Applied;
 use hostrix_contracts::cloud::{
-    Capacity, Change, DatabaseBackups, DatabaseHost, DatabasePlan, DatabaseRestored, DatabaseSeen,
-    DatabaseSpec, DatabaseState, DatabaseStatus, DatabaseUpdated, DatabaseUse, Engine, Filter,
-    NewResource, Operation, Power, Resource, ResourceId, ResourceKind, ResourceState,
-    ResourceStore, SERVER_NAME,
+    Capacity, Change, DatabaseArrived, DatabaseBackups, DatabaseHost, DatabaseImported,
+    DatabasePlan, DatabaseRestored, DatabaseSeen, DatabaseSpec, DatabaseState, DatabaseStatus,
+    DatabaseUpdated, DatabaseUse, Engine, Filter, NewResource, Operation, Power, Resource,
+    ResourceId, ResourceKind, ResourceState, ResourceStore, SERVER_NAME,
 };
 use hostrix_contracts::events::{Event, EventKind, EventSink, Severity};
 use hostrix_contracts::prelude::*;
@@ -119,6 +120,8 @@ pub enum Ask {
     /// To be what it was at the end of this second; none: as it was last
     /// kept.
     Restore(Option<DateTime<Utc>>),
+    /// To take, empty, what the one at this address holds.
+    Import(Secret<String>),
     /// To have a later version, or the newest of a series; none: the
     /// newest of its own.
     Update(Option<String>),
@@ -169,6 +172,9 @@ struct Inner {
     looks: Mutex<HashMap<ResourceId, VecDeque<DatabaseUse>>>,
     /// What was said of each, until it is no longer so.
     said: Mutex<HashSet<(ResourceId, &'static str)>>,
+    /// The addresses of those whose data is to be brought, and which time:
+    /// nowhere else, they have their passwords.
+    origins: Mutex<HashMap<ResourceId, (u64, Secret<String>)>>,
     /// Those being backed up.
     saving: Mutex<HashSet<ResourceId>>,
     /// Those whose copies that follow are looked after.
@@ -290,6 +296,7 @@ impl Databases {
             troubles: Mutex::default(),
             looks: Mutex::default(),
             said: Mutex::default(),
+            origins: Mutex::default(),
             saving: Mutex::default(),
             standing: Mutex::default(),
             since: Mutex::default(),
@@ -369,6 +376,7 @@ impl Databases {
         let moved = |to| Some(Change::Move { id, expect, to });
         let conflict = |why: String| Err(HostrixError::Conflict(why));
         let name = &database.name;
+        let brings = matches!(ask, Ask::Import(_));
         let change = match ask {
             Ask::Remove if !spec.apps.is_empty() => {
                 return conflict(format!(
@@ -473,6 +481,24 @@ impl Databases {
                 spec.switch_to = to;
                 None
             }
+            Ask::Import(from) => {
+                let origin = import::Origin::read(spec.engine, from.expose())?;
+                if spec.power == Power::Off {
+                    return conflict(format!("`{name}` is stopped: start it"));
+                }
+                if !spec.seen.ready {
+                    return conflict(format!(
+                        "`{name}` does not answer yet: ask again in a moment"
+                    ));
+                }
+                if spec.imports > spec.seen.imports {
+                    return conflict(format!("`{name}` takes another one already"));
+                }
+                spec.imports += 1;
+                spec.import_from = Some(origin.name());
+                lock(&self.0.origins).insert(id, (spec.imports, from));
+                None
+            }
             Ask::Restore(to) => {
                 let kept = self.backups(database).await?;
                 let now = self.0.parts.clock.now();
@@ -500,7 +526,11 @@ impl Databases {
             },
         };
         let store = &self.0.parts.store;
-        let done = store.apply(&Operation::new(key, change).by(by)).await?;
+        let done = store.apply(&Operation::new(key, change).by(by)).await;
+        if done.is_err() && brings {
+            lock(&self.0.origins).remove(&id);
+        }
+        let done = done?;
         // Asked by someone: at once, whatever failed before.
         lock(&self.0.troubles).remove(&id);
         self.0.asked.notify_one();
@@ -1027,6 +1057,11 @@ impl Databases {
             });
             seen.updates = spec.updates;
         }
+        if ready && spec.imports > seen.imports && !self.import(host, &plan, spec, seen).await {
+            seen.note = Some("what it takes from another one still arrives".to_owned());
+            seen.ready = true;
+            return Ok(false);
+        }
         if ready && spec.switches > seen.switches {
             seen.switches = spec.switches;
             if self.hand_over(host, resource, spec, seen).await {
@@ -1063,6 +1098,52 @@ impl Databases {
             lock(&self.0.said).remove(&(id, "ends"));
         }
         Ok(wrong)
+    }
+
+    /// Has one take what another holds; false: it is still doing so, asked
+    /// before HOSTRIX started again.
+    async fn import(
+        &self,
+        host: &dyn DatabaseHost,
+        plan: &DatabasePlan,
+        spec: &DatabaseSpec,
+        seen: &mut DatabaseSeen,
+    ) -> bool {
+        let nth = spec.imports;
+        let origin = lock(&self.0.origins).remove(&plan.id);
+        let origin = origin.filter(|one| one.0 == nth).map(|one| one.1);
+        let done = host.import(plan, nth, origin.as_ref()).await;
+        let (arrived, error) = match done {
+            Ok(arrived) => (arrived, None),
+            Err(HostrixError::Conflict(_)) if origin.is_none() => return false,
+            Err(error) => (DatabaseArrived::default(), Some(error.to_string())),
+        };
+        let from = spec.import_from.clone().unwrap_or_default();
+        let name = &plan.name;
+        match &error {
+            None => self.publish(
+                Severity::Info,
+                format!(
+                    "the database {name} has what {from} held: {} table(s)",
+                    arrived.tables
+                ),
+            ),
+            Some(error) => self.publish(
+                Severity::Warning,
+                format!(
+                    "the database {name} did not take what {from} holds, and is empty: {error}"
+                ),
+            ),
+        }
+        let at = self.0.parts.clock.now();
+        seen.imported = Some(DatabaseImported {
+            from,
+            at,
+            arrived,
+            error,
+        });
+        seen.imports = nth;
+        true
     }
 
     /// Waits for one that was just started; false: the next round looks
@@ -1373,6 +1454,7 @@ impl Databases {
             Ok(gone) => {
                 lock(&self.0.troubles).remove(&id);
                 lock(&self.0.looks).remove(&id);
+                lock(&self.0.origins).remove(&id);
                 lock(&self.0.since).retain(|(of, _), _| *of != id);
                 lock(&self.0.said).retain(|(of, _)| *of != id);
                 tracing::info!(%id, name = %gone.resource.name, "removed");

@@ -14,6 +14,7 @@
 
 use hostrix_contracts::events::{Event, EventKind};
 use hostrix_contracts::prelude::*;
+use hostrix_database::models::Domain;
 use hostrix_domains::{Domains, Verification};
 use hostrix_permissions::{Permission, Place};
 use paquets::vitesse::{App, IntoResponse, Json, Request, Response};
@@ -50,7 +51,9 @@ fn changed(req: &Request, app: AppId, domain: &str, verified: bool) {
 
 async fn list_domains(req: Request) -> Result<Json<Vec<DomainView>>, ApiError> {
     let (caller, app) = seen_app(&req).await?;
-    let found = state(&req).stores.domains().of_app(app.id).await?;
+    let domains = state(&req).stores.domains();
+    let found = domains.of_app(app.id).await?;
+    let forwards = domains.forwards(app.id).await?;
     Ok(Json(
         found
             .iter()
@@ -58,7 +61,7 @@ async fn list_domains(req: Request) -> Result<Json<Vec<DomainView>>, ApiError> {
                 let place = Place::environment(app.id, d.environment);
                 caller.access.allows(Permission::ViewApps, &place)
             })
-            .map(DomainView::from)
+            .map(|domain| DomainView::new(domain, &forwards))
             .collect(),
     ))
 }
@@ -70,6 +73,22 @@ struct NewDomain {
     /// The environment it serves; production when not said.
     #[serde(default)]
     environment: Option<String>,
+    /// The domain its visitors are sent to, when it only leads there.
+    #[serde(default)]
+    forward_to: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Forward {
+    /// The domain the visitors are sent to.
+    to: String,
+}
+
+/// `domain` as it is answered.
+async fn shown(req: &Request, domain: &Domain) -> Result<DomainView, ApiError> {
+    let forwards = state(req).stores.domains().forwards(domain.app).await?;
+    Ok(DomainView::new(domain, &forwards))
 }
 
 async fn add_domain(req: Request) -> Result<Response, ApiError> {
@@ -81,19 +100,27 @@ async fn add_domain(req: Request) -> Result<Response, ApiError> {
     let (domain, verification) = domains(&req)?
         .add_to(app.id, environment, &input.hostname)
         .await?;
+    if let Some(to) = &input.forward_to {
+        let store = state(&req).stores.domains();
+        if let Err(error) = store.forward(&domain, Some(to)).await {
+            // All of it, or nothing.
+            store.remove(domain.id).await?;
+            return Err(error.into());
+        }
+    }
     changed(&req, app.id, &domain.hostname, domain.verified);
     audit(
         &req,
         who.user.id,
         "domain.add",
         &app,
-        serde_json::json!({ "hostname": domain.hostname, "verified": domain.verified }),
+        serde_json::json!({ "hostname": domain.hostname, "verified": domain.verified, "forward_to": input.forward_to }),
     )
     .await;
     Ok((
         201,
         Json(Checked {
-            domain: DomainView::from(&domain),
+            domain: shown(&req, &domain).await?,
             verification,
         }),
     )
@@ -143,7 +170,7 @@ async fn verify_domain(req: Request) -> Result<Json<Checked>, ApiError> {
     )
     .await;
     Ok(Json(Checked {
-        domain: DomainView::from(&domain),
+        domain: shown(&req, &domain).await?,
         verification: Some(verification),
     }))
 }
@@ -163,6 +190,47 @@ async fn remove_domain(req: Request) -> Result<Response, ApiError> {
     Ok(Response::new().status(204))
 }
 
+/// Has a domain send its visitors where the body says, or show the site
+/// itself.
+async fn sent(req: &Request, away: bool) -> Result<Domain, ApiError> {
+    let (who, app, hostname) = on_domain(req).await?;
+    let to = match away {
+        true => Some(body::<Forward>(req).await?.to),
+        false => None,
+    };
+    let store = state(req).stores.domains();
+    let domain = store.by_hostname(&hostname).await?;
+    if domain.app != app.id {
+        return Err(HostrixError::not_found("domain", hostname).into());
+    }
+    if let Some(to) = to.as_ref().filter(|_| domain.verified) {
+        let all = store.of_app(app.id).await?;
+        let there = all
+            .iter()
+            .find(|one| one.hostname.eq_ignore_ascii_case(to.trim()));
+        if there.is_some_and(|there| !there.verified) {
+            // Its visitors would arrive nowhere.
+            let why = format!("`{}` is not verified yet: verify it first", to.trim());
+            return Err(HostrixError::Conflict(why).into());
+        }
+    }
+    store.forward(&domain, to.as_deref()).await?;
+    changed(req, app.id, &domain.hostname, domain.verified);
+    let details = serde_json::json!({ "hostname": domain.hostname, "to": to });
+    audit(req, who.user.id, "domain.forward", &app, details).await;
+    Ok(domain)
+}
+
+async fn forward_domain(req: Request) -> Result<Json<DomainView>, ApiError> {
+    let domain = sent(&req, true).await?;
+    Ok(Json(shown(&req, &domain).await?))
+}
+
+async fn unforward_domain(req: Request) -> Result<Response, ApiError> {
+    sent(&req, false).await?;
+    Ok(Response::new().status(204))
+}
+
 /// Adds the routes of the domains.
 pub fn routes(app: &mut App) {
     app.get("/v1/apps/:id/domains", list_domains)
@@ -174,6 +242,11 @@ pub fn routes(app: &mut App) {
             "POST",
             "/v1/apps/:id/domains/:hostname/verify",
         ));
+    const FORWARD: &str = "/v1/apps/:id/domains/:hostname/forward";
+    app.put(FORWARD, forward_domain)
+        .doc(crate::openapi::operation("PUT", FORWARD));
+    app.delete(FORWARD, unforward_domain)
+        .doc(crate::openapi::operation("DELETE", FORWARD));
     app.delete("/v1/apps/:id/domains/:hostname", remove_domain)
         .doc(crate::openapi::operation(
             "DELETE",

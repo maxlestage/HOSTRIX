@@ -448,6 +448,23 @@ enum Command {
         #[arg(long, default_value = "production")]
         env: String,
     },
+    /// Asks the visitors of a site for a password: whoever knows it comes in,
+    /// without an account. It is asked for here, or read from the input.
+    Lock {
+        /// The application.
+        app: String,
+        /// The environment.
+        #[arg(long, default_value = "production")]
+        env: String,
+    },
+    /// Asks the visitors of a site for no password any more.
+    Unlock {
+        /// The application.
+        app: String,
+        /// The environment.
+        #[arg(long, default_value = "production")]
+        env: String,
+    },
     /// Gives an environment more or fewer instances, memory or CPU.
     Scale {
         /// The application.
@@ -739,6 +756,17 @@ enum DomainAction {
         /// The environment it leads to (production when not said).
         #[arg(long)]
         env: Option<String>,
+        /// Another of its domains, that the visitors are sent to.
+        #[arg(long, value_name = "DOMAIN")]
+        forward_to: Option<String>,
+    },
+    /// Sends the visitors of a domain to another one: `www.shop.com` to
+    /// `shop.com`.
+    Forward {
+        /// The domain.
+        hostname: String,
+        /// The one they are sent to; none: it shows the site again.
+        to: Option<String>,
     },
     /// Checks the DNS of a domain again.
     Verify {
@@ -1520,6 +1548,22 @@ async fn served(session: &Session, command: Command) -> Done {
                 format!("{app} ({env}) is open\n")
             })
         }
+        Command::Lock { app, env } => {
+            let password = ask("The password its visitors will type", true)?;
+            let locked = hostrix.lock_site(&app, &env, &password).await?;
+            out.show(&locked, |_| {
+                format!(
+                    "{app} ({env}) asks its visitors for this password: `hostrix unlock {app}` \
+                     to ask for none\n"
+                )
+            })
+        }
+        Command::Unlock { app, env } => {
+            hostrix.unlock_site(&app, &env).await?;
+            out.show(&serde_json::json!({ "locked": false }), |_| {
+                format!("{app} ({env}) asks its visitors for no password\n")
+            })
+        }
         Command::Scale {
             app,
             env,
@@ -2270,15 +2314,30 @@ async fn domains(hostrix: &Client, out: &Out, app: &str, action: Option<DomainAc
                         .to_owned(),
                         d.tls.clone(),
                         d.tls_expires_at.map_or_else(String::new, day_time),
+                        d.forwards_to.clone().unwrap_or_default(),
                     ]
                 })
                 .collect();
-            table(&["DOMAIN", "DNS", "CERTIFICATE", "ENDS (UTC)"], &rows)
+            let columns = ["DOMAIN", "DNS", "CERTIFICATE", "ENDS (UTC)", "SENDS TO"];
+            table(&columns, &rows)
         }),
-        Some(DomainAction::Add { hostname, env }) => out.show(
-            &hostrix.add_domain(app, &hostname, env.as_deref()).await?,
-            checked,
-        ),
+        Some(DomainAction::Add {
+            hostname,
+            env,
+            forward_to,
+        }) => {
+            let (env, to) = (env.as_deref(), forward_to.as_deref());
+            out.show(&hostrix.add_domain(app, &hostname, env, to).await?, checked)
+        }
+        Some(DomainAction::Forward { hostname, to }) => {
+            hostrix
+                .forward_domain(app, &hostname, to.as_deref())
+                .await?;
+            out.show(&json!({ "hostname": hostname, "to": to }), |_| match &to {
+                Some(to) => format!("{hostname} sends its visitors to {to}\n"),
+                None => format!("{hostname} shows {app} itself\n"),
+            })
+        }
         Some(DomainAction::Verify { hostname }) => {
             out.show(&hostrix.verify_domain(app, &hostname).await?, checked)
         }

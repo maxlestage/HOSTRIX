@@ -1072,6 +1072,26 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
         "Publicar con cada envío",
     ),
     (
+        "Sends its visitors to {}",
+        "Envoie ses visiteurs vers {}",
+        "Envía a sus visitantes a {}",
+    ),
+    (
+        "Send its visitors to {}",
+        "Envoyer ses visiteurs vers {}",
+        "Enviar a sus visitantes a {}",
+    ),
+    (
+        "Show the site here too",
+        "Y montrer aussi le site",
+        "Mostrar también el sitio aquí",
+    ),
+    (
+        "Add {}, that leads here",
+        "Ajouter {}, qui mène ici",
+        "Añadir {}, que lleva aquí",
+    ),
+    (
         "Close it for works",
         "Le fermer pour travaux",
         "Cerrarla por obras",
@@ -1092,6 +1112,41 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
         "{}: closed for works since {}",
         "{} : fermé pour travaux depuis le {}",
         "{}: cerrado por obras desde el {}",
+    ),
+    (
+        "A password for its visitors",
+        "Un mot de passe pour ses visiteurs",
+        "Una contraseña para sus visitantes",
+    ),
+    (
+        "To show a site before it is ready: whoever has the password comes in, without an account. You come in as yourself.",
+        "Pour montrer un site avant qu'il soit prêt : qui a le mot de passe entre, sans compte. Vous, vous entrez avec le vôtre.",
+        "Para enseñar un sitio antes de que esté listo: quien tiene la contraseña entra, sin cuenta. Usted entra con la suya.",
+    ),
+    (
+        "{}: a password is asked for",
+        "{} : un mot de passe est demandé",
+        "{}: se pide una contraseña",
+    ),
+    (
+        "Open it to everybody",
+        "L'ouvrir à tout le monde",
+        "Abrirlo a todo el mundo",
+    ),
+    (
+        "the password, 6 characters at the least",
+        "le mot de passe, 6 caractères au moins",
+        "la contraseña, 6 caracteres como mínimo",
+    ),
+    (
+        "Change the password",
+        "Changer le mot de passe",
+        "Cambiar la contraseña",
+    ),
+    (
+        "Ask for this password",
+        "Demander ce mot de passe",
+        "Pedir esta contraseña",
     ),
     (
         "Its other environments",
@@ -2115,6 +2170,41 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
         "It opens everything in it, from the server itself.",
         "Elle ouvre tout ce qu'elle contient, depuis le serveur lui-même.",
         "Abre todo lo que contiene, desde el propio servidor.",
+    ),
+    (
+        "Bring data from elsewhere",
+        "Apporter des données d’ailleurs",
+        "Traer datos de otro sitio",
+    ),
+    (
+        "The address of the other database",
+        "L’adresse de l’autre base",
+        "La dirección de la otra base",
+    ),
+    (
+        "All it holds is copied here, and it is only read. What is written there meanwhile does not follow: close your site for works first.",
+        "Tout ce qu’elle contient est copié ici, elle n’est que lue. Ce qui s’y écrit pendant ce temps ne suit pas : fermez d’abord votre site pour travaux.",
+        "Todo lo que contiene se copia aquí, solo se lee. Lo que se escriba allí mientras tanto no sigue: cierre antes su sitio por obras.",
+    ),
+    (
+        "What {} holds is arriving",
+        "Le contenu de {} arrive",
+        "El contenido de {} está llegando",
+    ),
+    (
+        "Nothing arrived from {}: {}",
+        "Rien n’est arrivé de {} : {}",
+        "No llegó nada de {}: {}",
+    ),
+    (
+        "It has what {} held: {} table(s)",
+        "Elle a le contenu de {} : {} table(s)",
+        "Tiene el contenido de {}: {} tabla(s)",
+    ),
+    (
+        "Extensions not here: {}",
+        "Extensions absentes ici : {}",
+        "Extensiones que no están aquí: {}",
     ),
     (
         "Give it to an application",

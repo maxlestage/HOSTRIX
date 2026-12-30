@@ -1376,6 +1376,73 @@ fn domains_are_added_with_what_to_do() {
         last_call(&fake, "/v1/apps/shop/domains/shop.com").method,
         "DELETE"
     );
+    // `www` in one touch, that leads to it; the other way round, then alone.
+    let one = |hostname: &str, to: Option<&str>| {
+        let mut one = domain(true, "active");
+        one["id"] = hostname.into();
+        one["hostname"] = hostname.into();
+        one["forwards_to"] = to.into();
+        one
+    };
+    let all = "/v1/apps/shop/domains";
+    let long = "a-very-long-name-for-a-shop-that-sells-many-things.example.com";
+    fake.ok(
+        all,
+        serde_json::json!([one("shop.com", None), one(long, None)]),
+    );
+    d.open_tab(AppTab::Domains);
+    frame(&ctx, &mut d);
+    for lang in Lang::ALL {
+        d.set_lang(lang);
+        frame_at(&ctx, &mut d, 320.0);
+        let used = frame_at(&ctx, &mut d, 320.0);
+        assert!(used.max.x <= 320.5, "{lang:?}: {used:?}");
+    }
+    let named = |name: &str| {
+        let one: crate::model::Domain = serde_json::from_value(one(name, None)).unwrap();
+        one.with_www()
+    };
+    assert_eq!(named("shop.com").as_deref(), Some("www.shop.com"));
+    assert_eq!(named("shop.co.uk").as_deref(), Some("www.shop.co.uk"));
+    for other in [
+        "www.shop.com",
+        "blog.shop.com",
+        "*.shop.com",
+        "a.b.shop.com",
+    ] {
+        assert_eq!(named(other), None, "{other}");
+    }
+    let Load::Loaded(list) = d.domains.clone() else {
+        panic!("{:?}", d.domains);
+    };
+    d.add_www("www.shop.com", &list[0]);
+    let body = serde_json::json!({ "hostname": "www.shop.com", "forward_to": "shop.com" });
+    let posts = |fake: &Fake| {
+        let asked = fake.asked.lock().unwrap();
+        let posts = asked.iter().filter(|c| c.method == "POST" && c.path == all);
+        posts.filter_map(|c| c.body.clone()).collect::<Vec<_>>()
+    };
+    let last: serde_json::Value = serde_json::from_str(posts(&fake).last().unwrap()).unwrap();
+    assert_eq!(last, body);
+    let forward = "/v1/apps/shop/domains/www.shop.com/forward";
+    fake.ok(forward, one("www.shop.com", Some("shop.com")));
+    d.forward_domain("www.shop.com", Some("shop.com"));
+    let call = last_call(&fake, forward);
+    assert_eq!(
+        (call.method, call.body.as_deref()),
+        ("PUT", Some(r#"{"to":"shop.com"}"#))
+    );
+    fake.ok(
+        all,
+        serde_json::json!([one("shop.com", None), one("www.shop.com", Some("shop.com"))]),
+    );
+    for _ in 0..3 {
+        frame_at(&ctx, &mut d, 320.0);
+    }
+    fake.answer(forward, Ok(String::new()));
+    d.forward_domain("www.shop.com", None);
+    assert_eq!(last_call(&fake, forward).method, "DELETE");
+    frame(&ctx, &mut d);
     // For another environment, once it is chosen.
     d.domain_env = "staging".into();
     d.new_domain = "next.shop.com".into();
@@ -2811,6 +2878,9 @@ fn the_databases_have_their_page() {
             "updated": {"from": "17.12", "to": "18.7", "at": "2026-12-23T18:00:00Z",
                 "error": "it does not start"},
             "restored": {"to": null, "at": "2026-12-23T18:00:00Z", "error": "damaged"},
+            "importing": null,
+            "imported": {"from": "a-quite-long-name.eu-central-1.example.com/shop", "at": "2026-12-23T18:00:00Z",
+                "tables": 0, "left_out": [], "error": "nobody answers there"},
             "standbys": 1,
             "following": [
                 {"server": "node-1", "whole": true, "behind_secs": 1, "at": null, "note": null},
@@ -2877,6 +2947,34 @@ fn the_databases_have_their_page() {
     frames(&mut dashboard);
     let used = dashboard.databases.used.clone().unwrap().1;
     assert!(matches!(used, Load::Loaded(used) if used.connections == Some(2)));
+
+    // The data of another one, by its address.
+    let import = format!("{all}/store/import");
+    let address = "postgresql://u:p@db.example.com/shop";
+    dashboard.databases.form.importing = Some(("store".into(), format!(" {address}\n")));
+    frames(&mut dashboard);
+    fake.answer(&import, Ok("{}".into()));
+    let mut arrives = database(false);
+    arrives[0]["importing"] = "db.example.com/shop".into();
+    fake.ok(all, arrives);
+    dashboard.import_database();
+    frames(&mut dashboard);
+    assert_eq!(
+        sent(&import, "POST"),
+        serde_json::json!({ "from": address })
+    );
+    assert!(dashboard.databases.form.importing.is_none());
+    let read = |list: &Load<Vec<crate::databases::Database>>| match list {
+        Load::Loaded(all) => all[0].importing.clone(),
+        other => panic!("{other:?}"),
+    };
+    let arriving = read(&dashboard.databases.all);
+    assert_eq!(arriving.as_deref(), Some("db.example.com/shop"));
+    // The page looks again by itself, until it is there.
+    fake.ok(all, database(false));
+    dashboard.databases.form.asked_at = -60.0;
+    frames(&mut dashboard);
+    assert_eq!(read(&dashboard.databases.all), None);
 
     // Another version, once confirmed.
     let update = format!("{all}/store/update");

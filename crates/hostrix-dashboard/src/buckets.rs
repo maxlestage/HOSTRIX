@@ -665,7 +665,7 @@ fn new_bucket(d: &mut Dashboard, ui: &mut egui::Ui) {
     ui.add(crate::ui::field(&mut form.name).desired_width(width));
     ui.horizontal_wrapped(|ui| {
         ui.label(t("The most it holds, in GiB"));
-        ui.add(crate::ui::field(&mut form.limit).desired_width(48.0));
+        ui.add(crate::ui::field(&mut form.limit).desired_width(64.0));
     });
     let text = t("Keep what is replaced or deleted, as an older version");
     ui.checkbox(&mut form.versions, text);

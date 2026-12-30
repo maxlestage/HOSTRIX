@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
+use hostrix_contracts::access::Doors;
 use hostrix_contracts::model::{Balance, Route, RouteChange};
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 
@@ -438,12 +439,8 @@ impl Routes {
 
     /// The route of `domain` is closed for works or opened again, whatever
     /// else changed it meanwhile; whether there was one to change.
-    pub(crate) fn close(&self, domain: &str, closed: Option<&str>) -> bool {
-        self.edit(domain, |route| {
-            let before = route.closed.take();
-            route.closed = closed.map(str::to_owned);
-            route.closed != before
-        })
+    pub(crate) fn doors(&self, domain: &str, doors: &Doors) -> bool {
+        self.edit(domain, |route| doors.put_on(route))
     }
 
     /// Changes the route of `domain` in place; `change` says whether it did.

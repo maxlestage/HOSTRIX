@@ -7,6 +7,10 @@
 //! believed for long: the session, the account, its roles and the rules of
 //! access are looked at again as one goes.
 //!
+//! Where the environment asks its visitors for a password
+//! (`PUT /v1/apps/:id/environments/:env/password`), whoever types it comes in
+//! too, without an account: the application is told of nobody.
+//!
 //! - `POST /v1/doors` `{url, ask}` → `201` `{url}`: the address to go back
 //!   to, with a pass.
 //! - `GET /.well-known/jwks.json`, `GET /.well-known/openid-configuration`:
@@ -14,10 +18,11 @@
 
 use std::collections::HashMap;
 use std::net::IpAddr;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use hostrix_auth::{Credential, Principal};
+use hmac::{Hmac, KeyInit as _, Mac as _};
+use hostrix_auth::{Credential, Principal, Throttle, ThrottleSettings};
 use hostrix_contracts::access::{
     COOKIES, ENTER, Gate, People, SAID_HEADERS, Verdict, Visit, cookie,
 };
@@ -50,10 +55,99 @@ type Seen = ([u8; 32], IpAddr, AppId, String);
 /// What an application is told of who comes in.
 type Told = Vec<(&'static str, String)>;
 
+/// The password the visitors of an environment are asked for.
+#[derive(Debug)]
+struct Asked {
+    environment: EnvironmentId,
+    /// Its hash, which also signs who came in with it: another password, and
+    /// everybody is asked again.
+    hash: String,
+}
+
+/// How a cookie of the door starts, when it was given for a password.
+const GUEST: &str = "guest.";
+/// What signs the cookie of a guest.
+type Signed = Hmac<Sha256>;
+
+impl Asked {
+    fn signs(&self, until: i64) -> Option<Signed> {
+        let mut mac = <Signed>::new_from_slice(self.hash.as_bytes()).ok()?;
+        mac.update(format!("guest {} {until}", self.environment).as_bytes());
+        Some(mac)
+    }
+
+    /// What a browser shows until `until`, in seconds.
+    fn pass(&self, until: i64) -> Option<String> {
+        let mac = self.signs(until)?.finalize().into_bytes();
+        let mac: String = mac.iter().map(|b| format!("{b:02x}")).collect();
+        Some(format!("{GUEST}{until}.{mac}"))
+    }
+
+    /// Whether `held` was given for this password, and is good at `now`.
+    fn admits(&self, held: &str, now: i64) -> bool {
+        let known = || {
+            let (until, mac) = held.strip_prefix(GUEST)?.split_once('.')?;
+            let until = until.parse().ok().filter(|until| now < *until)?;
+            let bytes: Option<Vec<u8>> = (0..mac.len())
+                .step_by(2)
+                .map(|at| u8::from_str_radix(mac.get(at..at + 2)?, 16).ok())
+                .collect();
+            self.signs(until)?.verify_slice(&bytes?).ok()
+        };
+        known().is_some()
+    }
+}
+
+/// The field `name` of the form `sent`.
+fn typed_in(sent: &str, name: &str) -> Option<String> {
+    let value = sent.split('&').find_map(|pair| {
+        let (key, value) = pair.split_once('=')?;
+        (key == name).then_some(value)
+    })?;
+    let mut out = Vec::with_capacity(value.len());
+    let mut bytes = value.bytes();
+    while let Some(byte) = bytes.next() {
+        out.push(match byte {
+            b'%' => {
+                let digits = [bytes.next()?, bytes.next()?];
+                u8::from_str_radix(std::str::from_utf8(&digits).ok()?, 16).ok()?
+            }
+            b'+' => b' ',
+            other => other,
+        });
+    }
+    String::from_utf8(out).ok()
+}
+
+/// Only a path of the application: `//elsewhere` is another one, and a pass
+/// is asked for once.
+fn path_only(to: &str) -> String {
+    let path = to.trim_start_matches(['/', '\\']);
+    match path.contains(char::is_control) || path.starts_with(ENTER.trim_start_matches('/')) {
+        true => "/".to_owned(),
+        false => format!("/{path}"),
+    }
+}
+
+/// How many wrong passwords are taken: a visitor may be wrong, and nobody
+/// keeps the others of a site out by being so.
+const WRONG: ThrottleSettings = ThrottleSettings {
+    account_failures: 500,
+    address_failures: 10,
+    window: Duration::from_secs(15 * 60),
+    first_lock: Duration::from_secs(60),
+    max_lock: Duration::from_secs(3600),
+};
+
+/// The password of a host, and when it was looked at.
+type Password = (Instant, Option<Arc<Asked>>);
+
 /// Who opens the applications that ask who comes in.
 pub struct Door {
     state: ApiState,
     seen: Mutex<HashMap<Seen, (Instant, Told)>>,
+    passwords: Mutex<HashMap<String, Password>>,
+    wrong: Throttle,
 }
 
 impl std::fmt::Debug for Door {
@@ -116,11 +210,78 @@ impl Door {
         Self {
             state,
             seen: Mutex::default(),
+            passwords: Mutex::default(),
+            wrong: Throttle::new(WRONG),
         }
     }
 
     fn seen(&self) -> std::sync::MutexGuard<'_, HashMap<Seen, (Instant, Told)>> {
         self.seen.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The password the visitors of `host` are asked for.
+    async fn asked_at(&self, host: &str) -> HostrixResult<Option<Arc<Asked>>> {
+        let name = named(host);
+        let known = || {
+            self.passwords
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+        };
+        if let Some((at, asked)) = known().get(&name)
+            && at.elapsed() < BELIEVED
+        {
+            return Ok(asked.clone());
+        }
+        let stores = &self.state.stores;
+        let environment = match stores.domains().by_hostname(&name).await {
+            Ok(domain) => Some(domain.environment),
+            Err(error) if error.kind() == ErrorKind::NotFound => None,
+            Err(error) => return Err(error),
+        };
+        let asked = match environment {
+            Some(environment) => stores.environments().password(environment).await?,
+            None => None,
+        };
+        let asked = asked.map(|asked| {
+            Arc::new(Asked {
+                environment: asked.environment,
+                hash: asked.hash,
+            })
+        });
+        let mut known = known();
+        if known.len() >= REMEMBERED {
+            known.retain(|_, (at, _)| at.elapsed() < BELIEVED);
+        }
+        if known.len() < REMEMBERED {
+            known.insert(name, (Instant::now(), asked.clone()));
+        }
+        Ok(asked)
+    }
+
+    /// The answer to a visitor who typed a password.
+    async fn typed(&self, asked: &Asked, visit: &Visit, sent: &str) -> Verdict {
+        let to = path_only(&typed_in(sent, "to").unwrap_or_default());
+        let password = typed_in(sent, "password").unwrap_or_default();
+        let (site, from) = (asked.environment.to_string(), visit.from.to_string());
+        let now = self.state.stores.clock().now();
+        let Ok(trying) = self.wrong.begin(&site, Some(&from), now) else {
+            return refuse(429, "too many passwords tried: wait a few minutes");
+        };
+        if !hostrix_auth::verify_password(password.trim(), &asked.hash).await {
+            self.wrong.failed(&site, Some(&from), now);
+            return Verdict::Ask {
+                wrong: true,
+                team: self.state.issuer.is_some(),
+                to,
+            };
+        }
+        drop(trying);
+        let [door, _] = COOKIES[usize::from(visit.https)];
+        let pass = asked.pass(now.timestamp() + visit.session_secs);
+        Verdict::Go {
+            to,
+            cookie: pass.map(|pass| set_cookie(door, &pass, visit.session_secs, visit.https)),
+        }
     }
 
     /// What the application is told of `who`, when they may come in.
@@ -229,6 +390,14 @@ impl Door {
     }
 }
 
+/// The name in `host`, without its port.
+fn named(host: &str) -> String {
+    host.rsplit_once(':')
+        .filter(|(_, port)| port.bytes().all(|b| b.is_ascii_digit()))
+        .map_or(host, |(name, _)| name)
+        .to_ascii_lowercase()
+}
+
 fn refused(error: &HostrixError) -> Verdict {
     match error.kind() {
         ErrorKind::PermissionDenied => {
@@ -249,7 +418,46 @@ fn refused(error: &HostrixError) -> Verdict {
 #[async_trait::async_trait]
 impl Gate for Door {
     async fn enter(&self, visit: Visit) -> Verdict {
+        let asked = match self.asked_at(&visit.host).await {
+            Ok(asked) => asked.filter(|_| !visit.team),
+            Err(error) => return refused(&error),
+        };
+        if let Some(sent) = &visit.typed {
+            return match &asked {
+                Some(asked) => self.typed(asked, &visit, sent.expose()).await,
+                // None is asked for any more.
+                None => Verdict::Go {
+                    to: "/".to_owned(),
+                    cookie: None,
+                },
+            };
+        }
+        if let Some(asked) = &asked {
+            let [door, _] = COOKIES[usize::from(visit.https)];
+            let now = self.state.stores.clock().now().timestamp();
+            if cookie(&visit.cookies, door).is_some_and(|held| asked.admits(held, now)) {
+                return Verdict::Enter(Vec::new());
+            }
+            // The page that asks, looked at again.
+            if visit.path_and_query == ENTER {
+                return Verdict::Go {
+                    to: "/".to_owned(),
+                    cookie: None,
+                };
+            }
+        }
+        let first = |team| Verdict::Ask {
+            wrong: false,
+            team,
+            to: path_only(&visit.path_and_query),
+        };
         let Some(issuer) = self.state.issuer.as_deref() else {
+            if asked.is_some() {
+                return match visit.page {
+                    true => first(false),
+                    false => refuse(401, "this site asks its visitors for a password"),
+                };
+            }
             return refuse(
                 503,
                 "this application asks who comes in, and its HOSTRIX has no address to sign in \
@@ -269,8 +477,12 @@ impl Gate for Door {
         }
         match self.inside(issuer, &visit).await {
             Some(Ok(told)) => return Verdict::Enter(told),
-            // An ended session signs in again.
-            Some(Err(error)) if error.kind() != ErrorKind::Unauthenticated => {
+            // An ended session signs in again; an account that sees nothing
+            // here may still know the password.
+            Some(Err(error))
+                if error.kind() != ErrorKind::Unauthenticated
+                    && (asked.is_none() || error.kind() != ErrorKind::PermissionDenied) =>
+            {
                 return refused(&error);
             }
             _ => {}
@@ -280,6 +492,9 @@ impl Gate for Door {
                 401,
                 "sign in to HOSTRIX, or show a key in `x-hostrix-token`",
             );
+        }
+        if asked.is_some() {
+            return first(true);
         }
         let [_, name] = COOKIES[usize::from(visit.https)];
         // Several tabs ask with the same number.
@@ -339,19 +554,10 @@ async fn open_door(req: Request) -> Result<Response, ApiError> {
     let at = rest.find(['/', '?', '#']).unwrap_or(rest.len());
     let (host, path) = rest.split_at(at);
     let path = path.split('#').next().unwrap_or_default();
-    // Only a path of that host: `//elsewhere` is another one.
-    let to = if path.starts_with('/') {
-        format!("/{}", path.trim_start_matches(['/', '\\']))
-    } else {
-        format!("/{path}")
-    };
+    let to = path_only(path);
     let state = state(&req);
     let issuer = issuer(&req)?;
-    let name = host
-        .rsplit_once(':')
-        .filter(|(_, port)| port.bytes().all(|b| b.is_ascii_digit()))
-        .map_or(host, |(name, _)| name)
-        .to_ascii_lowercase();
+    let name = named(host);
     let domains = state.stores.domains();
     let domain = domains.by_hostname(&name).await?;
     let app = state.stores.apps().get(domain.app).await?;

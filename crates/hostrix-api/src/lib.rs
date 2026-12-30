@@ -628,6 +628,16 @@ pub const ROUTES: &[RouteSpec] = &[
         "/v1/apps/:id/domains/:hostname",
         Access::Needs(Permission::ManageDomains),
     ),
+    route(
+        "PUT",
+        "/v1/apps/:id/domains/:hostname/forward",
+        Access::Needs(Permission::ManageDomains),
+    ),
+    route(
+        "DELETE",
+        "/v1/apps/:id/domains/:hostname/forward",
+        Access::Needs(Permission::ManageDomains),
+    ),
     route("GET", "/v1/metrics", Access::Needs(Permission::ViewMetrics)),
     route(
         "GET",
@@ -939,6 +949,16 @@ pub const ROUTES: &[RouteSpec] = &[
     route(
         "DELETE",
         "/v1/apps/:id/environments/:env/closed",
+        Access::Needs(Permission::Deploy),
+    ),
+    route(
+        "PUT",
+        "/v1/apps/:id/environments/:env/password",
+        Access::Needs(Permission::Deploy),
+    ),
+    route(
+        "DELETE",
+        "/v1/apps/:id/environments/:env/password",
         Access::Needs(Permission::Deploy),
     ),
     route(
@@ -1260,6 +1280,11 @@ pub const ROUTES: &[RouteSpec] = &[
         "POST",
         "/v1/organizations/:org/databases/:database/restore",
         Access::Needs(Permission::DeleteApps),
+    ),
+    route(
+        "POST",
+        "/v1/organizations/:org/databases/:database/import",
+        Access::Needs(Permission::ManageApps),
     ),
     route(
         "POST",

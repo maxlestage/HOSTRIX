@@ -858,6 +858,7 @@ fn an_application_is_set_and_deleted_once_its_name_is_typed() {
         id: "env_1".into(),
         name: "production".into(),
         closed: serde_json::from_value(shut).unwrap(),
+        locked_since: Some(since.into()),
     }];
     d.app = Load::Loaded(detail);
     narrow(&mut d, &ctx);
@@ -870,6 +871,19 @@ fn an_application_is_set_and_deleted_once_its_name_is_typed() {
     fake.answer(&door, Ok(String::new()));
     d.open_site("shop", "production");
     assert_eq!(count(&fake, "DELETE", &door), 1);
+    frame(&ctx, &mut d);
+    // Its visitors asked for a password, then for none.
+    let lock = format!("{places}/production/password");
+    fake.ok(&lock, serde_json::json!({ "locked_since": since }));
+    d.lock_site("shop", "production", " open sesame ");
+    assert_eq!(
+        sent(&fake, "PUT", &lock),
+        serde_json::json!({ "password": "open sesame" })
+    );
+    frame(&ctx, &mut d);
+    fake.answer(&lock, Ok(String::new()));
+    d.unlock_site("shop", "production");
+    assert_eq!(count(&fake, "DELETE", &lock), 1);
     frame(&ctx, &mut d);
     // In a container: confirmed first. Little by little, at the next version.
     let (mode, strategy) = ("/v1/apps/shop/mode", "/v1/apps/shop/strategy");

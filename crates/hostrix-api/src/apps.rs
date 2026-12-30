@@ -23,6 +23,8 @@
 //! - `DELETE /v1/apps/:id?confirm=<name>`: deletes it (admins and owners). The
 //!   name must be repeated, so that a wrong id deletes nothing.
 
+use std::collections::BTreeMap;
+
 use hostrix_auth::Principal;
 use hostrix_contracts::prelude::*;
 use hostrix_database::audit::{Actor, NewEntry};
@@ -73,11 +75,18 @@ struct EnvironmentView {
     name: String,
     current_release: Option<ReleaseId>,
     closed: Option<crate::environments::Closed>,
+    /// Since when it asks its visitors for a password.
+    locked_since: Option<Timestamp>,
 }
 
 impl EnvironmentView {
-    fn new(env: &Environment, closed: Option<hostrix_database::models::ClosedSite>) -> Self {
+    fn new(
+        env: &Environment,
+        closed: Option<hostrix_database::models::ClosedSite>,
+        locked: Option<hostrix_database::models::SitePassword>,
+    ) -> Self {
         Self {
+            locked_since: locked.map(|asked| asked.since),
             closed: closed.map(Into::into),
             id: env.id,
             name: env.name.clone(),
@@ -94,11 +103,14 @@ pub(crate) struct DomainView {
     verified: bool,
     tls: TlsStatus,
     tls_expires_at: Option<Timestamp>,
+    /// The domain its visitors are sent to.
+    forwards_to: Option<String>,
 }
 
-impl From<&Domain> for DomainView {
-    fn from(domain: &Domain) -> Self {
+impl DomainView {
+    pub(crate) fn new(domain: &Domain, forwards: &BTreeMap<DomainId, String>) -> Self {
         Self {
+            forwards_to: forwards.get(&domain.id).cloned(),
             id: domain.id,
             hostname: domain.hostname.clone(),
             environment: domain.environment,
@@ -475,17 +487,22 @@ async fn get_app(req: Request) -> Result<Json<AppDetail>, ApiError> {
         }
         None => (None, None),
     };
+    let forwards = stores.domains().forwards(app.id).await?;
     let mut places = Vec::new();
     for environment in &environments {
         let closed = stores.environments().closed(environment.id).await?;
-        places.push(EnvironmentView::new(environment, closed));
+        let locked = stores.environments().password(environment.id).await?;
+        places.push(EnvironmentView::new(environment, closed, locked));
     }
     Ok(Json(AppDetail {
         app: AppView::from(&app),
         organization,
         project,
         environments: places,
-        domains: domains.iter().map(DomainView::from).collect(),
+        domains: domains
+            .iter()
+            .map(|domain| DomainView::new(domain, &forwards))
+            .collect(),
     }))
 }
 

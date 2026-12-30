@@ -15,9 +15,14 @@ pub fn command(folder: &str) -> String {
 }
 
 /// Whether `segment` of an address is a file kept for the project itself:
-/// `.env`, `.git`… (not `.well-known`), `hostrix.toml`.
+/// `.env`, `.git`… (not `.well-known`), `hostrix.toml`, and what says how the
+/// site answers (`_redirects`).
 pub fn private(segment: &str) -> bool {
-    (segment.starts_with('.') && segment != ".well-known") || segment == "hostrix.toml"
+    (segment.starts_with('.') && segment != ".well-known")
+        || matches!(
+            segment,
+            "hostrix.toml" | "_redirects" | "_headers" | "netlify.toml" | "vercel.json"
+        )
 }
 
 #[cfg(test)]
@@ -35,7 +40,15 @@ mod tests {
 
     #[test]
     fn what_is_private() {
-        for name in [".env", ".git", ".", "..", "hostrix.toml", ".well-known2"] {
+        for name in [
+            ".env",
+            ".git",
+            ".",
+            "..",
+            "hostrix.toml",
+            ".well-known2",
+            "_redirects",
+        ] {
             assert!(private(name), "{name}");
         }
         for name in [".well-known", "index.html", "a.env"] {
