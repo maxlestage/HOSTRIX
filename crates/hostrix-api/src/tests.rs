@@ -2648,6 +2648,109 @@ mod repositories {
         assert!(log.iter().all(|e| !e.details.contains("ghp-")));
     }
 
+    /// A form as a browser writes it.
+    fn form(files: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut body = Vec::new();
+        for (name, content) in files {
+            body.extend_from_slice(
+                format!(
+                    "--part\r\nContent-Disposition: form-data; name=\"file\"; \
+                     filename=\"{name}\"\r\nContent-Type: application/octet-stream\r\n\r\n"
+                )
+                .as_bytes(),
+            );
+            body.extend_from_slice(content);
+            body.extend_from_slice(b"\r\n");
+        }
+        body.extend_from_slice(b"--part--\r\n");
+        body
+    }
+
+    #[tokio::test]
+    async fn the_files_of_an_application_are_sent() {
+        let (dir, mut state, tokens) = state_with_every_role().await;
+        let sent = hostrix_artifacts::sent::Sent::new(hostrix_artifacts::ArtifactStore::new(
+            dir.path().join("sent"),
+            state.stores.clock().clone(),
+        ));
+        let stores = state.stores.clone();
+        let token = |role| {
+            let (_, token) = tokens.iter().find(|(one, _)| *one == role).unwrap();
+            token.clone()
+        };
+        let (owner, viewer) = (token(Role::Owner), token(Role::Viewer));
+        let without = TestClient::new(app(state.clone()));
+        state.sent = Some(sent.clone());
+        let client = TestClient::new(app(state));
+        let made = client.post("/v1/apps").header("authorization", &owner);
+        let made = made.json(&serde_json::json!({ "name": "blog" })).await;
+        assert_eq!(made.status(), 201);
+        let send = async |client: &TestClient, token: &str, kind: &str, body: Vec<u8>| {
+            let request = client.post("/v1/files/blog").header("authorization", token);
+            // As a real client: what it weighs is said.
+            let request = request.header("content-length", &body.len().to_string());
+            let answer = request.header("content-type", kind).body(body).await;
+            let said: Value = serde_json::from_str(&answer.text()).unwrap_or(Value::Null);
+            (answer.status().as_u16(), said)
+        };
+        let kind = "multipart/form-data; boundary=part";
+        let page = form(&[("Page.html", b"<h1>One</h1>")]);
+        assert_eq!(send(&without, &owner, kind, page.clone()).await.0, 503);
+        assert_eq!(send(&client, &viewer, kind, page.clone()).await.0, 403);
+        assert_eq!(
+            send(&client, &owner, "text/plain", page.clone()).await.0,
+            415
+        );
+        for wrong in [form(&[]), form(&[(".env", b"A=1")]), b"--part".to_vec()] {
+            assert_eq!(send(&client, &owner, kind, wrong).await.0, 400);
+        }
+        let deploy = "/v1/apps/blog/environments/production/deploy";
+        let deploy = async || {
+            let request = client.post(deploy).header("authorization", &owner);
+            request.json(&serde_json::json!({})).await.status().as_u16()
+        };
+        assert_eq!(deploy().await, 400, "nothing to deploy yet");
+
+        let (status, one) = send(&client, &owner, kind, page).await;
+        assert_eq!(status, 201, "{one}");
+        assert_eq!(
+            (&one["name"], &one["files"]),
+            (&"Page.html".into(), &1.into())
+        );
+        // Larger than what any other route takes.
+        let large = vec![7; 3 * 1024 * 1024];
+        let several = [
+            ("index.html", &b"2"[..]),
+            (".env", b"A=1"),
+            ("large", &large),
+        ];
+        let (status, two) = send(&client, &owner, kind, form(&several)).await;
+        assert_eq!(status, 201, "{two}");
+        assert_eq!(two["left_out"], serde_json::json!([".env"]));
+        assert_eq!(two["name"], "index.html +2");
+        assert_ne!(one["commit"], two["commit"]);
+        let shown = client.get("/v1/apps/blog").header("authorization", &viewer);
+        let shown: Value = serde_json::from_str(&shown.await.text()).unwrap();
+        assert_eq!(shown["files"]["commit"], two["commit"]);
+        assert_eq!(
+            (&shown["image"], &shown["repository"]),
+            (&Value::Null, &Value::Null)
+        );
+        assert_eq!(deploy().await, 202);
+        let id = stores.apps().by_name("blog").await.unwrap().id;
+        assert_eq!(sent.store().list(id).await.unwrap().len(), 2);
+        let there = std::fs::read_dir(dir.path().join("sent/.incoming")).unwrap();
+        assert_eq!(there.count(), 0, "nothing is left of what was received");
+        let log = stores.audit().list(&Default::default()).await.unwrap();
+        assert_eq!(log.iter().filter(|e| e.action == "app.files").count(), 2);
+        // A command typed in the wrong folder does not end its pushes.
+        let mut blog = stores.apps().by_name("blog").await.unwrap();
+        blog.repository = Some("max/blog".into());
+        stores.apps().update(blog).await.unwrap();
+        let (status, said) = send(&client, &owner, kind, form(&[("a.html", b"1")])).await;
+        assert_eq!(status, 409, "{said}");
+    }
+
     #[tokio::test]
     async fn an_application_is_an_image_already_built() {
         let (_dir, mut state, tokens) = state_with_every_role().await;

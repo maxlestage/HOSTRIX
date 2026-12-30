@@ -15,7 +15,7 @@ eframe = { workspace = true, features = ["clipboard", "links"] }
 egui = { workspace = true, features = ["monochrome_emoji_fonts"] }
 futures-util = { workspace = true }
 hostrix-dashboard = { workspace = true }
-reqwest = { workspace = true }
+reqwest = { workspace = true, features = ["multipart"] }
 rustls = { workspace = true }
 rustls-native-certs = { workspace = true }
 serde_json = { workspace = true }

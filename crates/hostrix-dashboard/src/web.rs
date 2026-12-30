@@ -22,13 +22,97 @@ struct Browser {
     ctx: egui::Context,
 }
 
+/// The browser's own button that chooses files, over the one that is drawn.
+const FILES: &str = "hostrix-files";
+
+fn chooser() -> Option<web_sys::HtmlInputElement> {
+    let document = web_sys::window()?.document()?;
+    document.get_element_by_id(FILES)?.dyn_into().ok()
+}
+
+/// The same, made the first time; the page is drawn again once it is used.
+fn made_chooser(ctx: &egui::Context) -> Result<web_sys::HtmlInputElement, JsValue> {
+    if let Some(there) = chooser() {
+        return Ok(there);
+    }
+    let document = web_sys::window().and_then(|w| w.document());
+    let document = document.ok_or(JsValue::NULL)?;
+    let input: web_sys::HtmlInputElement = document.create_element("input")?.dyn_into()?;
+    input.set_id(FILES);
+    input.set_type("file");
+    input.set_multiple(true);
+    let style = input.style();
+    for (name, value) in [
+        ("position", "fixed"),
+        ("opacity", "0"),
+        ("cursor", "pointer"),
+        ("z-index", "1"),
+        ("margin", "0"),
+        // Its text too opens the choice.
+        ("font-size", "0"),
+    ] {
+        style.set_property(name, value)?;
+    }
+    let ctx = ctx.clone();
+    let changed = Closure::<dyn FnMut()>::new(move || ctx.request_repaint());
+    input.add_event_listener_with_callback("change", changed.as_ref().unchecked_ref())?;
+    // It lives as long as the page.
+    changed.forget();
+    let root = document.document_element().ok_or(JsValue::NULL)?;
+    root.append_child(&input)?;
+    Ok(input)
+}
+
+fn place_chooser(ctx: &egui::Context, place: Option<(egui::Rect, &str)>) -> Result<(), JsValue> {
+    let Some((place, says)) = place else {
+        if let Some(input) = chooser() {
+            input.style().set_property("display", "none")?;
+        }
+        return Ok(());
+    };
+    let input = made_chooser(ctx)?;
+    // From the points of the drawing to those of the page.
+    let zoom = ctx.zoom_factor();
+    let style = input.style();
+    for (name, value) in [
+        ("left", place.left()),
+        ("top", place.top()),
+        ("width", place.width()),
+        ("height", place.height()),
+    ] {
+        style.set_property(name, &format!("{:.1}px", value * zoom))?;
+    }
+    style.set_property("display", "block")?;
+    input.set_attribute("aria-label", says)
+}
+
+/// The files chosen, as a form.
+fn chosen_form() -> Option<web_sys::FormData> {
+    let files = chooser()?.files()?;
+    let form = web_sys::FormData::new().ok()?;
+    for index in 0..files.length() {
+        let file = files.get(index)?;
+        form.append_with_blob_and_filename("file", &file, &file.name())
+            .ok()?;
+    }
+    Some(form)
+}
+
 async fn fetch(call: Call) -> Answer {
+    fetch_with(call, None).await
+}
+
+async fn fetch_with(call: Call, form: Option<web_sys::FormData>) -> Answer {
     let window = web_sys::window().ok_or_else(|| Failure::network(t("no window")))?;
     let init = web_sys::RequestInit::new();
     init.set_method(call.method);
     init.set_credentials(web_sys::RequestCredentials::SameOrigin);
     if let Some(body) = &call.body {
         init.set_body(&JsValue::from_str(body));
+    }
+    // The browser says what kind it is, and where each file ends.
+    if let Some(form) = &form {
+        init.set_body(form);
     }
     let request = web_sys::Request::new_with_str_and_init(&call.path, &init)
         .map_err(|_| Failure::network(t("the request cannot be made")))?;
@@ -358,6 +442,46 @@ impl Platform for Browser {
             Ok(())
         };
         let _ = give();
+    }
+
+    fn choosing(&self) -> crate::files::Choosing {
+        crate::files::Choosing::Touch
+    }
+
+    fn choose_at(&self, place: Option<(egui::Rect, &'static str)>) {
+        let _ = place_chooser(&self.ctx, place);
+    }
+
+    fn chosen(&self) -> Option<crate::files::Chosen> {
+        let files = chooser()?.files()?;
+        let all = (0..files.length()).filter_map(|index| files.get(index));
+        let mut chosen = crate::files::Chosen::default();
+        for file in all {
+            chosen.names.push(file.name());
+            #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let bytes = file.size() as u64;
+            chosen.bytes += bytes;
+        }
+        (!chosen.names.is_empty()).then_some(chosen)
+    }
+
+    fn forget_chosen(&self) {
+        if let Some(input) = chooser() {
+            input.set_value("");
+        }
+    }
+
+    fn send_chosen(&self, call: Call, done: Done) {
+        let ctx = self.ctx.clone();
+        let form = chosen_form();
+        wasm_bindgen_futures::spawn_local(async move {
+            let answer = match form {
+                Some(form) => fetch_with(call, Some(form)).await,
+                None => Err(Failure::network(t("the request cannot be made"))),
+            };
+            done(answer);
+            ctx.request_repaint();
+        });
     }
 
     fn leave(&self, url: &str, ticket: &str) {

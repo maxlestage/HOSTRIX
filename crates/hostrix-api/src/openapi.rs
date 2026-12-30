@@ -960,10 +960,11 @@ fn schemas(spec: OpenApi) -> OpenApi {
         "AppDetail",
         json!({ "allOf": [
             schema("App"),
-            object(&["organization", "project", "image", "environments", "domains"], json!({
+            object(&["organization", "project", "image", "files", "environments", "domains"], json!({
                 "organization": { "type": ["string", "null"], "description": "Its organisation, when it is in a project." },
                 "project": { "type": ["string", "null"] },
                 "image": { "oneOf": [schema("AppImage"), { "type": "null" }] },
+                "files": { "oneOf": [schema("AppFiles"), { "type": "null" }] },
                 "environments": list_of("Environment"),
                 "domains": list_of("Domain")
             }))
@@ -3780,6 +3781,19 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ),
     )
     .schema("AppImage", object(&["image", "port", "folders"], app_image()))
+    .schema(
+        "AppFiles",
+        object(&["name", "commit", "files", "bytes", "sent_at"], app_files()),
+    )
+    .schema(
+        "FilesReceived",
+        json!({ "allOf": [
+            schema("AppFiles"),
+            object(&["left_out"], json!({
+                "left_out": { "type": "array", "items": { "type": "string" }, "description": "The names that were not kept: the tools of a computer (`node_modules`, `.git`) and the files of secrets (`.env`)." }
+            }))
+        ]}),
+    )
     .schema(
         "RegistryAccount",
         object(
@@ -9680,6 +9694,33 @@ fn describe(method: &str, path: &str) -> Operation {
         )))
         .response_json(409, "It is a service of the catalogue", schema("Problem"))
         .response_json(503, "No container engine on this server", schema("Problem")),
+        ("POST", "/v1/files/:id") => missing(invalid(created(
+            app_id(
+                op.summary("Sends the files of an application")
+                    .description(
+                        "Without a repository: one archive (`.zip`, `.tar.gz`), whose only folder \
+                         is taken off, or the files one by one, 200 at most; a page alone becomes \
+                         the `index.html`. They replace the image it had, and nothing is \
+                         deployed yet. They weigh 100 MiB at most, 500 once unpacked. \
+                         The last 5 versions are kept, and those that run. Audited.",
+                    )
+                    .tag("apps")
+                    .operation_id("sendFiles")
+                    .body_with("multipart/form-data", object(&["file"], json!({
+                        "file": { "type": "array", "items": { "type": "string", "format": "binary" } }
+                    }))),
+            ),
+            "The files kept",
+            "FilesReceived",
+        )))
+        .response_json(
+            409,
+            "It follows a repository, or is a service of the catalogue",
+            schema("Problem"),
+        )
+        .response_json(413, "They weigh too much", schema("Problem"))
+        .response_json(415, "Not a form", schema("Problem"))
+        .response_json(503, "This HOSTRIX does not receive files", schema("Problem")),
         ("PUT", "/v1/apps/:id/repository") => missing(invalid(ok(
             app_id(
                 op.summary("Connects a repository to an application")
@@ -9724,6 +9765,16 @@ fn status_app() -> Value {
 }
 
 /// What says the image of an application.
+fn app_files() -> Value {
+    json!({
+        "name": { "type": "string", "description": "What was sent: `shop.zip`." },
+        "commit": { "type": "string", "description": "What stands for their commit: `POST /v1/apps/{id}/deploy` takes it." },
+        "files": { "type": "integer", "minimum": 1 },
+        "bytes": { "type": "integer", "minimum": 0, "description": "What they weigh, packed." },
+        "sent_at": { "type": "string", "format": "date-time" }
+    })
+}
+
 fn app_image() -> Value {
     json!({
         "image": { "type": "string", "description": "As in a Dockerfile: `ghost:5`, `ghcr.io/acme/shop:1`." },

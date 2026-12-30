@@ -88,7 +88,7 @@ pub(crate) fn apps(d: &mut Dashboard, ui: &mut egui::Ui) {
     if apps.is_empty() {
         ui.label(t("No application yet."));
     }
-    if ui.button(t("Deploy a repository")).clicked() {
+    if ui.button(t("New application")).clicked() {
         d.open(Screen::Github);
         return;
     }

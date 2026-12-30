@@ -51,17 +51,17 @@ use models::{
     ClusterEnrollment, ClusterOrder, ClusterWork, CollectedEntry, ComplianceRule, CopiesOf,
     CreatedToken, DatabaseAddress, DatabaseBackups, DatabaseEngine, DatabaseSize, DatabaseUsage,
     Deploying, Deployment, Disk, Domain, DomainChecked, Download, Edge, Enrollment,
-    EnvironmentDetail, Exchanged, Execution, ExecutionQuery, Health, Incident, IncidentDetail,
-    IncidentQuery, Info, Installation, Installed, JoinNetwork, LogDestination, LogLine, LogQuery,
-    MachineConsole, MachineHost, MachineImage, MachineSize, MachineSnapshot, MachineUsage,
-    ManagedDatabase, Me, NetworkChange, NetworkChecked, NetworkWelcome, NewApp, NewDatabase,
-    NewDisk, NewInstallation, NewMachine, NewNetworkPeer, NewObjectKey, Node, ObjectKey,
-    ObjectLink, ObjectQuery, Organization, Plugin, PluginOffer, PluginRevocation, Plugins,
-    PrivateNetwork, ProjectVariables, ProjectVariablesChanged, ProvenanceKey, Purge, Purged,
-    QuorumState, QuorumTicket, Recovery, RecoveryOverview, Region, Release, Restarting, Restorable,
-    RollingBack, RotatedKey, Scale, SecurityIncident, ServerKey, ServiceAccount, SignedIn,
-    StartExecution, Status, Token, TokenLimits, Triggers, Trust, Updates, Uplink, Variables,
-    VariablesChange, VariablesChanged, VirtualMachine, Volumes, VulnerabilityCount,
+    EnvironmentDetail, Exchanged, Execution, ExecutionQuery, FilesReceived, Health, Incident,
+    IncidentDetail, IncidentQuery, Info, Installation, Installed, JoinNetwork, LogDestination,
+    LogLine, LogQuery, MachineConsole, MachineHost, MachineImage, MachineSize, MachineSnapshot,
+    MachineUsage, ManagedDatabase, Me, NetworkChange, NetworkChecked, NetworkWelcome, NewApp,
+    NewDatabase, NewDisk, NewInstallation, NewMachine, NewNetworkPeer, NewObjectKey, Node,
+    ObjectKey, ObjectLink, ObjectQuery, Organization, Plugin, PluginOffer, PluginRevocation,
+    Plugins, PrivateNetwork, ProjectVariables, ProjectVariablesChanged, ProvenanceKey, Purge,
+    Purged, QuorumState, QuorumTicket, Recovery, RecoveryOverview, Region, Release, Restarting,
+    Restorable, RollingBack, RotatedKey, Scale, SecurityIncident, ServerKey, ServiceAccount,
+    SignedIn, StartExecution, Status, Token, TokenLimits, Triggers, Trust, Updates, Uplink,
+    Variables, VariablesChange, VariablesChanged, VirtualMachine, Volumes, VulnerabilityCount,
     VulnerabilityWaiver, WholeExecution, WholeInstallation,
 };
 
@@ -315,6 +315,19 @@ impl Client {
         query: &[(&str, String)],
         body: Option<&B>,
     ) -> Result<String> {
+        let mut request = self.request_to(method, path, query)?;
+        if let Some(body) = body {
+            request = request.json(body);
+        }
+        Self::answered(request).await
+    }
+
+    fn request_to(
+        &self,
+        method: Method,
+        path: &[&str],
+        query: &[(&str, String)],
+    ) -> Result<reqwest::RequestBuilder> {
         // A name that is no name would lead to another route.
         if let Some(odd) = path.iter().find(|part| matches!(**part, "" | "." | "..")) {
             return Err(Error::Address(format!("`{odd}` names nothing")));
@@ -323,9 +336,10 @@ impl Client {
         if let Some(token) = &self.token {
             request = request.bearer_auth(token);
         }
-        if let Some(body) = body {
-            request = request.json(body);
-        }
+        Ok(request)
+    }
+
+    async fn answered(request: reqwest::RequestBuilder) -> Result<String> {
         let response = request
             .send()
             .await
@@ -852,6 +866,25 @@ impl Client {
     pub async fn set_image(&self, app: &str, image: &AppImage) -> Result<App> {
         self.call(Method::PUT, &["v1", "apps", app, "image"], &[], Some(image))
             .await
+    }
+
+    /// Sends the files of an application that has no repository, as an archive
+    /// (`.zip`, `.tar.gz`) or as one page: it is deployed from them after that,
+    /// and nothing is deployed yet.
+    pub async fn send_files(
+        &self,
+        app: &str,
+        name: &str,
+        content: Vec<u8>,
+    ) -> Result<FilesReceived> {
+        let file = reqwest::multipart::Part::bytes(content).file_name(name.to_owned());
+        let request = self
+            .request_to(Method::POST, &["v1", "files", app], &[])?
+            // A slow line has the time it needs.
+            .timeout(Duration::from_secs(3600))
+            .multipart(reqwest::multipart::Form::new().part("file", file));
+        let text = Self::answered(request).await?;
+        serde_json::from_str(&text).map_err(|e| Error::Decode(e.to_string()))
     }
 
     /// Changes an application.

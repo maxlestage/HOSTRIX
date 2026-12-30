@@ -787,6 +787,7 @@ impl AppStore<'_> {
                         .execute(tx)
                         .await?;
                     AppImage::delete_by_key(tx, id).await?;
+                    AppFiles::delete_by_key(tx, id).await?;
                     AppEdition::delete_many()
                         .filter(AppEdition::APP.eq(id))
                         .execute(tx)

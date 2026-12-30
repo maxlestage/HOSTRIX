@@ -353,6 +353,8 @@ impl Dashboard {
             Key::AppCreated(name) => {
                 if self.refused(answer) {
                     self.github_form.sending = false;
+                    self.files_form.sending = false;
+                    self.files_form.to = None;
                     if let Some(new) = &mut self.github_form.new_app {
                         new.sending = false;
                     }
@@ -360,6 +362,11 @@ impl Dashboard {
                 }
                 self.github_form.new_app = None;
                 self.github_form.sending = false;
+                if self.files_form.to.as_ref() == Some(&name) {
+                    self.files_form.to = None;
+                    self.send_files(&name);
+                    return;
+                }
                 self.image_form = crate::images::ImageForm::default();
                 self.ask(
                     Key::FirstDeployment(name.clone()),
@@ -488,6 +495,7 @@ fn by_address(d: &mut Dashboard, ui: &mut egui::Ui) {
         d.look_at_address();
     }
     if !d.github_form.unread {
+        crate::files::part(d, ui);
         crate::images::part(d, ui);
     }
     // Only who manages the installation is told of them, and may give one.

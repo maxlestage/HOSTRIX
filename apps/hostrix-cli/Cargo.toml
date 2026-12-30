@@ -25,13 +25,16 @@ async-trait = { workspace = true }
 chrono = { workspace = true }
 clap = { workspace = true }
 clap_complete = { workspace = true }
+flate2 = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+tar = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true }
 toml = { workspace = true }
 
 [dev-dependencies]
+hostrix-artifacts = { workspace = true }
 hostrix-testkit = { workspace = true }
 hostrix-api = { workspace = true }
 hostrix-auth = { workspace = true }

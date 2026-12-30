@@ -160,6 +160,10 @@ async fn world_with(setup: impl FnOnce(&mut Deployer, &Instances)) -> World {
         probe: Arc::new(hostrix_dependency::choice::FixedProbe(python_server())),
         engine: None,
         registries: None,
+        sent: hostrix_artifacts::sent::Sent::new(ArtifactStore::new(
+            root.join("sent"),
+            Arc::new(SystemClock),
+        )),
         proxy: None,
         turns: Arc::default(),
         secrets: None,
@@ -690,6 +694,10 @@ mod modes {
             probe: Arc::new(FixedProbe(server(true, true))),
             engine: Some(engine.clone()),
             registries: None,
+            sent: hostrix_artifacts::sent::Sent::new(ArtifactStore::new(
+                root.join("sent"),
+                Arc::new(SystemClock),
+            )),
             proxy: None,
             turns: Arc::default(),
             secrets: None,
@@ -818,6 +826,77 @@ mod modes {
         assert!(*deploy && !commits.contains(commit));
         engine.publish("ghost:5", new, Declared::default());
         assert_eq!(deployer.look_at_images().await.unwrap(), 0);
+    }
+
+    /// Files sent are deployed, without a repository; going back, what they
+    /// were.
+    #[tokio::test]
+    async fn what_was_sent_is_deployed() {
+        use hostrix_database::models::AppFiles;
+
+        let (_origin, _dir, _engine, stores, app, mut deployer, listener, _, instances) =
+            container_world(&[("README.md", "")], None).await;
+        drop(listener);
+        let port = two_ports().await;
+        deployer.node = Arc::new(node::LocalNode::new(
+            instances.clone(),
+            Ports::with_probe(port..=port + 1, |_| true).unwrap(),
+        ));
+        let mut record = stores.apps().get(app).await.unwrap();
+        record.repository = None;
+        stores.apps().update(record.clone()).await.unwrap();
+        let installations = stores.installations();
+        let send = async |greeting: &str| {
+            let dir = deployer.sent.incoming().unwrap();
+            let mut files = Vec::new();
+            for (name, text) in [
+                ("Dockerfile", "FROM scratch\nEXPOSE 80\n"),
+                ("hostrix.toml", "[app]\nmode = \"container\"\n"),
+                ("greeting", greeting),
+            ] {
+                std::fs::write(dir.join(name), text).unwrap();
+                files.push((name.to_owned(), dir.join(name)));
+            }
+            let arrived = deployer.sent.keep(app, dir, files).await.unwrap();
+            let files = AppFiles {
+                app,
+                sha256: arrived.stored.sha256,
+                commit: String::new(),
+                name: "shop.zip".into(),
+                files: 3,
+                bytes: 1,
+                sent_by: None,
+                updated_at: stores.now(),
+            };
+            installations.set_files(files).await.unwrap().commit
+        };
+        let first = send("one").await;
+        assert!(installations.deployable(&record).await.is_ok());
+        let deployed = async |commit: Option<&str>| {
+            let done = deployer.deploy_requested(app, "production", commit).await;
+            let release = stores.releases().get(done.unwrap().release).await.unwrap();
+            stores.builds().get(release.build).await.unwrap().commit
+        };
+        assert_eq!(deployed(None).await, first);
+        let second = send("two").await;
+        assert_ne!(first, second);
+        let in_use = installations.files_in_use(app).await.unwrap();
+        assert_eq!(in_use.len(), 2, "what runs, and what was sent last");
+        assert_eq!(deployed(None).await, second);
+        assert_eq!(deployed(Some(&first)).await, first);
+        // Sent again, it is the same.
+        assert_eq!(send("two").await, second);
+
+        // Too old, its files are gone: said as it is.
+        for n in 0..hostrix_artifacts::sent::KEPT {
+            send(&n.to_string()).await;
+        }
+        deployed(None).await;
+        let gone = deployer.deploy_requested(app, "production", Some(&second));
+        let gone = gone.await.unwrap_err().to_string();
+        assert!(gone.contains("send them again"), "{gone}");
+        deployer.retire_app(app).await.unwrap();
+        assert!(deployer.sent.store().list(app).await.unwrap().is_empty());
     }
 
     #[tokio::test]

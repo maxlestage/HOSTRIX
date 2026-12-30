@@ -33,6 +33,11 @@ struct Fake {
     /// What it answers once asked to show them, and the key it was given.
     asked_to_show: Mutex<(Option<Here>, Option<String>)>,
     opened: Mutex<Option<String>>,
+    /// The files chosen, and whether some can be.
+    chosen: Mutex<Option<crate::files::Chosen>>,
+    choosing: Mutex<crate::files::Choosing>,
+    /// Where touching chooses them.
+    choose_at: Mutex<Option<egui::Rect>>,
 }
 
 impl Fake {
@@ -168,6 +173,27 @@ impl Platform for Fake {
         } else {
             answer
         });
+    }
+
+    fn choosing(&self) -> crate::files::Choosing {
+        *self.choosing.lock().unwrap()
+    }
+
+    fn choose_at(&self, place: Option<(egui::Rect, &'static str)>) {
+        *self.choose_at.lock().unwrap() = place.map(|(place, _)| place);
+    }
+
+    fn chosen(&self) -> Option<crate::files::Chosen> {
+        self.chosen.lock().unwrap().clone()
+    }
+
+    fn forget_chosen(&self) {
+        *self.chosen.lock().unwrap() = None;
+    }
+
+    fn send_chosen(&self, call: Call, done: Done) {
+        assert!(self.chosen.lock().unwrap().is_some());
+        self.call(call, done);
     }
 
     fn live(&self, path: &str, on: OnLive) {
@@ -756,6 +782,100 @@ fn last_call(fake: &Fake, path_start: &str) -> Call {
         .find(|c| c.path.starts_with(path_start))
         .cloned()
         .unwrap_or_else(|| panic!("{path_start} was not asked"))
+}
+
+#[test]
+fn an_application_is_the_files_of_this_device() {
+    use crate::files::{Choosing, Chosen};
+
+    let fake = server();
+    let (mut d, ctx) = on_shop(&fake);
+    let archive = |name: &str| {
+        Some(Chosen {
+            names: vec![name.to_owned()],
+            bytes: 2_621_440,
+        })
+    };
+    let fits_all = |d: &mut Dashboard| {
+        for lang in Lang::ALL {
+            d.set_lang(lang);
+            frame_at(&ctx, d, 320.0);
+            let used = frame_at(&ctx, d, 320.0);
+            assert!(used.max.x <= 320.5, "{lang:?}: {used:?}");
+        }
+        d.set_lang(Lang::En);
+    };
+    // A new one: made, then sent, then deployed.
+    let none = serde_json::json!({ "connected": false, "app": null, "install_url": null,
+        "obstacle": null, "from": null });
+    fake.ok("/v1/github", none);
+    fake.ok("/v1/repositories/servers", serde_json::json!([]));
+    *fake.choosing.lock().unwrap() = Choosing::Touch;
+    d.open(Screen::Github);
+    fits_all(&mut d);
+    *fake.chosen.lock().unwrap() = archive("My_Shop-main.zip");
+    fits_all(&mut d);
+    fake.ok("/v1/apps", serde_json::json!({}));
+    let received = serde_json::json!({ "files": 12, "bytes": 2_600_000,
+        "left_out": [".env", "node_modules"] });
+    fake.ok("/v1/files/my-shop", received);
+    let deploy = "/v1/apps/my-shop/environments/production/deploy";
+    fake.ok(deploy, serde_json::json!({}));
+    d.create_app_of_files();
+    assert!(d.files_form.sending);
+    for _ in 0..4 {
+        frame_at(&ctx, &mut d, 320.0);
+    }
+    assert_eq!(
+        sent_to(&fake, "POST", "/v1/apps"),
+        [serde_json::json!({ "name": "my-shop" })]
+    );
+    let asked = fake.paths();
+    let at = |path: &str| asked.iter().position(|one| one == path);
+    let (made, sent) = (at("/v1/apps"), at("/v1/files/my-shop"));
+    let deployed = at(deploy);
+    assert!(
+        made < sent && sent < deployed && made.is_some(),
+        "{asked:?}"
+    );
+    assert!(!d.files_form.sending && fake.chosen.lock().unwrap().is_none());
+    assert_eq!(d.screen, Screen::App("my-shop".into()));
+    let (good, said) = d.said.clone().unwrap();
+    assert!(good && said.contains(".env, node_modules"), "{said}");
+
+    // Others, for one that is there.
+    let shop = serde_json::json!({
+        "id": "app_1", "name": "shop", "repository": null, "branch": "main", "mode": null,
+        "environments": [{ "name": "production" }], "domains": [],
+        "files": { "name": "shop.zip", "commit": "a".repeat(40), "files": 12, "bytes": 2_600_000,
+            "sent_at": "2026-12-28T10:00:00Z" }
+    });
+    fits("AppFiles", &shop["files"]);
+    fake.ok("/v1/apps/shop", shop);
+    d.open(Screen::App("shop".into()));
+    frame_at(&ctx, &mut d, 320.0);
+    d.open_tab(AppTab::Settings);
+    fits_all(&mut d);
+    assert!(fake.choose_at.lock().unwrap().is_some());
+    *fake.chosen.lock().unwrap() = archive("shop.tar.gz");
+    // Refused: they stay chosen, to try again.
+    let refused = serde_json::json!({ "detail": "it holds nothing" }).to_string();
+    fake.answer(
+        "/v1/files/shop",
+        Err(Failure {
+            status: 400,
+            message: refused,
+        }),
+    );
+    d.send_files("shop");
+    fits_all(&mut d);
+    assert!(!d.files_form.sending && fake.chosen.lock().unwrap().is_some());
+    assert_eq!(d.said, Some((false, "it holds nothing".to_owned())));
+    d.open(Screen::Apps);
+    frame_at(&ctx, &mut d, 320.0);
+    // Nothing is left that chooses on another page.
+    assert!(fake.choose_at.lock().unwrap().is_none());
+    assert!(fake.chosen.lock().unwrap().is_none());
 }
 
 #[test]
@@ -1900,6 +2020,7 @@ fn every_text_has_its_french_and_its_spanish() {
         include_str!("databases.rs"),
         include_str!("regions.rs"),
         include_str!("registries.rs"),
+        include_str!("files.rs"),
         include_str!("images.rs"),
         include_str!("status_pages.rs"),
         include_str!("services.rs"),

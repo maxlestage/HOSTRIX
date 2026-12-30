@@ -11,6 +11,7 @@ hostrix login https://hostrix.example.com   # demande l'adresse e-mail et le mot
 hostrix apps
 hostrix create shop --repository you/shop --branch main
 hostrix create blog --image ghost:5           # une image déjà construite, sans dépôt; `hostrix image blog ghost:6`
+hostrix send shop --create                  # ce dossier, sans dépôt; `hostrix send shop site.zip`
 hostrix deploy shop --wait                  # sort avec 1 si le déploiement échoue
 hostrix logs shop -f --grep error
 hostrix rollback shop

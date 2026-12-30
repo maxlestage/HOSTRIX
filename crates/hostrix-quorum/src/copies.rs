@@ -1,4 +1,4 @@
-//! The artifacts of the builds: too large for the log of the quorum, the
+//! The artifacts of the builds and the files sent for the applications: too large for the log of the quorum, the
 //! servers that wait copy them from the one that leads, a few seconds after
 //! they are made. Each is checked against its digest before it is kept.
 //!
@@ -80,8 +80,34 @@ impl Shelf {
     }
 }
 
+/// What is copied from the server that leads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum What {
+    /// The artifacts of the builds.
+    Artifacts,
+    /// The files sent for the applications without a repository.
+    Sent,
+}
+
+impl What {
+    fn list(self) -> Request {
+        match self {
+            What::Artifacts => Request::Artifacts,
+            What::Sent => Request::Sent,
+        }
+    }
+
+    fn piece(self, app: AppId, build: BuildId, at: u64) -> Request {
+        match self {
+            What::Artifacts => Request::Bundle { app, build, at },
+            What::Sent => Request::SentBundle { app, build, at },
+        }
+    }
+}
+
 /// The server that leads, as where the artifacts come from.
 struct Leader {
+    what: What,
     channel: Arc<dyn Channel>,
     id: u64,
     peer: Peer,
@@ -111,7 +137,7 @@ impl Leader {
     }
 
     async fn list(&self) -> HostrixResult<Vec<StoredArtifact>> {
-        match self.ask(Request::Artifacts).await? {
+        match self.ask(self.what.list()).await? {
             Reply::Artifacts(artifacts) => Ok(artifacts),
             _ => Err(self.astray()),
         }
@@ -133,7 +159,7 @@ impl ArtifactPeer for Leader {
         let mut file = tokio::fs::File::create(dest).await?;
         let mut at = 0;
         loop {
-            let request = Request::Bundle { app, build, at };
+            let request = self.what.piece(app, build, at);
             let Reply::Bundle { piece, last } = self.ask(request).await? else {
                 return Err(self.astray());
             };
@@ -147,15 +173,20 @@ impl ArtifactPeer for Leader {
     }
 }
 
-/// Gives `store` what the server `id` (`peer`), that leads, has: how many
+/// Gives `store` what (`what`) the server `id` (`peer`), that leads, has: how many
 /// artifacts came.
 pub(crate) async fn follow(
-    store: &ArtifactStore,
+    (what, store): (What, &ArtifactStore),
     channel: Arc<dyn Channel>,
     id: u64,
     peer: Peer,
 ) -> HostrixResult<usize> {
-    let leader = Arc::new(Leader { channel, id, peer });
+    let leader = Arc::new(Leader {
+        what,
+        channel,
+        id,
+        peer,
+    });
     let there = leader.list().await?;
     let here = store.every().await?;
     let mut came = 0;

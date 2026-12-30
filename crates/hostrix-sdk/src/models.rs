@@ -249,10 +249,38 @@ pub struct AppDetail {
     /// The image it is, when it has no repository.
     #[serde(default)]
     pub image: Option<AppImage>,
+    /// The files it is, when they were sent.
+    #[serde(default)]
+    pub files: Option<AppFiles>,
     /// Its environments.
     pub environments: Vec<Environment>,
     /// Its domains.
     pub domains: Vec<Domain>,
+}
+
+/// The files an application is deployed from, when they were sent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppFiles {
+    /// What was sent: `shop.zip`.
+    pub name: String,
+    /// What stands for their commit: a deployment takes it.
+    pub commit: String,
+    /// How many there are.
+    pub files: u64,
+    /// What they weigh, packed.
+    pub bytes: u64,
+    /// When they were sent.
+    pub sent_at: DateTime<Utc>,
+}
+
+/// What came of the files sent for an application.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FilesReceived {
+    /// The files.
+    #[serde(flatten)]
+    pub files: AppFiles,
+    /// The names that were not kept: `node_modules`, `.env`.
+    pub left_out: Vec<String>,
 }
 
 /// An image already built, that an application is.

@@ -69,6 +69,29 @@ pub fn place(base: &Path, relative: impl AsRef<Path>) -> Result<PathBuf> {
     Ok(place)
 }
 
+/// What is never of a project: of the computer it is written on, or made again
+/// by its build.
+const OF_THE_COMPUTER: &[&str] = &[
+    ".git",
+    ".hg",
+    ".svn",
+    ".DS_Store",
+    "__MACOSX",
+    "__pycache__",
+    ".venv",
+    "node_modules",
+    "Thumbs.db",
+    "desktop.ini",
+];
+
+/// Whether a file or a folder of this name is left out of a project that is
+/// sent: what is of the computer it comes from, and the files of secrets that a
+/// repository would not have (`.env`, `.env.local`).
+pub fn left_out(name: &str) -> bool {
+    let secret = name == ".env" || (name.starts_with(".env.") && name.ends_with("local"));
+    secret || OF_THE_COMPUTER.contains(&name)
+}
+
 /// Copies the folder `from` into `to` (made): its folders, its files, and its
 /// links as links. What is none of them (a pipe, a socket) is left out:
 /// reading one could wait for ever.

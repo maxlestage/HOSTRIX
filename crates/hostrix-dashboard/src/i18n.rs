@@ -1075,6 +1075,66 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
     ("Forget its token", "Oublier son jeton", "Olvidar su token"),
     ("user name", "nom d'utilisateur", "nombre de usuario"),
     (
+        "The files of this device",
+        "Les fichiers de cet appareil",
+        "Los archivos de este dispositivo",
+    ),
+    (
+        "Without a repository: a .zip or .tar.gz of the project, as GitHub or your computer makes it, or a page alone (.html). 100 MiB at most.",
+        "Sans dépôt : un .zip ou un .tar.gz du projet, tel que GitHub ou votre ordinateur le fait, ou une page seule (.html). 100 Mio au plus.",
+        "Sin repositorio: un .zip o un .tar.gz del proyecto, tal como lo hace GitHub o su ordenador, o una página sola (.html). 100 MiB como máximo.",
+    ),
+    (
+        "In a terminal: hostrix send",
+        "Dans un terminal : hostrix send",
+        "En una terminal: hostrix send",
+    ),
+    (
+        "Drop the archive on this window.",
+        "Déposez l'archive sur cette fenêtre.",
+        "Suelte el archivo en esta ventana.",
+    ),
+    (
+        "Choose the files",
+        "Choisir les fichiers",
+        "Elegir los archivos",
+    ),
+    (
+        "Sending the files…",
+        "Envoi des fichiers…",
+        "Enviando los archivos…",
+    ),
+    (
+        "Send and deploy",
+        "Envoyer et déployer",
+        "Enviar y desplegar",
+    ),
+    (
+        "Sent, but for {}: a secret goes in the secrets, the rest is made again.",
+        "Envoyé, sauf {} : un secret va dans les secrets, le reste est refait.",
+        "Enviado, salvo {}: un secreto va en los secretos, el resto se rehace.",
+    ),
+    (
+        "The files it is",
+        "Les fichiers dont elle est faite",
+        "Los archivos de los que está hecha",
+    ),
+    (
+        "Others replace them; going back, those of before are put online again.",
+        "D'autres les remplacent ; en revenant en arrière, ceux d'avant sont remis en ligne.",
+        "Otros los sustituyen; al volver atrás, los de antes vuelven a estar en línea.",
+    ),
+    (
+        "Nothing to deploy yet: send its files, or give its repository below.",
+        "Rien à déployer encore : envoyez ses fichiers, ou donnez son dépôt plus bas.",
+        "Nada que desplegar aún: envíe sus archivos, o dé su repositorio más abajo.",
+    ),
+    (
+        "{} · {} file(s) · {} · sent on {}",
+        "{} · {} fichier(s) · {} · envoyé le {}",
+        "{} · {} archivo(s) · {} · enviado el {}",
+    ),
+    (
         "An image already built",
         "Une image déjà construite",
         "Una imagen ya construida",
@@ -2169,6 +2229,11 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
         "Organización en GitHub (vacío: su propia cuenta)",
     ),
     ("Connect GitHub", "Relier GitHub", "Conectar GitHub"),
+    (
+        "New application",
+        "Nouvelle application",
+        "Nueva aplicación",
+    ),
     (
         "Deploy a repository",
         "Déployer un dépôt",

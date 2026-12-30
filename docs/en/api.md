@@ -295,6 +295,7 @@ exists or not.
 | `PUT /v1/apps/:id/repository` | manage_apps |
 | `DELETE /v1/apps/:id/repository` | manage_apps |
 | `PUT /v1/apps/:id/image` | manage_apps |
+| `POST /v1/files/:id` | manage_apps |
 | `GET /v1/apps/:id/releases` | view_apps |
 | `GET /v1/apps/:id/deployments` | view_apps |
 | `POST /v1/apps/:id/rollback` | deploy |

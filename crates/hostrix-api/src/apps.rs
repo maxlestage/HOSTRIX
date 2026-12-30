@@ -131,6 +131,8 @@ struct AppDetail {
     project: Option<String>,
     /// The image it is, when it has no repository.
     image: Option<crate::images::ImageView>,
+    /// The files it is, when they were sent.
+    files: Option<crate::files::FilesView>,
     environments: Vec<EnvironmentView>,
     domains: Vec<DomainView>,
 }
@@ -517,6 +519,7 @@ async fn get_app(req: Request) -> Result<Json<AppDetail>, ApiError> {
         organization,
         project,
         image: crate::images::of(&req, &app).await?,
+        files: crate::files::of(&req, &app).await?,
         environments: places,
         domains: domains
             .iter()

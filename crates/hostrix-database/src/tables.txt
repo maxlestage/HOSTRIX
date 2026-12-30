@@ -782,3 +782,11 @@
 59 status_pages.notice Text, or nothing
 59 status_pages.noticed_at TimestampTz, or nothing
 59 status_pages.updated_at TimestampTz
+60 app_files.app Uuid, key
+60 app_files.sha256 Text
+60 app_files.commit Text
+60 app_files.name Text
+60 app_files.files BigInt
+60 app_files.bytes BigInt
+60 app_files.sent_by Uuid, or nothing
+60 app_files.updated_at TimestampTz

@@ -20,6 +20,12 @@ impl Dashboard {
         self.send(method, path, body, move |answer| Message::Data(key, answer));
     }
 
+    /// Sends the files chosen here to `path`.
+    pub(crate) fn ask_with_files(&self, key: Key, path: String) {
+        let wrap = move |answer| Message::Data(key, answer);
+        self.send_with("POST", path, None, true, wrap);
+    }
+
     pub(crate) fn shown_app(&self) -> Option<String> {
         match &self.screen {
             Screen::App(name) => Some(name.clone()),

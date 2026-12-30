@@ -210,6 +210,21 @@ deploys from then on.
 - Connecting and forgetting take an administrator (`manage_settings`); `[github]`
   in `hostrix.toml` gives an App instead.
 
+### Your files, without a repository
+
+On the page **GitHub**, under **The files of this device**: choose a `.zip` or a
+`.tar.gz` of the project, or a page alone (`.html`), from a phone or a computer. In a
+terminal, `hostrix send shop --create` packs the folder it is in and sends it: what git
+ignores there stays.
+
+- The project is built as that of a repository. Others replace them, in the
+  **Settings** of the application or with `hostrix send shop`; going back puts online
+  again those of before (the last five are kept, and those that serve).
+- `.git`, `node_modules` and the files of secrets (`.env`) are left out, and it is said:
+  a secret goes in the [secrets](operations.md).
+- 100 MiB at most, 500 MiB once unpacked. They go in the backups of HOSTRIX.
+- Given a repository later, the application follows it instead.
+
 ### An image already built
 
 `ghost:5`, `ghcr.io/you/shop:1`…, without a repository: on the page **GitHub**,

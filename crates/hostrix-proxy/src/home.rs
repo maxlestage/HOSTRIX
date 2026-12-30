@@ -16,12 +16,22 @@ use hostrix_core::id::AppId;
 use http::header::{self, HeaderName, HeaderValue};
 use http::{Request, Response, StatusCode};
 
-use crate::{ACME_CHALLENGE, Body, HttpProxy, normalize_host, page, routes};
+use crate::{ACME_CHALLENGE, Body, HttpProxy, Limits, normalize_host, page, routes};
 
 const PROOF: HeaderName = HeaderName::from_static(hostrix_contracts::ports::PROXY_PROOF);
 
 /// How long a file has to arrive.
 const ARRIVING: Duration = Duration::from_secs(6 * 3600);
+
+/// Where the API receives the files of a project.
+const FILES: [&str; 2] = ["/v1/files/", "/api/v2/files/"];
+
+/// Who receives files has limits of its own, and answers once it has it all:
+/// those of the pages do not count.
+fn files_arrive(limits: &mut Limits) {
+    limits.max_body = u64::MAX;
+    limits.upstream_timeout = limits.upstream_timeout.max(ARRIVING);
+}
 
 /// Where HOSTRIX itself is.
 pub(crate) struct Home {
@@ -131,11 +141,10 @@ impl HttpProxy {
             Some(proof) => {
                 request.headers_mut().insert(PROOF, proof.clone());
             }
-            // They have their own limits, and answer once they have it all.
-            None => {
-                limits.max_body = u64::MAX;
-                limits.upstream_timeout = limits.upstream_timeout.max(ARRIVING);
-            }
+            None => files_arrive(&mut limits),
+        }
+        if FILES.iter().any(|path| path_and_query.starts_with(path)) {
+            files_arrive(&mut limits);
         }
         let asked = crate::Asked {
             host,

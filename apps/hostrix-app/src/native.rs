@@ -3,10 +3,11 @@
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
 use futures_util::StreamExt as _;
+use hostrix_dashboard::files::{Choosing, Chosen};
 use hostrix_dashboard::i18n::t;
 use hostrix_dashboard::{Answer, Call, Done, Failure, Live, OnLive, Platform};
 use rustls::pki_types::ServerName;
@@ -115,8 +116,25 @@ fn why(error: &dyn std::error::Error) -> String {
     last.to_string()
 }
 
+/// The name of the file at `path`.
+fn named(path: &Path) -> String {
+    let name = path.file_name().unwrap_or_default();
+    name.to_string_lossy().into_owned()
+}
+
 /// Sends `call` to `url`; `failed` is what is said when the network fails.
 async fn ask(client: &reqwest::Client, url: String, call: Call, failed: String) -> Answer {
+    ask_with(client, url, call, &[], failed).await
+}
+
+/// The same, with `files` as its body when there are any.
+async fn ask_with(
+    client: &reqwest::Client,
+    url: String,
+    call: Call,
+    files: &[PathBuf],
+    failed: String,
+) -> Answer {
     let method = reqwest::Method::from_bytes(call.method.as_bytes())
         .map_err(|error| Failure::network(error.to_string()))?;
     let lost = |error: reqwest::Error| Failure::network(format!("{failed} ({})", why(&error)));
@@ -130,6 +148,17 @@ async fn ask(client: &reqwest::Client, url: String, call: Call, failed: String) 
         request = request
             .header("content-type", "application/json")
             .body(body);
+    }
+    if !files.is_empty() {
+        let mut form = reqwest::multipart::Form::new();
+        for file in files {
+            let content = tokio::fs::read(file).await;
+            let content = content.map_err(|error| Failure::network(error.to_string()))?;
+            let part = reqwest::multipart::Part::bytes(content).file_name(named(file));
+            form = form.part("file", part);
+        }
+        // A slow line has the time it needs.
+        request = request.timeout(Duration::from_secs(3600)).multipart(form);
     }
     let mut response = request.send().await.map_err(lost)?;
     let status = response.status();
@@ -215,6 +244,8 @@ pub struct Native {
     pub ctx: egui::Context,
     /// The live stream, stopped with the dashboard or for another.
     stream: Mutex<Option<tokio::task::AbortHandle>>,
+    /// The files dropped on the window.
+    files: Mutex<Vec<PathBuf>>,
 }
 
 impl Drop for Native {
@@ -231,6 +262,43 @@ impl Platform for Native {
         let failed = t("the network failed").to_owned();
         self.machine.runtime.spawn(async move {
             done(ask(&client, url, call, failed).await);
+            ctx.request_repaint();
+        });
+    }
+
+    fn choosing(&self) -> Choosing {
+        Choosing::Drop
+    }
+
+    fn dropped(&self, files: Vec<egui::DroppedFileHandle>) {
+        // A folder is not an archive.
+        let files = files.into_iter().map(|file| file.path().to_owned());
+        *self.held() = files.filter(|path| path.is_file()).collect();
+    }
+
+    fn chosen(&self) -> Option<Chosen> {
+        let files = self.held();
+        let chosen = Chosen {
+            names: files.iter().map(|path| named(path)).collect(),
+            bytes: files
+                .iter()
+                .filter_map(|path| Some(path.metadata().ok()?.len()))
+                .sum(),
+        };
+        (!files.is_empty()).then_some(chosen)
+    }
+
+    fn forget_chosen(&self) {
+        self.held().clear();
+    }
+
+    fn send_chosen(&self, call: Call, done: Done) {
+        let (client, ctx) = (self.machine.client.clone(), self.ctx.clone());
+        let url = format!("{}{}", self.server, call.path);
+        let failed = t("the network failed").to_owned();
+        let files = self.held().clone();
+        self.machine.runtime.spawn(async move {
+            done(ask_with(&client, url, call, &files, failed).await);
             ctx.request_repaint();
         });
     }
@@ -324,7 +392,12 @@ impl Native {
             server,
             ctx,
             stream: Mutex::new(None),
+            files: Mutex::default(),
         }
+    }
+
+    fn held(&self) -> MutexGuard<'_, Vec<PathBuf>> {
+        self.files.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn stream_is(&self, new: Option<tokio::task::AbortHandle>) {

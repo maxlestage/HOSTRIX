@@ -51,7 +51,7 @@ use hostrix_auth::Auth;
 use hostrix_contracts::prelude::*;
 use hostrix_database::stores::Stores;
 use hostrix_events::EventBus;
-use paquets::securite::prelude::{BodyLimit, Quota, RateLimit};
+use paquets::securite::prelude::{BodyLimit, ContentTypeGuard, Quota, RateLimit};
 use paquets::securite::{ClientIp, ClientIpSource, ShieldBuilder, waf::Waf};
 use paquets::vitesse::problem::Problem;
 use paquets::vitesse::{
@@ -94,6 +94,7 @@ pub mod edge;
 pub mod environments;
 pub mod events;
 pub mod executions;
+pub mod files;
 pub mod github;
 pub mod hooks;
 pub mod identities;
@@ -1983,6 +1984,11 @@ pub const ROUTES: &[RouteSpec] = &[
         "/v1/apps/:id/image",
         Access::Needs(Permission::ManageApps),
     ),
+    route(
+        "POST",
+        "/v1/files/:id",
+        Access::Needs(Permission::ManageApps),
+    ),
 ];
 
 /// What the handlers share.
@@ -2020,6 +2026,8 @@ pub struct ApiState {
     pub repositories: Option<repositories::Repositories>,
     /// The accounts that read private images.
     pub registries: Option<Arc<dyn registries::Accounts>>,
+    /// The files sent for the applications that have no repository.
+    pub sent: Option<hostrix_artifacts::sent::Sent>,
     /// The App made from the dashboard, unless the configuration has one.
     pub github_link: Option<Arc<hostrix_github::Link>>,
     /// The secret that signs the webhooks of the App of the configuration.
@@ -2164,6 +2172,7 @@ impl ApiState {
             github_link: None,
             repositories: None,
             registries: None,
+            sent: None,
             webhook_secret: None,
             sign_on: Default::default(),
             providers: None,
@@ -2550,9 +2559,18 @@ pub fn app(state: ApiState) -> App {
             .guard(RateLimit::new(Quota::per_second(per_second).burst(burst)))
             // Random, the key of a WebSocket may look like an attack.
             .guard(Waf::new().skip_headers(["sec-websocket-key"]))
-            // A push to GitHub can weigh up to 25 MiB; the rest stays small.
+            // JSON, but for the files of a project: their route checks theirs.
+            .guard(
+                ContentTypeGuard::json()
+                    .skip("/v1/files/")
+                    .skip("/api/v2/files/"),
+            )
+            // A push to GitHub can weigh up to 25 MiB, the files of a project more;
+            // the rest stays small.
             .guard(
                 BodyLimit::new(1024 * 1024)
+                    .route("/v1/files/", hostrix_artifacts::sent::LARGEST)
+                    .route("/api/v2/files/", hostrix_artifacts::sent::LARGEST)
                     .route("/v1/webhooks/", hostrix_webhooks::MAX_BODY_BYTES as u64)
                     .route("/api/v2/webhooks/", hostrix_webhooks::MAX_BODY_BYTES as u64),
             )
@@ -2651,6 +2669,7 @@ pub fn app(state: ApiState) -> App {
     github::routes(&mut app);
     repositories::routes(&mut app);
     registries::routes(&mut app);
+    files::routes(&mut app);
     images::routes(&mut app);
     openapi::serve(&mut app);
     app.fallback(not_found);

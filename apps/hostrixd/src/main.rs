@@ -1376,9 +1376,13 @@ fn deployer(
         artifacts,
         node: Arc::new(node.clone()),
         events: events.clone(),
-        clock,
+        clock: Arc::clone(&clock),
         default_grace: std::time::Duration::from_secs(60),
         probe: Arc::new(hostrix_dependency::choice::SystemProbe),
+        sent: hostrix_artifacts::sent::Sent::new(hostrix_artifacts::ArtifactStore::new(
+            paths.sent(),
+            Arc::clone(&clock),
+        )),
         registries: match &engine {
             Some(_) => Some(Arc::new(hostrix_container::registries::Registries::open(
                 &paths.secrets(),
@@ -3754,6 +3758,7 @@ async fn run(
         });
     }
     let registries = registries::accounts(&deployer);
+    let sent = deployer.sent.clone();
     tokio::spawn(deployer.follow(&events));
     // What hostrix-agent asks before it replaces hostrixd.
     let mut rollout = hostrix_nodes::rollout::Rollout::new(
@@ -3784,6 +3789,7 @@ async fn run(
         readers,
     });
     api_state.registries = registries;
+    api_state.sent = Some(sent);
     api_state.github_link = github_link.map(Arc::new);
     if let Some(link) = api_state.github_link.clone() {
         let (data, clock) = (config.paths.data_dir.clone(), Arc::clone(&clock));

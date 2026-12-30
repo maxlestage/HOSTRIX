@@ -43,6 +43,7 @@ pub mod disks;
 pub mod edge;
 pub mod executions;
 pub mod extensions;
+pub mod files;
 pub mod github;
 pub mod gone;
 pub mod i18n;
@@ -208,6 +209,26 @@ pub trait Platform: Send + Sync {
     }
     /// Gives `text` as a file, `name`, to who looks.
     fn save(&self, _name: &str, _text: &str) {}
+    /// How files are chosen here.
+    fn choosing(&self) -> files::Choosing {
+        files::Choosing::Not
+    }
+    /// Touching `place` chooses files, until the next time; `None`: nothing
+    /// does. The place is said in words too, for who does not see it.
+    fn choose_at(&self, _place: Option<(egui::Rect, &'static str)>) {}
+    /// Those chosen.
+    fn chosen(&self) -> Option<files::Chosen> {
+        None
+    }
+    /// They were dropped on the window.
+    fn dropped(&self, _files: Vec<egui::DroppedFileHandle>) {}
+    /// None is chosen any more.
+    fn forget_chosen(&self) {}
+    /// Sends `call` with the files chosen as its body, then calls `done` with
+    /// the answer.
+    fn send_chosen(&self, _call: Call, done: Done) {
+        done(Err(Failure::network("no file")));
+    }
     /// Leaves for `url`, where one signs in with a provider; the tab keeps
     /// `ticket` for the way back.
     fn leave(&self, _url: &str, _ticket: &str) {}
@@ -596,6 +617,8 @@ pub(crate) enum Key {
     GithubFinished,
     GithubForgotten,
     AppCreated(String),
+    /// The files of an application, sent.
+    FilesSent(String),
     FirstDeployment(String),
     /// One application of an action on several: the action, the name.
     Grouped(&'static str, String),
@@ -774,6 +797,10 @@ pub struct Dashboard {
     pub secret_form: (String, String),
     /// The image of a new application.
     pub image_form: images::ImageForm,
+    /// What is being done with the files of this device.
+    pub files_form: files::FilesForm,
+    /// Where touching the screen chooses files, as drawn last.
+    pub(crate) choose_at: Option<(egui::Rect, &'static str)>,
     /// The accounts of the registries.
     pub registry_form: registries::RegistryForm,
     /// Those of the whole project of the application are shown.
@@ -1055,6 +1082,8 @@ impl Dashboard {
             domain_env: "production".to_owned(),
             secret_form: (String::new(), String::new()),
             image_form: images::ImageForm::default(),
+            files_form: files::FilesForm::default(),
+            choose_at: None,
             registry_form: registries::RegistryForm::default(),
             secrets_of_project: false,
             variables: Load::NotAsked,
@@ -1101,6 +1130,18 @@ impl Dashboard {
         body: Option<String>,
         wrap: impl FnOnce(Answer) -> Message + Send + 'static,
     ) {
+        self.send_with(method, path, body, false, wrap);
+    }
+
+    /// The same; with the files chosen here when `files`.
+    fn send_with(
+        &self,
+        method: &'static str,
+        path: String,
+        body: Option<String>,
+        files: bool,
+        wrap: impl FnOnce(Answer) -> Message + Send + 'static,
+    ) {
         let inbox = Arc::clone(&self.inbox);
         let (asked, wrap) = (path.clone(), Box::new(wrap));
         let done = move |answer| {
@@ -1118,7 +1159,10 @@ impl Dashboard {
             body,
             token: self.token.clone(),
         };
-        self.platform.call(call, Box::new(done));
+        match files {
+            true => self.platform.send_chosen(call, Box::new(done)),
+            false => self.platform.call(call, Box::new(done)),
+        }
     }
 
     /// Asks `/v1/info` (again).
@@ -1297,6 +1341,8 @@ impl Dashboard {
         self.variable_form = variables::VariableForm::default();
         self.secrets = Load::NotAsked;
         self.image_form = images::ImageForm::default();
+        self.files_form = files::FilesForm::default();
+        self.platform.forget_chosen();
         self.registry_form = registries::RegistryForm::default();
         self.secret_form = (String::new(), String::new());
         self.users = Load::NotAsked;
@@ -1354,6 +1400,7 @@ impl Dashboard {
         if self.screen != screen {
             // Shown once: not again from another page.
             self.managing.given = None;
+            self.leave_files();
         }
         match &screen {
             Screen::Overview => {
@@ -1780,7 +1827,13 @@ impl Dashboard {
             .layer_painter(egui::LayerId::background())
             .rect_filled(screen, 0.0, ui::background());
         self.tick();
+        self.choose_at = None;
+        let dropped = ui.input_mut(|input| std::mem::take(&mut input.raw.dropped_files));
+        if !dropped.is_empty() {
+            self.platform.dropped(dropped);
+        }
         ui::draw(self, ui);
+        self.platform.choose_at(self.choose_at);
         self.leave_field(ui.ctx());
         if self.waiting() {
             // Answers come outside of a frame.
@@ -1811,6 +1864,7 @@ impl Dashboard {
 
     fn waiting(&self) -> bool {
         self.form.sending
+            || self.files_form.sending
             || matches!(self.info, Load::Loading)
             || matches!(self.status, Load::Loading)
             || matches!(self.apps, Load::Loading)

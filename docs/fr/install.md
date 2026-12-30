@@ -216,6 +216,21 @@ branche déploie ensuite.
 - Il faut un administrateur (`manage_settings`) pour relier ou oublier ;
   `[github]` dans `hostrix.toml` donne une App à la place.
 
+### Vos fichiers, sans dépôt
+
+Sur la page **GitHub**, sous **Les fichiers de cet appareil** : choisissez un `.zip` ou un
+`.tar.gz` du projet, ou une page seule (`.html`), depuis un téléphone ou un ordinateur.
+Dans un terminal, `hostrix send shop --create` emballe le dossier où il se trouve et
+l'envoie : ce que git y ignore reste.
+
+- Le projet est construit comme celui d'un dépôt. D'autres les remplacent, dans les
+  **Réglages** de l'application ou avec `hostrix send shop` ; un retour en arrière remet en
+  ligne ceux d'avant (les cinq derniers sont gardés, et ceux qui servent).
+- `.git`, `node_modules` et les fichiers de secrets (`.env`) sont laissés de côté, et
+  c'est dit : un secret va dans les [secrets](operations.md).
+- 100 Mio au plus, 500 Mio une fois déballés. Ils vont dans les sauvegardes de HOSTRIX.
+- Si un dépôt lui est donné plus tard, l'application le suit à la place.
+
 ### Une image déjà construite
 
 `ghost:5`, `ghcr.io/vous/shop:1`…, sans dépôt : sur la page **GitHub**, sous **Une
