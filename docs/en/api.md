@@ -427,6 +427,7 @@ exists or not.
 | `GET /v1/organizations/:org/databases/:database/backups` | view_apps |
 | `POST /v1/organizations/:org/databases/:database/backups` | manage_apps |
 | `POST /v1/organizations/:org/databases/:database/restore` | delete_apps |
+| `POST /v1/organizations/:org/databases/:database/import` | manage_apps |
 | `POST /v1/organizations/:org/databases/:database/update` | manage_apps |
 | `PUT /v1/organizations/:org/databases/:database/standbys` | manage_apps |
 | `POST /v1/organizations/:org/databases/:database/switch` | manage_apps |

@@ -237,9 +237,9 @@ fn sizes(d: &mut Dashboard, ui: &mut egui::Ui, room: &Room) -> bool {
     ui.label(t("What they have, all together:"));
     ui.horizontal_wrapped(|ui| {
         ui.label(t("Memory, in GiB"));
-        ui.add(crate::ui::field(&mut typed.0).desired_width(48.0));
+        ui.add(crate::ui::field(&mut typed.0).desired_width(64.0));
         ui.label(t("Disk, in GiB"));
-        ui.add(crate::ui::field(&mut typed.1).desired_width(48.0));
+        ui.add(crate::ui::field(&mut typed.1).desired_width(64.0));
     });
     let there = fill(
         t("The server has {} GiB of memory, and {} GiB free on its disk."),

@@ -1417,6 +1417,12 @@ pub struct ManagedDatabase {
     /// The last time it was put back, or was to be.
     #[serde(default)]
     pub restored: Option<DatabaseRestored>,
+    /// Where the one is whose data is arriving.
+    #[serde(default)]
+    pub importing: Option<String>,
+    /// The last time it took what another one holds, or was to.
+    #[serde(default)]
+    pub imported: Option<DatabaseImported>,
     /// The later versions the server knows, the nearest first.
     #[serde(default)]
     pub newer: Vec<String>,
@@ -1485,6 +1491,21 @@ pub struct DatabaseRestored {
     /// When it was done.
     pub at: DateTime<Utc>,
     /// Why it was not: it is as it was before.
+    pub error: Option<String>,
+}
+
+/// How a database taking what another one holds went.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DatabaseImported {
+    /// Where the other one is.
+    pub from: String,
+    /// When it was done.
+    pub at: DateTime<Utc>,
+    /// How many tables arrived.
+    pub tables: u64,
+    /// The extensions the other one has, that this one does not know.
+    pub left_out: Vec<String>,
+    /// Why nothing arrived.
     pub error: Option<String>,
 }
 

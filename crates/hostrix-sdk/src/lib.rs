@@ -2312,6 +2312,20 @@ impl Client {
         self.get(&path, &[]).await
     }
 
+    /// Has a database, empty, take what the one at the address `from` holds,
+    /// hosted elsewhere: `postgresql://user:password@host:5432/name`.
+    pub async fn import_database(
+        &self,
+        organization: &str,
+        name: &str,
+        from: &str,
+    ) -> Result<ManagedDatabase> {
+        let path = ["v1", "organizations", organization, "databases", name];
+        let path = [&path[..], &["import"]].concat();
+        let body = serde_json::json!({ "from": from });
+        self.call(Method::POST, &path, &[], Some(&body)).await
+    }
+
     /// Gives a database a later version, or the newest of a series; none:
     /// the newest of its own.
     pub async fn update_database(

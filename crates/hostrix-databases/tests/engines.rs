@@ -16,6 +16,7 @@ use hostrix_container::{ContainerEngine, DOCKER_SOCKET, DockerEngine, Ran};
 use hostrix_contracts::cloud::{
     Capacity, CopySource as _, DatabaseHost, DatabaseStatus, Engine, ResourceId, ResourceState,
 };
+use hostrix_core::secret::Secret;
 use hostrix_databases::Ask;
 use hostrix_databases::server::{Server, ServerSettings};
 
@@ -750,5 +751,314 @@ async fn one_removed_while_it_is_backed_up_leaves_nothing() {
             removed.unwrap();
             assert!(!dir.path().join(format!("databases/{id}")).exists());
         }
+    }
+}
+
+/// Runs `docker` and answers what it says.
+fn docker_says(words: &[&str], input: &str) -> String {
+    let mut docker = std::process::Command::new("docker");
+    let mut docker = docker
+        .args(words)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut to = docker.stdin.take().unwrap();
+    to.write_all(input.as_bytes()).unwrap();
+    drop(to);
+    let ran = docker.wait_with_output().unwrap();
+    let said = String::from_utf8_lossy(&ran.stdout).into_owned();
+    assert!(ran.status.success(), "{words:?}: {ran:?}");
+    said.trim().to_owned()
+}
+
+/// A database that HOSTRIX does not keep, until it is dropped.
+struct Elsewhere(String);
+
+impl Drop for Elsewhere {
+    fn drop(&mut self) {
+        let mut docker = std::process::Command::new("docker");
+        let _ = docker.args(["rm", "-fv", &self.0]).output();
+    }
+}
+
+/// One takes what another holds, hosted elsewhere, to the last detail; and
+/// nothing at all when it does not go to its end.
+async fn takes_another(engine: Engine, docker: &Arc<DockerEngine>) {
+    const PASSWORD: &str = r##"p@ :"#\ %s'"##;
+    const WRITTEN: &str = "p%40%20:%22%23%5C%20%25s%27";
+    let version = hostrix_databases::catalog::version(engine, None).unwrap();
+    let image = hostrix_databases::catalog::image(engine, &version).unwrap();
+    let (scheme, port, variables, folder) = match engine {
+        Engine::Postgresql => (
+            "postgres",
+            5432,
+            ["POSTGRES_PASSWORD", "POSTGRES_USER", "POSTGRES_DB"],
+            "/var/lib/postgresql",
+        ),
+        Engine::Mariadb => (
+            "mariadb",
+            3306,
+            ["MARIADB_ROOT_PASSWORD", "", "MARIADB_DATABASE"],
+            "/var/lib/mysql",
+        ),
+        _ => (
+            "mysql",
+            3306,
+            ["MYSQL_ROOT_PASSWORD", "", "MYSQL_DATABASE"],
+            "/var/lib/mysql",
+        ),
+    };
+    let user = if engine == Engine::Postgresql {
+        "the boss"
+    } else {
+        "root"
+    };
+    // The image of MySQL does not start with a quote in it: given after.
+    let first = if engine == Engine::Mysql {
+        "first"
+    } else {
+        PASSWORD
+    };
+    let name = format!("hostrix-elsewhere-{engine:?}").to_lowercase();
+    let there = Elsewhere(name.clone());
+    drop(Elsewhere(name.clone()));
+    let bridge = docker.bridge().await.unwrap().unwrap();
+    let published = format!("{bridge}::{port}");
+    let mut words = vec![
+        "run", "-d", "--name", &name, "-p", &published, "--tmpfs", folder,
+    ];
+    let said: Vec<String> = variables
+        .iter()
+        .zip([first, user, "old shop"])
+        .filter(|(name, _)| !name.is_empty())
+        .map(|(name, value)| format!("{name}={value}"))
+        .collect();
+    for one in &said {
+        words.extend(["-e", one]);
+    }
+    words.push(&image);
+    docker_says(&words, "");
+    let place = docker_says(&["port", &name, &port.to_string()], "");
+    let address = format!(
+        "{scheme}://{}:{WRITTEN}@{place}/old%20shop",
+        user.replace(' ', "%20")
+    );
+
+    let program = match engine {
+        Engine::Postgresql => {
+            "exec psql -XAtqv ON_ERROR_STOP=1 -h 127.0.0.1 -U 'the boss' -d 'old shop'"
+        }
+        Engine::Mariadb => "export MYSQL_PWD=\"$P\"; exec mariadb -h127.0.0.1 -uroot -N 'old shop'",
+        _ => "export MYSQL_PWD=\"$P\"; exec mysql -h127.0.0.1 -uroot -N 'old shop'",
+    };
+    let mut secrets = [format!("P={first}"), format!("PGPASSWORD={PASSWORD}")];
+    let speak = |secrets: &[String; 2], what: &str| {
+        docker_says(
+            &[
+                "exec",
+                "-i",
+                "-e",
+                &secrets[0],
+                "-e",
+                &secrets[1],
+                &name,
+                "bash",
+                "-c",
+                program,
+            ],
+            what,
+        )
+    };
+    // Once it answers over the network, it is as it will be.
+    let mut up = false;
+    for _ in 0..90 {
+        let mut tried = std::process::Command::new("docker");
+        let tried = tried
+            .args([
+                "exec",
+                "-e",
+                &secrets[0],
+                "-e",
+                &secrets[1],
+                &name,
+                "bash",
+                "-c",
+            ])
+            .arg(format!("echo 'SELECT 1;' | ({program})"))
+            .output()
+            .unwrap();
+        if tried.status.success() {
+            up = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    assert!(up, "{image} does not answer");
+    if engine == Engine::Mysql {
+        let password = PASSWORD.replace('\\', "\\\\").replace('\'', "\\'");
+        let all = ["%", "localhost"]
+            .map(|host| format!("ALTER USER root@'{host}' IDENTIFIED BY '{password}';"));
+        speak(&secrets, &all.concat());
+        secrets[0] = format!("P={PASSWORD}");
+    }
+    let speak_there = |what: &str| speak(&secrets, what);
+    let (made, asked, holds) = match engine {
+        Engine::Postgresql => (
+            "CREATE SCHEMA more; CREATE EXTENSION hstore SCHEMA more; CREATE EXTENSION citext;\n\
+             CREATE TABLE fruits (id serial PRIMARY KEY, name citext UNIQUE, more more.hstore, raw bytea);\n\
+             INSERT INTO fruits (name, more, raw) VALUES (E'Pêche\\n\\\\.\\n', 'a=>1', '\\x00ff');\n\
+             INSERT INTO fruits (name) SELECT 'fruit ' || g FROM generate_series(1, 5000) g;\n\
+             CREATE VIEW few AS SELECT name FROM fruits WHERE id < 3;\n\
+             CREATE ROLE reader; GRANT SELECT ON fruits TO reader;\n\
+             CREATE FUNCTION twice(a int) RETURNS int LANGUAGE sql AS 'SELECT a * 2';\n\
+             CREATE EVENT TRIGGER watch ON ddl_command_end EXECUTE FUNCTION suppress_redundant_updates_trigger();\n",
+            "SELECT (SELECT count(*) FROM fruits), (SELECT count(*) FROM few), twice(21), \
+             (SELECT md5(name::text || more::text || raw::text) FROM fruits WHERE id = 1);\n",
+            "INSERT INTO fruits (name) VALUES ('later') RETURNING id;\n",
+        ),
+        _ => (
+            "CREATE TABLE fruits (id int PRIMARY KEY AUTO_INCREMENT, name varchar(200), raw blob) CHARACTER SET utf8mb4;\n\
+             INSERT INTO fruits (name, raw) VALUES ('Pêche\\n DEFINER=`a`@`b` \\\\', x'00ff0a27');\n\
+             INSERT INTO fruits (name) SELECT CONCAT('fruit ', a.id) FROM fruits a, information_schema.COLUMNS LIMIT 500;\n\
+             CREATE DEFINER=`root`@`%` VIEW few AS SELECT name FROM fruits WHERE id < 3;\n\
+             DELIMITER //\n\
+             CREATE DEFINER=`root`@`%` TRIGGER named BEFORE INSERT ON fruits FOR EACH ROW BEGIN SET NEW.name = CONCAT('+', NEW.name); END//\n\
+             CREATE DEFINER=`root`@`%` FUNCTION twice(a int) RETURNS int DETERMINISTIC BEGIN RETURN a * 2; END//\n\
+             CREATE DEFINER=`root`@`%` EVENT often ON SCHEDULE EVERY 1 DAY DO BEGIN DELETE FROM fruits WHERE id < 0; END//\n\
+             DELIMITER ;\n",
+            "SELECT CONCAT_WS('|', (SELECT COUNT(*) FROM fruits), (SELECT COUNT(*) FROM few), twice(21), \
+             (SELECT SHA2(CONCAT(name, HEX(raw)), 256) FROM fruits WHERE id = 1), \
+             (SELECT COUNT(*) FROM information_schema.EVENTS WHERE EVENT_SCHEMA = DATABASE()));\n",
+            "INSERT INTO fruits (name) VALUES ('later'); SELECT name FROM fruits ORDER BY id DESC LIMIT 1;\n",
+        ),
+    };
+    let made = match engine {
+        // What makes one is a program of its own there.
+        Engine::Postgresql => made.replace(
+            "CREATE EVENT TRIGGER watch ON ddl_command_end EXECUTE FUNCTION suppress_redundant_updates_trigger();",
+            "CREATE FUNCTION seen() RETURNS event_trigger LANGUAGE plpgsql AS 'BEGIN END';\n\
+             CREATE EVENT TRIGGER watch ON ddl_command_end EXECUTE FUNCTION seen();",
+        ),
+        _ => made.to_owned(),
+    };
+    speak_there(&made);
+    let expected = speak_there(asked);
+    println!("{engine}: elsewhere at {place}: {expected}");
+
+    let dir = tempfile::tempdir().unwrap();
+    let server = named(dir.path(), docker, "-i", 32_220);
+    let world = World::new(dir.path(), Arc::clone(&server) as _, None).await;
+    let id = world.make("my-shop", engine).await;
+    settled(&world, id).await;
+    let shop = world.app("shop").await;
+    world
+        .ask(id, Ask::Give(shop, "ADDRESS".into()))
+        .await
+        .unwrap();
+    settled(&world, id).await;
+    let mine = world.secret(shop, "ADDRESS").await.unwrap();
+    let here = format!("{}-i", container(id));
+    let take = async |address: &str| {
+        let ask = Ask::Import(Secret::new(address.to_owned()));
+        world.ask(id, ask).await.unwrap();
+        settled(&world, id).await;
+        world.get(id).await.1.seen.imported.unwrap()
+    };
+
+    // Not with this password, nor of this name: it is said, and it is empty.
+    let wrong = take(&address.replace(WRITTEN, "wrong")).await;
+    println!("{engine}: {}", wrong.error.unwrap());
+    let wrong = take(&address.replace("old%20shop", "nowhere")).await;
+    println!("{engine}: {}", wrong.error.unwrap());
+    let began = std::time::Instant::now();
+    let done = take(&address).await;
+    println!("{engine}: {done:?} in {:?}", began.elapsed());
+    assert_eq!(done.error, None);
+    assert_eq!(
+        (done.arrived.tables, done.from),
+        (1, format!("{bridge}/old shop"))
+    );
+    let said = async |what: &str| {
+        let ran = speak_in(docker, &here, engine, &mine, what).await;
+        assert_eq!(ran.code, 0, "{ran:?}");
+        String::from_utf8_lossy(&ran.out).trim().to_owned()
+    };
+    assert_eq!(said(asked).await, expected);
+    // Who has it writes in it, after what there was.
+    let next = said(holds).await;
+    assert!(["5002", "+later"].contains(&next.as_str()), "{next}");
+    // Nothing of the way is left, and what is there is never written over.
+    let folder = dir.path().join(format!("databases/{id}"));
+    assert!(!folder.join("archive/origin").exists() && !folder.join("conf/origin.conf").exists());
+    let again = take(&address).await.error.unwrap();
+    assert!(again.contains("not empty"), "{again}");
+
+    // One that ends in the middle leaves nothing.
+    let other = world.make("other", engine).await;
+    settled(&world, other).await;
+    let there_is = |what: &str| {
+        let account = if engine == Engine::Postgresql {
+            "-dother"
+        } else {
+            "other"
+        };
+        let command = match engine {
+            Engine::Postgresql => vec!["psql", "-Atq", account],
+            Engine::Mariadb => vec![
+                "mariadb",
+                "--defaults-extra-file=/hostrix/conf/root.cnf",
+                "-N",
+                account,
+            ],
+            _ => vec![
+                "mysql",
+                "--defaults-extra-file=/hostrix/conf/root.cnf",
+                "-N",
+                account,
+            ],
+        };
+        let name = format!("{}-i", container(other));
+        docker_says(&[&["exec", "-i", &name][..], &command].concat(), what)
+    };
+    let about = dir.path().join(format!("databases/{other}/about.json"));
+    let mut said: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&about).unwrap()).unwrap();
+    if engine != Engine::Postgresql {
+        there_is("CREATE TABLE half (a int);\n");
+    }
+    said["import"] = serde_json::json!({ "nth": 1, "whole": false });
+    std::fs::write(&about, said.to_string()).unwrap();
+    settled(&world, other).await;
+    let left =
+        there_is("SELECT COUNT(*) FROM information_schema.tables WHERE table_name = 'half';\n");
+    assert_eq!(left, "0");
+    let one = world.get(other).await.0;
+    let ask = Ask::Import(Secret::new(address.clone()));
+    world
+        .databases
+        .ask("again", None, &one, None, ask)
+        .await
+        .unwrap();
+    settled(&world, other).await;
+    let done = world.get(other).await.1.seen.imported.unwrap();
+    assert_eq!((done.error, done.arrived.tables), (None, 1));
+    for id in [id, other] {
+        server.remove(id).await.unwrap();
+    }
+    drop(there);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn each_engine_takes_what_another_holds() {
+    if wanted().is_empty() {
+        println!("skipped: HOSTRIX_DATABASES says no engine");
+        return;
+    }
+    let docker = docker();
+    let sql = [Engine::Postgresql, Engine::Mariadb, Engine::Mysql];
+    for engine in wanted().into_iter().filter(|one| sql.contains(one)) {
+        takes_another(engine, &docker).await;
     }
 }

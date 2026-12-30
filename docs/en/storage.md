@@ -55,6 +55,27 @@ hostrix databases show shop-db                           # what it takes
 - For a person, `hostrix databases address shop-db` gives an address that works from the server;
   from your computer, through `ssh -L`. It is written in the audit log.
 
+### Brought from elsewhere
+
+A PostgreSQL, a MariaDB or a MySQL hosted elsewhere comes here by its address, whole: tables,
+views, functions, counters. On the dashboard, *Databases*, then **Bring data from elsewhere**; or:
+
+```bash
+hostrix databases create shop-db postgresql
+hostrix databases import shop-db   # the address is asked: postgresql://user:password@host/name
+```
+
+- **The other one is only read**, and this one has to be empty: nothing is ever written over.
+  When it does not go to its end, this one is empty again, and it is said why.
+- **What is written there meanwhile does not follow**: close the site for works first
+  (`hostrix close shop`), bring the data, give the database to the application, open again.
+- PostgreSQL reads one of its version or of an earlier one; MariaDB and MySQL read both. An
+  extension that this PostgreSQL does not know is left out, and it is said which.
+- The other one has to accept this server. Add `?sslmode=require` for all to be encrypted on the
+  way; its certificate is not verified. Its address, with its password, is in no log, and is
+  written nowhere once it is done.
+- What Valkey and Redis keep is not brought: the applications write it again.
+
 ### As it was at any second
 
 Each database is copied whole every day, while it is used, and all it writes is kept as it

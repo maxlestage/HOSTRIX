@@ -11865,6 +11865,43 @@ mod machines {
         );
         assert_eq!(one["switched"]["from"], "server");
 
+        // What another one holds: its address is seen by nobody after.
+        let import = format!("{old}/import");
+        let from = |from: &str| serde_json::json!({ "from": from });
+        let address = "postgres://u:hidden@db.example.com/shop";
+        assert_eq!(w.status("POST", &import, guest, from(address)).await, 403);
+        for wrong in [
+            "db.example.com",
+            "mysql://u:hidden@h/x",
+            "postgres://u:hidden@localhost/x",
+        ] {
+            let (status, said) = w.call("POST", &import, developer, from(wrong)).await;
+            assert!(
+                status == 400 && !said.to_string().contains("hidden"),
+                "{said}"
+            );
+        }
+        let (status, one) = w.call("POST", &import, developer, from(address)).await;
+        assert_eq!(status, 202, "{one}");
+        documented::conforms(&doc, "POST", &format!("{route}/import"), 202, &one);
+        assert_eq!(one["importing"], "db.example.com/shop");
+        assert_eq!(
+            w.status("POST", &import, developer, from(address)).await,
+            409
+        );
+        databases.settle().await.unwrap();
+        let (_, one) = w.get(old, developer).await;
+        documented::conforms(&doc, "GET", route, 200, &one);
+        assert_eq!(one["importing"], Value::Null);
+        assert!(
+            one["imported"]["error"]
+                .as_str()
+                .unwrap()
+                .contains("nobody answers")
+        );
+        let (_, log) = w.get("/v1/audit", admin).await;
+        assert!(!log.to_string().contains("hidden"));
+
         // Backed up, then put back: by who may remove it, its name said.
         let backups = format!("{path}/backups");
         let back = format!("{path}/restore");

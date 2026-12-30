@@ -151,6 +151,12 @@ pub struct DatabaseSpec {
     /// The instant it goes back to; none: the last one there is.
     #[serde(default)]
     pub restore_to: Option<DateTime<Utc>>,
+    /// How many times it was asked to take what another one holds.
+    #[serde(default)]
+    pub imports: u64,
+    /// Where that one is, without its password.
+    #[serde(default)]
+    pub import_from: Option<String>,
     /// How many times another version was asked for.
     #[serde(default)]
     pub updates: u64,
@@ -187,6 +193,8 @@ impl DatabaseSpec {
             backups: 0,
             restores: 0,
             restore_to: None,
+            imports: 0,
+            import_from: None,
             updates: 0,
             update_to: None,
             standbys: 0,
@@ -258,6 +266,10 @@ pub struct DatabaseSeen {
     pub restores: u64,
     /// The last time it was to go back.
     pub restored: Option<DatabaseRestored>,
+    /// How many of the [`imports`](DatabaseSpec::imports) asked were tried.
+    pub imports: u64,
+    /// The last time it was to take what another one holds.
+    pub imported: Option<DatabaseImported>,
     /// How many of the [`updates`](DatabaseSpec::updates) asked were tried.
     pub updates: u64,
     /// The last time it was to have another version.
@@ -319,6 +331,29 @@ pub struct DatabaseRestored {
     /// When it was done.
     pub at: DateTime<Utc>,
     /// Why it was not, the database left as it was.
+    pub error: Option<String>,
+}
+
+/// What arrived from a database hosted elsewhere.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DatabaseArrived {
+    /// How many tables.
+    pub tables: u64,
+    /// The extensions the other one has, that are not made here.
+    pub left_out: Vec<String>,
+}
+
+/// How a database taking what another one holds went.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DatabaseImported {
+    /// Where the other one is.
+    pub from: String,
+    /// When it was done.
+    pub at: DateTime<Utc>,
+    /// What arrived.
+    #[serde(flatten)]
+    pub arrived: DatabaseArrived,
+    /// Why it was not, the database left empty.
     pub error: Option<String>,
 }
 
@@ -502,6 +537,17 @@ pub trait DatabaseHost: Send + Sync {
     /// stopped first, and left stopped. When that fails, its data is what
     /// it was before.
     async fn restore(&self, plan: &DatabasePlan, to: Option<DateTime<Utc>>) -> HostrixResult<()>;
+
+    /// Has it take what the one at the address `from` holds, the `nth` time
+    /// it is asked: it answers, and is empty before. When that fails, it is
+    /// empty again. Done already: what arrived. Without `from`, it was asked
+    /// before, and is an error unless it was done.
+    async fn import(
+        &self,
+        plan: &DatabasePlan,
+        nth: u64,
+        from: Option<&Secret<String>>,
+    ) -> HostrixResult<DatabaseArrived>;
 
     /// Brings its data to the version of `plan`, later than its own, a
     /// whole copy of it made first. It answers, and is left stopped. When

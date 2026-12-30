@@ -641,3 +641,4 @@ Objectif : prouver, puis publier.
 - [x] 48.82 Un site se ferme pour travaux depuis le téléphone, avec votre message ; vous entrez toujours, et il se rouvre d'un geste
 - [x] 48.83 Quand une application ne répond pas, le visiteur lit une page claire dans sa langue, plus une ligne technique en anglais
 - [x] 48.84 `www.monsite.com` mène à `monsite.com` (ou l'inverse), ajouté d'un geste depuis le téléphone
+- [x] 48.85 Les données d’une base hébergée ailleurs (PostgreSQL, MariaDB, MySQL) viennent ici par son adresse, depuis le téléphone

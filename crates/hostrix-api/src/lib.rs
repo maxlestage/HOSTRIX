@@ -1273,6 +1273,11 @@ pub const ROUTES: &[RouteSpec] = &[
     ),
     route(
         "POST",
+        "/v1/organizations/:org/databases/:database/import",
+        Access::Needs(Permission::ManageApps),
+    ),
+    route(
+        "POST",
         "/v1/organizations/:org/databases/:database/update",
         Access::Needs(Permission::ManageApps),
     ),

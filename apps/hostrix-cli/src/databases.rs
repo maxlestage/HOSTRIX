@@ -136,6 +136,12 @@ enum Action {
         #[arg(long, value_name = "NAME")]
         confirm: String,
     },
+    /// Has it, empty, take what another one holds, hosted elsewhere: its
+    /// address is asked, or read from the input.
+    Import {
+        /// The database.
+        name: String,
+    },
     /// Gives it a later version, a whole copy made first.
     Update {
         /// The database.
@@ -274,6 +280,11 @@ pub async fn run(hostrix: &Client, out: &Out, asked: Databases) -> Done {
             }
             hostrix.restore_database(&org, &name, at).await?
         }
+        Some(Action::Import { name }) => {
+            let asked = "Address (postgresql://user:password@host:5432/name)";
+            let from = crate::ask(asked, true)?;
+            hostrix.import_database(&org, &name, &from).await?
+        }
         Some(Action::Update { name, version }) => {
             let version = version.as_deref();
             hostrix.update_database(&org, &name, version).await?
@@ -385,6 +396,22 @@ fn shown(one: &ManagedDatabase, usage: Option<&DatabaseUsage>) -> String {
             None => format!("Put back on {}, as on: {to}\n", when(back.at)),
             Some(why) => format!("NOT PUT BACK on {}: {why}\n", when(back.at)),
         });
+    }
+    if let Some(from) = &one.importing {
+        text.push_str(&format!("What {from} holds is arriving\n"));
+    }
+    if let Some(done) = &one.imported {
+        let (from, at) = (&done.from, when(done.at));
+        text.push_str(&match &done.error {
+            None => format!("Has what {from} held on {at}: {} table(s)\n", done.tables),
+            Some(why) => format!("NOTHING ARRIVED from {from} on {at}: {why}\n"),
+        });
+        if !done.left_out.is_empty() {
+            text.push_str(&format!(
+                "Extensions not here: {}\n",
+                done.left_out.join(", ")
+            ));
+        }
     }
     if let Some(new) = &one.updated {
         let (from, to) = (&new.from, &new.to);

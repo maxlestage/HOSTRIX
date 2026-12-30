@@ -2843,7 +2843,7 @@ fn schemas(spec: OpenApi) -> OpenApi {
     .schema(
         "ManagedDatabase",
         object(
-            &["id", "name", "engine", "engine_version", "running_version", "state", "version", "capacity", "power", "ready", "host", "port", "note", "apps", "unsaved", "restored", "newer", "updated", "standbys", "following", "switched", "created_at"],
+            &["id", "name", "engine", "engine_version", "running_version", "state", "version", "capacity", "power", "ready", "host", "port", "note", "apps", "unsaved", "restored", "importing", "imported", "newer", "updated", "standbys", "following", "switched", "created_at"],
             json!({
                 "id": { "type": "string" },
                 "name": { "type": "string", "description": "That of its user and of what it opens too, dashes made underscores." },
@@ -2876,6 +2876,20 @@ fn schemas(spec: OpenApi) -> OpenApi {
                             "to": { "type": ["string", "null"], "format": "date-time", "description": "As it was then; null: as it was last kept." },
                             "at": { "type": "string", "format": "date-time" },
                             "error": { "type": ["string", "null"], "description": "Why it was not: it is as it was before." }
+                        })),
+                        { "type": "null" }
+                    ]
+                },
+                "importing": { "type": ["string", "null"], "description": "Where the one is whose data is arriving." },
+                "imported": {
+                    "description": "The last time it took what another one holds, or was to.",
+                    "oneOf": [
+                        object(&["from", "at", "tables", "left_out", "error"], json!({
+                            "from": { "type": "string", "description": "Where it is: neither its user nor its password." },
+                            "at": { "type": "string", "format": "date-time" },
+                            "tables": { "type": "integer" },
+                            "left_out": { "type": "array", "items": { "type": "string" }, "description": "The extensions the other one has, that this one does not know." },
+                            "error": { "type": ["string", "null"], "description": "Why nothing arrived." }
                         })),
                         { "type": "null" }
                     ]
@@ -8296,6 +8310,20 @@ fn describe(method: &str, path: &str) -> Operation {
                 .body(body(&["confirm"], json!({
                     "at": { "type": ["string", "null"], "format": "date-time" },
                     "confirm": { "type": "string", "description": "The name of the database." }
+                }))),
+        )),
+        ("POST", "/v1/organizations/:org/databases/:database/import") => database_asked(invalid(
+            op.summary("Has a database take what another one, hosted elsewhere, holds")
+                .description(
+                    "All of it: tables, views, functions. The other one is only read, and this one is \
+                     empty before; when it does not go to its end, it is empty again, and `imported` says \
+                     why. PostgreSQL reads PostgreSQL, of its version or an earlier one; MariaDB and MySQL \
+                     read both. The address, with its password, is written nowhere once it is done. What \
+                     is written there meanwhile does not follow. Audited.",
+                )
+                .operation_id("importDatabase")
+                .body(body(&["from"], json!({
+                    "from": { "type": "string", "description": "`postgresql://user:password@host:5432/name`, or `mysql://…`; `?sslmode=require` for all to be encrypted." }
                 }))),
         )),
         ("POST", "/v1/organizations/:org/databases/:database/update") => database_asked(invalid(

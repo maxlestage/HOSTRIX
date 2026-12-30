@@ -9,8 +9,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use hostrix_contracts::cloud::{
-    Capacity, CopyFile, DatabaseBackups, DatabaseBase, DatabaseFollows, DatabaseHost, DatabasePlan,
-    DatabaseSource, DatabaseSpan, DatabaseState, DatabaseStatus, DatabaseUse, ResourceId,
+    Capacity, CopyFile, DatabaseArrived, DatabaseBackups, DatabaseBase, DatabaseFollows,
+    DatabaseHost, DatabasePlan, DatabaseSource, DatabaseSpan, DatabaseState, DatabaseStatus,
+    DatabaseUse, ResourceId,
 };
 use hostrix_contracts::prelude::*;
 
@@ -24,6 +25,8 @@ struct Pretended {
     bases: Vec<DateTime<Utc>>,
     /// What it was put back to.
     restored: Vec<Option<DateTime<Utc>>>,
+    /// What it took from elsewhere, and which time.
+    imported: Option<(u64, DatabaseArrived)>,
     /// What it was made to follow, each time.
     sources: Vec<DatabaseSource>,
 }
@@ -41,6 +44,8 @@ struct State {
     behind: Option<u64>,
     /// What a backup waits for.
     copying: Option<Arc<tokio::sync::Semaphore>>,
+    /// What those elsewhere hold, by address.
+    elsewhere: BTreeMap<String, DatabaseArrived>,
 }
 
 /// The server. A clone is the same one.
@@ -90,6 +95,11 @@ impl SimulatedServer {
     /// Its backups end once this one gives them a permit.
     pub fn copies_until(&self, given: Arc<tokio::sync::Semaphore>) {
         self.lock().copying = Some(given);
+    }
+
+    /// One elsewhere holds this, at this address.
+    pub fn elsewhere(&self, address: &str, holds: DatabaseArrived) {
+        self.lock().elsewhere.insert(address.to_owned(), holds);
     }
 
     /// How far behind those that follow are from now on; none: cut.
@@ -183,6 +193,7 @@ impl DatabaseHost for SimulatedServer {
             used: DatabaseUse::default(),
             bases: Vec::new(),
             restored: Vec::new(),
+            imported: None,
             sources: Vec::new(),
         };
         state.all.insert(plan.id, made);
@@ -258,6 +269,25 @@ impl DatabaseHost for SimulatedServer {
             }
             it.restored.push(to);
             Ok(())
+        })?
+    }
+
+    async fn import(
+        &self,
+        plan: &DatabasePlan,
+        nth: u64,
+        from: Option<&Secret<String>>,
+    ) -> HostrixResult<DatabaseArrived> {
+        let there = from.map(|from| self.lock().elsewhere.get(from.expose()).cloned());
+        self.at(plan.id, |it| match (&it.imported, there) {
+            (Some((done, arrived)), _) if *done == nth => Ok(arrived.clone()),
+            (Some(_), Some(_)) => Err(HostrixError::Conflict("it holds tables already".into())),
+            (_, None) => Err(crate::import::interrupted()),
+            (None, Some(None)) => Err(HostrixError::Unavailable("nobody answers there".into())),
+            (None, Some(Some(arrived))) => {
+                it.imported = Some((nth, arrived.clone()));
+                Ok(arrived)
+            }
         })?
     }
 

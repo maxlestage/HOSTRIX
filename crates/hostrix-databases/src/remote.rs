@@ -18,8 +18,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use hostrix_contracts::cloud::{
-    Capacity, CopyFile, DatabaseBackups, DatabaseHost, DatabasePlan, DatabaseSource,
-    DatabaseStatus, DatabaseUse, Engine, ResourceId,
+    Capacity, CopyFile, DatabaseArrived, DatabaseBackups, DatabaseHost, DatabasePlan,
+    DatabaseSource, DatabaseStatus, DatabaseUse, Engine, ResourceId,
 };
 use hostrix_contracts::prelude::*;
 use serde::de::DeserializeOwned;
@@ -114,6 +114,17 @@ impl From<Plan> for DatabasePlan {
     }
 }
 
+/// The address of a database elsewhere, on its way: its password is in it.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Address(String);
+
+impl std::fmt::Debug for Address {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("…")
+    }
+}
+
 /// What is asked: the methods of [`DatabaseHost`].
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "call", rename_all = "snake_case")]
@@ -145,6 +156,11 @@ pub enum Call {
     Restore {
         plan: Plan,
         to: Option<DateTime<Utc>>,
+    },
+    Import {
+        plan: Plan,
+        nth: u64,
+        from: Option<Address>,
     },
     Update {
         plan: Plan,
@@ -178,6 +194,7 @@ impl Call {
             Self::Offers | Self::Databases | Self::Used { .. } | Self::Backups { .. } => SAID,
             Self::BackUp { .. }
             | Self::Restore { .. }
+            | Self::Import { .. }
             | Self::Update { .. }
             | Self::Follow { .. }
             | Self::Promote { .. } => LONG,
@@ -198,6 +215,7 @@ impl Call {
             | Self::Start { plan }
             | Self::GivePassword { plan }
             | Self::Restore { plan, .. }
+            | Self::Import { plan, .. }
             | Self::Update { plan }
             | Self::Follow { plan, .. }
             | Self::Promote { plan } => Some((plan.id, Kind::Changes)),
@@ -366,6 +384,17 @@ impl DatabaseHost for Remote {
         self.ask(Call::Restore { plan, to }).await
     }
 
+    async fn import(
+        &self,
+        plan: &DatabasePlan,
+        nth: u64,
+        from: Option<&Secret<String>>,
+    ) -> HostrixResult<DatabaseArrived> {
+        let from = from.map(|from| Address(from.expose().clone()));
+        let plan = plan.into();
+        self.ask(Call::Import { plan, nth, from }).await
+    }
+
     async fn update(&self, plan: &DatabasePlan) -> HostrixResult<()> {
         self.ask(Call::Update { plan: plan.into() }).await
     }
@@ -521,6 +550,10 @@ impl Served {
             Call::BackUp { id, days, now } => written(host.back_up(id, days, now).await?),
             Call::Backups { id } => written(host.backups(id).await?),
             Call::Restore { plan, to } => written(host.restore(&plan.into(), to).await?),
+            Call::Import { plan, nth, from } => {
+                let from = from.map(|from| Secret::new(from.0));
+                written(host.import(&plan.into(), nth, from.as_ref()).await?)
+            }
             Call::Update { plan } => written(host.update(&plan.into()).await?),
             Call::Lead { plan } => written(host.lead(&plan.into()).await?),
             Call::Follow {

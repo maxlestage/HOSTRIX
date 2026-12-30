@@ -2137,6 +2137,41 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
         "Abre todo lo que contiene, desde el propio servidor.",
     ),
     (
+        "Bring data from elsewhere",
+        "Apporter des données d’ailleurs",
+        "Traer datos de otro sitio",
+    ),
+    (
+        "The address of the other database",
+        "L’adresse de l’autre base",
+        "La dirección de la otra base",
+    ),
+    (
+        "All it holds is copied here, and it is only read. What is written there meanwhile does not follow: close your site for works first.",
+        "Tout ce qu’elle contient est copié ici, elle n’est que lue. Ce qui s’y écrit pendant ce temps ne suit pas : fermez d’abord votre site pour travaux.",
+        "Todo lo que contiene se copia aquí, solo se lee. Lo que se escriba allí mientras tanto no sigue: cierre antes su sitio por obras.",
+    ),
+    (
+        "What {} holds is arriving",
+        "Le contenu de {} arrive",
+        "El contenido de {} está llegando",
+    ),
+    (
+        "Nothing arrived from {}: {}",
+        "Rien n’est arrivé de {} : {}",
+        "No llegó nada de {}: {}",
+    ),
+    (
+        "It has what {} held: {} table(s)",
+        "Elle a le contenu de {} : {} table(s)",
+        "Tiene el contenido de {}: {} tabla(s)",
+    ),
+    (
+        "Extensions not here: {}",
+        "Extensions absentes ici : {}",
+        "Extensiones que no están aquí: {}",
+    ),
+    (
         "Give it to an application",
         "La donner à une application",
         "Darla a una aplicación",
