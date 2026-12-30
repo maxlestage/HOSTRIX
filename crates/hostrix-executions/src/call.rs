@@ -18,6 +18,8 @@ pub struct Answer {
     pub body: String,
     /// Whether the body was longer.
     pub cut: bool,
+    /// Why it failed, whatever the status: of a command, that has none.
+    pub failed: Option<String>,
 }
 
 /// Who makes the calls. Simulated in the tests.
@@ -104,6 +106,7 @@ impl<P: Places> Caller for Http<P> {
             status,
             body: kept(&body),
             cut,
+            failed: None,
         })
     }
 }

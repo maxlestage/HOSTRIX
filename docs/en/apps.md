@@ -535,6 +535,20 @@ What to know:
 - The calls between applications by the internal network do not pass by the
   proxy: `[network] between_apps` decides for them.
 
+## Closed for works
+
+*Close the site*, in the “Settings” tab of the application, `hostrix close shop --message "Back at
+noon."` or `PUT /v1/apps/:id/environments/:env/closed`: every address of the environment answers
+503 at once, with a page that says your message, or one that HOSTRIX writes in the language of the
+visitor. The instances go on running, a deployment changes nothing to it, and the search engines
+know that it is for a while. Its people still come in, by the link under the message (it needs the
+[public address of HOSTRIX](#reserved-to-its-people)), and programs with a key in
+`x-hostrix-token`. *Open it again*, or `hostrix open shop`, when the works are over.
+
+When HOSTRIX answers in the place of an application (nobody there, too slow, stopped, too many
+requests), a browser gets such a page too, in English, French or Spanish; a program gets a line of
+text, as before.
+
 ## What an instance receives
 
 - `PORT`: the port to listen on (on `127.0.0.1`); the proxy brings the traffic.
@@ -571,7 +585,9 @@ deploys it when `auto_deploy` says so; `POST
 branch. `DELETE` removes one but production: its instances stop, its domains
 and settings go. With a base domain, it answers at
 `<environment>-<application>.<base>` without adding anything. All of this is
-done from the dashboard too: the “Settings” tab of the application.
+done from the dashboard too: the “Settings” tab of the application. Every environment but
+`production` answers `X-Robots-Tag: noindex`, unless the application sends its own: the search
+engines do not show it.
 
 `POST /v1/apps/:id/environments/:env/scale` scales an environment by hand:
 `instances` (horizontal), `memory_mib` and `cpu_millis` each (vertical); what
@@ -752,7 +768,12 @@ it is made again, so keep the id of what is done. The body goes up to 256 KiB.
   `HOSTRIX_PROCESS=task`. It has 15 minutes (`timeout_secs`, one hour at most) and is tried once,
   unless `attempts` says more; an error raises an alert. It is not started while the one before
   still runs, and a deployment lets it end. Its log is in that of the application, and its
-  executions are with the others.
+  executions are with the others, each with the last lines it wrote.
+- **A command by hand**, once (make an administrator, fill the database): *Run a command once*, on
+  the *Executions* tab, or `hostrix run`, that waits for its end and says what it wrote. It runs as
+  the others do. It needs the right to deploy and the one over the secrets, that a command can
+  read. What is typed is kept in the audit log: give a password by a [secret](#secrets), not in
+  the command.
 - **Events**: a name with a dot (`order.paid`) belongs to the applications of
   the project, and is given to all those that ask for it. Those of HOSTRIX:
   `deployment_succeeded`, `deployment_failed`, `release_published`,

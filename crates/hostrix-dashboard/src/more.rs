@@ -369,6 +369,7 @@ impl Dashboard {
             key @ (Key::Triggers(_)
             | Key::Executions(_)
             | Key::Execution(_)
+            | Key::RunOnce(_)
             | Key::ExecutionChanged(_)) => self.executions_data(key, &answer),
             key @ (Key::Backups(_) | Key::Recovery(_) | Key::BackupAsked(..)) => {
                 self.backups_data(key, &answer);
@@ -396,7 +397,9 @@ impl Dashboard {
             | Key::MachineTyped
             | Key::MachineSnapshots(..)
             | Key::MachineUsage(_)) => self.machines_data(&key, &answer),
-            key @ (Key::Approvals | Key::ApprovalAnswered) => self.approvals_data(&key, &answer),
+            key @ (Key::Approvals | Key::Mended | Key::ApprovalAnswered) => {
+                self.approvals_data(&key, &answer)
+            }
             key @ (Key::Incident(_) | Key::IncidentActed(_)) => self.incident_data(&key, &answer),
             key @ (Key::Releases(_) | Key::Estimate(_) | Key::Acted(_)) => {
                 self.acting_data(&key, &answer);

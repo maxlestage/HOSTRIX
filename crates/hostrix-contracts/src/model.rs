@@ -375,6 +375,14 @@ pub struct Route {
     /// Who may enter.
     #[serde(default, skip_serializing_if = "crate::access::AccessPolicy::is_empty")]
     pub access: crate::access::AccessPolicy,
+    /// Whether the search engines are asked not to show it: a preview, a
+    /// trial.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unlisted: bool,
+    /// What its visitors read while it is closed for works (nothing said:
+    /// an empty text); `None`: it is open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closed: Option<String>,
 }
 
 /// How a canary release takes the traffic: a share first, watched, then

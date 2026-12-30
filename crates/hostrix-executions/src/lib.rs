@@ -25,7 +25,7 @@ use chrono::{DateTime, TimeDelta, Utc};
 use hostrix_contracts::events::{Event, EventKind, EventSink, Severity};
 use hostrix_contracts::execution::{
     Attempts, EVENTS, ExecutionState, MAX_BODY, MAX_DELAY_SECS, Source, Triggers, Workflow,
-    check_event, check_path, command_in,
+    check_event, check_path, command_in, command_target,
 };
 use hostrix_contracts::prelude::*;
 use hostrix_database::models::Execution;
@@ -202,6 +202,24 @@ impl Executions {
         check_path(path)?;
         tried.check()?;
         let new = self.new_one(app, Source::Asked, path, path, tried, asked)?;
+        self.add(new).await.map(|(kept, _)| kept)
+    }
+
+    /// Runs `command` once with what is in production of `app`, without
+    /// waiting for its end.
+    pub async fn run_once(
+        &self,
+        app: AppId,
+        command: &str,
+        tried: Attempts,
+        asked: Asked,
+    ) -> HostrixResult<Execution> {
+        let target = command_target(command)?;
+        tried.check()?;
+        if !asked.payload.is_empty() {
+            return Err(HostrixError::invalid("a command is sent nothing"));
+        }
+        let new = self.new_one(app, Source::Asked, command, &target, tried, asked)?;
         self.add(new).await.map(|(kept, _)| kept)
     }
 
@@ -613,13 +631,29 @@ impl Executions {
     /// Makes one attempt, and writes what became of it.
     async fn make(&self, mut execution: Execution) {
         // The caller has its own limit: this one is for what forgets it.
-        let time = u64::try_from(execution.timeout_secs).unwrap_or(60) + 10;
+        // A command that lasts too long is stopped first.
+        let more = if command_in(&execution.path).is_some() {
+            60
+        } else {
+            10
+        };
+        let time = u64::try_from(execution.timeout_secs).unwrap_or(60) + more;
         let called = self.0.caller.call(&execution);
         let answer = tokio::time::timeout(Duration::from_secs(time), called)
             .await
             .unwrap_or_else(|_| Err(HostrixError::Timeout(format!("no answer in {time} s"))));
         let now = self.stores().now();
         let again = match answer {
+            Ok(Answer {
+                failed: Some(error),
+                body,
+                ..
+            }) => {
+                execution.status = None;
+                execution.answer = Some(body);
+                execution.error = Some(error);
+                true
+            }
             Ok(answer) => {
                 execution.status = Some(i32::from(answer.status));
                 let fine = (200..300).contains(&answer.status);

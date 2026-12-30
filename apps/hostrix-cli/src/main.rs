@@ -82,6 +82,14 @@ impl Failure {
             message: message.into(),
         }
     }
+
+    /// Of a command that ran and did not go well.
+    fn from_run(message: impl Into<String>) -> Self {
+        Failure {
+            code: WRONG,
+            message: message.into(),
+        }
+    }
 }
 
 impl From<Error> for Failure {
@@ -266,6 +274,10 @@ enum Command {
     /// Has HOSTRIX call an application: a path, a message for a queue, a
     /// workflow or an event.
     Call(executions::Call),
+    /// Runs a command once, with the release in production, its variables and
+    /// its volumes: `hostrix run shop python manage.py createsuperuser --noinput`.
+    /// Waits for its end, says what it wrote.
+    Run(executions::Run),
     /// The calls HOSTRIX made to an application, or will: what became of
     /// them, tried again, stopped.
     Executions(executions::Executions),
@@ -415,6 +427,26 @@ enum Command {
         /// What it answered with this tag (`Cache-Tag`).
         #[arg(long = "tag", value_name = "TAG")]
         tags: Vec<String>,
+    },
+    /// Closes a site for works: its visitors read a message, its people still
+    /// come in.
+    Close {
+        /// The application.
+        app: String,
+        /// The environment.
+        #[arg(long, default_value = "production")]
+        env: String,
+        /// What the visitors read; HOSTRIX writes it unless you do.
+        #[arg(long, default_value = "")]
+        message: String,
+    },
+    /// Opens a site closed for works.
+    Open {
+        /// The application.
+        app: String,
+        /// The environment.
+        #[arg(long, default_value = "production")]
+        env: String,
     },
     /// Gives an environment more or fewer instances, memory or CPU.
     Scale {
@@ -1447,6 +1479,7 @@ async fn served(session: &Session, command: Command) -> Done {
             format!("{app} goes back to v{}\n", back.to_version)
         }),
         Command::Call(asked) => executions::call(&hostrix, out, asked).await,
+        Command::Run(asked) => executions::run_once(&hostrix, out, asked).await,
         Command::Executions(asked) => executions::run(&hostrix, out, asked).await,
         Command::Triggers { app } => executions::triggers(&hostrix, out, &app).await,
         Command::Restart { app } => out.show(&hostrix.restart(&app).await?, |restarting| {
@@ -1473,6 +1506,20 @@ async fn served(session: &Session, command: Command) -> Done {
             advice::estimate(&hostrix, out, &app, &env, &with).await
         }
         Command::Simulate(tried) => advice::simulate(&hostrix, out, tried).await,
+        Command::Close { app, env, message } => {
+            let closed = hostrix.close_site(&app, &env, &message).await?;
+            out.show(&closed, |_| {
+                format!(
+                    "{app} ({env}) is closed for works: `hostrix open {app}` when they are over\n"
+                )
+            })
+        }
+        Command::Open { app, env } => {
+            hostrix.open_site(&app, &env).await?;
+            out.show(&serde_json::json!({ "open": true }), |_| {
+                format!("{app} ({env}) is open\n")
+            })
+        }
         Command::Scale {
             app,
             env,

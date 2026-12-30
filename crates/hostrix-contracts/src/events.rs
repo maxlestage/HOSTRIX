@@ -276,6 +276,13 @@ pub enum EventKind {
         /// Whether it is verified (false once removed).
         verified: bool,
     },
+    /// An environment was closed for works, or opened again.
+    SiteChanged {
+        /// The environment.
+        environment: String,
+        /// Whether it is closed now.
+        closed: bool,
+    },
     /// A certificate was issued or renewed.
     CertificateIssued {
         /// Its domain.
@@ -363,7 +370,7 @@ pub enum EventKind {
 
 impl EventKind {
     /// The name of every kind.
-    pub const NAMES: [&'static str; 31] = [
+    pub const NAMES: [&'static str; 32] = [
         "app_created",
         "app_deleted",
         "deployment_queued",
@@ -387,6 +394,7 @@ impl EventKind {
         "instance_restarting",
         "crash_loop",
         "domain_changed",
+        "site_changed",
         "certificate_issued",
         "backup_completed",
         "git_pushed",
@@ -423,6 +431,7 @@ impl EventKind {
             EventKind::InstanceRestarting { .. } => "instance_restarting",
             EventKind::CrashLoop { .. } => "crash_loop",
             EventKind::DomainChanged { .. } => "domain_changed",
+            EventKind::SiteChanged { .. } => "site_changed",
             EventKind::CertificateIssued { .. } => "certificate_issued",
             EventKind::BackupCompleted { .. } => "backup_completed",
             EventKind::GitPushed { .. } => "git_pushed",
@@ -585,6 +594,10 @@ mod tests {
             EventKind::DomainChanged {
                 domain: "shop.com".into(),
                 verified: true,
+            },
+            EventKind::SiteChanged {
+                environment: "production".into(),
+                closed: true,
             },
             EventKind::CertificateIssued { domain: "d".into() },
             EventKind::BackupCompleted {

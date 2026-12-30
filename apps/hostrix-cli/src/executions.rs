@@ -39,6 +39,22 @@ pub struct Call {
     key: Option<String>,
 }
 
+/// Runs a command once, and waits for its end.
+#[derive(Debug, Args)]
+pub struct Run {
+    /// The application.
+    app: String,
+    /// The time it has, in seconds (900; an hour at most).
+    #[arg(long, value_name = "SECONDS")]
+    timeout: Option<u32>,
+    /// Does not wait for its end.
+    #[arg(long)]
+    detach: bool,
+    /// The command: one text as a shell takes it, or its words.
+    #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
+    command: Vec<String>,
+}
+
 /// The calls HOSTRIX made to an application, or will.
 #[derive(Debug, Args)]
 pub struct Executions {
@@ -119,6 +135,56 @@ pub async fn call(hostrix: &Client, out: &Out, asked: Call) -> Done {
             .map(|one| format!("{} {}\n", one.id, one.state))
             .collect(),
     })
+}
+
+/// The words of a command as a shell gives them back; one alone is a whole
+/// command already.
+fn line_of(words: &[String]) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "-_./:=@%+,".contains(c);
+    match words {
+        [whole] => whole.clone(),
+        words => words
+            .iter()
+            .map(|word| match word.as_str() {
+                word if !word.is_empty() && word.chars().all(plain) => word.to_owned(),
+                word => format!("'{}'", word.replace('\'', r"'\''")),
+            })
+            .collect::<Vec<_>>()
+            .join(" "),
+    }
+}
+
+/// `hostrix run`.
+pub async fn run_once(hostrix: &Client, out: &Out, asked: Run) -> Done {
+    let start = StartExecution {
+        command: Some(line_of(&asked.command)),
+        timeout_secs: asked.timeout,
+        ..StartExecution::default()
+    };
+    let started = hostrix.start_execution(&asked.app, &start).await?;
+    let Some(one) = started.first().filter(|_| !asked.detach) else {
+        return out.show(&started, |all| {
+            let line = |one: &Execution| format!("{} {}\n", one.id, one.state);
+            all.iter().map(line).collect()
+        });
+    };
+    let over = loop {
+        let now = hostrix.execution(&asked.app, &one.id).await?;
+        if !matches!(now.execution.state.as_str(), "waiting" | "running") {
+            break now;
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    };
+    out.show(&over, |over| match over.answer.as_deref() {
+        None | Some("") => String::new(),
+        Some(said) => format!("{said}\n"),
+    })?;
+    match over.execution.state.as_str() {
+        "succeeded" => Ok(()),
+        state => Err(Failure::from_run(
+            over.execution.error.unwrap_or_else(|| state.to_owned()),
+        )),
+    }
 }
 
 /// `hostrix executions`.

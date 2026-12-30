@@ -566,6 +566,21 @@ doit être sûre de qui vient vérifie la signature.
 - Les appels entre applications par le réseau interne ne passent pas par le
   proxy : `[network] between_apps` décide pour eux.
 
+## Fermée pour travaux
+
+*Fermer le site*, dans l'onglet « Réglages » de l'application, `hostrix close shop --message "De
+retour à midi."` ou `PUT /v1/apps/:id/environments/:env/closed` : toutes les adresses de
+l'environnement répondent 503 aussitôt, avec une page qui dit votre message, ou celui que HOSTRIX
+écrit dans la langue du visiteur. Les instances continuent de tourner, un déploiement n'y change
+rien, et les moteurs de recherche savent que c'est passager. Les siens entrent toujours, par le
+lien sous le message (il faut l'[adresse publique de HOSTRIX](#réservée-aux-siens)), et les
+programmes avec une clé dans `x-hostrix-token`. *Le rouvrir*, ou `hostrix open shop`, à la fin des
+travaux.
+
+Quand HOSTRIX répond à la place d'une application (personne, trop lente, arrêtée, trop de
+demandes), un navigateur reçoit aussi une telle page, en français, en anglais ou en espagnol ; un
+programme reçoit une ligne de texte, comme avant.
+
 ## Ce que reçoit une instance
 
 - `PORT` : le port d'écoute (sur `127.0.0.1`) ; le proxy amène le trafic. Dans un
@@ -605,6 +620,8 @@ ses instances s'arrêtent, ses domaines et réglages partent. Avec un domaine de
 base, il répond à `<environnement>-<application>.<base>` sans rien ajouter. Tout
 cela se fait aussi depuis le tableau de bord : l'onglet « Réglages » de
 l'application.
+Tout environnement autre que `production` répond `X-Robots-Tag: noindex`, sauf si l'application
+envoie le sien : les moteurs de recherche ne le montrent pas.
 
 `POST /v1/apps/:id/environments/:env/scale` dimensionne un environnement à la
 main : `instances` (horizontal), `memory_mib` et `cpu_millis` de chacune
@@ -793,7 +810,13 @@ l'identifiant de ce qui est fait. Le corps va jusqu'à 256 Kio.
   `HOSTRIX_PROCESS=task`. Elle a 15 minutes (`timeout_secs`, une heure au plus) et n'est essayée
   qu'une fois, sauf si `attempts` en dit plus ; une erreur déclenche une alerte. Elle n'est pas
   lancée tant que la précédente tourne encore, et un déploiement la laisse finir. Son journal est
-  dans celui de l'application, et ses exécutions sont avec les autres.
+  dans celui de l'application, et ses exécutions sont avec les autres, chacune avec les dernières
+  lignes qu'elle a écrites.
+- **Une commande à la main**, une seule fois (créer un administrateur, remplir la base) : *Lancer
+  une commande une fois*, dans l'onglet *Exécutions*, ou `hostrix run`, qui attend sa fin et dit ce
+  qu'elle a écrit. Elle tourne comme les autres. Il faut le droit de déployer et celui sur les
+  secrets, qu'une commande peut lire. Ce qui est tapé reste dans le journal d'audit : donnez un mot
+  de passe par un [secret](#secrets), pas dans la commande.
 - **Événements** : un nom avec un point (`order.paid`) appartient aux
   applications du projet, et est donné à toutes celles qui le demandent. Ceux
   de HOSTRIX : `deployment_succeeded`, `deployment_failed`,

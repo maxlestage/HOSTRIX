@@ -100,6 +100,11 @@ fn date() -> Value {
     json!({ "type": "string", "format": DATE })
 }
 
+/// Why a site is closed; null: it is open.
+fn closed_or_not() -> Value {
+    json!({ "oneOf": [schema("ClosedSite"), { "type": "null" }] })
+}
+
 fn nullable_date() -> Value {
     json!({ "type": ["string", "null"], "format": DATE })
 }
@@ -933,7 +938,7 @@ fn schemas(spec: OpenApi) -> OpenApi {
         "Environment",
         object(
             &["id", "name", "current_release"],
-            json!({ "id": id("env"), "name": { "type": "string" }, "current_release": nullable("string") }),
+            json!({ "id": id("env"), "name": { "type": "string" }, "current_release": nullable("string"), "closed": closed_or_not() }),
         ),
     )
     .schema(
@@ -2127,7 +2132,18 @@ fn schemas(spec: OpenApi) -> OpenApi {
                 "current_release": { "type": ["string", "null"] },
                 "created_at": date(),
                 "settings": schema("EnvironmentSettings"),
-                "bounds": schema("ScaleBounds")
+                "bounds": schema("ScaleBounds"),
+                "closed": closed_or_not()
+            }),
+        ),
+    )
+    .schema(
+        "ClosedSite",
+        object(
+            &["message", "since"],
+            json!({
+                "message": { "type": "string", "description": "What its visitors read; empty: what HOSTRIX says by itself, in their language." },
+                "since": date()
             }),
         ),
     )
@@ -6267,8 +6283,10 @@ fn describe(method: &str, path: &str) -> Operation {
         ("POST", "/v1/apps/:id/executions") => missing(invalid(app_id(
             op.summary("Has HOSTRIX call an application")
                 .description(
-                    "One of `path` (called as it is), `queue` (a message), `workflow` (a run) or \
-                     `event` (one of applications, with a dot in its name: the applications of the \
+                    "One of `path` (called as it is), `command` (run once in an instance of its own, \
+                     with the release, the variables and the volumes of production; it needs \
+                     `manage_secrets` too, and its last lines are its `answer`), `queue` (a \
+                     message), `workflow` (a run) or `event` (one of applications, with a dot in its name: the applications of the \
                      same project that ask for it are called). HOSTRIX sends a POST with `payload`, \
                      and tries again after 408, 425, 429, 5xx or no answer, later each time. Made at \
                      least once: `X-Hostrix-Execution` is the same at each attempt. Answered at once \
@@ -6279,6 +6297,7 @@ fn describe(method: &str, path: &str) -> Operation {
                 .operation_id("startExecution")
                 .body(body(&[], json!({
                     "path": { "type": "string", "description": "The path called, as /emails." },
+                    "command": { "type": "string", "maxLength": 1000, "description": "The command run, as `python manage.py migrate`: once, 15 minutes without timeout_secs." },
                     "queue": { "type": "string" },
                     "workflow": { "type": "string" },
                     "event": { "type": "string", "description": "As order.paid." },
@@ -6286,9 +6305,9 @@ fn describe(method: &str, path: &str) -> Operation {
                     "content_type": { "type": "string", "description": "application/json without it." },
                     "delay_secs": { "type": "integer", "minimum": 0, "maximum": 2_592_000, "description": "How long it waits first." },
                     "key": { "type": "string", "description": "Asked twice with the same one, it is made once." },
-                    "attempts": { "type": "integer", "minimum": 1, "maximum": 20, "description": "With path only: 5 without it." },
-                    "timeout_secs": { "type": "integer", "minimum": 1, "maximum": 3600, "description": "With path only: 60 without it." },
-                    "backoff_secs": { "type": "integer", "minimum": 1, "maximum": 3600, "description": "With path only: 10 without it. It doubles each time." }
+                    "attempts": { "type": "integer", "minimum": 1, "maximum": 20, "description": "With path or command: 5 without it." },
+                    "timeout_secs": { "type": "integer", "minimum": 1, "maximum": 3600, "description": "With path or command: 60 without it." },
+                    "backoff_secs": { "type": "integer", "minimum": 1, "maximum": 3600, "description": "With path or command: 10 without it. It doubles each time." }
                 })))
                 .response_json(202, "What was started", list_of("Execution"))
                 .response_json(429, "Too many wait already, or what is sent is too large", schema("Problem"))
@@ -6809,6 +6828,33 @@ fn describe(method: &str, path: &str) -> Operation {
                     .response_json(200, "Set", schema("ScaleBounds")),
             )),
         )),
+        ("PUT", "/v1/apps/:id/environments/:env/closed") => missing(invalid(
+            env_name(app_id(
+                op.summary("Closes a site for works")
+                    .description(
+                        "Every address of the environment answers 503 at once, with a page in the \
+                         language of the visitor that says `message`; its instances go on. The \
+                         members of the application still come in, once signed in at \
+                         `/.hostrix/door`, and programs with a key in `x-hostrix-token`. Closed \
+                         already: the message changes. Audited.",
+                    )
+                    .tag("apps")
+                    .operation_id("closeSite")
+                    .body(body(&[], json!({
+                        "message": { "type": "string", "maxLength": 300, "description": "What the visitors read; none: what HOSTRIX says by itself." }
+                    })))
+                    .response_json(200, "Closed", schema("ClosedSite")),
+            )),
+        )),
+        ("DELETE", "/v1/apps/:id/environments/:env/closed") => missing(
+            env_name(app_id(
+                op.summary("Opens a site again")
+                    .description("The end of the works; open already, nothing changes. Audited.")
+                    .tag("apps")
+                    .operation_id("openSite")
+                    .response(204, "Open"),
+            )),
+        ),
         ("GET", "/v1/apps/:id/autoscaling") => missing(
             app_id(
                 op.summary("How production scales by itself")

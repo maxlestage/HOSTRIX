@@ -374,6 +374,13 @@ async fn a_person_works_on_a_server_from_a_terminal() {
     );
     assert_eq!(run(&["scale", "shop"]).await.code, 2);
 
+    // Closed for works, then open.
+    let said = ok!("close", "shop", "--message", "Back at noon.").out;
+    assert!(said.contains("closed for works"), "{said}");
+    let shut = ok!("open", "shop").out;
+    assert_eq!(shut, "shop (production) is open\n");
+    assert_ne!(run(&["close", "shop", "--env", "nowhere"]).await.code, 0);
+
     // Logs, read and followed.
     let app: AppId = json[0]["id"].as_str().unwrap().parse().unwrap();
     served
@@ -1511,6 +1518,34 @@ async fn an_application_is_called_from_a_terminal() {
         2
     );
     assert_eq!(run(&["call", "shop", "--queue", "q"], None).await.code, 4);
+
+    // A command, run once: its words, as a shell gives them back.
+    let args = ["run", "shop", "--detach", "rake", "greet[it's me]", "-v"];
+    let started = run(&args, None).await;
+    assert_eq!(started.code, 0, "{}", started.err);
+    let listed = run(&["executions", "shop", "--source", "asked"], None)
+        .await
+        .out;
+    assert!(listed.contains(r"rake 'greet[it'\''s me]' -v"), "{listed}");
+    let id = started.out.split(' ').next().unwrap().to_owned();
+    let waited = async { run(&["run", "shop", "rake db:seed"], None).await };
+    let stopped = async {
+        loop {
+            let all = run(&["executions", "shop", "--state", "waiting"], None)
+                .await
+                .out;
+            if let Some(line) = all.lines().find(|line| line.contains("rake db:seed")) {
+                let id = line.split(' ').next().unwrap().to_owned();
+                break run(&["executions", "shop", "cancel", &id], None).await;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    };
+    let (waited, _) = tokio::join!(waited, stopped);
+    assert_eq!(waited.code, 1, "{}{}", waited.out, waited.err);
+    assert!(waited.err.contains("cancelled"), "{}", waited.err);
+    assert_eq!(run(&["run", "shop"], None).await.code, 2);
+    assert!(id.starts_with("exe_"));
 }
 
 /// A server where nothing runs, and that has nothing to copy.

@@ -431,16 +431,32 @@ impl Routes {
     /// The route of `domain` redirects HTTP to HTTPS from now on, whatever
     /// else changed it meanwhile; whether there was one to change.
     pub(crate) fn secure(&self, domain: &str) -> bool {
+        self.edit(domain, |route| {
+            !std::mem::replace(&mut route.force_https, true)
+        })
+    }
+
+    /// The route of `domain` is closed for works or opened again, whatever
+    /// else changed it meanwhile; whether there was one to change.
+    pub(crate) fn close(&self, domain: &str, closed: Option<&str>) -> bool {
+        self.edit(domain, |route| {
+            let before = route.closed.take();
+            route.closed = closed.map(str::to_owned);
+            route.closed != before
+        })
+    }
+
+    /// Changes the route of `domain` in place; `change` says whether it did.
+    fn edit(&self, domain: &str, change: impl FnOnce(&mut Route) -> bool) -> bool {
         let domain = normalize_host(domain);
         self.replace(|table| {
             let Some(entry) = table.get(&domain) else {
                 return false;
             };
-            if entry.route.force_https {
+            let mut route = entry.route.clone();
+            if !change(&mut route) {
                 return false;
             }
-            let mut route = entry.route.clone();
-            route.force_https = true;
             let entry = Entry::new(route, Some(entry));
             table.insert(domain.clone(), Arc::new(entry));
             true

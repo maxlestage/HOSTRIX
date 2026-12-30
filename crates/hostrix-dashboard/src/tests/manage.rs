@@ -279,6 +279,27 @@ fn what_waits_is_answered_in_two_taps_wherever_it_comes_from() {
     );
     fake.ok("/v1/approvals", serde_json::json!([repair, advice]));
     fake.ok("/v1/approvals", serde_json::json!([]));
+    // What was done meanwhile, by itself or not.
+    let done = |state: &str, by: Option<&str>| {
+        serde_json::json!({
+            "id": 9, "subject": "app shop", "app": "app_1", "fault": "crash_loop",
+            "symptom": "it stops", "since": "2026-12-26T03:00:00Z", "confidence": 90,
+            "evidence": [], "action": "restart", "risk": "interrupts", "needs": null,
+            "state": state, "created_at": "2026-12-26T03:00:00Z", "decided_by": by,
+            "started_at": null, "ended_at": null, "outcome": "started again ".repeat(12)
+        })
+    };
+    let states = [
+        "asked",
+        "running",
+        "done",
+        "failed",
+        "impossible",
+        "refused",
+    ];
+    let mut mended: Vec<_> = states.map(|state| done(state, None)).into();
+    mended.push(done("done", Some("usr_1")));
+    fake.ok("/v1/repairs?limit=20", serde_json::json!(mended));
     let (mut d, ctx) = signed_in(&fake);
     assert_eq!(count(&fake, "GET", "/v1/approvals"), 1, "at the sign-in");
     d.open(Screen::Approvals);
@@ -288,6 +309,7 @@ fn what_waits_is_answered_in_two_taps_wherever_it_comes_from() {
         panic!("{:?}", d.approvals.waiting);
     };
     assert_eq!(all.len(), 2);
+    assert!(matches!(&d.approvals.mended, Load::Loaded(all) if all.len() == 7));
     // Nothing is sent before it is chosen, nor for another one.
     d.answer_approval(&all[0]);
     d.approvals.answering = Some((all[1].answer.clone(), true));
@@ -825,6 +847,29 @@ fn an_application_is_set_and_deleted_once_its_name_is_typed() {
         serde_json::json!({ "branch": "develop", "auto_deploy": true,
             "memory_mib": 256, "env": { "LOG_LEVEL": "debug" } })
     );
+    frame(&ctx, &mut d);
+    // Closed for works, then opened again.
+    let door = format!("{places}/production/closed");
+    let since = "2026-12-24T07:00:00Z";
+    let shut = serde_json::json!({ "message": "Back at noon.", "since": since });
+    fake.ok(&door, shut.clone());
+    let mut detail = detail;
+    detail.environments = vec![crate::model::Environment {
+        id: "env_1".into(),
+        name: "production".into(),
+        closed: serde_json::from_value(shut).unwrap(),
+    }];
+    d.app = Load::Loaded(detail);
+    narrow(&mut d, &ctx);
+    d.close_site("shop", "production", " Back at noon. ");
+    assert_eq!(
+        sent(&fake, "PUT", &door),
+        serde_json::json!({ "message": "Back at noon." })
+    );
+    frame(&ctx, &mut d);
+    fake.answer(&door, Ok(String::new()));
+    d.open_site("shop", "production");
+    assert_eq!(count(&fake, "DELETE", &door), 1);
     frame(&ctx, &mut d);
     // In a container: confirmed first. Little by little, at the next version.
     let (mode, strategy) = ("/v1/apps/shop/mode", "/v1/apps/shop/strategy");

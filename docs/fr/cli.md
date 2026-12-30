@@ -14,6 +14,8 @@ hostrix deploy shop --wait                  # sort avec 1 si le déploiement éc
 hostrix logs shop -f --grep error
 hostrix rollback shop
 hostrix call shop /report                   # demandé, sans attendre
+hostrix run shop python manage.py migrate   # une fois, et dit ce qu'elle a écrit
+hostrix close shop                          # ses visiteurs lisent un message ; `hostrix open shop`
 hostrix status                              # sort avec 1 si quelque chose est critique
 hostrix doctor
 ```

@@ -212,6 +212,18 @@ pub struct Environment {
     pub name: String,
     /// The release it runs.
     pub current_release: Option<String>,
+    /// Closed for works, when it is.
+    #[serde(default)]
+    pub closed: Option<ClosedSite>,
+}
+
+/// A site closed for works.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClosedSite {
+    /// What its visitors read; empty: what HOSTRIX says by itself.
+    pub message: String,
+    /// Since when.
+    pub since: DateTime<Utc>,
 }
 
 /// `GET /v1/apps/:id`.
@@ -2425,6 +2437,9 @@ pub struct StartExecution {
     /// The path called.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
+    /// The command run once.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
     /// The queue a message goes to.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub queue: Option<String>,

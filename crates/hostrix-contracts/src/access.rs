@@ -15,6 +15,10 @@ use serde::{Deserialize, Serialize};
 /// proxy answers it, never the application.
 pub const ENTER: &str = "/.hostrix/enter";
 
+/// Where the people of a site closed for works come in by: the proxy answers
+/// it, never the application.
+pub const DOOR: &str = "/.hostrix/door";
+
 /// The header a program gives its key in: `Authorization` stays that of the
 /// application.
 pub const KEY_HEADER: &str = "x-hostrix-token";

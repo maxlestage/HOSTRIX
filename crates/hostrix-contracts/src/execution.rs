@@ -218,23 +218,42 @@ const COMMAND: &str = "$ ";
 /// The time a command has, when nothing is said.
 const COMMAND_WITHIN: u32 = 900;
 
+/// `command` as the target of an execution, if it can be one.
+pub fn command_target(command: &str) -> HostrixResult<String> {
+    if command.trim().is_empty() || command.len() > 1000 || command.chars().any(char::is_control) {
+        return Err(HostrixError::invalid(
+            "command: a command, on one line, of 1000 characters at most",
+        ));
+    }
+    Ok(format!("{COMMAND}{command}"))
+}
+
 /// The command that `target`, of an execution, is; `None` for a path.
 pub fn command_in(target: &str) -> Option<&str> {
     target.strip_prefix(COMMAND)
 }
 
+impl Attempts {
+    /// Those of a command. It is not made to be run twice, unless something
+    /// says so.
+    pub fn of_command(
+        attempts: Option<u32>,
+        timeout_secs: Option<u32>,
+        backoff_secs: Option<u32>,
+    ) -> Self {
+        let within = timeout_secs.or(Some(COMMAND_WITHIN));
+        Self::or_usual(attempts.or(Some(1)), within, backoff_secs)
+    }
+}
+
 impl Trigger {
-    /// How each call is tried. A command is not made to be run twice, unless
-    /// it says so.
+    /// How each call is tried.
     pub fn tried(&self) -> Attempts {
-        let (attempts, timeout) = match self.command {
-            Some(_) => (
-                self.attempts.or(Some(1)),
-                self.timeout_secs.or(Some(COMMAND_WITHIN)),
-            ),
-            None => (self.attempts, self.timeout_secs),
+        let how = match self.command {
+            Some(_) => Attempts::of_command,
+            None => Attempts::or_usual,
         };
-        Attempts::or_usual(attempts, timeout, self.backoff_secs)
+        how(self.attempts, self.timeout_secs, self.backoff_secs)
     }
 
     /// What it calls, or runs, as an execution names it.
@@ -251,16 +270,7 @@ impl Trigger {
             Some(_) if !self.path.is_empty() => {
                 Err(HostrixError::invalid("either path or command"))
             }
-            Some(command)
-                if command.trim().is_empty()
-                    || command.len() > 1000
-                    || command.chars().any(char::is_control) =>
-            {
-                Err(HostrixError::invalid(
-                    "command: a command, on one line, of 1000 characters at most",
-                ))
-            }
-            Some(_) => Ok(()),
+            Some(command) => command_target(command).map(drop),
         }
     }
 }

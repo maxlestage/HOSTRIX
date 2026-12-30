@@ -8,6 +8,7 @@ use egui::RichText;
 use serde::Deserialize;
 
 use crate::i18n::{fill, t, tw};
+use crate::manage::sure;
 use crate::model::day_time;
 use crate::ui::{accent, amber, loading, muted, red};
 use crate::ui_pages::title;
@@ -88,6 +89,22 @@ pub struct Execution {
     pub error: Option<String>,
 }
 
+/// A command run by hand, and one's own execution followed to its end.
+#[derive(Debug, Clone, Default)]
+pub struct Once {
+    /// The command, as typed.
+    pub command: String,
+    /// Whether it is sent.
+    pub sending: bool,
+    /// The one followed.
+    pub followed: Option<String>,
+    /// When it was last asked for, in seconds.
+    pub asked: f64,
+}
+
+/// Between two looks at the one followed, in seconds.
+const AGAIN: f64 = 2.0;
+
 /// One, with what was said.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Whole {
@@ -155,6 +172,39 @@ impl Dashboard {
         );
     }
 
+    /// Runs the command typed once, with what is in production.
+    pub fn run_once(&mut self) {
+        let Some(name) = self.shown_app() else { return };
+        let command = self.once.command.trim().to_owned();
+        if command.is_empty() || std::mem::replace(&mut self.once.sending, true) {
+            return;
+        }
+        self.said = None;
+        self.managing.armed = None;
+        self.ask(
+            Key::RunOnce(name.clone()),
+            "POST",
+            format!("/v1/apps/{name}/executions"),
+            Some(serde_json::json!({ "command": command }).to_string()),
+        );
+    }
+
+    /// Looks again at the one followed, until its end.
+    pub(crate) fn follow_once(&mut self) {
+        let shown = self.app_tab == AppTab::Executions && self.shown_app().is_some();
+        let now = self.platform.now();
+        if shown
+            && let Some(id) = self.once.followed.clone()
+            && now - self.once.asked >= AGAIN
+        {
+            self.once.asked = now;
+            if let Some(name) = self.shown_app() {
+                let path = format!("/v1/apps/{name}/executions/{id}");
+                self.ask(Key::Execution(name), "GET", path, None);
+            }
+        }
+    }
+
     /// Asks the execution `id` to `retry` or to `cancel`.
     pub fn change_execution(&mut self, id: &str, order: &str) {
         let Screen::App(name) = self.screen.clone() else {
@@ -174,7 +224,40 @@ impl Dashboard {
         match key {
             Key::Triggers(name) if here(&name) => self.triggers = parse(answer),
             Key::Executions(name) if here(&name) => self.executions = parse(answer),
-            Key::Execution(name) if here(&name) => self.execution = parse(answer),
+            Key::RunOnce(name) => {
+                self.once.sending = false;
+                match parse::<Vec<Execution>>(answer) {
+                    Load::Loaded(started) if here(&name) => {
+                        self.once.command.clear();
+                        self.ask_executions(&name);
+                        self.once.followed = started.first().map(|one| one.id.clone());
+                        self.once.asked = self.platform.now();
+                        if let Some(one) = started.first() {
+                            self.open_execution(&one.id);
+                        }
+                    }
+                    Load::Failed(why) if here(&name) => self.said = Some((false, why)),
+                    _ => {}
+                }
+            }
+            // Looked at again in a moment.
+            Key::Execution(_) if answer.is_err() && self.once.followed.is_some() => {}
+            Key::Execution(name) if here(&name) => {
+                self.execution = parse(answer);
+                let Load::Loaded(whole) = &self.execution else {
+                    return;
+                };
+                let now = &whole.execution;
+                if let Load::Loaded(all) = &mut self.executions
+                    && let Some(one) = all.iter_mut().find(|one| one.id == now.id)
+                {
+                    *one = now.clone();
+                }
+                let over = !matches!(now.state.as_str(), "waiting" | "running");
+                if over && self.once.followed.as_ref() == Some(&now.id) {
+                    self.once.followed = None;
+                }
+            }
             Key::ExecutionChanged(name) if here(&name) => match answer {
                 Err(failure) => self.said = Some((false, problem(failure))),
                 Ok(_) => {
@@ -196,6 +279,7 @@ pub(crate) fn page(d: &mut Dashboard, ui: &mut egui::Ui) {
     if let Load::Loaded(triggers) = &d.triggers {
         starts(ui, triggers);
     }
+    once(d, ui);
     if loading(ui, &d.executions) {
         return;
     }
@@ -263,6 +347,32 @@ pub(crate) fn page(d: &mut Dashboard, ui: &mut egui::Ui) {
     if let Some((id, order)) = order {
         d.change_execution(&id, order);
     }
+}
+
+/// A command run by hand.
+fn once(d: &mut Dashboard, ui: &mut egui::Ui) {
+    ui.add_space(8.0);
+    ui.label(RichText::new(t("Run a command once")).strong());
+    let what = t(
+        "In an instance of its own, with the release in production, its variables and its volumes. It has 15 minutes.",
+    );
+    ui.label(RichText::new(what).small().color(muted()));
+    let width = ui.available_width();
+    let field = crate::ui::field(&mut d.once.command).hint_text("python manage.py migrate");
+    ui.add(field.desired_width(width));
+    let ready = !d.once.command.trim().is_empty() && !d.once.sending;
+    ui.horizontal_wrapped(|ui| {
+        ui.add_enabled_ui(ready, |ui| {
+            if sure(ui, &mut d.managing, "run once", t("Run it")) {
+                d.run_once();
+            }
+        });
+        if d.once.followed.is_some() {
+            ui.spinner();
+            let again = std::time::Duration::from_secs(1);
+            ui.ctx().request_repaint_after(again);
+        }
+    });
 }
 
 fn starts(ui: &mut egui::Ui, triggers: &Triggers) {

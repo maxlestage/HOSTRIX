@@ -1115,6 +1115,31 @@ impl Client {
         .await
     }
 
+    /// Closes an environment for works: its visitors read `message` (nothing:
+    /// what HOSTRIX says by itself), its people still come in.
+    pub async fn close_site(
+        &self,
+        app: &str,
+        environment: &str,
+        message: &str,
+    ) -> Result<models::ClosedSite> {
+        self.call(
+            Method::PUT,
+            &["v1", "apps", app, "environments", environment, "closed"],
+            &[],
+            Some(&serde_json::json!({ "message": message })),
+        )
+        .await
+    }
+
+    /// Opens it again.
+    pub async fn open_site(&self, app: &str, environment: &str) -> Result<()> {
+        let path = ["v1", "apps", app, "environments", environment, "closed"];
+        self.send(Method::DELETE, &path, &[], NOTHING)
+            .await
+            .map(drop)
+    }
+
     /// The variables of an environment written in HOSTRIX: the secrets
     /// without their value.
     pub async fn variables(&self, app: &str, environment: &str) -> Result<Variables> {

@@ -2968,6 +2968,7 @@ async fn a_pull_request_gets_its_preview_until_it_is_closed_or_expires() {
     let mut world = world().await;
     let mut deployer = world.deployer.clone();
     deployer.previews = hostrix_deploy_previews();
+    deployer.proxy = Some(Arc::new(Routes::default()));
     let first = world.origin.commits.last().unwrap().clone();
 
     // Off: nothing.
@@ -3010,6 +3011,30 @@ async fn a_pull_request_gets_its_preview_until_it_is_closed_or_expires() {
     assert!(domain.verified);
     assert_eq!(domain.environment, environment.id);
     assert_eq!(live(&world).len(), 1);
+    // The search engines are not to show it.
+    let front = Front::default();
+    let unlisted = async |environment| {
+        let routes = deployer.routes_to(world.app, environment, &[], &[], &front);
+        let routes = routes.await.unwrap();
+        routes.iter().map(|r| r.unlisted).collect::<Vec<_>>()
+    };
+    assert_eq!(unlisted(environment.id).await, [true]);
+    // Closed for works: said to its routes, and to those that come after.
+    let environments = world.stores.environments();
+    let shut = async || {
+        let routes = deployer.proxy.as_ref().unwrap().routes().await.unwrap();
+        let route = routes.into_iter().find(|route| route.domain == url);
+        route.unwrap().closed
+    };
+    assert_eq!(shut().await, None);
+    environments.close(environment.id, "Works").await.unwrap();
+    deployer.doors_of(world.app, "preview-7").await.unwrap();
+    assert_eq!(shut().await.as_deref(), Some("Works"));
+    deployer.reroute(world.app).await.unwrap();
+    assert_eq!(shut().await.as_deref(), Some("Works"));
+    assert!(environments.open(environment.id).await.unwrap());
+    deployer.doors_of(world.app, "preview-7").await.unwrap();
+    assert_eq!(shut().await, None);
 
     // Pushed to: the same environment, the new commit, its time again.
     let second = world.origin.commit("VERSION", "2");
@@ -3822,7 +3847,9 @@ async fn a_command_runs_with_what_is_in_production() {
     let mut world = world().await;
     let deployer = world.deployer.clone();
     let within = Duration::from_secs(10);
-    let nothing = deployer.run_command(world.app, "true", within).await;
+    let nothing = deployer
+        .run_command(world.app, InstanceId::new(), "true", within)
+        .await;
     assert!(nothing.unwrap_err().to_string().contains("nothing was"));
     let ran = world._dir.path().join("ran.txt");
     let commit = (world.origin).commit("Procfile", "worker: exec sleep 600\n");
@@ -3833,7 +3860,9 @@ async fn a_command_runs_with_what_is_in_production() {
         ran.display()
     );
     for _ in 0..5 {
-        let done = deployer.run_command(world.app, &command, within).await;
+        let done = deployer
+            .run_command(world.app, InstanceId::new(), &command, within)
+            .await;
         assert!(done.unwrap().starts_with("v1: done"));
     }
     assert_eq!(
@@ -3848,10 +3877,14 @@ async fn a_command_runs_with_what_is_in_production() {
     };
     assert_eq!((known(None), known(Some("worker"))), (1, 1));
     assert!(known(Some("task")) <= 3, "the last ones, for their logs");
-    let error = deployer.run_command(world.app, "exit 3", within).await;
+    let error = deployer
+        .run_command(world.app, InstanceId::new(), "exit 3", within)
+        .await;
     assert!(error.is_err());
     let soon = Duration::from_millis(300);
-    let error = deployer.run_command(world.app, "sleep 60", soon).await;
+    let error = deployer
+        .run_command(world.app, InstanceId::new(), "sleep 60", soon)
+        .await;
     assert!(error.unwrap_err().to_string().contains("still ran"));
     assert_eq!(
         live(&world)
