@@ -5,6 +5,8 @@
 //! - `DELETE /v1/apps/:id/volumes/:name`: deletes a volume and its data
 //!   (admins and owners, as deleting an application), refused while the
 //!   running release of an environment mounts it. Audited.
+//! - `POST /v1/apps/:id/volumes/:name/link`: the address of all it holds, in
+//!   one file, for an hour (`downloads.rs`; who reads the secrets). Audited.
 //! - `GET /v1/volumes/deleted`: what the applications deleted had in theirs,
 //!   set aside for a while (admins and owners of the installation, for all
 //!   of these);
@@ -24,6 +26,7 @@ use hostrix_storage::Deleted;
 
 use crate::apps::{audit, on_app};
 use crate::auth::{body, require};
+use crate::downloads::{self, Held};
 use crate::{ApiError, record, state};
 
 fn storage(req: &Request) -> Result<Storage, ApiError> {
@@ -123,6 +126,39 @@ async fn delete_volume(req: Request) -> Result<Response, ApiError> {
     Ok(Response::new().status(204))
 }
 
+async fn give_volume(req: Request) -> Result<Response, ApiError> {
+    let (who, app) = on_app(&req, Permission::ManageSecrets).await?;
+    let name = req.param("name").unwrap_or_default().to_string();
+    let homes = state(&req).stores.nodes().volume_homes(app.id).await?;
+    if let Some(home) = homes.iter().find(|home| home.volume == name) {
+        return Err(HostrixError::Conflict(format!(
+            "{name} is on the node {}: only what is on this server is given",
+            home.node
+        ))
+        .into());
+    }
+    let (id, volume) = (app.id, name.clone());
+    let unread = on_disk(&req, move |storage| {
+        if !storage.names(id).contains(&volume) {
+            return Err(HostrixError::not_found("volume", volume));
+        }
+        storage.unreadable_in(id, &volume)
+    })
+    .await?;
+    // Said before: a file cut in the middle says nothing.
+    if let Some(first) = unread.first() {
+        return Err(HostrixError::Conflict(format!(
+            "HOSTRIX may not read all of {name} ({} in all): {first}",
+            unread.len()
+        ))
+        .into());
+    }
+    let details = serde_json::json!({ "name": name });
+    audit(&req, who.user.id, "volume.take", &app, details).await;
+    let file = format!("{}-{name}.tar.gz", app.name);
+    downloads::give(&req, Held::Volume(app.id, name), file)
+}
+
 /// Does `work` with the files, away from the requests.
 async fn on_disk<T: Send + 'static>(
     req: &Request,
@@ -212,6 +248,11 @@ pub fn routes(app: &mut App) {
         .doc(crate::openapi::operation(
             "DELETE",
             "/v1/apps/:id/volumes/:name",
+        ));
+    app.post("/v1/apps/:id/volumes/:name/link", give_volume)
+        .doc(crate::openapi::operation(
+            "POST",
+            "/v1/apps/:id/volumes/:name/link",
         ));
     app.get("/v1/volumes/deleted", list_deleted)
         .doc(crate::openapi::operation("GET", "/v1/volumes/deleted"));

@@ -330,6 +330,15 @@ it publishes it as a GitHub release of this repository only when
   `DELETE /v1/repositories/servers/:server`.
 - **What failed, and why, from the phone**: the tab *Requests* of an application shows its last
   requests, the failed and the slow ones apart, each with the lines its logs have about it.
+- **When a secret is given** (the builds, the instances, or both) is ticked in the dashboard; those
+  shared by a project have it too, and are revoked and set back as those of an application.
+- **The secrets of the builds reach the images too** (`NPM_TOKEN` of a private registry…): a
+  Dockerfile asks for one with `RUN --mount=type=secret`, that of HOSTRIX does it by itself. In no
+  layer; an image that holds one all the same is refused.
+- **The previews ask for the password of production**: a site shown to its customer only was open
+  to anybody at the address of a pull request.
+- **All a volume holds, taken away** in one file: *Download*, beside it in the settings of the
+  application, `hostrix volumes shop take data`, `POST /v1/apps/:id/volumes/:name/link`.
 - **All a database holds, taken away** in one file, from a phone too: *Take its data away*,
   `hostrix databases export`, `POST /v1/organizations/:org/databases/:database/export`. Compressed
   SQL that any server of its engine reads; an RDB file for Valkey and Redis.

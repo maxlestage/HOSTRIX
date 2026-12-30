@@ -82,16 +82,24 @@ const SHOWN: usize = 200;
 pub const OF_PROJECT: &str = "*";
 
 impl Dashboard {
+    /// Where the project of the application shown is.
+    pub(crate) fn project_path(&self) -> Option<String> {
+        let Load::Loaded(detail) = &self.app else {
+            return None;
+        };
+        let (organization, project) = (detail.organization.as_ref()?, detail.project.as_ref()?);
+        Some(format!(
+            "/v1/organizations/{}/projects/{}",
+            encode(organization),
+            encode(project)
+        ))
+    }
+
     fn variables_path(&self, app: &str) -> String {
         if self.variables_env == OF_PROJECT
-            && let Load::Loaded(detail) = &self.app
-            && let (Some(organization), Some(project)) = (&detail.organization, &detail.project)
+            && let Some(project) = self.project_path()
         {
-            return format!(
-                "/v1/organizations/{}/projects/{}/variables",
-                encode(organization),
-                encode(project)
-            );
+            return format!("{project}/variables");
         }
         format!(
             "/v1/apps/{app}/environments/{}/variables",

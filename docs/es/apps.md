@@ -579,7 +579,8 @@ para sus visitantes*, en la pestaña «Ajustes» de la aplicación, `hostrix loc
 idioma; quien la escribe entra durante treinta días (`access.session_hours`, cuando el proyecto lo
 dice). `hostrix unlock shop` vuelve a abrir el sitio.
 
-- Es para un entorno: la producción antes de su apertura, una prueba, una vista previa.
+- Es para un entorno: la producción antes de su apertura, una prueba. Las vistas previas de sus
+  solicitudes de fusión piden la de la producción, salvo que les dé la suya.
 - Los suyos siguen entrando con su nombre, por el enlace bajo la página, y los programas con una clave.
 - Otra contraseña: se vuelve a pedir a todos, en unos segundos. Se guarda cifrada con un resumen:
   nadie la relee, ni siquiera usted. Diez incorrectas desde una dirección, y espera.
@@ -939,13 +940,24 @@ curl -X POST …/v1/apps/shop/secrets/API_TOKEN/restore -d '{"version": 2}'
 
 - **Dados solo donde hacen falta.** Un secreto va a las instancias, y se
   descifra cuando arrancan, no antes. Las órdenes de una construcción no
-  reciben ninguno salvo que usted lo diga: `"at": ["build"]` (el token de un
+  reciben ninguno salvo que usted lo diga, marcando
+  *las construcciones* o con `"at": ["build"]` (el token de un
   registro privado), o `["build", "run"]` para ambos. Un secreto solo de las
   instancias no cambia nada de lo construido: el artefacto se reutiliza.
   `NOMBRE@staging` sustituye a `NOMBRE` en ese entorno.
-- **Nunca en lo construido.** La construcción de una imagen no recibe ningún
-  secreto. Un artefacto que contiene el valor de un secreto dado a su
-  construcción se rechaza, nombrando el secreto y el archivo. Una versión
+- **Compartidos por un proyecto** (escritos en *Variables*, *todo el proyecto*):
+  lo mismo, en *Secretos*, *todo el proyecto*, o en
+  `/v1/organizations/:org/projects/:project/secrets`. Los entornos que tienen
+  uno son los de todas sus aplicaciones (`shop/production`).
+- **Nunca en lo construido.** Un artefacto que
+  contiene el valor de un secreto dado a su construcción se rechaza, nombrando
+  el secreto y el archivo. También una imagen cuyo Dockerfile escribe HOSTRIX:
+  los secretos son archivos que existen mientras se ejecutan sus comandos, en
+  ninguna capa. Su propio Dockerfile pide uno donde lo necesita, y en ningún
+  otro lugar:
+  `RUN --mount=type=secret,id=NPM_TOKEN NPM_TOKEN=$(cat /run/secrets/NPM_TOKEN) npm ci`
+  (lo que escribe este comando queda en la imagen; un `ARG` también, y no recibe
+  nada). Hace falta el complemento `buildx` de Docker. Una versión
   registra los nombres de sus secretos, nunca sus valores.
 - **Nunca en los registros.** El registro de construcción sustituye los valores
   por `***`; los registros de la aplicación también, para lo que recibieron sus
@@ -1190,6 +1202,12 @@ Lo que una aplicación en contenedor declara en `[run] volumes` se conserva
 entre sus versiones, en `data_dir`, dentro de `storage.volume_quota_mib`.
 `GET /v1/apps/:id/volumes` los lista; `DELETE /v1/apps/:id/volumes/:name` borra
 uno (y su contenido), reservado a los roles que pueden borrar aplicaciones.
+
+Todo lo que contiene uno se va con usted en un solo archivo: **Descargar**, a su lado en los ajustes
+de la aplicación, también desde un teléfono, o `hostrix volumes shop take data`. Es un archivo
+comprimido (`.tar.gz`) hecho mientras lo toma: la aplicación sigue, y lo que escribe entretanto
+está o no (deténgala antes para un archivo que deba ser de un solo instante, como SQLite). La
+dirección del archivo vale una hora: quien la tiene lo lee todo.
 
 Borrar una aplicación quita sus versiones construidas y sus imágenes. Sus volúmenes se
 guardan aparte durante `storage.keep_deleted_days` (30 días) y luego se borran: una eliminación

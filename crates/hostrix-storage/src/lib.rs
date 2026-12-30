@@ -14,9 +14,12 @@
 //!   and again past the quota ([`Storage::check`]), and the volumes are
 //!   shown with their size.
 //!
+//! What a volume holds is taken away in one file ([`Storage::archive`]).
+//!
 //! Measuring walks the folders (symbolic links are not followed): kernel
 //! quotas need a file system prepared for them, which a VPS rarely has.
 
+mod archive;
 mod deleted;
 
 use std::collections::HashMap;
@@ -343,12 +346,24 @@ impl Storage {
     /// changed): every folder listed, every file opened, nothing read. The
     /// problems, by path.
     pub fn unreadable(&self) -> Vec<String> {
+        Self::unread(&self.root)
+    }
+
+    /// The same, in the volume `name` of `app`; paths are said from there.
+    pub fn unreadable_in(&self, app: AppId, name: &str) -> HostrixResult<Vec<String>> {
+        let folder = self.path(app, name)?;
+        let here = format!("{}/", folder.display());
+        let said = Self::unread(&folder).into_iter();
+        Ok(said.map(|one| one.replace(&here, "")).collect())
+    }
+
+    fn unread(root: &Path) -> Vec<String> {
         let mut problems = Vec::new();
-        let mut pending = vec![self.root.clone()];
+        let mut pending = vec![root.to_path_buf()];
         while let Some(dir) = pending.pop() {
             let entries = match std::fs::read_dir(&dir) {
                 Ok(entries) => entries,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound && dir == self.root => {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound && dir == root => {
                     return problems;
                 }
                 Err(error) => {
@@ -378,6 +393,19 @@ impl Storage {
             }
         }
         problems
+    }
+
+    /// Writes all that the volume `name` of `app` holds to `to`: an archive
+    /// (tar), compressed (gzip). Its links stay links, and none is followed;
+    /// what appears or goes meanwhile is there or not; a file being written
+    /// is as long as it was when it was reached.
+    pub fn archive(&self, app: AppId, name: &str, to: impl std::io::Write) -> HostrixResult<()> {
+        let folder = self.path(app, name)?;
+        let packed = flate2::write::GzEncoder::new(to, flate2::Compression::fast());
+        let mut archive = tar::Builder::new(packed);
+        archive::folder(&mut archive, &folder)?;
+        std::io::Write::flush(&mut archive.into_inner()?.finish()?)?;
+        Ok(())
     }
 
     /// Deletes the volume `name` of `app`; whether it existed.

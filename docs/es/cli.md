@@ -78,6 +78,7 @@ servidor; `--server` gana sobre ellos.
 | `backups <app> [now\|policy\|off]` | Las copias propias de una aplicación: su política y las conservadas; una ahora; la frecuencia, lo que se conserva y dónde |
 | `backups <app> check [<nombre>]` | Una de ellas (la última) restaurada aparte, para saber que se puede |
 | `backups <app> restorable`, `backups <app> restore <nombre> --confirm <app>` | Las copias desde las que se puede restaurar; sus volúmenes traídos de vuelta, o uno (`--volume`), copiando primero lo que sustituyen |
+| `volumes <app> [take NOMBRE [--to ARCHIVO]]` | Sus [volúmenes](apps.md#volúmenes) y lo que contienen; `take` escribe todo lo que contiene uno en un solo archivo, `APP-NOMBRE.tar.gz` aquí salvo que diga dónde |
 | `recovery [<app>] [--rpo <horas>] [--rto <minutos>]` | Lo que se perdería y lo que tarda una restauración, medidos frente a los objetivos; fija los de una aplicación (`--as-server` los olvida) |
 | `tokens [create NOMBRE [--role ROL] [--app APP] [--env ENV] [--org ORG] [--project PROYECTO] [--days N] \| revoke ID]` | Sus tokens de API, [limitados](operations.md#programas-tokens-limitados-reglas-de-acceso) si usted lo dice |
 | `service-accounts [create \| show \| set \| delete \| add-key \| revoke-key \| trust \| distrust]` | Los [programas](operations.md#programas-tokens-limitados-reglas-de-acceso) que actúan solos, sus claves, y los que no las necesitan |

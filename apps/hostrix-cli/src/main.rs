@@ -41,6 +41,7 @@ mod plugins;
 mod quorum;
 mod security;
 mod services;
+mod taken;
 
 use std::io::{BufRead, IsTerminal, Write as _};
 use std::path::PathBuf;
@@ -601,6 +602,13 @@ enum Command {
         app: String,
         #[command(subcommand)]
         action: Option<BackupAction>,
+    },
+    /// The volumes of an application; `take` one away, in one file.
+    Volumes {
+        /// The application.
+        app: String,
+        #[command(subcommand)]
+        action: Option<taken::VolumeAction>,
     },
     /// How the server and everything on it are; exits with 1 when critical.
     Status,
@@ -1737,6 +1745,7 @@ async fn served(session: &Session, command: Command) -> Done {
         } => variables(&hostrix, out, &app, &env, action).await,
         Command::Domains { app, action } => domains(&hostrix, out, &app, action).await,
         Command::Backups { app, action } => backups(&hostrix, out, &app, action).await,
+        Command::Volumes { app, action } => taken::volumes(&hostrix, out, &app, action).await,
         Command::Updates => out.show(&hostrix.updates().await?, updates_text),
         Command::Plugins { action } => plugins::plugins(&hostrix, out, action).await,
         Command::Recovery {

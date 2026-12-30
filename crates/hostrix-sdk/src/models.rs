@@ -748,6 +748,39 @@ pub struct DatabaseExport {
     pub until: DateTime<Utc>,
 }
 
+/// The volumes of an application.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Volumes {
+    /// What they may hold together.
+    pub quota: VolumesQuota,
+    /// Each of them.
+    pub volumes: Vec<Volume>,
+}
+
+/// What the volumes of an application may hold together.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VolumesQuota {
+    /// The bytes they hold.
+    pub used: u64,
+    /// The bytes they may hold.
+    pub quota: u64,
+    /// `fine`, `near` or `over`.
+    pub level: String,
+}
+
+/// A volume.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Volume {
+    /// Its name.
+    pub name: String,
+    /// Where what runs has it, if it does.
+    pub path: Option<String>,
+    /// The bytes of its files.
+    pub bytes: u64,
+    /// How many files.
+    pub files: u64,
+}
+
 /// The address of a file, for whoever has it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Download {

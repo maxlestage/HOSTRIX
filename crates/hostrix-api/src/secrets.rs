@@ -14,11 +14,15 @@
 //!   version kept, as a new version;
 //! - `DELETE /v1/apps/:id/secrets/:name`: forgets it, every version.
 //!
+//! Those that a project gives to all its applications answer the same under
+//! `/v1/organizations/:org/projects/:project/secrets`.
+//!
 //! Every change is audited, with the name and the version, never the
 //! value.
 
 use hostrix_contracts::prelude::*;
 use hostrix_core::secret::Secret;
+use hostrix_database::models::{App as AppModel, Organization, Project};
 use hostrix_permissions::Permission;
 use hostrix_secrets::{Revoke, SecretHistory, SecretInfo, Stage, Uses, Vault};
 use paquets::vitesse::{App, IntoResponse, Json, Request, Response};
@@ -26,6 +30,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::apps::{audit, on_app};
 use crate::auth::body;
+use crate::organizations::on_project;
 use crate::{ApiError, state};
 
 pub(crate) fn vault(req: &Request) -> Result<Vault, ApiError> {
@@ -34,18 +39,56 @@ pub(crate) fn vault(req: &Request) -> Result<Vault, ApiError> {
     })
 }
 
+/// Whose secrets are asked for.
+enum Holder {
+    App(AppModel),
+    Project(Organization, Project),
+}
+
+impl Holder {
+    /// The vault they are in.
+    fn id(&self) -> AppId {
+        match self {
+            Holder::App(app) => app.id,
+            Holder::Project(_, project) => project.id.vault(),
+        }
+    }
+
+    async fn audit(&self, req: &Request, by: UserId, action: &str, mut said: serde_json::Value) {
+        match self {
+            Holder::App(app) => audit(req, by, action, app, said).await,
+            Holder::Project(organization, project) => {
+                said["project"] = project.name.as_str().into();
+                crate::organizations::audit(req, by, action, organization, said).await;
+            }
+        }
+    }
+}
+
+/// Who asks, if `permission` is theirs there, and whose secrets.
+async fn holder(req: &Request, permission: Permission) -> Result<(UserId, Holder), ApiError> {
+    if req.param("project").is_some() {
+        let (caller, organization, project) = on_project(req, permission).await?;
+        return Ok((caller.who.user.id, Holder::Project(organization, project)));
+    }
+    let (who, app) = on_app(req, permission).await?;
+    Ok((who.user.id, Holder::App(app)))
+}
+
 fn name_of(req: &Request) -> String {
     req.param("name").unwrap_or_default().to_string()
 }
 
 async fn list_secrets(req: Request) -> Result<Json<Vec<SecretInfo>>, ApiError> {
-    let (_, app) = on_app(&req, Permission::ViewApps).await?;
-    Ok(Json(vault(&req)?.list(app.id).await?))
+    let (_, holder) = holder(&req, Permission::ViewApps).await?;
+    Ok(Json(vault(&req)?.list(holder.id()).await?))
 }
 
 async fn secret_history(req: Request) -> Result<Json<SecretHistory>, ApiError> {
-    let (_, app) = on_app(&req, Permission::ManageSecrets).await?;
-    Ok(Json(vault(&req)?.history(app.id, &name_of(&req)).await?))
+    let (_, holder) = holder(&req, Permission::ManageSecrets).await?;
+    Ok(Json(
+        vault(&req)?.history(holder.id(), &name_of(&req)).await?,
+    ))
 }
 
 #[derive(Deserialize)]
@@ -64,7 +107,7 @@ struct SecretSet {
 }
 
 async fn set_secret(req: Request) -> Result<Response, ApiError> {
-    let (who, app) = on_app(&req, Permission::ManageSecrets).await?;
+    let (by, holder) = holder(&req, Permission::ManageSecrets).await?;
     let name = name_of(&req);
     let input: SetSecret = body(&req).await?;
     let uses = input.at.as_deref().map(Uses::of).transpose()?;
@@ -75,35 +118,34 @@ async fn set_secret(req: Request) -> Result<Response, ApiError> {
         .into());
     }
     let vault = vault(&req)?;
-    let by = Some(who.user.id);
     let mut status = 200;
     if let Some(value) = &input.value {
-        let version = vault.set(app.id, &name, value, by).await?;
+        let version = vault.set(holder.id(), &name, value, Some(by)).await?;
         if version == 1 {
             status = 201;
         }
-        audit(
-            &req,
-            who.user.id,
-            "secret.set",
-            &app,
-            serde_json::json!({ "name": name, "version": version }),
-        )
-        .await;
+        holder
+            .audit(
+                &req,
+                by,
+                "secret.set",
+                serde_json::json!({ "name": name, "version": version }),
+            )
+            .await;
     }
     if let Some(uses) = uses {
-        vault.set_use(app.id, &name, uses, by).await?;
-        audit(
-            &req,
-            who.user.id,
-            "secret.use",
-            &app,
-            serde_json::json!({ "name": name, "at": uses.stages() }),
-        )
-        .await;
+        vault.set_use(holder.id(), &name, uses, Some(by)).await?;
+        holder
+            .audit(
+                &req,
+                by,
+                "secret.use",
+                serde_json::json!({ "name": name, "at": uses.stages() }),
+            )
+            .await;
     }
     let now = vault
-        .list(app.id)
+        .list(holder.id())
         .await?
         .into_iter()
         .find(|secret| secret.name == name)
@@ -135,7 +177,7 @@ struct RevokedView {
 }
 
 async fn revoke_secret(req: Request) -> Result<Json<RevokedView>, ApiError> {
-    let (who, app) = on_app(&req, Permission::ManageSecrets).await?;
+    let (by, holder) = holder(&req, Permission::ManageSecrets).await?;
     let name = name_of(&req);
     let input: RevokeBody = body(&req).await?;
     let which = match (input.version, input.older, input.all) {
@@ -151,20 +193,20 @@ async fn revoke_secret(req: Request) -> Result<Json<RevokedView>, ApiError> {
         }
     };
     let revoked = vault(&req)?
-        .revoke(app.id, &name, which, Some(who.user.id))
+        .revoke(holder.id(), &name, which, Some(by))
         .await?;
-    audit(
-        &req,
-        who.user.id,
-        "secret.revoke",
-        &app,
-        serde_json::json!({
-            "name": name,
-            "versions": revoked.versions,
-            "held_by": revoked.held_by,
-        }),
-    )
-    .await;
+    holder
+        .audit(
+            &req,
+            by,
+            "secret.revoke",
+            serde_json::json!({
+                "name": name,
+                "versions": revoked.versions,
+                "held_by": revoked.held_by,
+            }),
+        )
+        .await;
     Ok(Json(RevokedView {
         name,
         versions: revoked.versions,
@@ -179,58 +221,76 @@ struct RestoreBody {
 }
 
 async fn restore_secret(req: Request) -> Result<Response, ApiError> {
-    let (who, app) = on_app(&req, Permission::ManageSecrets).await?;
+    let (by, holder) = holder(&req, Permission::ManageSecrets).await?;
     let name = name_of(&req);
     let input: RestoreBody = body(&req).await?;
     let vault = vault(&req)?;
     let version = vault
-        .restore(app.id, &name, input.version, Some(who.user.id))
+        .restore(holder.id(), &name, input.version, Some(by))
         .await?;
-    audit(
-        &req,
-        who.user.id,
-        "secret.restore",
-        &app,
-        serde_json::json!({ "name": name, "version": version, "from": input.version }),
-    )
-    .await;
-    let at = vault.history(app.id, &name).await?.at;
+    holder
+        .audit(
+            &req,
+            by,
+            "secret.restore",
+            serde_json::json!({ "name": name, "version": version, "from": input.version }),
+        )
+        .await;
+    let at = vault.history(holder.id(), &name).await?.at;
     Ok((201, Json(SecretSet { name, version, at })).into_response())
 }
 
 async fn delete_secret(req: Request) -> Result<Response, ApiError> {
-    let (who, app) = on_app(&req, Permission::ManageSecrets).await?;
+    let (by, holder) = holder(&req, Permission::ManageSecrets).await?;
     let name = name_of(&req);
-    if !vault(&req)?
-        .delete(app.id, &name, Some(who.user.id))
-        .await?
-    {
+    if !vault(&req)?.delete(holder.id(), &name, Some(by)).await? {
         return Err(HostrixError::not_found("secret", name).into());
     }
-    audit(
-        &req,
-        who.user.id,
-        "secret.delete",
-        &app,
-        serde_json::json!({ "name": name }),
-    )
-    .await;
+    holder
+        .audit(
+            &req,
+            by,
+            "secret.delete",
+            serde_json::json!({ "name": name }),
+        )
+        .await;
     Ok(Response::new().status(204))
 }
 
 /// Adds the routes of the secrets.
 pub fn routes(app: &mut App) {
-    app.get("/v1/apps/:id/secrets", list_secrets)
-        .doc(crate::openapi::operation("GET", "/v1/apps/:id/secrets"));
     for (method, path) in [
+        ("GET", "/v1/apps/:id/secrets"),
         ("GET", "/v1/apps/:id/secrets/:name"),
         ("PUT", "/v1/apps/:id/secrets/:name"),
         ("DELETE", "/v1/apps/:id/secrets/:name"),
         ("POST", "/v1/apps/:id/secrets/:name/revoke"),
         ("POST", "/v1/apps/:id/secrets/:name/restore"),
+        ("GET", "/v1/organizations/:org/projects/:project/secrets"),
+        (
+            "GET",
+            "/v1/organizations/:org/projects/:project/secrets/:name",
+        ),
+        (
+            "PUT",
+            "/v1/organizations/:org/projects/:project/secrets/:name",
+        ),
+        (
+            "DELETE",
+            "/v1/organizations/:org/projects/:project/secrets/:name",
+        ),
+        (
+            "POST",
+            "/v1/organizations/:org/projects/:project/secrets/:name/revoke",
+        ),
+        (
+            "POST",
+            "/v1/organizations/:org/projects/:project/secrets/:name/restore",
+        ),
     ] {
         let doc = crate::openapi::operation(method, path);
         match (method, path.rsplit('/').next()) {
+            ("GET", Some("secrets")) => app.get(path, list_secrets).doc(doc),
             ("GET", _) => app.get(path, secret_history).doc(doc),
             ("PUT", _) => app.put(path, set_secret).doc(doc),
             ("DELETE", _) => app.delete(path, delete_secret).doc(doc),

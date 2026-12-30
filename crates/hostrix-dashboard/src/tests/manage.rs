@@ -747,6 +747,20 @@ fn an_application_is_set_and_deleted_once_its_name_is_typed() {
     let port = "env.PAYMENT_WEBHOOK_SECRET_OF_THE_SHOP";
     d.settings.typed = Some((port.into(), "a value".into()));
     narrow(&mut d, &ctx);
+    // All a volume holds: a file, at an address of its own.
+    let link = "/v1/apps/shop/volumes/uploads/link";
+    fake.ok(
+        link,
+        serde_json::json!({
+            "path": "/v1/downloads/hxf_2", "url": null, "name": "shop-uploads.tar.gz",
+            "until": "2026-12-30T06:00:00Z",
+        }),
+    );
+    d.take_volume("shop", "uploads");
+    d.receive();
+    let at = d.to_open.take().unwrap();
+    assert!(at.ends_with("/v1/downloads/hxf_2"), "{at}");
+    assert_eq!(count(&fake, "POST", link), 1);
     assert!(d.settings.typed.is_some(), "what is typed stays");
     let Load::Loaded(needs) = &d.settings.needs else {
         panic!("{:?}", d.settings.needs);

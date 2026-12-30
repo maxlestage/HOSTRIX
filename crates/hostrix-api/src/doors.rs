@@ -239,7 +239,7 @@ impl Door {
             Err(error) => return Err(error),
         };
         let asked = match environment {
-            Some(environment) => stores.environments().password(environment).await?,
+            Some(environment) => stores.environments().asked(environment).await?,
             None => None,
         };
         let asked = asked.map(|asked| {

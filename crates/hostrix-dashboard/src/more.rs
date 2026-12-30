@@ -463,7 +463,7 @@ impl Dashboard {
             | Key::DatabaseBackups(_)
             | Key::DatabaseAddress(_)
             | Key::DatabaseChanged
-            | Key::DatabaseFile) => self.databases_data(&key, &answer),
+            | Key::FileToTake) => self.databases_data(&key, &answer),
             key @ (Key::BucketOrganizations
             | Key::Buckets(_)
             | Key::BucketKeys(_)

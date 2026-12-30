@@ -4,7 +4,7 @@
 use serde::Deserialize;
 
 use crate::i18n::{fill, t};
-use crate::model::{self, encode};
+use crate::model::{self, SecretInfo, encode};
 use crate::{Answer, AppTab, Dashboard, Key, Load, Message, Screen, parse, problem};
 
 /// What the server says of a secret revoked.
@@ -86,12 +86,8 @@ impl Dashboard {
             AppTab::Variables => self.ask_variables(&name),
             AppTab::Secrets => {
                 self.secrets = Load::Loading;
-                self.ask(
-                    Key::Secrets(name.clone()),
-                    "GET",
-                    format!("/v1/apps/{name}/secrets"),
-                    None,
-                );
+                let key = Key::Secrets(name.clone(), self.secrets_of_project);
+                self.ask(key, "GET", self.secrets_path(&name), None);
             }
         }
     }
@@ -201,6 +197,38 @@ impl Dashboard {
         );
     }
 
+    /// Where the secrets shown are: those of `app`, or of its project.
+    fn secrets_path(&self, app: &str) -> String {
+        match self.project_path() {
+            Some(project) if self.secrets_of_project => format!("{project}/secrets"),
+            _ => format!("/v1/apps/{app}/secrets"),
+        }
+    }
+
+    /// Shows the secrets of the whole project, or of the application alone.
+    pub fn show_secrets_of(&mut self, project: bool) {
+        self.secrets_of_project = project;
+        self.secret_form = (String::new(), String::new());
+        self.said = None;
+        self.open_tab(AppTab::Secrets);
+    }
+
+    /// Gives `secret` at `stage` (`build`, `run`), or no more.
+    pub fn give_secret(&mut self, secret: &SecretInfo, stage: &str, given: bool) {
+        let Some(name) = self.shown_app() else { return };
+        let mut at = secret.at.clone();
+        at.retain(|one| one != stage);
+        if given {
+            at.push(stage.to_owned());
+        }
+        self.ask(
+            Key::SecretChanged(name.clone()),
+            "PUT",
+            format!("{}/{}", self.secrets_path(&name), secret.name),
+            Some(serde_json::json!({ "at": at }).to_string()),
+        );
+    }
+
     /// Sets the secret typed; its value leaves the form at once.
     pub fn set_secret(&mut self) {
         let Some(name) = self.shown_app() else { return };
@@ -213,7 +241,7 @@ impl Dashboard {
         self.ask(
             Key::SecretChanged(name.clone()),
             "PUT",
-            format!("/v1/apps/{name}/secrets/{secret}"),
+            format!("{}/{secret}", self.secrets_path(&name)),
             Some(body),
         );
     }
@@ -224,7 +252,7 @@ impl Dashboard {
         self.ask(
             Key::SecretChanged(name.clone()),
             "DELETE",
-            format!("/v1/apps/{name}/secrets/{secret}"),
+            format!("{}/{secret}", self.secrets_path(&name)),
             None,
         );
     }
@@ -236,7 +264,7 @@ impl Dashboard {
         self.ask(
             Key::SecretChanged(name.clone()),
             "POST",
-            format!("/v1/apps/{name}/secrets/{secret}/revoke"),
+            format!("{}/{secret}/revoke", self.secrets_path(&name)),
             Some(serde_json::json!({ (if replaced { "older" } else { "all" }): true }).to_string()),
         );
     }
@@ -324,7 +352,11 @@ impl Dashboard {
                 let here = here(&name, self) && env == self.variables_env;
                 self.variables_changed(here, &answer);
             }
-            Key::Secrets(name) if here(&name, self) => self.secrets = parse(&answer),
+            Key::Secrets(name, of_project) if here(&name, self) => {
+                if of_project == self.secrets_of_project {
+                    self.secrets = parse(&answer);
+                }
+            }
             Key::SecretChanged(name) => {
                 if self.failed(&answer) {
                     return;

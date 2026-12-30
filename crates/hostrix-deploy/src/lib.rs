@@ -50,7 +50,7 @@ use std::time::{Duration, Instant};
 use hostrix_artifacts::ArtifactStore;
 use hostrix_build::{BuildLog, BuildStatus, Cancel, CommandStep, Pipeline, StepContext};
 use hostrix_buildpacks::{Toolbox, build_env, pipeline};
-use hostrix_container::{ContainerEngine, image};
+use hostrix_container::{BuildAsked, BuildSecrets, ContainerEngine, image};
 use hostrix_contracts::access::{AccessPolicy, Doors, People};
 use hostrix_contracts::cloud::{
     LOCAL_REGION, RegionSpec, ResourceKind, ResourceStore as _, SERVER_NAME,
@@ -1025,8 +1025,8 @@ impl Deployer {
         };
         // The build sees the secrets given to the builds (the token of a
         // private registry…), decrypted only when something is built with
-        // commands; the log hides them. An image is built without any.
-        let mut build_secrets = if reused.is_none() && native {
+        // commands; the log hides them.
+        let mut build_secrets = if reused.is_none() {
             self.secrets_given(app, &place.name, Stage::Build).await?
         } else {
             Given::default()
@@ -1189,7 +1189,14 @@ impl Deployer {
                 &plan,
                 &requests,
                 &tag,
-                t.fresh,
+                &BuildAsked {
+                    limits: plan.build_limits,
+                    fresh: t.fresh,
+                    secrets: BuildSecrets(build_secrets.values.clone()),
+                    versions: (build_secrets.names.given.iter())
+                        .map(|(variable, (_, version))| (variable.clone(), *version))
+                        .collect(),
+                },
                 &log,
             )
             .await
@@ -3048,7 +3055,7 @@ impl Deployer {
         environment: EnvironmentId,
         said: AccessPolicy,
     ) -> HostrixResult<AccessPolicy> {
-        let password = self.stores.environments().password(environment).await?;
+        let password = self.stores.environments().asked(environment).await?;
         Ok(match password {
             Some(_) if said.people.is_none() => AccessPolicy {
                 people: Some(People::Members),
@@ -3060,7 +3067,21 @@ impl Deployer {
     }
 
     /// The routes of `environment` are closed for works, opened again, or ask
-    /// for a password, as it was said, whatever runs behind.
+    /// for a password, as it was said, whatever runs behind. The previews
+    /// ask for what production does.
+    async fn doors_with_previews(&self, app: AppId, environment: &str) -> HostrixResult<()> {
+        self.doors_of(app, environment).await?;
+        if self.stores.environments().production(app).await?.name != environment {
+            return Ok(());
+        }
+        for preview in self.stores.previews().of_app(app).await? {
+            let preview = self.stores.environments().get(preview.environment).await?;
+            self.doors_of(app, &preview.name).await?;
+        }
+        Ok(())
+    }
+
+    /// The same, of this one only.
     async fn doors_of(&self, app: AppId, environment: &str) -> HostrixResult<()> {
         let Some(proxy) = &self.proxy else {
             return Ok(());
@@ -3836,7 +3857,9 @@ impl Deployer {
                                 true => Some(turn.lock().await),
                                 false => None,
                             };
-                            if let Err(error) = deployer.doors_of(app, &environment).await {
+                            if let Err(error) =
+                                deployer.doors_with_previews(app, &environment).await
+                            {
                                 tracing::warn!(%app, %environment, %error, "its door did not change");
                             }
                         }

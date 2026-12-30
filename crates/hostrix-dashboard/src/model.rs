@@ -564,15 +564,10 @@ pub struct SecretInfo {
 
 /// `v3 · 2 kept · build, run`.
 pub fn secret_line(secret: &SecretInfo) -> String {
-    let mut line = fill(
+    fill(
         t("v{} · {} kept"),
         &[&secret.version.to_string(), &secret.versions.to_string()],
-    );
-    if !secret.at.is_empty() {
-        line.push_str(" · ");
-        line.push_str(&secret.at.join(", "));
-    }
-    line
+    )
 }
 
 /// `1.5 GiB`, `320 MiB`, `12 KiB`, `800 B`.

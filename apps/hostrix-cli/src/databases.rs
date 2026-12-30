@@ -384,11 +384,7 @@ async fn export(
     name: &str,
     to: Option<std::path::PathBuf>,
 ) -> Done {
-    use std::io::Write as _;
-    if let Some(to) = to.as_ref().filter(|to| to.exists()) {
-        let there = format!("{} is there already: nothing is replaced", to.display());
-        return Err(Failure::usage(there));
-    }
+    crate::taken::free(to.as_deref())?;
     let mut now = hostrix.export_database(org, name).await?;
     loop {
         match now.exported {
@@ -402,38 +398,7 @@ async fn export(
         now = hostrix.database(org, name).await?;
     }
     let file = hostrix.take_database_export(org, name).await?;
-    // Its name comes from the server: never a path.
-    let own = file.name.replace(['/', '\\'], "-");
-    let to = to.unwrap_or_else(|| own.into());
-    let cannot = |e: std::io::Error| Failure::usage(format!("{}: {e}", to.display()));
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        options.mode(0o600);
-    }
-    let mut written = options.open(&to).map_err(cannot)?;
-    let took = hostrix.download(&file, |part| written.write_all(part));
-    let took = match took.await {
-        Ok(size) => written.sync_all().map(|()| size).map_err(cannot),
-        Err(error) => Err(error.into()),
-    };
-    let size = match took {
-        Ok(size) => size,
-        Err(error) => {
-            // Half of it would be taken for all of it.
-            let _ = std::fs::remove_file(&to);
-            return Err(error);
-        }
-    };
-    let done = serde_json::json!({ "file": to, "bytes": size });
-    out.show(&done, |_| {
-        format!(
-            "{name}: all it holds is in {} ({size} bytes)\n",
-            to.display()
-        )
-    })
+    crate::taken::take(hostrix, out, name, &file, to).await
 }
 
 fn backups(kept: &DatabaseBackups) -> String {

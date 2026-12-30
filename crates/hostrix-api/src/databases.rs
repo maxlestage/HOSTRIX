@@ -17,8 +17,8 @@
 //! - `POST …/:database/restore`: as it was at the end of a second;
 //! - `POST …/:database/import`: what another one, hosted elsewhere, holds;
 //! - `POST …/:database/export`: all it holds in one file, to be taken away;
-//!   `POST …/export/link` gives the address of that file, for an hour, and
-//!   `GET /v1/downloads/:key` is that address;
+//!   `POST …/export/link` gives the address of that file, for an hour
+//!   (`downloads.rs`);
 //! - `POST …/:database/update`: a later version;
 //! - `PUT …/:database/standbys`: on how many other servers a copy follows it;
 //! - `POST …/:database/switch`: one of them takes its place.
@@ -27,10 +27,8 @@
 //! `note` say how far it is. A `POST` may carry `Idempotency-Key`. Without
 //! `[databases] enabled`, `503`. Audited.
 
-use std::collections::{BTreeMap, HashMap};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::collections::BTreeMap;
 
-use hostrix_auth::{new_token, token_hash};
 use hostrix_contracts::cloud::{
     Capacity, DatabaseBackups, DatabaseImported, DatabaseRestored, DatabaseSpec, DatabaseSwitched,
     DatabaseUpdated, DatabaseUse, Engine, Power, Resource, ResourceId, ResourceState,
@@ -41,10 +39,11 @@ use hostrix_database::audit::{Actor, NewEntry};
 use hostrix_database::models::Organization;
 use hostrix_databases::{Applied, Ask, Databases, Export, NewDatabase, catalog, engines};
 use hostrix_permissions::Permission;
-use paquets::vitesse::{App, Body, Bytes, IntoResponse, Json, Request, Response};
+use paquets::vitesse::{App, IntoResponse, Json, Request, Response};
 use serde::{Deserialize, Serialize};
 
 use crate::auth::{Caller, body, caller};
+use crate::downloads::{self, Held};
 use crate::openapi::operation;
 use crate::organizations::on_org;
 use crate::regions::key;
@@ -55,7 +54,7 @@ pub(crate) fn running(req: &Request) -> Result<(), ApiError> {
     databases(req).map(drop)
 }
 
-fn databases(req: &Request) -> Result<Databases, ApiError> {
+pub(crate) fn databases(req: &Request) -> Result<Databases, ApiError> {
     let databases = state(req).databases.clone();
     Ok(databases.ok_or_else(|| {
         HostrixError::Unavailable(
@@ -738,52 +737,8 @@ async fn export_database(req: Request) -> Result<Response, ApiError> {
     Ok((202, Json(view)).into_response())
 }
 
-/// How the secret of an address that gives a file starts.
-const FILE_PREFIX: &str = "hxf_";
-/// How long it gives it: a browser asks more than once.
-const FILE_KEPT: chrono::Duration = chrono::Duration::hours(1);
-
-/// The files that may be taken now, by the hash of what is secret in their
-/// address, and until when.
-#[derive(Debug, Clone, Default)]
-pub struct Downloads(Arc<Mutex<HashMap<String, (Resource, Timestamp)>>>);
-
-impl Downloads {
-    fn give(&self, of: Resource, now: Timestamp) -> HostrixResult<(String, Timestamp)> {
-        let key = new_token(FILE_PREFIX)?;
-        let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        all.retain(|_, (_, until)| *until > now);
-        if all.len() >= 1000 {
-            return Err(HostrixError::LimitExceeded(
-                "too many files are being taken: try again later".into(),
-            ));
-        }
-        let until = now + FILE_KEPT;
-        all.insert(token_hash(&key), (of, until));
-        Ok((key, until))
-    }
-
-    fn of(&self, key: &str, now: Timestamp) -> Option<Resource> {
-        let all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let (of, until) = all.get(&token_hash(key))?;
-        (*until > now).then(|| of.clone())
-    }
-}
-
-/// An address that gives a file to who has it.
-#[derive(Serialize)]
-struct DownloadView {
-    /// Its path on this server.
-    path: String,
-    /// Whole, when this HOSTRIX knows its own.
-    url: Option<String>,
-    /// The name of the file.
-    name: String,
-    until: Timestamp,
-}
-
 /// The size of what was taken out of a database, once it is there.
-fn there(databases: &Databases, database: &Resource) -> HostrixResult<u64> {
+pub(crate) fn there(databases: &Databases, database: &Resource) -> HostrixResult<u64> {
     let export = databases.export_of(database.id);
     match export.and_then(|export| export.done) {
         Some(Ok(bytes)) => Ok(bytes),
@@ -798,7 +753,6 @@ async fn give_export(req: Request) -> Result<Response, ApiError> {
     let (caller, organization, databases, database) =
         database_of(&req, Permission::ManageSecrets).await?;
     there(&databases, &database)?;
-    let name = Databases::export_name(&database)?;
     let of = (&organization, database.name.as_str());
     let details = serde_json::json!({});
     note(
@@ -809,58 +763,8 @@ async fn give_export(req: Request) -> Result<Response, ApiError> {
         details,
     )
     .await;
-    let state = state(&req);
-    let (key, until) = state.downloads.give(database, state.stores.now())?;
-    let path = format!("/v1/downloads/{key}");
-    let url = state.public_url.as_ref();
-    let url = url.map(|at| format!("{}{path}", at.trim_end_matches('/')));
-    let view = DownloadView {
-        path,
-        url,
-        name,
-        until,
-    };
-    Ok((201, Json(view)).into_response())
-}
-
-async fn download(req: Request) -> Result<Response, ApiError> {
-    let key = req.param("key").unwrap_or_default();
-    let state = state(&req);
-    // Without saying it back.
-    let unknown = || HostrixError::not_found("file at", "this address, or no longer");
-    let database = state.downloads.of(key, state.stores.now());
-    let database = database.ok_or_else(unknown)?;
-    let databases = databases(&req)?;
-    let bytes = there(&databases, &database).map_err(|_| unknown())?;
     let name = Databases::export_name(&database)?;
-    let kind = match name.ends_with(".gz") {
-        true => "application/gzip",
-        false => "application/octet-stream",
-    };
-    let parts = futures_util::stream::try_unfold(0u64, move |from| {
-        let (databases, database) = (databases.clone(), database.clone());
-        async move {
-            if from >= bytes {
-                return Ok::<_, std::io::Error>(None);
-            }
-            let part = databases.exported(&database, from).await;
-            let part = part.map_err(std::io::Error::other)?;
-            if part.is_empty() {
-                return Err(std::io::Error::other("the file is shorter than it was"));
-            }
-            let next = from + part.len() as u64;
-            Ok(Some((Bytes::from(part), next)))
-        }
-    });
-    let response = Response::new()
-        .header("content-type", kind)
-        .header("content-length", bytes.to_string())
-        .header(
-            "content-disposition",
-            format!("attachment; filename=\"{name}\""),
-        )
-        .header("cache-control", "no-store");
-    Ok(response.send(Body::from_stream(parts)))
+    downloads::give(&req, Held::Export(Box::new(database)), name)
 }
 
 /// Adds the routes.
@@ -911,8 +815,6 @@ pub fn routes(app: &mut App) {
         .doc(operation("POST", export));
     let take = "/v1/organizations/:org/databases/:database/export/link";
     app.post(take, give_export).doc(operation("POST", take));
-    app.get("/v1/downloads/:key", download)
-        .doc(operation("GET", "/v1/downloads/:key"));
     let import = "/v1/organizations/:org/databases/:database/import";
     app.post(import, import_database)
         .doc(operation("POST", import));

@@ -4300,6 +4300,13 @@ fn describe(method: &str, path: &str) -> Operation {
             json!({ "type": "string" }),
         )
     };
+    // The secrets of an application, or those a project gives to all its own.
+    let shared = path.starts_with("/v1/organizations");
+    let of_holder = |op: Operation| if shared { project(org(op)) } else { app_id(op) };
+    let of_what = |id: &str| match shared {
+        true => id.replacen("Secret", "ProjectSecret", 1),
+        false => id.to_owned(),
+    };
     let user = |op: Operation| {
         op.path_param(
             "user",
@@ -6783,6 +6790,21 @@ fn describe(method: &str, path: &str) -> Operation {
             ))
             .response(204, "Deleted"),
         ),
+        ("POST", "/v1/apps/:id/volumes/:name/link") => missing(
+            volume_name(app_id(
+                op.summary("Gives the address of all a volume holds, in one file")
+                    .description(
+                        "An archive (`.tar.gz`) made as it is taken: the application goes on, and what it \
+                         writes meanwhile is there or not. The address works for an hour, for whoever has it. \
+                         Audited.",
+                    )
+                    .tag("apps")
+                    .operation_id("takeVolume")
+                    .response_json(409, "It is on a node, or HOSTRIX may not read all of it", schema("Problem"))
+                    .response_json(503, "The server keeps no volumes", schema("Problem")),
+            ))
+            .response_json(201, "Its address", schema("Download")),
+        ),
         ("GET", "/v1/volumes/deleted") => ok(
             op.summary("The volumes of the applications deleted")
                 .description(
@@ -7135,6 +7157,7 @@ fn describe(method: &str, path: &str) -> Operation {
                     )
                     .tag("apps")
                     .operation_id("unlockSite")
+                    .response_json(409, "The preview asks for that of production", schema("Problem"))
                     .response(204, "Not asked for any more"),
             )),
         ),
@@ -7968,9 +7991,9 @@ fn describe(method: &str, path: &str) -> Operation {
             ))
             .response(204, "Forgotten"),
         ),
-        ("GET", "/v1/apps/:id/secrets") => missing(ok(
-            app_id(
-                op.summary("The secrets of an application")
+        ("GET", "/v1/apps/:id/secrets" | "/v1/organizations/:org/projects/:project/secrets") => missing(ok(
+            of_holder(
+                op.summary("The secrets of an application, or of a project")
                     .description(
                         "Their names and versions, never their values: a value goes in, sealed by \
                          envelope encryption, and comes out only where it is given (`at`): into the \
@@ -7978,14 +8001,14 @@ fn describe(method: &str, path: &str) -> Operation {
                          built, hidden in the logs. Answers 503 when the server keeps no secrets.",
                     )
                     .tag("secrets")
-                    .operation_id("listSecrets"),
+                    .operation_id(of_what("listSecrets")),
             ),
             "The secrets, by name",
             list_of("SecretInfo"),
         ))
         .response_json(503, "The server keeps no secrets", schema("Problem")),
-        ("GET", "/v1/apps/:id/secrets/:name") => missing(ok(
-            secret_name(app_id(
+        ("GET", "/v1/apps/:id/secrets/:name" | "/v1/organizations/:org/projects/:project/secrets/:name") => missing(ok(
+            secret_name(of_holder(
                 op.summary("The history of a secret")
                     .description(
                         "Its versions, the environments whose instances hold it, and what happened \
@@ -7994,14 +8017,14 @@ fn describe(method: &str, path: &str) -> Operation {
                          deleted.",
                     )
                     .tag("secrets")
-                    .operation_id("getSecretHistory"),
+                    .operation_id(of_what("getSecretHistory")),
             )),
             "Everything known of it but its value",
             schema("SecretHistory"),
         ))
         .response_json(503, "The server keeps no secrets", schema("Problem")),
-        ("POST", "/v1/apps/:id/secrets/:name/revoke") => missing(invalid(ok(
-            secret_name(app_id(
+        ("POST", "/v1/apps/:id/secrets/:name/revoke" | "/v1/organizations/:org/projects/:project/secrets/:name/revoke") => missing(invalid(ok(
+            secret_name(of_holder(
                 op.summary("Revokes versions of a secret")
                     .description(
                         "Erases their values and their keys for good: nothing gives them any more, \
@@ -8012,7 +8035,7 @@ fn describe(method: &str, path: &str) -> Operation {
                          start again. Revoke the credential where it was issued too.",
                     )
                     .tag("secrets")
-                    .operation_id("revokeSecret")
+                    .operation_id(of_what("revokeSecret"))
                     .body(body(&[], json!({
                         "version": { "type": "integer", "description": "This version." },
                         "older": { "type": "boolean", "description": "Every version before the current one." },
@@ -8023,8 +8046,8 @@ fn describe(method: &str, path: &str) -> Operation {
             schema("SecretRevoked"),
         )))
         .response_json(503, "The server keeps no secrets", schema("Problem")),
-        ("POST", "/v1/apps/:id/secrets/:name/restore") => missing(invalid(
-            secret_name(app_id(
+        ("POST", "/v1/apps/:id/secrets/:name/restore" | "/v1/organizations/:org/projects/:project/secrets/:name/restore") => missing(invalid(
+            secret_name(of_holder(
                 op.summary("Sets a secret back to an earlier version")
                     .description(
                         "The value of a version kept becomes a new version, without ever leaving \
@@ -8032,7 +8055,7 @@ fn describe(method: &str, path: &str) -> Operation {
                          its value is gone.",
                     )
                     .tag("secrets")
-                    .operation_id("restoreSecret")
+                    .operation_id(of_what("restoreSecret"))
                     .body(body(&["version"], json!({
                         "version": { "type": "integer" }
                     })))
@@ -8041,8 +8064,8 @@ fn describe(method: &str, path: &str) -> Operation {
                     .response_json(503, "The server keeps no secrets", schema("Problem")),
             )),
         )),
-        ("PUT", "/v1/apps/:id/secrets/:name") => missing(invalid(
-            secret_name(app_id(
+        ("PUT", "/v1/apps/:id/secrets/:name" | "/v1/organizations/:org/projects/:project/secrets/:name") => missing(invalid(
+            secret_name(of_holder(
                 op.summary("Sets a secret, or decides when it is given")
                     .description(
                         "With `value`: a new version of the secret (201 for the first one, 200 \
@@ -8055,7 +8078,7 @@ fn describe(method: &str, path: &str) -> Operation {
                          value.",
                     )
                     .tag("secrets")
-                    .operation_id("setSecret")
+                    .operation_id(of_what("setSecret"))
                     .body(body(&[], json!({
                         "value": { "type": "string", "writeOnly": true, "description": "Never answered by any route." },
                         "at": schema("SecretStages")
@@ -8065,15 +8088,15 @@ fn describe(method: &str, path: &str) -> Operation {
                     .response_json(503, "The server keeps no secrets", schema("Problem")),
             )),
         )),
-        ("DELETE", "/v1/apps/:id/secrets/:name") => missing(
-            secret_name(app_id(
+        ("DELETE", "/v1/apps/:id/secrets/:name" | "/v1/organizations/:org/projects/:project/secrets/:name") => missing(
+            secret_name(of_holder(
                 op.summary("Forgets a secret")
                     .description(
                         "Every version, and when it is given; its history stays. A release that \
                          asks for it can no longer start: deploy again first.",
                     )
                     .tag("secrets")
-                    .operation_id("deleteSecret")
+                    .operation_id(of_what("deleteSecret"))
                     .response_json(503, "The server keeps no secrets", schema("Problem")),
             ))
             .response(204, "Forgotten"),
@@ -8627,11 +8650,11 @@ fn describe(method: &str, path: &str) -> Operation {
         ),
         ("GET", "/v1/downloads/:key") => missing(
             op.summary("The file of this address")
-                .description("The address made by `POST /v1/organizations/:org/databases/:database/export/link`: whoever has it takes the file.")
+                .description("The address made by `POST /v1/organizations/:org/databases/:database/export/link` or `POST /v1/apps/:id/volumes/:name/link`: whoever has it takes the file.")
                 .tag("databases")
                 .operation_id("download")
                 .path_param("key", "What is secret in the address", json!({ "type": "string" }))
-                .response_json(503, "This server runs no databases", schema("Problem"))
+                .response_json(503, "Several files are being written: again soon", schema("Problem"))
                 .response(200, "The file"),
         ),
         ("POST", "/v1/organizations/:org/databases/:database/update") => database_asked(invalid(

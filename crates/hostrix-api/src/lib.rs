@@ -89,6 +89,7 @@ pub mod destinations;
 pub mod disks;
 pub mod domains;
 pub mod doors;
+pub mod downloads;
 pub mod edge;
 pub mod environments;
 pub mod events;
@@ -570,6 +571,36 @@ pub const ROUTES: &[RouteSpec] = &[
     ),
     route(
         "GET",
+        "/v1/organizations/:org/projects/:project/secrets",
+        Access::Needs(Permission::ViewApps),
+    ),
+    route(
+        "GET",
+        "/v1/organizations/:org/projects/:project/secrets/:name",
+        Access::Needs(Permission::ManageSecrets),
+    ),
+    route(
+        "PUT",
+        "/v1/organizations/:org/projects/:project/secrets/:name",
+        Access::Needs(Permission::ManageSecrets),
+    ),
+    route(
+        "POST",
+        "/v1/organizations/:org/projects/:project/secrets/:name/revoke",
+        Access::Needs(Permission::ManageSecrets),
+    ),
+    route(
+        "POST",
+        "/v1/organizations/:org/projects/:project/secrets/:name/restore",
+        Access::Needs(Permission::ManageSecrets),
+    ),
+    route(
+        "DELETE",
+        "/v1/organizations/:org/projects/:project/secrets/:name",
+        Access::Needs(Permission::ManageSecrets),
+    ),
+    route(
+        "GET",
         "/v1/organizations/:org/projects/:project/access",
         Access::Needs(Permission::ManageAccess),
     ),
@@ -893,6 +924,11 @@ pub const ROUTES: &[RouteSpec] = &[
         "DELETE",
         "/v1/apps/:id/volumes/:name",
         Access::Needs(Permission::DeleteApps),
+    ),
+    route(
+        "POST",
+        "/v1/apps/:id/volumes/:name/link",
+        Access::Needs(Permission::ManageSecrets),
     ),
     route(
         "GET",
@@ -1931,7 +1967,7 @@ pub struct ApiState {
     /// The tickets of the WebSocket, for browsers.
     pub tickets: events::Tickets,
     /// The files that may be taken now.
-    pub downloads: databases::Downloads,
+    pub downloads: downloads::Downloads,
     /// How often the credential of a WebSocket is checked again.
     pub recheck_every: std::time::Duration,
     /// The GitHub App, when it is configured.
@@ -2076,7 +2112,7 @@ impl ApiState {
             proxy_proof: None,
             events: EventBus::new(256, 1000),
             tickets: events::Tickets::default(),
-            downloads: databases::Downloads::default(),
+            downloads: downloads::Downloads::default(),
             recheck_every: events::RECHECK_EVERY,
             github: None,
             github_link: None,
@@ -2525,6 +2561,7 @@ pub fn app(state: ApiState) -> App {
     networks::routes(&mut app);
     copies::routes(&mut app);
     databases::routes(&mut app);
+    downloads::routes(&mut app);
     marketplace::routes(&mut app);
     buckets::routes(&mut app);
     quorum::routes(&mut app);

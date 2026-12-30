@@ -958,6 +958,7 @@ fn every_model_reads_what_the_reference_promises() {
     );
     reads::<LogDestination>(&doc, "LogDestination", &named("LogDestination"));
     reads::<Download>(&doc, "Download", &named("Download"));
+    reads::<Volumes>(&doc, "Volumes", &named("Volumes"));
     reads::<LogPlace>(&doc, "LogPlace", &named("LogPlace"));
     reads::<Restarting>(
         &doc,

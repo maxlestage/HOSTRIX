@@ -287,19 +287,16 @@ pub trait ContainerEngine: Send + Sync + std::fmt::Debug {
         tag: &str,
         logs: &dyn LogSink,
     ) -> HostrixResult<()>;
-    /// The same, within `limits` too: what the project asks for, when it is
-    /// less than what the engine allows; `fresh`, every command is run again
-    /// even when nothing changed.
+    /// The same, as it is `asked`.
     async fn build_within(
         &self,
         context: Vec<u8>,
         dockerfile: &str,
         tag: &str,
-        limits: hostrix_contracts::model::ResourceLimits,
-        fresh: bool,
+        asked: &BuildAsked,
         logs: &dyn LogSink,
     ) -> HostrixResult<()> {
-        let _ = (limits, fresh);
+        let _ = asked;
         self.build(context, dockerfile, tag, logs).await
     }
     /// Adds the instructions `more` to the image `tag`, that is there.
@@ -384,6 +381,33 @@ pub struct DockerEngine {
     arriving: Arriving,
     /// Its own client, for what its API does not limit.
     program: buildkit::Program,
+    /// What the build under way is given.
+    given: BuildSecrets,
+}
+
+/// The secrets a build is given, by name: mounted while the commands that ask
+/// for them run (`RUN --mount=type=secret`), in no layer of the image.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct BuildSecrets(pub BTreeMap<String, String>);
+
+impl std::fmt::Debug for BuildSecrets {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_set().entries(self.0.keys()).finish()
+    }
+}
+
+/// How an image is built.
+#[derive(Debug, Clone, Default)]
+pub struct BuildAsked {
+    /// What the project asks for, when it is less than what the engine
+    /// allows.
+    pub limits: hostrix_contracts::model::ResourceLimits,
+    /// Every command is run again, even when nothing changed.
+    pub fresh: bool,
+    /// What it is given.
+    pub secrets: BuildSecrets,
+    /// The versions of these secrets, by name.
+    pub versions: BTreeMap<String, i64>,
 }
 
 /// What building an image may take, and for how long; nothing is said:
@@ -550,6 +574,7 @@ impl DockerEngine {
                 docker: "docker".into(),
                 socket: path.to_owned(),
             },
+            given: BuildSecrets::default(),
         })
     }
 
@@ -1134,14 +1159,18 @@ impl ContainerEngine for DockerEngine {
         logs: &dyn LogSink,
     ) -> HostrixResult<()> {
         let _arriving = self.arriving.read().await;
-        if let Some(text) = buildkit::text_of(&context, dockerfile)?
-            && let Some(why) = buildkit::needs(&text)
-        {
-            let file = (dockerfile, text.as_str());
-            let program = &self.program;
-            return program
-                .build(context, file, &why, tag, &self.builds, logs)
-                .await;
+        if let Some(text) = buildkit::text_of(&context, dockerfile)? {
+            for line in buildkit::unheard(&text, &self.given) {
+                logs.line(&line);
+            }
+            if let Some(why) = buildkit::needs(&text) {
+                let file = (dockerfile, text.as_str());
+                let with = (&self.builds, &self.given);
+                return self
+                    .program
+                    .build(context, file, &why, tag, with, logs)
+                    .await;
+            }
         }
         self.build_from(context, dockerfile, tag, true, logs).await
     }
@@ -1151,13 +1180,13 @@ impl ContainerEngine for DockerEngine {
         context: Vec<u8>,
         dockerfile: &str,
         tag: &str,
-        limits: hostrix_contracts::model::ResourceLimits,
-        fresh: bool,
+        asked: &BuildAsked,
         logs: &dyn LogSink,
     ) -> HostrixResult<()> {
         let mut less = self.clone();
-        less.builds = less.builds.within(limits);
-        less.builds.fresh = fresh;
+        less.builds = less.builds.within(asked.limits);
+        less.builds.fresh = asked.fresh;
+        less.given = asked.secrets.clone();
         less.build(context, dockerfile, tag, logs).await
     }
 
@@ -1193,6 +1222,7 @@ struct MemoryState {
     next: u32,
     pulls: Vec<String>,
     builds: Vec<(String, String, Vec<String>)>,
+    given: Vec<BuildSecrets>,
     paused: std::collections::BTreeSet<String>,
     /// The networks whose containers do not reach each other.
     apart: std::collections::BTreeSet<String>,
@@ -1251,6 +1281,11 @@ impl MemoryEngine {
     /// context.
     pub fn builds(&self) -> Vec<(String, String, Vec<String>)> {
         self.lock().builds.clone()
+    }
+
+    /// What each image was given to be built, in order.
+    pub fn given(&self) -> Vec<BuildSecrets> {
+        self.lock().given.clone()
     }
 
     /// The images pulled, in order.
@@ -1545,6 +1580,18 @@ impl ContainerEngine for MemoryEngine {
             .builds
             .push((tag.to_owned(), dockerfile.to_owned(), files));
         Ok(())
+    }
+
+    async fn build_within(
+        &self,
+        context: Vec<u8>,
+        dockerfile: &str,
+        tag: &str,
+        asked: &BuildAsked,
+        logs: &dyn LogSink,
+    ) -> HostrixResult<()> {
+        self.lock().given.push(asked.secrets.clone());
+        self.build(context, dockerfile, tag, logs).await
     }
 
     async fn labelled(&self, key: &str) -> HostrixResult<Vec<ContainerInfo>> {

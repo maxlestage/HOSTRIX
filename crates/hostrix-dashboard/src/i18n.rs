@@ -368,6 +368,8 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
         "todo el proyecto {}",
     ),
     ("Given to: {}", "Données à : {}", "Se dan a: {}"),
+    ("the builds", "les constructions", "las construcciones"),
+    ("the instances", "les instances", "las instancias"),
     (
         "Written once for all the applications of the project. What one of them has of its own is given in their place. Applied, all those that run are deployed again.",
         "Écrites une fois pour toutes les applications du projet. Ce que l'une d'elles a en propre est donné à leur place. Appliquées, toutes celles qui tournent sont redéployées.",
@@ -1903,9 +1905,9 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
     ("Check the DNS", "Vérifier le DNS", "Comprobar el DNS"),
     ("Remove", "Retirer", "Quitar"),
     (
-        "Values never come back: set a new one to change it. A secret goes to the instances; the API gives it to the builds.",
-        "Les valeurs ne reviennent jamais : définissez-en une nouvelle pour la changer. Un secret va aux instances ; l'API le donne aux builds.",
-        "Los valores nunca vuelven: defina uno nuevo para cambiarlo. Un secreto va a las instancias; la API lo da a los builds.",
+        "Values never come back: set a new one to change it. A secret goes to the instances; tick the builds for one they need (the token of a private registry).",
+        "Les valeurs ne reviennent jamais : définissez-en une nouvelle pour la changer. Un secret va aux instances ; cochez les constructions pour celui dont elles ont besoin (le jeton d'un registre privé).",
+        "Los valores nunca vuelven: defina uno nuevo para cambiarlo. Un secreto va a las instancias; marque las construcciones para uno que necesiten (el token de un registro privado).",
     ),
     (
         "NAME (like API_TOKEN)",

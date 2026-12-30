@@ -276,6 +276,12 @@ Sin él, la respuesta es 403, exista o no la aplicación.
 | `DELETE /v1/organizations/:org/projects/:project` | delete_apps |
 | `GET /v1/organizations/:org/projects/:project/variables` | view_apps |
 | `PATCH /v1/organizations/:org/projects/:project/variables` | manage_apps |
+| `GET /v1/organizations/:org/projects/:project/secrets` | view_apps |
+| `GET /v1/organizations/:org/projects/:project/secrets/:name` | manage_secrets |
+| `PUT /v1/organizations/:org/projects/:project/secrets/:name` | manage_secrets |
+| `POST /v1/organizations/:org/projects/:project/secrets/:name/revoke` | manage_secrets |
+| `POST /v1/organizations/:org/projects/:project/secrets/:name/restore` | manage_secrets |
+| `DELETE /v1/organizations/:org/projects/:project/secrets/:name` | manage_secrets |
 | `GET /v1/organizations/:org/projects/:project/access` | manage_access |
 | `PUT /v1/organizations/:org/projects/:project/access/:user` | manage_access |
 | `DELETE /v1/organizations/:org/projects/:project/access/:user` | manage_access |
@@ -331,6 +337,7 @@ Sin él, la respuesta es 403, exista o no la aplicación.
 | `GET /v1/apps/:id/environments/:env/estimate` | view_metrics |
 | `GET /v1/apps/:id/volumes` | view_apps |
 | `DELETE /v1/apps/:id/volumes/:name` | delete_apps |
+| `POST /v1/apps/:id/volumes/:name/link` | manage_secrets |
 | `GET /v1/volumes/deleted` | delete_apps |
 | `POST /v1/volumes/deleted/:id/give` | delete_apps |
 | `DELETE /v1/volumes/deleted/:id` | delete_apps |

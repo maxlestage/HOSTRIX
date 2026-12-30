@@ -1002,6 +1002,10 @@ fn volumes(d: &mut Dashboard, ui: &mut egui::Ui, app: &str) {
     for volume in &kept.volumes {
         let size = fill(t("{} MiB"), &[&mib(volume.bytes)]);
         ui.label(format!("{} · {size}", volume.name));
+        let take = egui::Button::new(t("Download"));
+        if volume.bytes > 0 && ui.add(take).clicked() {
+            d.take_volume(app, &volume.name);
+        }
         if volume.path.is_none() {
             crate::gone::unused(d, ui, app, volume);
         }

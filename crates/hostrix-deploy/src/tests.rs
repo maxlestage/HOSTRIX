@@ -985,11 +985,29 @@ mod modes {
         let (_origin, _dir, engine, stores, app, deployer, listener, commit, _instances) =
             container_world(&files, None).await;
         tokio::spawn(answer_200(listener));
+        // Its build is given the secrets of the builds, and no other.
+        let keys = tempfile::tempdir().unwrap();
+        let keyring = hostrix_secrets::Keyring::open(&keys.path().join("secrets")).unwrap();
+        let vault = hostrix_secrets::Vault::new(stores.clone(), keyring);
+        for name in ["NPM_TOKEN", "API_TOKEN"] {
+            let value = Secret::new(format!("value of {name}"));
+            vault.set(app, name, &value, None).await.unwrap();
+        }
+        let builds = hostrix_secrets::Uses::of(&[hostrix_secrets::Stage::Build]).unwrap();
+        let only = vault.set_use(app, "NPM_TOKEN", builds, None);
+        only.await.unwrap();
+        let mut deployer = deployer.clone();
+        deployer.secrets = Some(vault);
         let deployed = deployer
             .deploy(app, &commit, Trigger::Manual)
             .await
             .unwrap();
 
+        let given = engine.given().pop().unwrap().0;
+        assert_eq!(
+            given.into_iter().collect::<Vec<_>>(),
+            [("NPM_TOKEN".to_owned(), "value of NPM_TOKEN".to_owned())]
+        );
         let builds = engine.builds();
         assert_eq!(builds.len(), 1);
         assert_eq!(builds[0].1, "Dockerfile", "the project's own");
@@ -3184,6 +3202,24 @@ async fn a_pull_request_gets_its_preview_until_it_is_closed_or_expires() {
     deployer.doors_of(world.app, "preview-7").await.unwrap();
     assert_eq!(asks().await, None);
     assert!(asked(&front).await.is_empty());
+    // Production asks for one: its previews do too, unless they have theirs.
+    let production = environments.production(world.app).await.unwrap();
+    let locked = environments.lock(production.id, "of all".into());
+    let locked = locked.await.unwrap();
+    let door = async || {
+        let change = deployer.doors_with_previews(world.app, &production.name);
+        change.await.unwrap();
+        environments.asked(environment.id).await.unwrap()
+    };
+    assert_eq!(door().await, Some(locked));
+    assert_eq!(asks().await, Some(People::Members));
+    let own = environments.lock(environment.id, "of its own".into());
+    let own = own.await.unwrap();
+    assert_eq!(door().await, Some(own));
+    assert!(environments.unlock(environment.id).await.unwrap());
+    assert!(environments.unlock(production.id).await.unwrap());
+    assert_eq!(door().await, None);
+    assert_eq!(asks().await, None);
 
     // Pushed to: the same environment, the new commit, its time again.
     let second = world.origin.commit("VERSION", "2");

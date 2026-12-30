@@ -498,11 +498,18 @@ impl Dashboard {
         self.change_database("POST", &what, Some(body));
     }
 
+    /// Asks for the file of all that a volume of `app` holds.
+    pub fn take_volume(&mut self, app: &str, name: &str) {
+        self.said = None;
+        let path = format!("/v1/apps/{app}/volumes/{}/link", model::encode(name));
+        self.ask(Key::FileToTake, "POST", path, None);
+    }
+
     /// Asks for the file of what one holds.
     pub fn take_database_file(&mut self, name: &str) {
         self.said = None;
         let path = self.of_databases(&format!("/{}/export/link", model::encode(name)));
-        self.ask(Key::DatabaseFile, "POST", path, None);
+        self.ask(Key::FileToTake, "POST", path, None);
     }
 
     /// Has the one chosen take what the database at the address typed holds.
@@ -574,7 +581,7 @@ impl Dashboard {
                     _ => {}
                 }
             }
-            Key::DatabaseFile => match parse::<Download>(answer) {
+            Key::FileToTake => match parse::<Download>(answer) {
                 Load::Loaded(file) => {
                     let base = self.platform.address().unwrap_or_default();
                     let whole = format!("{}{}", base.trim_end_matches('/'), file.path);

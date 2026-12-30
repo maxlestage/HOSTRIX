@@ -4065,6 +4065,28 @@ async fn volumes_are_shown_with_their_size_and_deleted_when_unused() {
     assert_eq!(shown["volumes"][1]["path"], Value::Null);
     assert_eq!(shown["volumes"][1]["bytes"], 950);
 
+    // Taken away, in one file.
+    let take = |name: &str| {
+        client
+            .post(&format!("/v1/apps/shop/volumes/{name}/link"))
+            .header("authorization", &token)
+    };
+    assert_eq!(take("none").await.status(), 404);
+    let res = take("old").await;
+    assert_eq!(res.status(), 201, "{}", res.text());
+    let file: Value = res.json();
+    assert_eq!(file["name"], "shop-old.tar.gz");
+    let took = client.get(file["path"].as_str().unwrap()).await;
+    assert_eq!(took.status(), 200);
+    assert_eq!(took.headers()["content-type"], "application/gzip");
+    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(&took.bytes()[..]));
+    let sizes: Vec<u64> = archive
+        .entries()
+        .unwrap()
+        .map(|entry| entry.unwrap().size())
+        .collect();
+    assert_eq!(sizes, [950]);
+
     let delete = |name: &str| {
         client
             .delete(&format!("/v1/apps/shop/volumes/{name}"))
@@ -4074,8 +4096,11 @@ async fn volumes_are_shown_with_their_size_and_deleted_when_unused() {
     assert_eq!(delete("old").await.status(), 204);
     assert_eq!(delete("old").await.status(), 404);
     assert!(!old.exists());
+    let took = client.get(file["path"].as_str().unwrap()).await;
+    assert_eq!(took.status(), 404, "gone with it");
     let log = stores.audit().list(&Default::default()).await.unwrap();
     assert!(log.iter().any(|e| e.action == "volume.delete"));
+    assert!(log.iter().any(|e| e.action == "volume.take"));
 
     // Another environment mounts its own.
     let staging = stores.environments().create(app_id, "staging").await;
@@ -10482,6 +10507,43 @@ mod variables {
         let asked = s.events.history(&Filter::all().kind("deploy_requested"));
         assert_eq!(asked.len(), 1, "the other runs nowhere: {asked:?}");
         assert_eq!(asked[0].app, Some(shop));
+
+        // A secret of the project, as one of an application: for the builds
+        // too, set back, revoked, and who holds it.
+        const SECRETS: &str = "/v1/organizations/acme/projects/web/secrets";
+        let mail = format!("{SECRETS}/MAIL_TOKEN");
+        let asked = async |role, request: paquets::test::TestRequest, body: Value| {
+            let request = request.header("authorization", s.token(role));
+            let answer = request.json(&body).await;
+            let said = serde_json::from_str::<Value>(&answer.text()).unwrap_or_default();
+            (answer.status().as_u16(), said)
+        };
+        let version = [("project:MAIL_TOKEN".to_owned(), 1)];
+        let secrets = s.stores.secrets();
+        let given = secrets.set_given(shop, "production", &version);
+        given.await.unwrap();
+        let body = json!({ "value": "tok-newer", "at": ["build", "run"] });
+        let answer = asked(Role::Developer, s.client.put(&mail), body).await;
+        let set = json!({ "name": "MAIL_TOKEN", "version": 2, "at": ["build", "run"] });
+        assert_eq!(answer, (200, set));
+        assert_eq!(s.get(SECRETS).await[0]["at"], json!(["build", "run"]));
+        let history = asked(Role::Developer, s.client.get(&mail), json!({})).await;
+        assert_eq!(history.1["held"][0]["environment"], "shop/production");
+        let revoke = format!("{mail}/revoke");
+        for role in [Role::Viewer, Role::Guest] {
+            let refused = asked(role, s.client.post(&revoke), json!({ "older": true })).await;
+            assert_eq!(refused.0, 403, "{role:?}");
+        }
+        let body = json!({ "older": true });
+        let (status, revoked) = asked(Role::Developer, s.client.post(&revoke), body).await;
+        assert_eq!(status, 200, "{revoked}");
+        assert_eq!(revoked["versions"], json!([1]));
+        assert_eq!(revoked["held_by"], json!(["shop/production"]));
+        let nothing = asked(Role::Developer, s.client.put(&mail), json!({})).await;
+        assert_eq!(nothing.0, 400);
+        let other = format!("{SECRETS}/NOPE");
+        let absent = asked(Role::Developer, s.client.delete(&other), json!({})).await;
+        assert_eq!(absent.0, 404);
 
         // Out of the project, it keeps what it runs with.
         let owner = s.token(Role::Owner);

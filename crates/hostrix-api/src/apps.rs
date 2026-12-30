@@ -491,7 +491,7 @@ async fn get_app(req: Request) -> Result<Json<AppDetail>, ApiError> {
     let mut places = Vec::new();
     for environment in &environments {
         let closed = stores.environments().closed(environment.id).await?;
-        let locked = stores.environments().password(environment.id).await?;
+        let locked = stores.environments().asked(environment.id).await?;
         places.push(EnvironmentView::new(environment, closed, locked));
     }
     Ok(Json(AppDetail {

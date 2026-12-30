@@ -177,7 +177,7 @@ async fn view(req: &Request, environment: &Environment) -> HostrixResult<Environ
         locked_since: state(req)
             .stores
             .environments()
-            .password(environment.id)
+            .asked(environment.id)
             .await?
             .map(|asked| asked.since),
         hook: state(req)
@@ -513,6 +513,13 @@ async fn unlock_site(req: Request) -> Result<Response, ApiError> {
     let (who, app, environment) = on_environment(&req, Permission::Deploy).await?;
     let environments = state(&req).stores.environments();
     let changed = environments.unlock(environment.id).await?;
+    if !changed && environments.asked(environment.id).await?.is_some() {
+        return Err(ApiError(HostrixError::Conflict(
+            "a preview asks for the password of production: take that one away, or give this one \
+             its own"
+                .into(),
+        )));
+    }
     let details = serde_json::json!({ "environment": environment.name });
     audit(&req, who.user.id, "environment.unlock", &app, details).await;
     if changed {

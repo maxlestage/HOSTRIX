@@ -19,7 +19,7 @@ use hostrix_contracts::ports::LogSink;
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
 
-use crate::BuildLimits;
+use crate::{BuildLimits, BuildSecrets};
 
 /// The arguments only BuildKit gives to a Dockerfile.
 const PLATFORMS: [&str; 8] = [
@@ -131,6 +131,77 @@ pub(crate) fn needs(text: &str) -> Option<String> {
         }
     }
     None
+}
+
+/// The secrets the commands of the Dockerfile `text` ask for
+/// (`RUN --mount=type=secret`), by their identifier, each once.
+fn secrets_of(text: &str) -> Vec<String> {
+    let mut all: Vec<String> = Vec::new();
+    for instruction in instructions(text) {
+        let mut words = instruction.split_whitespace().peekable();
+        words.next_if(|word| word.eq_ignore_ascii_case("ONBUILD"));
+        if !words.next().is_some_and(|w| w.eq_ignore_ascii_case("RUN")) {
+            continue;
+        }
+        while let Some(flag) = words.next_if(|word| word.starts_with("--")) {
+            let Some(mount) = flag.strip_prefix("--mount=") else {
+                continue;
+            };
+            let said = |name: &str| {
+                let mut parts = mount.trim_matches(['"', '\'']).split(',');
+                parts.find_map(|part| part.strip_prefix(name)?.strip_prefix('='))
+            };
+            if said("type") != Some("secret") {
+                continue;
+            }
+            let target = ["target", "dst", "destination"].into_iter().find_map(said);
+            let id = said("id").or_else(|| target?.rsplit('/').next());
+            // What the client would read otherwise than as a name.
+            if let Some(id) = id.filter(|id| !id.is_empty() && !id.contains(['"', '=']))
+                && !all.iter().any(|one| one == id)
+            {
+                all.push(id.to_owned());
+            }
+        }
+    }
+    all
+}
+
+/// The secret a Dockerfile calls `id`: the one of this name, or of this name
+/// as those of HOSTRIX are written (`npm-token` is `NPM_TOKEN`).
+fn value_of<'a>(id: &str, given: &'a BuildSecrets) -> Option<(&'a String, &'a String)> {
+    let written = id.replace(|c: char| !c.is_ascii_alphanumeric(), "_");
+    let written = written.to_ascii_uppercase();
+    let of = |name: &str| given.0.get_key_value(name);
+    of(id).or_else(|| of(&written))
+}
+
+/// What the build is given and the Dockerfile `text` asks for otherwise: an
+/// argument stays in the image, whoever has it reads it.
+pub(crate) fn unheard(text: &str, given: &BuildSecrets) -> Vec<String> {
+    let asked = secrets_of(text);
+    let asked: Vec<&String> = asked
+        .iter()
+        .filter_map(|id| Some(value_of(id, given)?.0))
+        .collect();
+    let declared = |name: &str| {
+        instructions(text).iter().any(|instruction| {
+            let mut words = instruction.split_whitespace();
+            words.next().is_some_and(|w| w.eq_ignore_ascii_case("ARG"))
+                && words.any(|word| word.split('=').next() == Some(name))
+        })
+    };
+    let names = given.0.keys().filter(|name| !asked.contains(name));
+    names
+        .filter(|name| declared(name))
+        .map(|name| {
+            format!(
+                "ARG {name} is given nothing: it would stay in the image. Have the command that \
+                 needs it ask for it: RUN --mount=type=secret,id={name} (it is the file \
+                 /run/secrets/{name})"
+            )
+        })
+        .collect()
 }
 
 /// The same Dockerfile, read by the program of the engine whatever its
@@ -272,7 +343,7 @@ impl Program {
         (dockerfile, text): (&str, &str),
         why: &str,
         tag: &str,
-        limits: &BuildLimits,
+        (limits, given): (&BuildLimits, &BuildSecrets),
         logs: &dyn LogSink,
     ) -> HostrixResult<()> {
         logs.line(&format!("built with BuildKit, for {why}"));
@@ -301,9 +372,26 @@ impl Program {
                 Path::new("/").join(path).display()
             ));
         }
+        // Each by a variable of the client, which the engine asks for.
+        let mut variables = Vec::new();
+        for id in secrets_of(text) {
+            match value_of(&id, given) {
+                Some((name, value)) => {
+                    let variable = format!("HOSTRIX_GIVEN_{}", variables.len());
+                    command.arg(format!("--secret=id={id},env={variable}"));
+                    variables.push((variable, value));
+                    logs.line(&format!("given while a command runs: the secret {name}"));
+                }
+                None => logs.line(&format!(
+                    "the Dockerfile asks for the secret {id}: none of this name is given to the \
+                     builds"
+                )),
+            }
+        }
         command
             .arg("-")
             .env_clear()
+            .envs(variables)
             .env("PATH", "/usr/local/bin:/usr/bin:/bin")
             .env("HOME", home.path())
             .env("DOCKER_CONFIG", home.path())
@@ -520,11 +608,68 @@ mod tests {
 
     const FILE: (&str, &str) = ("Dockerfile", "# syntax=docker/dockerfile:1\nFROM a\n");
 
+    fn given() -> BuildSecrets {
+        let pairs = [("NPM_TOKEN", "npm_of_the_shop"), ("OTHER", "unasked")];
+        let pairs = pairs.map(|(name, value)| (name.to_owned(), value.to_owned()));
+        BuildSecrets(pairs.into())
+    }
+
+    #[test]
+    fn a_dockerfile_asks_for_the_secrets_it_needs() {
+        let text = "FROM node AS build\nARG OTHER=none\n\
+                    RUN --mount=type=cache,target=/root/.npm --mount=type=secret,id=npm-token,required=true \\\n\
+                    \x20 --mount=type=secret,target=/root/.netrc npm ci\n\
+                    run --mount=type=secret,id=npm-token make\nCOPY --chown=1:1 . .\n\
+                    RUN echo --mount=type=secret,id=said\n";
+        assert_eq!(secrets_of(text), ["npm-token", ".netrc"]);
+        let given = given();
+        let found = value_of("npm-token", &given).unwrap();
+        assert_eq!(found.1, "npm_of_the_shop");
+        assert_eq!(value_of(".netrc", &given), None);
+        let said = unheard(text, &given);
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(said[0].contains("ARG OTHER") && said[0].contains("--mount=type=secret,id=OTHER"));
+        assert!(unheard("FROM a\n", &given).is_empty());
+        assert_eq!(format!("{given:?}"), r#"{"NPM_TOKEN", "OTHER"}"#);
+    }
+
+    #[tokio::test]
+    async fn a_secret_goes_by_the_environment_of_the_client() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = dir.path().display();
+        let docker = program(
+            dir.path(),
+            &format!("echo \"$@\" > {at}/args; env > {at}/env; cat > {at}/tar"),
+        );
+        let text =
+            "FROM a\nRUN --mount=type=secret,id=NPM_TOKEN --mount=type=secret,id=nothing make\n";
+        let logs = Lines::default();
+        let with = (&BuildLimits::default(), &given());
+        let tar = tar_of(&[("Dockerfile", text)]);
+        let done = docker.build(tar, ("Dockerfile", text), "RUN --mount", "a:1", with, &logs);
+        done.await.unwrap();
+        let read = |name: &str| std::fs::read_to_string(dir.path().join(name)).unwrap();
+        let (args, env) = (read("args"), read("env"));
+        assert!(
+            args.contains(" --secret=id=NPM_TOKEN,env=HOSTRIX_GIVEN_0 "),
+            "{args}"
+        );
+        assert!(
+            !args.contains("npm_of_the_shop"),
+            "anybody reads it: {args}"
+        );
+        assert!(env.contains("HOSTRIX_GIVEN_0=npm_of_the_shop"), "{env}");
+        assert!(!env.contains("unasked"), "{env}");
+        let said = logs.0.into_inner().unwrap().join("\n");
+        assert!(said.contains("the secret NPM_TOKEN") && said.contains("the secret nothing: none"));
+    }
+
     async fn built(program: &Program, limits: &BuildLimits) -> (HostrixResult<()>, Vec<String>) {
         let logs = Lines::default();
         let tar = tar_of(&[FILE]);
         let tag = "hostrix/app_1:bld_2";
-        let done = program.build(tar, FILE, "RUN --mount", tag, limits, &logs);
+        let with = (limits, &given());
+        let done = program.build(tar, FILE, "RUN --mount", tag, with, &logs);
         let done = done.await;
         (done, logs.0.into_inner().unwrap())
     }

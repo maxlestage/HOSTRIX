@@ -399,7 +399,8 @@ pub(crate) enum Key {
     HostMetrics,
     Domains(String),
     DomainChanged(String),
-    Secrets(String),
+    /// Of an application, or of its project.
+    Secrets(String, bool),
     SecretChanged(String),
     /// Those of an application, in an environment.
     Variables(String, String),
@@ -509,7 +510,7 @@ pub(crate) enum Key {
     /// Of that database.
     DatabaseAddress(String),
     DatabaseChanged,
-    DatabaseFile,
+    FileToTake,
     BucketOrganizations,
     /// Those of an organisation.
     Buckets(String),
@@ -764,6 +765,8 @@ pub struct Dashboard {
     pub domain_env: String,
     /// A secret being set: its name, its value (gone once sent).
     pub secret_form: (String, String),
+    /// Those of the whole project of the application are shown.
+    pub secrets_of_project: bool,
     /// Its variables, in the environment shown.
     pub variables: Load<variables::Variables>,
     /// The environment they are of.
@@ -1040,6 +1043,7 @@ impl Dashboard {
             new_domain: String::new(),
             domain_env: "production".to_owned(),
             secret_form: (String::new(), String::new()),
+            secrets_of_project: false,
             variables: Load::NotAsked,
             variables_env: "production".to_owned(),
             variable_form: variables::VariableForm::default(),
@@ -1469,6 +1473,7 @@ impl Dashboard {
             Screen::App(name) => {
                 self.app_tab = AppTab::Overview;
                 "production".clone_into(&mut self.variables_env);
+                self.secrets_of_project = false;
                 "production".clone_into(&mut self.domain_env);
                 self.variable_form = variables::VariableForm::default();
                 self.following = false;

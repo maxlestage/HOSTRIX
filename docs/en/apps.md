@@ -562,7 +562,8 @@ visitors*, in the “Settings” tab of the application, `hostrix lock shop`, or
 their language; whoever types it comes in for thirty days (`access.session_hours`, when the
 project says it). `hostrix unlock shop` opens the site again.
 
-- It is for one environment: production before its opening, a trial, a preview.
+- It is for one environment: production before its opening, a trial. The previews of its pull
+  requests ask for that of production, unless they are given their own.
 - Its people still come in as themselves, by the link under the page, and programs with a key.
 - Another password: everybody is asked again, within seconds. It is kept hashed: nobody reads it
   again, not even you. Ten wrong ones from an address, and it waits.
@@ -916,13 +917,22 @@ curl -X POST …/v1/apps/shop/secrets/API_TOKEN/restore -d '{"version": 2}'
 
 - **Given only where needed.** A secret goes to the instances, and is decrypted
   when they start, not before. The commands of a build get none unless you say
-  so: `"at": ["build"]` (the token of a private registry), or
+  so, by ticking *the builds* or with `"at": ["build"]` (the token of a private registry), or
   `["build", "run"]` for both. A secret of the instances alone changes nothing
   to what is built: the artifact is reused. `NAME@staging` replaces `NAME` in
   that environment.
-- **Never in what is built.** The build of an image gets no secret. An artifact
+- **Shared by a project** (written in *Variables*, *the whole project*): the
+  same, in *Secrets*, *the whole project*, or at
+  `/v1/organizations/:org/projects/:project/secrets`. The environments that hold
+  one are those of all its applications (`shop/production`).
+- **Never in what is built.** An artifact
   that holds the value of a secret its build was given is refused, naming the
-  secret and the file. A release records the names of its secrets, never their
+  secret and the file. So is an image whose Dockerfile HOSTRIX writes: the
+  secrets are files that exist while its commands run, in no layer. Your own
+  Dockerfile asks for one where it needs it, and nowhere else:
+  `RUN --mount=type=secret,id=NPM_TOKEN NPM_TOKEN=$(cat /run/secrets/NPM_TOKEN) npm ci`
+  (what this command writes stays in the image; an `ARG` would too, and is
+  given nothing). This takes the `buildx` plugin of Docker. A release records the names of its secrets, never their
   values.
 - **Never in the logs.** The build log replaces the values by `***`; so do the
   logs of the application, for what its instances were given (values of 4
@@ -1162,6 +1172,12 @@ What an application in a container declares in `[run] volumes` is kept across it
 `data_dir`, within `storage.volume_quota_mib`. `GET /v1/apps/:id/volumes` lists
 them; `DELETE /v1/apps/:id/volumes/:name` removes one (and what it holds), and
 is kept to the roles allowed to delete applications.
+
+All that one holds leaves with you in one file: **Download**, beside it in the settings of the
+application, from a phone too, or `hostrix volumes shop take data`. It is an archive (`.tar.gz`)
+made as you take it: the application goes on, and what it writes meanwhile is there or not (stop
+it first for a file that has to be of one moment, such as SQLite). The address of the file works
+for an hour: whoever has it reads everything.
 
 Deleting an application removes its built versions and its images. Its volumes are set
 aside for `storage.keep_deleted_days` (30 days), then deleted: a deletion one regrets loses

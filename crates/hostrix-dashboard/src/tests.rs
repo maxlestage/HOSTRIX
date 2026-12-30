@@ -1595,6 +1595,14 @@ fn variables_are_written_here() {
     assert_eq!(d.variables, Load::NotAsked);
 }
 
+/// The first secret shown.
+fn listed_now(d: &Dashboard) -> model::SecretInfo {
+    let Load::Loaded(listed) = &d.secrets else {
+        panic!("not loaded: {:?}", d.secrets);
+    };
+    listed[0].clone()
+}
+
 #[test]
 fn secrets_are_set_and_their_value_is_not_kept() {
     let fake = server();
@@ -1621,11 +1629,9 @@ fn secrets_are_set_and_their_value_is_not_kept() {
         ("PUT", Some(r#"{"value":"tok-123"}"#))
     );
     assert!(matches!(&d.secrets, Load::Loaded(l) if l[0].name == "API_TOKEN"));
-    let Load::Loaded(listed) = &d.secrets else {
-        panic!("not loaded");
-    };
-    assert!(listed[0].revoked);
-    assert_eq!(model::secret_line(&listed[0]), "v1 · 1 kept · build, run");
+    let first = listed_now(&d);
+    assert!(first.revoked);
+    assert_eq!(model::secret_line(&first), "v1 · 1 kept");
     // An older server says neither: nothing is added.
     let older: model::SecretInfo =
         serde_json::from_value(serde_json::json!({"name": "A", "version": 2, "versions": 2}))
@@ -1643,6 +1649,32 @@ fn secrets_are_set_and_their_value_is_not_kept() {
     let sent = (sent.method, sent.body.as_deref().map(str::to_owned));
     assert_eq!(sent, ("POST", Some(r#"{"older":true}"#.to_owned())));
     assert!(matches!(&d.said, Some((false, text)) if text.contains("production")));
+    // For the instances alone; then those that the project gives to all.
+    d.give_secret(&first, "build", false);
+    let sent = last_call(&fake, "/v1/apps/shop/secrets/API_TOKEN").body;
+    assert_eq!(sent.as_deref(), Some(r#"{"at":["run"]}"#));
+    let Load::Loaded(detail) = &mut d.app else {
+        panic!("not loaded")
+    };
+    (detail.organization, detail.project) = (Some("acme".into()), Some("a-long-name".into()));
+    let project = "/v1/organizations/acme/projects/a-long-name/secrets";
+    let theirs = serde_json::json!([{"name": "THE_TOKEN_OF_A_PRIVATE_REGISTRY", "version": 3,
+        "versions": 3, "replaced": 2, "updated_at": "2026-12-20T18:00:00Z", "updated_by": null,
+        "at": ["run"], "revoked": false}]);
+    fake.ok(project, theirs);
+    d.show_secrets_of(true);
+    frame(&ctx, &mut d);
+    let one = listed_now(&d);
+    d.give_secret(&one, "build", true);
+    let sent = last_call(&fake, &format!("{project}/{}", one.name));
+    assert_eq!(sent.body.as_deref(), Some(r#"{"at":["run","build"]}"#));
+    for lang in Lang::ALL {
+        d.set_lang(lang);
+        frame_at(&ctx, &mut d, 320.0);
+        let used = frame_at(&ctx, &mut d, 320.0);
+        assert!(used.max.x <= 320.5, "{lang:?}: {used:?}");
+    }
+    d.set_lang(Lang::En);
     // Nothing to send without a value.
     d.secret_form = ("OTHER".into(), String::new());
     let before = fake.asked.lock().unwrap().len();

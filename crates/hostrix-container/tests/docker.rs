@@ -111,7 +111,7 @@ async fn an_image_made_for_root_runs_without_it() {
             &plan,
             &[],
             &image,
-            false,
+            &hostrix_container::BuildAsked::default(),
             &NullLogs,
         )
         .await
@@ -342,5 +342,75 @@ struct Lines(std::sync::Mutex<Vec<String>>);
 impl hostrix_contracts::ports::LogSink for Lines {
     fn line(&self, text: &str) {
         self.0.lock().unwrap().push(text.to_owned());
+    }
+}
+
+/// The secret of a build is there while the command that asks for it runs, and
+/// nowhere in the image.
+#[tokio::test]
+async fn an_image_is_built_with_a_secret_it_does_not_hold() {
+    if std::env::var("HOSTRIX_DOCKER").as_deref() != Ok("1") {
+        return;
+    }
+    let engine = DockerEngine::connect(DOCKER_SOCKET).unwrap();
+    let asked = hostrix_container::BuildAsked {
+        fresh: true,
+        secrets: hostrix_container::BuildSecrets(
+            [(
+                "NPM_TOKEN".to_owned(),
+                "npm_0123456789_of_a_trial".to_owned(),
+            )]
+            .into(),
+        ),
+        ..hostrix_container::BuildAsked::default()
+    };
+    let own = "FROM docker.io/library/busybox:stable\n\
+               RUN --mount=type=secret,id=NPM_TOKEN test $(wc -c < /run/secrets/NPM_TOKEN) = 25 && \
+               echo built > /made\nCMD [\"cat\", \"/made\"]\n";
+    let ours = |build: &str| {
+        format!(
+            "[app]\nstack = \"python\"\n[build]\ncommand = \"{build}\"\n\
+             [run]\ncommand = \"python3 -m http.server $PORT\"\n"
+        )
+    };
+    let good = ours("test ${#NPM_TOKEN} = 25 && echo built > made");
+    let bad = ours("echo $NPM_TOKEN > made");
+    for (file, text, fine) in [
+        ("Dockerfile", own.to_owned(), true),
+        ("hostrix.toml", good, true),
+        ("hostrix.toml", bad, false),
+    ] {
+        let project = tempfile::tempdir().unwrap();
+        std::fs::write(project.path().join(file), text).unwrap();
+        let plan = hostrix_manifest::plan_for(project.path()).unwrap();
+        let requests = hostrix_dependency::requests(project.path(), plan.stack).unwrap();
+        let image = image::tag(AppId::new(), hostrix_core::id::BuildId::new());
+        let built = image::build(
+            &engine,
+            project.path(),
+            &plan,
+            &requests,
+            &image,
+            &asked,
+            &NullLogs,
+        );
+        let built = built.await;
+        assert_eq!(built.is_ok(), fine, "{built:?}");
+        if !fine {
+            continue;
+        }
+        let docker = |args: &[&str]| {
+            let ran = std::process::Command::new("docker").args(args).output();
+            let ran = ran.unwrap();
+            assert!(ran.status.success(), "{args:?}: {ran:?}");
+            String::from_utf8_lossy(&ran.stdout).into_owned()
+        };
+        let history = docker(&["history", "--no-trunc", &image]);
+        assert!(!history.contains("npm_0123456789"), "{history}");
+        let look = "test ! -s /run/secrets/NPM_TOKEN; grep -rsF npm_0123456789 /made /app /root \
+                    /tmp /etc /home /var || echo nothing";
+        let run = ["run", "--rm", "--entrypoint", "sh", &image, "-c", look];
+        assert_eq!(docker(&run).trim(), "nothing");
+        assert!(engine.remove_image(&image).await.unwrap());
     }
 }
