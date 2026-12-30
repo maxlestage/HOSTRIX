@@ -551,14 +551,7 @@ impl Server {
         };
         let dir = self.folder(id);
         let to = dir.join(format!("archive/{}/logs", about.line));
-        for (_, log) in archive::logs(about.engine, &dir.join(from), 0)? {
-            let kept = to.join(log.file_name().unwrap_or_default());
-            match std::fs::hard_link(&log, &kept) {
-                Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e.into()),
-                _ => {}
-            }
-        }
-        Ok(())
+        archive::keep(about.engine, &dir.join(from), &to)
     }
 
     /// Makes a whole copy of a database, and writes it down.
