@@ -2301,18 +2301,53 @@ fn schemas(spec: OpenApi) -> OpenApi {
             json!({
                 "environment": { "type": "string" },
                 "variables": { "type": "array", "items": object(
-                    &["name", "value", "secret", "inherited", "revoked"],
+                    &["name", "value", "secret", "inherited", "shared", "revoked"],
                     json!({
                         "name": { "type": "string" },
                         "value": { "type": ["string", "null"], "description": "Null for a secret: it never comes back." },
                         "secret": { "type": "boolean" },
                         "inherited": { "type": "boolean", "description": "A secret of the application, which this environment has not its own of." },
+                        "shared": { "type": "boolean", "description": "Given by its project to all its applications." },
                         "revoked": { "type": "boolean", "description": "It is given to nothing until it is set again." }
                     }),
                 ) },
                 "pending": { "type": "boolean", "description": "Something changed since the release that runs was made: `apply` to use it." }
             }),
         ),
+    )
+    .schema(
+        "ProjectVariables",
+        object(
+            &["project", "variables", "apps", "pending"],
+            json!({
+                "project": { "type": "string" },
+                "variables": { "type": "array", "items": object(
+                    &["name", "value", "secret", "inherited", "shared", "revoked"],
+                    json!({
+                        "name": { "type": "string" },
+                        "value": { "type": ["string", "null"], "description": "Null for a secret: it never comes back." },
+                        "secret": { "type": "boolean" },
+                        "inherited": { "type": "boolean" },
+                        "shared": { "type": "boolean" },
+                        "revoked": { "type": "boolean" }
+                    }),
+                ) },
+                "apps": { "type": "array", "items": { "type": "string" }, "description": "The applications they are given to, those shown to who asks." },
+                "pending": { "type": "boolean", "description": "Something changed since what runs in one of them was made: `apply` to use it." }
+            }),
+        ),
+    )
+    .schema(
+        "ProjectVariablesChanged",
+        json!({ "allOf": [schema("ProjectVariables"), object(
+            &["set", "unset", "ignored", "applied"],
+            json!({
+                "set": { "type": "array", "items": { "type": "string" } },
+                "unset": { "type": "array", "items": { "type": "string" } },
+                "ignored": { "type": "array", "items": { "type": "string" }, "description": "Of `dotenv`, left aside: set by HOSTRIX itself (`PORT`), or a secret without a value." },
+                "applied": { "type": "boolean", "description": "Deployments were asked for." }
+            }),
+        )] }),
     )
     .schema(
         "VariablesChanged",
@@ -5261,6 +5296,41 @@ fn describe(method: &str, path: &str) -> Operation {
             .response(204, "Deleted")
             .response_json(409, "It still has applications", schema("Problem")),
         ),
+        ("GET", "/v1/organizations/:org/projects/:project/variables") => missing(ok(
+            project(org(op.summary("The variables a project gives to all its applications")
+                .description(
+                    "The plain ones with their value, the secrets without it. What an application \
+                     has of its own, in its `hostrix.toml` or written in HOSTRIX, is given in \
+                     their place.",
+                )
+                .tag("organizations")
+                .operation_id("getProjectVariables"))),
+            "The variables, by name",
+            schema("ProjectVariables"),
+        )),
+        ("PATCH", "/v1/organizations/:org/projects/:project/variables") => missing(invalid(ok(
+            project(org(op.summary("Writes variables that a project gives to all its applications")
+                .description(
+                    "As for an environment of an application: those named change, the others stay. \
+                     They are used from the next deployment of each application, or at once with \
+                     `apply` (all those that run are deployed again, the same commit). Secrets \
+                     take `manage_secrets` too. Audited, without the values.",
+                )
+                .tag("organizations")
+                .operation_id("changeProjectVariables")
+                .body(body(&[], json!({
+                    "set": { "type": "object", "additionalProperties": { "type": "string" } },
+                    "dotenv": { "type": "string", "description": "The text of a `.env` file." },
+                    "secret": { "type": "array", "items": { "type": "string" }, "description": "Those set that are secrets." },
+                    "plain": { "type": "array", "items": { "type": "string" }, "description": "Those set that are not, whatever their name." },
+                    "unset": { "type": "array", "items": { "type": "string" } },
+                    "apply": { "type": "boolean" }
+                }))))),
+            "What changed, and the variables now",
+            schema("ProjectVariablesChanged"),
+        )))
+        .response_json(409, "A secret is not made plain: unset it first", schema("Problem"))
+        .response_json(503, "The server keeps no secrets", schema("Problem")),
         ("GET", "/v1/organizations/:org/projects/:project/access") => missing(ok(
             project(org(op.summary("Who has a role on a project")
                 .tag("organizations")
@@ -5289,7 +5359,8 @@ fn describe(method: &str, path: &str) -> Operation {
                 .description(
                     "It changes who has access to it: it takes managing the access of the \
                      application, and managing the applications of the project it goes to. \
-                     Coming into an organisation counts against its quota.",
+                     Coming into an organisation counts against its quota. What it runs with that \
+                     the project it leaves gave it becomes its own.",
                 )
                 .tag("organizations")
                 .operation_id("putApp")
@@ -5303,7 +5374,7 @@ fn describe(method: &str, path: &str) -> Operation {
         .response_json(409, "The quota of applications is reached", schema("Problem")),
         ("DELETE", "/v1/apps/:id/project") => missing(
             app_id(op.summary("Takes an application out of its project")
-                .description("It is of the installation alone again.")
+                .description("It is of the installation alone again. What it runs with that the project gave it becomes its own.")
                 .tag("organizations")
                 .operation_id("takeApp"))
             .response(204, "Taken out"),
@@ -6849,7 +6920,7 @@ fn describe(method: &str, path: &str) -> Operation {
                         "Those named change, the others stay. Whether one is a secret: what \
                          `secret` or `plain` says, or what it is already, or what its name or its \
                          value looks like. A secret set in production is given to every environment \
-                         without its own. They are used from the next deployment, or at once with \
+                         without its own; what the project gives stays in the project. They are used from the next deployment, or at once with \
                          `apply` (the commit that runs, deployed again). Secrets take \
                          `manage_secrets` too. Audited, without the values.",
                     )

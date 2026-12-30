@@ -277,6 +277,8 @@ existe ou non.
 | `POST /v1/organizations/:org/projects` | manage_apps |
 | `GET /v1/organizations/:org/projects/:project` | view_apps |
 | `DELETE /v1/organizations/:org/projects/:project` | delete_apps |
+| `GET /v1/organizations/:org/projects/:project/variables` | view_apps |
+| `PATCH /v1/organizations/:org/projects/:project/variables` | manage_apps |
 | `GET /v1/organizations/:org/projects/:project/access` | manage_access |
 | `PUT /v1/organizations/:org/projects/:project/access/:user` | manage_access |
 | `DELETE /v1/organizations/:org/projects/:project/access/:user` | manage_access |

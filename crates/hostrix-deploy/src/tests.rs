@@ -1530,6 +1530,60 @@ async fn a_rollback_brings_the_earlier_release_back_in_one_action() {
 }
 
 #[tokio::test]
+async fn what_its_project_gives_is_below_what_the_application_has() {
+    let mut world = world().await;
+    let vault = hostrix_secrets::Vault::new(
+        world.stores.clone(),
+        hostrix_secrets::Keyring::with_key(hostrix_secrets::MasterKey::generate().unwrap()),
+    );
+    let mut deployer = world.deployer.clone();
+    deployer.secrets = Some(vault.clone());
+    let organizations = world.stores.organizations();
+    let acme = organizations.create("acme", "Acme", None).await.unwrap().id;
+    let project = organizations.create_project(acme, "web", None).await;
+    let project = project.unwrap().id;
+    organizations.put(world.app, Some(project)).await.unwrap();
+    let plain = [("REGION", "eu"), ("LEVEL", "info"), ("SIZE", "small")];
+    let plain = plain.map(|(name, value)| (name.to_owned(), value.to_owned()));
+    organizations
+        .set_variables(project, &plain.into())
+        .await
+        .unwrap();
+    for name in ["SHARED_KEY", "OWN_KEY"] {
+        let value = Secret::new(format!("{name}-value"));
+        vault
+            .set(project.vault(), name, &value, None)
+            .await
+            .unwrap();
+    }
+    // Its own: in the repository, and written in HOSTRIX.
+    let own = MANIFEST.replace(
+        "[health]",
+        "[env]\nLEVEL = \"debug\"\nOWN_KEY = \"plainly\"\n[health]",
+    );
+    world.origin.commit("hostrix.toml", &own);
+    let environments = world.stores.environments();
+    let production = environments.production(world.app).await.unwrap();
+    let mut settings = environments.settings(production.id).await.unwrap();
+    settings.env = r#"{"SIZE":"large"}"#.into();
+    environments.set_settings(settings).await.unwrap();
+
+    let commit = world.origin.commits.last().unwrap().clone();
+    let done = deployer
+        .deploy(world.app, &commit, Trigger::Manual)
+        .await
+        .unwrap();
+    let release = world.stores.releases().get(done.release).await.unwrap();
+    let frozen = ReleaseConfig::parse(&release.config).unwrap();
+    let given = |name: &str| frozen.env.get(name).map(String::as_str);
+    assert_eq!(given("REGION"), Some("eu"));
+    assert_eq!(given("LEVEL"), Some("debug"));
+    assert_eq!(given("SIZE"), Some("large"));
+    assert_eq!(given("OWN_KEY"), Some("plainly"));
+    assert_eq!(frozen.secrets, ["SHARED_KEY"]);
+}
+
+#[tokio::test]
 async fn secrets_go_where_they_are_needed_never_in_logs_nor_artifacts() {
     use hostrix_secrets::{Revoke, Stage, Uses};
     let mut world = world().await;

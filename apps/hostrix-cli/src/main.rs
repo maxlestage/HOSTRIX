@@ -49,7 +49,7 @@ use std::process::ExitCode;
 use clap::{CommandFactory, Parser, Subcommand};
 use hostrix_sdk::models::{
     AppBackups, AppChange, IncidentQuery, LogLine, LogQuery, NewApp, Recovery, Region, Room, Scale,
-    Updates, Variables, VariablesChange,
+    Updates, Variable, Variables, VariablesChange,
 };
 use hostrix_sdk::{Client, Error};
 use serde::Serialize;
@@ -549,6 +549,9 @@ enum Command {
         /// The environment.
         #[arg(long, default_value = "production", global = true)]
         env: String,
+        /// Those that its project gives to all its applications.
+        #[arg(long, conflicts_with = "env", global = true)]
+        project: bool,
         #[command(subcommand)]
         action: Option<EnvAction>,
     },
@@ -1635,7 +1638,15 @@ async fn served(session: &Session, command: Command) -> Done {
             };
             logs(&hostrix, out, &app, &which, follow).await
         }
-        Command::Env { app, env, action } => variables(&hostrix, out, &app, &env, action).await,
+        Command::Env {
+            app,
+            project: true,
+            action,
+            ..
+        } => shared(&hostrix, out, &app, action).await,
+        Command::Env {
+            app, env, action, ..
+        } => variables(&hostrix, out, &app, &env, action).await,
         Command::Domains { app, action } => domains(&hostrix, out, &app, action).await,
         Command::Backups { app, action } => backups(&hostrix, out, &app, action).await,
         Command::Updates => out.show(&hostrix.updates().await?, updates_text),
@@ -2254,12 +2265,12 @@ fn variables_change(action: EnvAction) -> Result<VariablesChange, Failure> {
     Ok(change)
 }
 
-fn variables_text(app: &str, view: &Variables) -> String {
-    if view.variables.is_empty() {
-        return format!("No variable: hostrix env {app} set NAME=value\n");
+/// `variables` as a table, or how to write the first with `command`.
+fn variables_table(command: &str, variables: &[Variable]) -> String {
+    if variables.is_empty() {
+        return format!("No variable: {command} set NAME=value\n");
     }
-    let rows: Vec<Vec<String>> = view
-        .variables
+    let rows: Vec<Vec<String>> = variables
         .iter()
         .map(|v| {
             let value = match &v.value {
@@ -2269,15 +2280,36 @@ fn variables_text(app: &str, view: &Variables) -> String {
                 None if v.inherited => "(secret, of the application)".to_owned(),
                 None => "(secret)".to_owned(),
             };
-            vec![v.name.clone(), value]
+            let from = if v.shared { "the project" } else { "" };
+            vec![v.name.clone(), value, from.to_owned()]
         })
         .collect();
-    let mut text = table(&["NAME", "VALUE"], &rows);
+    if rows.iter().all(|row| row[2].is_empty()) {
+        let rows: Vec<Vec<String>> = rows.into_iter().map(|row| row[..2].to_vec()).collect();
+        return table(&["NAME", "VALUE"], &rows);
+    }
+    table(&["NAME", "VALUE", "FROM"], &rows)
+}
+
+fn variables_text(app: &str, view: &Variables) -> String {
+    let mut text = variables_table(&format!("hostrix env {app}"), &view.variables);
     if view.pending {
         text.push_str(&format!(
             "Changed since what runs was deployed: hostrix env {app} apply --env {}\n",
             view.environment
         ));
+    }
+    text
+}
+
+/// What a change did, name by name.
+fn changes_text(set: &[String], unset: &[String], ignored: &[String]) -> String {
+    let aside = "left aside (HOSTRIX sets it, or a secret without a value)";
+    let mut text = String::new();
+    for (what, names) in [("set", set), ("unset", unset), (aside, ignored)] {
+        if !names.is_empty() {
+            text.push_str(&format!("{what}: {}\n", names.join(", ")));
+        }
     }
     text
 }
@@ -2296,23 +2328,52 @@ async fn variables(
     let change = variables_change(action)?;
     let changed = hostrix.change_variables(app, env, &change).await?;
     out.show(&changed, |changed| {
-        let mut text = String::new();
-        for (what, names) in [
-            ("set", &changed.set),
-            ("unset", &changed.unset),
-            (
-                "left aside (HOSTRIX sets it, or a secret without a value)",
-                &changed.ignored,
-            ),
-        ] {
-            if !names.is_empty() {
-                text.push_str(&format!("{what}: {}\n", names.join(", ")));
-            }
-        }
+        let mut text = changes_text(&changed.set, &changed.unset, &changed.ignored);
         text.push_str(&if changed.applied {
             format!("{app} ({env}) is being deployed again with them\n")
         } else {
             format!("used from the next deployment, or now: hostrix env {app} apply --env {env}\n")
+        });
+        text
+    })
+}
+
+/// The variables that the project of `app` gives to all its applications.
+async fn shared(hostrix: &Client, out: &Out, app: &str, action: Option<EnvAction>) -> Done {
+    let at = hostrix.app(app).await?;
+    let (Some(organization), Some(project)) = (at.organization, at.project) else {
+        return Err(Failure::usage(format!(
+            "{app} is in no project: its variables are its own"
+        )));
+    };
+    let command = format!("hostrix env {app} --project");
+    let Some(action) = action else {
+        let view = hostrix.project_variables(&organization, &project).await?;
+        return out.show(&view, |view| {
+            let mut variables = view.variables.clone();
+            // All of them are.
+            variables.iter_mut().for_each(|one| one.shared = false);
+            let mut text = variables_table(&command, &variables);
+            text.push_str(&format!("Given to: {}\n", view.apps.join(", ")));
+            if view.pending {
+                text.push_str(&format!(
+                    "Changed since what runs was deployed: {command} apply\n"
+                ));
+            }
+            text
+        });
+    };
+    let change = variables_change(action)?;
+    let changed = hostrix
+        .change_project_variables(&organization, &project, &change)
+        .await?;
+    out.show(&changed, |changed| {
+        let mut text = changes_text(&changed.set, &changed.unset, &changed.ignored);
+        let apps = changed.now.apps.join(", ");
+        text.push_str(&if changed.applied {
+            format!("deployed again with them: {apps}\n")
+        } else {
+            format!("used from the next deployment of each ({apps}), or now: {command} apply\n")
         });
         text
     })

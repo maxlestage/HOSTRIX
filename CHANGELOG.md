@@ -330,6 +330,9 @@ it publishes it as a GitHub release of this repository only when
   `DELETE /v1/repositories/servers/:server`.
 - **What failed, and why, from the phone**: the tab *Requests* of an application shows its last
   requests, the failed and the slow ones apart, each with the lines its logs have about it.
+- **Variables shared by a project**: written once, found by all its applications, below what each
+  has of its own: *the whole project* in the tab *Variables*, `hostrix env APP --project` or
+  `PATCH /v1/organizations/:org/projects/:project/variables`.
 - **A site whose texts are written elsewhere** (Contentful, Strapi, Sanity…) is built again when
   they change: that service calls an address given in the settings of the application, by
   `hostrix hook` or `PUT /v1/apps/:id/environments/:env/hook`. *Build everything again*, by hand,

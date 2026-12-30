@@ -886,6 +886,14 @@ curl -X PATCH …/v1/apps/shop/environments/production/variables -d '{"set": {"L
   the secrets.
 - **Each environment has its own** plain variables; a secret set in production is
   given to the others too, unless they have one of the same name.
+- **Shared by a project**: what several applications need (the address of an API,
+  the key of a mail service) is written once for the project, and given to all of
+  its applications, those to come too: *the whole project* in the same tab,
+  `hostrix env shop --project set API_URL=https://api.shop.com` or
+  `PATCH /v1/organizations/:org/projects/:project/variables`. What an application
+  has of its own, in `hostrix.toml` or here, is given in its place. With `--apply`,
+  all those that run are deployed again. An application that leaves the project
+  keeps those it runs with.
 - **When**: at the next deployment, or at once with `--apply` ("Save and
   apply"): the commit that runs is deployed again.
 - `PORT`, `HOST` and `HOSTRIX_*` are set by HOSTRIX: refused, or left aside in a

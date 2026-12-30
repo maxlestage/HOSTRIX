@@ -186,11 +186,7 @@ impl OrganizationStore<'_> {
                 let mut gone = gone.clone();
                 Box::pin(async move {
                     for project in projects {
-                        GrantRecord::delete_many()
-                            .filter(GrantRecord::SCOPE.eq(scope::PROJECT.to_owned()))
-                            .filter(GrantRecord::TARGET.eq(project.id.to_string()))
-                            .execute(tx)
-                            .await?;
+                        forget_with(tx, project.id).await?;
                     }
                     GrantRecord::delete_many()
                         .filter(GrantRecord::SCOPE.eq(scope::ORGANIZATION.to_owned()))
@@ -308,17 +304,48 @@ impl OrganizationStore<'_> {
             .database()
             .transaction(|tx| {
                 Box::pin(async move {
-                    GrantRecord::delete_many()
-                        .filter(GrantRecord::SCOPE.eq(scope::PROJECT.to_owned()))
-                        .filter(GrantRecord::TARGET.eq(id.to_string()))
-                        .execute(tx)
-                        .await?;
+                    forget_with(tx, id).await?;
                     Project::delete_by_key(tx, id).await?;
                     Ok(())
                 })
             })
             .await
             .map_err(db_error)
+    }
+
+    /// The plain variables that `project` gives to all its applications.
+    pub async fn variables(&self, project: ProjectId) -> HostrixResult<ProjectVariables> {
+        let found = ProjectVariables::find(self.0.db(), project)
+            .await
+            .map_err(db_error)?;
+        Ok(found.unwrap_or_else(|| ProjectVariables {
+            project,
+            env: "{}".to_owned(),
+            updated_at: chrono::DateTime::UNIX_EPOCH,
+        }))
+    }
+
+    /// Replaces them.
+    pub async fn set_variables(
+        &self,
+        project: ProjectId,
+        env: &std::collections::BTreeMap<String, String>,
+    ) -> HostrixResult<ProjectVariables> {
+        self.project(project).await?;
+        let mut variables = ProjectVariables {
+            project,
+            env: serde_json::to_string(env).map_err(|e| HostrixError::other(e.to_string()))?,
+            updated_at: self.0.now(),
+        };
+        let there = ProjectVariables::find(self.0.db(), project)
+            .await
+            .map_err(db_error)?;
+        if there.is_some() {
+            variables.update(self.0.db()).await.map_err(db_error)?;
+        } else {
+            variables.insert(self.0.db()).await.map_err(db_error)?;
+        }
+        Ok(variables)
     }
 
     /// Every project, of every organisation.
@@ -693,6 +720,21 @@ impl OrganizationStore<'_> {
             .map_err(db_error)?;
         Ok(expired + accepted)
     }
+}
+
+/// Forgets with `project` the roles given on it, and what it gives to its
+/// applications: its variables, its secrets.
+async fn forget_with(
+    tx: &nuage::EmbeddedTransaction,
+    project: ProjectId,
+) -> memoire_orm::Result<()> {
+    GrantRecord::delete_many()
+        .filter(GrantRecord::SCOPE.eq(scope::PROJECT.to_owned()))
+        .filter(GrantRecord::TARGET.eq(project.to_string()))
+        .execute(tx)
+        .await?;
+    ProjectVariables::delete_by_key(tx, project).await?;
+    super::forget_secrets(tx, project.vault()).await
 }
 
 fn check_title(title: &str, name: &str) -> HostrixResult<String> {

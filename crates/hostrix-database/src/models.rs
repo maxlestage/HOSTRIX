@@ -955,6 +955,20 @@ pub struct DeployHook {
     pub used_at: Option<DateTime<Utc>>,
 }
 
+/// The plain variables that a project gives to all its applications; its
+/// secrets are in the vault, under [`ProjectId::vault`].
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "project_variables")]
+pub struct ProjectVariables {
+    /// The project.
+    #[memoire(primary_key)]
+    pub project: ProjectId,
+    /// Their values by name, as JSON.
+    pub env: String,
+    /// When they changed.
+    pub updated_at: DateTime<Utc>,
+}
+
 /// The repository an application may be fetched from with the rights of the
 /// GitHub App, by who could decide it. Another one is fetched as anybody
 /// does: the App reaches repositories not everybody here may read.

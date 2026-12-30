@@ -72,7 +72,7 @@ le serveur ; `--server` l'emporte sur eux.
 | `rollback <app> [--version] [--force]` | Revient à la release précédente, ou à une version |
 | `restart <app>`, `scale <app> [--instances] [--memory-mib] [--cpu-millis]` | Redémarre ; change la taille |
 | `logs <app> [-f] [--grep] [--instance] [--limit]` | Les lignes écrites ; `-f` continue avec les nouvelles |
-| `env <app> [--env] [set\|unset\|import\|apply]` | Les [variables](apps.md#variables) d'une application : `set NOM=valeur` (`set NOM` la demande), `unset NOM`, `import <fichier>` ; `--apply` redéploie avec |
+| `env <app> [--env\|--project] [set\|unset\|import\|apply]` | Les [variables](apps.md#variables) d'une application : `set NOM=valeur` (`set NOM` la demande), `unset NOM`, `import <fichier>` ; `--apply` redéploie avec ; `--project` : celles que son projet donne à toutes ses applications |
 | `domains <app> [add\|verify\|forward\|remove <domaine>]` | Les domaines d'une application |
 | `triggers <app>`, `executions <app> [--state ÉTAT] [--source SOURCE] [--name NOM] [--limit N]`, `executions <app> show\|retry\|cancel ID` | [Ce qui appelle une application sans visiteur](apps.md#appels-sans-visiteur) : ses files, ses événements, ses horaires, ses enchaînements ; ce que chaque appel est devenu, en réessayer un, en arrêter un |
 | `backups <app> [now\|policy\|off]` | Les sauvegardes propres à une application : sa politique et celles gardées ; une maintenant ; la fréquence, ce qui est gardé et où |

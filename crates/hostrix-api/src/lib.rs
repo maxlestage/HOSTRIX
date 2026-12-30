@@ -125,6 +125,7 @@ pub mod secrets;
 pub mod security;
 pub mod services;
 pub mod setup;
+pub mod shared;
 pub mod status;
 pub mod templates;
 pub mod traces;
@@ -555,6 +556,16 @@ pub const ROUTES: &[RouteSpec] = &[
         "DELETE",
         "/v1/organizations/:org/projects/:project",
         Access::Needs(Permission::DeleteApps),
+    ),
+    route(
+        "GET",
+        "/v1/organizations/:org/projects/:project/variables",
+        Access::Needs(Permission::ViewApps),
+    ),
+    route(
+        "PATCH",
+        "/v1/organizations/:org/projects/:project/variables",
+        Access::Needs(Permission::ManageApps),
     ),
     route(
         "GET",
@@ -2447,6 +2458,7 @@ pub fn app(state: ApiState) -> App {
     provider::routes(&mut app);
     access::routes(&mut app);
     organizations::routes(&mut app);
+    shared::routes(&mut app);
     users::routes(&mut app);
     apps::routes(&mut app);
     secrets::routes(&mut app);

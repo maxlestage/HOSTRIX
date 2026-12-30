@@ -248,7 +248,7 @@ async fn project_at(
 
 /// Who signs the request, the organisation and the project of its path
 /// (`:project`), if they hold `permission` on the project.
-async fn on_project(
+pub(crate) async fn on_project(
     req: &Request,
     permission: Permission,
 ) -> Result<(Caller, Organization, Project), ApiError> {
@@ -907,6 +907,8 @@ async fn put_app(req: Request) -> Result<Json<Placed>, ApiError> {
         may_leave(&caller, home)?;
     }
     crate::billing::leaves(&req, app.id).await;
+    let by = caller.who.user.id;
+    let kept = crate::shared::keep(state(&req), app.id, Some(project.id), by).await?;
     organizations.put(app.id, Some(project.id)).await?;
     if before.is_some_and(|home| home.organization != organization.id) {
         crate::databases::left(&req, caller.who.user.id, app.id).await;
@@ -916,7 +918,9 @@ async fn put_app(req: Request) -> Result<Json<Placed>, ApiError> {
         caller.who.user.id,
         "app.move",
         &app,
-        serde_json::json!({ "organization": organization.name, "project": project.name }),
+        serde_json::json!({
+            "organization": organization.name, "project": project.name, "kept": kept,
+        }),
     )
     .await;
     Ok(Json(Placed {
@@ -947,6 +951,7 @@ async fn take_app(req: Request) -> Result<Response, ApiError> {
     };
     may_leave(&caller, &home)?;
     crate::billing::leaves(&req, app.id).await;
+    let kept = crate::shared::keep(state(&req), app.id, None, caller.who.user.id).await?;
     organizations.put(app.id, None).await?;
     crate::databases::left(&req, caller.who.user.id, app.id).await;
     crate::apps::audit(
@@ -954,7 +959,7 @@ async fn take_app(req: Request) -> Result<Response, ApiError> {
         caller.who.user.id,
         "app.move",
         &app,
-        serde_json::json!({ "organization": null, "project": null }),
+        serde_json::json!({ "organization": null, "project": null, "kept": kept }),
     )
     .await;
     Ok(Response::new().status(204))

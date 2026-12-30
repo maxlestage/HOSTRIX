@@ -675,6 +675,9 @@ pub struct Variable {
     /// A secret of the application, which this environment has not its own of.
     #[serde(default)]
     pub inherited: bool,
+    /// Given by its project to all its applications.
+    #[serde(default)]
+    pub shared: bool,
     /// Its value was revoked: given to nothing until it is set again.
     #[serde(default)]
     pub revoked: bool,
@@ -730,6 +733,36 @@ pub struct VariablesChanged {
     /// The variables now.
     #[serde(flatten)]
     pub now: Variables,
+}
+
+/// The variables that a project gives to all its applications.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectVariables {
+    /// The project.
+    pub project: String,
+    /// By name.
+    pub variables: Vec<Variable>,
+    /// The applications they are given to.
+    pub apps: Vec<String>,
+    /// Something changed since what runs in one of them was made.
+    pub pending: bool,
+}
+
+/// What a change to the variables of a project did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectVariablesChanged {
+    /// Those set.
+    pub set: Vec<String>,
+    /// Those forgotten.
+    pub unset: Vec<String>,
+    /// Of the `.env` file, left aside: set by HOSTRIX itself (`PORT`), or a
+    /// secret without a value.
+    pub ignored: Vec<String>,
+    /// Whether deployments were asked for.
+    pub applied: bool,
+    /// The variables now.
+    #[serde(flatten)]
+    pub now: ProjectVariables,
 }
 
 /// How much an environment is given: what is `None` is left as it is when

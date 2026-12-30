@@ -1373,6 +1373,30 @@ async fn variables_are_written_from_a_terminal() {
     assert_eq!(elsewhere.code, 4, "{}", elsewhere.err);
     let apply = run(&["env", "shop", "apply"], None).await;
     assert!(apply.err.contains("no repository"), "{}", apply.err);
+
+    // Those of its project, once it is in one.
+    let alone = run(&["env", "shop", "--project"], None).await;
+    assert_eq!(alone.code, 2, "{}", alone.err);
+    assert!(alone.err.contains("in no project"), "{}", alone.err);
+    let organizations = served.stores.organizations();
+    let acme = organizations.create("acme", "Acme", None).await.unwrap();
+    let project = organizations.create_project(acme.id, "web", None).await;
+    let shop = served.stores.apps().by_name("shop").await.unwrap().id;
+    let project = project.unwrap().id;
+    organizations.put(shop, Some(project)).await.unwrap();
+    let shared = run(
+        &["env", "shop", "--project", "set", "REGION=us", "TEAM=blue"],
+        None,
+    )
+    .await;
+    assert_eq!(shared.code, 0, "{}", shared.err);
+    assert!(shared.out.contains("(shop)"), "{}", shared.out);
+    let theirs = run(&["env", "shop", "--project"], None).await.out;
+    assert!(theirs.contains("REGION  us\n"), "{theirs}");
+    assert!(theirs.contains("Given to: shop\n"), "{theirs}");
+    let listed = run(&["env", "shop"], None).await.out;
+    assert!(listed.contains("TEAM") && listed.contains("the project"));
+    assert!(!listed.contains("us"), "its own first: {listed}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

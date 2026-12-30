@@ -36,13 +36,13 @@ use crate::models::{
     Domain, Environment, EnvironmentSettings, Execution, ForwardedDomain, GoneOrganization,
     GrantRecord, IncidentNote, IncidentRecord, Installation, InstancePeak, Invitation,
     InvoiceRecord, NeedDecision, NodeChoice, NodeMachine, NodeRecord, NodeSettings, ObjectKey,
-    OperationRecord, Organization, PartList, PlanRecord, Preview, Project, ProposalRecord,
-    ProvedDomain, PushDevice, Quarantine, RecommendationRecord, RecoveryCode, RecoveryObjective,
-    RecoveryPoint, Release, RepairRecord, ResourceRecord, Role, ScaleBounds, SecretEvent,
-    SecretGiven, SecretRecord, SecretUse, SecurityIncident, ServiceAccount, ServiceTrust, Session,
-    SessionDevice, SitePassword, StoredObject, StrategyChoice, SubscriptionRecord, TariffRecord,
-    TokenLimit, UsageDay, User, UserIdentity, VolumeHome, VolumeRestore, VulnerabilitiesTold,
-    VulnerabilityWaiver, WebhookDelivery,
+    OperationRecord, Organization, PartList, PlanRecord, Preview, Project, ProjectVariables,
+    ProposalRecord, ProvedDomain, PushDevice, Quarantine, RecommendationRecord, RecoveryCode,
+    RecoveryObjective, RecoveryPoint, Release, RepairRecord, ResourceRecord, Role, ScaleBounds,
+    SecretEvent, SecretGiven, SecretRecord, SecretUse, SecurityIncident, ServiceAccount,
+    ServiceTrust, Session, SessionDevice, SitePassword, StoredObject, StrategyChoice,
+    SubscriptionRecord, TariffRecord, TokenLimit, UsageDay, User, UserIdentity, VolumeHome,
+    VolumeRestore, VulnerabilitiesTold, VulnerabilityWaiver, WebhookDelivery,
 };
 use crate::{Database, db_error};
 
@@ -282,6 +282,7 @@ pub fn changes() -> Vec<Change> {
         Change::expand(54, "forwarded_domains").create_table::<ForwardedDomain>(),
         Change::expand(55, "site_passwords").create_table::<SitePassword>(),
         Change::expand(56, "deploy_hooks").create_table::<DeployHook>(),
+        Change::expand(57, "project_variables").create_table::<ProjectVariables>(),
     ]
 }
 

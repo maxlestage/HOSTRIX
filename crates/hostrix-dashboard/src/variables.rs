@@ -1,5 +1,6 @@
 //! The variables of an application, written here: one by one, or a whole
-//! `.env` pasted; for production or another environment.
+//! `.env` pasted; for production, another environment, or every application
+//! of its project.
 
 use std::collections::BTreeMap;
 
@@ -7,14 +8,19 @@ use egui::RichText;
 use serde::Deserialize;
 
 use crate::i18n::{fill, t};
+use crate::model::encode;
 use crate::ui::{amber, loading, muted, red};
 use crate::{Answer, Dashboard, Key, Load, Screen, parse, problem};
 
 /// `GET /v1/apps/:id/environments/:env/variables`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Variables {
-    /// The environment.
+    /// The environment; none for those of a project.
+    #[serde(default)]
     pub environment: String,
+    /// The applications that a project gives them to.
+    #[serde(default)]
+    pub apps: Vec<String>,
     /// By name.
     pub variables: Vec<Variable>,
     /// Something changed since the release that runs was made.
@@ -31,6 +37,9 @@ pub struct Variable {
     /// A secret of the application, not of this environment.
     #[serde(default)]
     pub inherited: bool,
+    /// Given by the project to all its applications.
+    #[serde(default)]
+    pub shared: bool,
     /// Its value was revoked.
     #[serde(default)]
     pub revoked: bool,
@@ -68,8 +77,22 @@ pub struct VariableForm {
 /// How long a value is shown.
 const SHOWN: usize = 200;
 
+/// Shown in the place of an environment: what the project of the application
+/// gives to all of them. No environment has this name.
+pub const OF_PROJECT: &str = "*";
+
 impl Dashboard {
     fn variables_path(&self, app: &str) -> String {
+        if self.variables_env == OF_PROJECT
+            && let Load::Loaded(detail) = &self.app
+            && let (Some(organization), Some(project)) = (&detail.organization, &detail.project)
+        {
+            return format!(
+                "/v1/organizations/{}/projects/{}/variables",
+                encode(organization),
+                encode(project)
+            );
+        }
         format!(
             "/v1/apps/{app}/environments/{}/variables",
             self.variables_env
@@ -87,7 +110,7 @@ impl Dashboard {
         );
     }
 
-    /// Shows those of `environment`.
+    /// Shows those of `environment` ([`OF_PROJECT`] for its project).
     pub fn show_variables_of(&mut self, environment: &str) {
         let Screen::App(app) = self.screen.clone() else {
             return;
@@ -191,12 +214,24 @@ pub(crate) fn page(d: &mut Dashboard, ui: &mut egui::Ui) {
         .color(muted()),
     );
     environments(d, ui);
+    let of_project = d.variables_env == OF_PROJECT;
+    if of_project {
+        ui.label(
+            RichText::new(t(
+                "Written once for all the applications of the project. What one of them has of its own is given in their place. Applied, all those that run are deployed again.",
+            ))
+            .color(muted()),
+        );
+    }
     if loading(ui, &d.variables) {
         return;
     }
     let Load::Loaded(view) = d.variables.clone() else {
         return;
     };
+    if of_project {
+        ui.label(fill(t("Given to: {}"), &[&view.apps.join(", ")]));
+    }
     if view.pending {
         ui.horizontal_wrapped(|ui| {
             ui.colored_label(amber(), t("Changed since what runs was deployed."));
@@ -212,27 +247,34 @@ pub(crate) fn page(d: &mut Dashboard, ui: &mut egui::Ui) {
         ui.label(RichText::new(t("No variable yet.")).color(muted()));
     }
     for variable in &view.variables {
-        ui.horizontal_wrapped(|ui| line(d, ui, variable));
+        // Seen from an application, it is changed there, or in the project.
+        let shared = variable.shared && !of_project;
+        ui.horizontal_wrapped(|ui| line(d, ui, variable, shared));
     }
 }
 
 fn environments(d: &mut Dashboard, ui: &mut egui::Ui) {
     let Load::Loaded(app) = &d.app else { return };
-    if app.environments.len() < 2 {
+    if app.environments.len() < 2 && app.project.is_none() {
         return;
     }
-    let names: Vec<String> = app.environments.iter().map(|e| e.name.clone()).collect();
+    let names = app.environments.iter().map(|e| e.name.clone());
+    let mut choices: Vec<(String, String)> = names.map(|name| (name.clone(), name)).collect();
+    if let Some(project) = &app.project {
+        let all = fill(t("the whole project {}"), &[project]);
+        choices.push((OF_PROJECT.to_owned(), all));
+    }
     ui.horizontal_wrapped(|ui| {
-        for name in names {
+        for (name, label) in choices {
             let here = d.variables_env == name;
-            if ui.selectable_label(here, &name).clicked() && !here {
+            if ui.selectable_label(here, &label).clicked() && !here {
                 d.show_variables_of(&name);
             }
         }
     });
 }
 
-fn line(d: &mut Dashboard, ui: &mut egui::Ui, variable: &Variable) {
+fn line(d: &mut Dashboard, ui: &mut egui::Ui, variable: &Variable, shared: bool) {
     ui.label(RichText::new(&variable.name).monospace().strong());
     match &variable.value {
         Some(value) => {
@@ -250,6 +292,9 @@ fn line(d: &mut Dashboard, ui: &mut egui::Ui, variable: &Variable) {
             ui.label(RichText::new(what).color(muted()));
         }
     }
+    if shared {
+        ui.label(RichText::new(t("from the project")).color(muted()));
+    }
     if ui.button(t("Change")).clicked() {
         d.variable_form = VariableForm {
             name: variable.name.clone(),
@@ -260,7 +305,7 @@ fn line(d: &mut Dashboard, ui: &mut egui::Ui, variable: &Variable) {
         };
     }
     let gone = egui::Button::new(t("Delete"));
-    if !variable.inherited && ui.add_enabled(!d.variable_form.sending, gone).clicked() {
+    if !variable.inherited && !shared && ui.add_enabled(!d.variable_form.sending, gone).clicked() {
         d.unset_variable(&variable.name);
     }
 }

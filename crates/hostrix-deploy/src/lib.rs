@@ -42,7 +42,7 @@
 //! [`Deployer::follow`] deploys every push the webhook marks as to deploy,
 //! every switch of mode and every rollback asked for.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -632,14 +632,36 @@ impl Deployer {
         let proposal: hostrix_manifest::proposal::Proposal =
             serde_json::from_str(&proposal.body).unwrap_or_default();
         let decided = self.stores.needs().decisions(app).await?;
-        let secrets = match &self.secrets {
+        let mut there: BTreeSet<String> = match &self.secrets {
             Some(vault) => vault.list(app).await?,
             None => Vec::new(),
-        };
+        }
+        .into_iter()
+        .map(|secret| secret.name)
+        .collect();
+        // Those written plainly, and those of its project.
+        let production = self.stores.environments().production(app).await?;
+        let given = self.secret_names(app, &production.name, Stage::Run).await?;
+        there.append(&mut given.variables());
+        let mut plain = vec![
+            self.stores
+                .environments()
+                .settings(production.id)
+                .await?
+                .env,
+        ];
+        let organizations = self.stores.organizations();
+        if let Some(home) = organizations.home_of(app).await? {
+            plain.push(organizations.variables(home.project).await?.env);
+        }
+        for env in plain {
+            let env: BTreeMap<String, String> = serde_json::from_str(&env).unwrap_or_default();
+            there.extend(env.into_keys());
+        }
         Ok((proposal.items.into_iter())
             .filter(|item| item.required && !decided.iter().any(|d| d.key == item.key))
             .filter_map(|item| Some(item.key.strip_prefix("env.")?.to_owned()))
-            .filter(|name| !secrets.iter().any(|secret| secret.name == *name))
+            .filter(|name| !there.contains(name))
             .collect())
     }
 
@@ -841,6 +863,15 @@ impl Deployer {
         let place = self.stores.environments().get(environment).await?;
         let settings = self.stores.environments().settings(environment).await?;
         environments::apply(&mut plan, &place.name, &settings)?;
+        // What its project gives to all its applications, below its own.
+        let organizations = self.stores.organizations();
+        let own = match organizations.home_of(app).await? {
+            Some(home) => {
+                let shared = organizations.variables(home.project).await?;
+                environments::share(&mut plan, &shared)?
+            }
+            None => Default::default(),
+        };
         if let Some(chosen) = self.stores.apps().strategy(app).await? {
             plan.strategy = chosen;
         }
@@ -951,8 +982,10 @@ impl Deployer {
 
         // What the secrets give, by name: nothing is decrypted before it is
         // needed, the builds and the instances each get their own.
-        let run_names = self.secret_names(app, &place.name, Stage::Run).await?;
-        let build_names = self.secret_names(app, &place.name, Stage::Build).await?;
+        let mut run_names = self.secret_names(app, &place.name, Stage::Run).await?;
+        let mut build_names = self.secret_names(app, &place.name, Stage::Build).await?;
+        run_names.yield_to(&own);
+        build_names.yield_to(&own);
         let missing = plan.missing_env(&run_names.variables());
         if !missing.is_empty() {
             return Err(HostrixError::invalid(leak::expected(
@@ -993,11 +1026,12 @@ impl Deployer {
         // The build sees the secrets given to the builds (the token of a
         // private registry…), decrypted only when something is built with
         // commands; the log hides them. An image is built without any.
-        let build_secrets = if reused.is_none() && native {
+        let mut build_secrets = if reused.is_none() && native {
             self.secrets_given(app, &place.name, Stage::Build).await?
         } else {
             Given::default()
         };
+        build_secrets.yield_to(&own);
         let log = BuildLog::new(
             build.id,
             Some(app),

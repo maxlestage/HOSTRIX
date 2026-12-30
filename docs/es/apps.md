@@ -908,6 +908,15 @@ curl -X PATCH …/v1/apps/shop/environments/production/variables -d '{"set": {"L
   luego los secretos.
 - **Cada entorno tiene las suyas**; un secreto definido en producción se da
   también a los demás, salvo que tengan uno del mismo nombre.
+- **Compartidas por un proyecto**: lo que varias aplicaciones necesitan (la
+  dirección de una API, la clave de un servicio de correo) se escribe una vez para
+  el proyecto, y se da a todas sus aplicaciones, también a las que vendrán: *todo el
+  proyecto* en la misma pestaña, `hostrix env shop --project set
+  API_URL=https://api.shop.com` o
+  `PATCH /v1/organizations/:org/projects/:project/variables`. Lo que una
+  aplicación tiene propio, en `hostrix.toml` o aquí, se da en su lugar. Con
+  `--apply`, todas las que funcionan se despliegan de nuevo. Una aplicación que
+  deja el proyecto conserva aquellas con las que funciona.
 - **Cuándo**: en el siguiente despliegue, o enseguida con `--apply` («Guardar y
   aplicar»): el commit que funciona se vuelve a desplegar.
 - `PORT`, `HOST` y `HOSTRIX_*` las define HOSTRIX: se rechazan, o se dejan aparte

@@ -56,12 +56,12 @@ use models::{
     MachineImage, MachineSize, MachineSnapshot, MachineUsage, ManagedDatabase, Me, NetworkChange,
     NetworkChecked, NetworkWelcome, NewApp, NewDatabase, NewDisk, NewInstallation, NewMachine,
     NewNetworkPeer, NewObjectKey, Node, ObjectKey, ObjectLink, ObjectQuery, Organization, Plugin,
-    PluginOffer, PluginRevocation, Plugins, PrivateNetwork, ProvenanceKey, Purge, Purged,
-    QuorumState, QuorumTicket, Recovery, RecoveryOverview, Region, Release, Restarting, Restorable,
-    RollingBack, RotatedKey, Scale, SecurityIncident, ServerKey, ServiceAccount, SignedIn,
-    StartExecution, Status, Token, TokenLimits, Triggers, Trust, Updates, Uplink, Variables,
-    VariablesChange, VariablesChanged, VirtualMachine, VulnerabilityCount, VulnerabilityWaiver,
-    WholeExecution, WholeInstallation,
+    PluginOffer, PluginRevocation, Plugins, PrivateNetwork, ProjectVariables,
+    ProjectVariablesChanged, ProvenanceKey, Purge, Purged, QuorumState, QuorumTicket, Recovery,
+    RecoveryOverview, Region, Release, Restarting, Restorable, RollingBack, RotatedKey, Scale,
+    SecurityIncident, ServerKey, ServiceAccount, SignedIn, StartExecution, Status, Token,
+    TokenLimits, Triggers, Trust, Updates, Uplink, Variables, VariablesChange, VariablesChanged,
+    VirtualMachine, VulnerabilityCount, VulnerabilityWaiver, WholeExecution, WholeInstallation,
 };
 
 /// How long an answer is waited for, unless said otherwise.
@@ -1209,6 +1209,29 @@ impl Client {
             Some(change),
         )
         .await
+    }
+
+    /// The variables that a project gives to all its applications: the
+    /// secrets without their value.
+    pub async fn project_variables(
+        &self,
+        organization: &str,
+        project: &str,
+    ) -> Result<ProjectVariables> {
+        let path = ["v1", "organizations", organization, "projects", project];
+        self.get(&[&path[..], &["variables"]].concat(), &[]).await
+    }
+
+    /// Changes some of them.
+    pub async fn change_project_variables(
+        &self,
+        organization: &str,
+        project: &str,
+        change: &VariablesChange,
+    ) -> Result<ProjectVariablesChanged> {
+        let path = ["v1", "organizations", organization, "projects", project];
+        let path = [&path[..], &["variables"]].concat();
+        self.call(Method::PATCH, &path, &[], Some(change)).await
     }
 
     // What HOSTRIX calls of an application without a visitor.

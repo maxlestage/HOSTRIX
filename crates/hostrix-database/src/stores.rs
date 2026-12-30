@@ -36,6 +36,27 @@ pub struct Stores {
     clock: SharedClock,
 }
 
+/// Forgets the secrets kept under `app`, and everything said of them.
+async fn forget_secrets(tx: &nuage::EmbeddedTransaction, app: AppId) -> memoire_orm::Result<()> {
+    SecretRecord::delete_many()
+        .filter(SecretRecord::APP.eq(app))
+        .execute(tx)
+        .await?;
+    SecretEvent::delete_many()
+        .filter(SecretEvent::APP.eq(app))
+        .execute(tx)
+        .await?;
+    SecretUse::delete_many()
+        .filter(SecretUse::APP.eq(app))
+        .execute(tx)
+        .await?;
+    SecretGiven::delete_many()
+        .filter(SecretGiven::APP.eq(app))
+        .execute(tx)
+        .await?;
+    Ok(())
+}
+
 impl Stores {
     /// The stores of a migrated database.
     pub fn new(db: Arc<Database>, clock: SharedClock) -> Self {
@@ -781,23 +802,7 @@ impl AppStore<'_> {
                         .filter(AppProject::APP.eq(id))
                         .execute(tx)
                         .await?;
-                    // Its secrets, and everything said of them.
-                    SecretRecord::delete_many()
-                        .filter(SecretRecord::APP.eq(id))
-                        .execute(tx)
-                        .await?;
-                    SecretEvent::delete_many()
-                        .filter(SecretEvent::APP.eq(id))
-                        .execute(tx)
-                        .await?;
-                    SecretUse::delete_many()
-                        .filter(SecretUse::APP.eq(id))
-                        .execute(tx)
-                        .await?;
-                    SecretGiven::delete_many()
-                        .filter(SecretGiven::APP.eq(id))
-                        .execute(tx)
-                        .await?;
+                    forget_secrets(tx, id).await?;
                     AppLink::delete_many()
                         .filter(AppLink::FROM_APP.eq(id))
                         .execute(tx)
@@ -3510,7 +3515,12 @@ impl SecretRecordStore<'_> {
         seal: impl Fn(i64) -> HostrixResult<SealedSecret>,
     ) -> HostrixResult<SecretRecord> {
         check_secret_name(name)?;
-        self.0.apps().get(app).await?;
+        if let Err(missing) = self.0.apps().get(app).await {
+            // Or of the project whose secrets are kept under it.
+            let project = ProjectId::from_uuid(*app.as_uuid());
+            let there = self.0.organizations().project(project).await;
+            there.map_err(|_| missing)?;
+        }
         for _ in 0..8 {
             // A number is used once: not again after its version is
             // forgotten, nor after the secret was deleted.

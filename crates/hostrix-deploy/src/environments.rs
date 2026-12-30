@@ -4,7 +4,8 @@
 //! wants (`development`, `staging`, `preview-42`…), each with its releases,
 //! its instances, its domains and its settings:
 //!
-//! - its **variables** replace those of `hostrix.toml`;
+//! - its **variables** replace those of `hostrix.toml`, which replace those
+//!   that its project gives to all its applications;
 //! - its **resources** (instances, memory, CPU) replace those of
 //!   `hostrix.toml`;
 //! - its **secrets**: those of the application, replaced by those named
@@ -14,10 +15,10 @@
 //! - a deployment of one environment never stops the instances of another;
 //!   only production is reached on the service port of the application.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
-use hostrix_database::models::{EnvironmentSettings, ScaleBounds};
+use hostrix_database::models::{EnvironmentSettings, ProjectVariables, ScaleBounds};
 use hostrix_manifest::Plan;
 
 /// The name of the volume `name` in the environment `environment`.
@@ -36,15 +37,29 @@ pub fn within_bounds(instances: u16, bounds: &ScaleBounds) -> u16 {
     instances.clamp(min, max.max(min))
 }
 
+/// The variables written as `env` for `whose`.
+fn written(env: &str, whose: &str) -> HostrixResult<BTreeMap<String, String>> {
+    serde_json::from_str(env)
+        .map_err(|e| HostrixError::invalid(format!("the variables of {whose}: {e}")))
+}
+
+/// Adds to `plan` the variables that its project gives, but those it has;
+/// answers with the names of the ones it had of its own.
+pub fn share(plan: &mut Plan, variables: &ProjectVariables) -> HostrixResult<BTreeSet<String>> {
+    let own = plan.env.keys().cloned().collect();
+    for (name, value) in written(&variables.env, "the project")? {
+        plan.env.entry(name).or_insert(value);
+    }
+    Ok(own)
+}
+
 /// Applies to `plan` what the environment `environment` changes.
 pub fn apply(
     plan: &mut Plan,
     environment: &str,
     settings: &EnvironmentSettings,
 ) -> HostrixResult<()> {
-    let env: BTreeMap<String, String> = serde_json::from_str(&settings.env)
-        .map_err(|e| HostrixError::invalid(format!("the variables of {environment}: {e}")))?;
-    plan.env.extend(env);
+    plan.env.extend(written(&settings.env, environment)?);
     if let Some(instances) = settings.instances {
         plan.instances = u16::try_from(instances)
             .map_err(|_| HostrixError::invalid(format!("{instances} instances")))?;

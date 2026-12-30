@@ -1461,9 +1461,9 @@ fn variables_are_written_here() {
     let staging = "/v1/apps/shop/environments/staging/variables";
     let view = |environment: &str, pending: bool| {
         serde_json::json!({ "environment": environment, "pending": pending, "variables": [
-            { "name": "API_TOKEN", "value": null, "secret": true, "inherited": environment != "production", "revoked": false },
-            { "name": "A_VARIABLE_WITH_QUITE_A_LONG_NAME_INDEED", "value": "https://example.com/".repeat(20), "secret": false, "inherited": false, "revoked": false },
-            { "name": "OLD_KEY", "value": null, "secret": true, "inherited": false, "revoked": true }
+            { "name": "API_TOKEN", "value": null, "secret": true, "inherited": environment != "production", "shared": false, "revoked": false },
+            { "name": "A_VARIABLE_WITH_QUITE_A_LONG_NAME_INDEED", "value": "https://example.com/".repeat(20), "secret": false, "inherited": false, "shared": true, "revoked": false },
+            { "name": "OLD_KEY", "value": null, "secret": true, "inherited": false, "shared": false, "revoked": true }
         ]})
     };
     let changed = |environment: &str, applied: bool, ignored: &[&str]| {
@@ -1546,11 +1546,45 @@ fn variables_are_written_here() {
     assert_eq!(sent(&fake, staging), serde_json::json!({ "apply": true }));
     frame(&ctx, &mut d);
 
+    // What its project gives to all its applications.
+    let project = "/v1/organizations/acme/projects/web/variables";
+    let Load::Loaded(detail) = &mut d.app else {
+        panic!("not loaded")
+    };
+    (detail.organization, detail.project) = (Some("acme".into()), Some("web".into()));
+    let theirs = |applied: Option<bool>| {
+        let mut answer = changed("production", applied == Some(true), &[]);
+        let answer_is = answer.as_object_mut().unwrap();
+        answer_is.remove("environment");
+        if applied.is_none() {
+            for name in ["set", "unset", "ignored", "applied"] {
+                answer_is.remove(name);
+            }
+        }
+        answer["project"] = "web".into();
+        answer["apps"] = serde_json::json!(["shop", "an-application-with-a-long-name-indeed"]);
+        answer
+    };
+    fake.ok(project, theirs(None));
+    d.show_variables_of(crate::variables::OF_PROJECT);
+    frame(&ctx, &mut d);
+    assert!(matches!(&d.variables, Load::Loaded(v) if v.apps.len() == 2));
+    fake.ok(project, theirs(Some(true)));
+    d.variable_form.name = "API_URL".into();
+    d.variable_form.value = "https://api.shop.com".into();
+    d.save_variables(true);
+    frame(&ctx, &mut d);
+    assert_eq!(
+        sent(&fake, project),
+        serde_json::json!({ "set": { "API_URL": "https://api.shop.com" }, "apply": true })
+    );
+
     // On a phone, in every language, whatever the form shows.
     for lang in Lang::ALL {
         d.set_lang(lang);
-        for pasting in [false, true] {
+        for (pasting, from) in [false, true, false, true].into_iter().zip([0, 0, 1, 1]) {
             d.variable_form.pasting = pasting;
+            d.variables_env = ["production", crate::variables::OF_PROJECT][from].to_owned();
             frame_at(&ctx, &mut d, 320.0);
             let used = frame_at(&ctx, &mut d, 320.0);
             assert!(used.max.x <= 320.5, "{lang:?}: {used:?}");

@@ -361,6 +361,18 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
         "secreto, de la aplicación",
     ),
     ("secret", "secret", "secreto"),
+    ("from the project", "du projet", "del proyecto"),
+    (
+        "the whole project {}",
+        "tout le projet {}",
+        "todo el proyecto {}",
+    ),
+    ("Given to: {}", "Données à : {}", "Se dan a: {}"),
+    (
+        "Written once for all the applications of the project. What one of them has of its own is given in their place. Applied, all those that run are deployed again.",
+        "Écrites une fois pour toutes les applications du projet. Ce que l'une d'elles a en propre est donné à leur place. Appliquées, toutes celles qui tournent sont redéployées.",
+        "Escritas una vez para todas las aplicaciones del proyecto. Lo que una de ellas tiene propio se da en su lugar. Aplicadas, todas las que funcionan se despliegan de nuevo.",
+    ),
     ("Change", "Modifier", "Cambiar"),
     (
         "Paste a whole .env",

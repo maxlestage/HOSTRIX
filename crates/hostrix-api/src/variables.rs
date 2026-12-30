@@ -16,6 +16,9 @@
 //! one it is: what `secret` or `plain` says, or what it is already, or what
 //! its name (`…_TOKEN`) or its value (a private key) looks like.
 //!
+//! What the project gives to all its applications ([`crate::shared`]) is there
+//! too, unless the application has its own.
+//!
 //! Everything is checked before anything is written. Every change is
 //! audited, with the names, never a value.
 
@@ -34,25 +37,28 @@ use serde::{Deserialize, Serialize};
 
 use crate::apps::{at_environment, audit, caller_and_app, on_environment};
 use crate::auth::body;
-use crate::{ApiError, state};
+use crate::{ApiError, shared, state};
 
 /// How many variables an environment may have.
-const MAX_VARIABLES: usize = 500;
+pub(crate) const MAX_VARIABLES: usize = 500;
 
 /// One change at a time: each reads the settings, then writes them.
-static CHANGING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub(crate) static CHANGING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// A variable.
 #[derive(Debug, Serialize)]
-struct Variable {
-    name: String,
+pub(crate) struct Variable {
+    pub(crate) name: String,
     /// Its value; none for a secret.
-    value: Option<String>,
-    secret: bool,
+    pub(crate) value: Option<String>,
+    pub(crate) secret: bool,
     /// A secret of the application, that this environment has not its own of.
-    inherited: bool,
+    pub(crate) inherited: bool,
+    /// Given by its project to all its applications; this one has none of
+    /// its own.
+    pub(crate) shared: bool,
     /// Its value was revoked: it is given to nothing until it is set again.
-    revoked: bool,
+    pub(crate) revoked: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -83,6 +89,7 @@ async fn view(req: &Request, environment: &Environment) -> Result<VariablesView,
                 value: Some(value),
                 secret: false,
                 inherited: false,
+                shared: false,
                 revoked: false,
             };
             (name, variable)
@@ -104,9 +111,20 @@ async fn view(req: &Request, environment: &Environment) -> Result<VariablesView,
                 value: None,
                 secret: true,
                 inherited,
+                shared: false,
                 revoked: secret.revoked,
             };
             found.insert(name, variable);
+        }
+    }
+    let home = state
+        .stores
+        .organizations()
+        .home_of(environment.app)
+        .await?;
+    if let Some(home) = &home {
+        for variable in shared::given(state, home.project).await? {
+            found.entry(variable.name.clone()).or_insert(variable);
         }
     }
     let pending = match environment.current_release {
@@ -122,6 +140,10 @@ async fn view(req: &Request, environment: &Environment) -> Result<VariablesView,
                     .await?
                     .iter()
                     .any(|name| name.ends_with(&own) || !name.contains('@'))
+                || match &home {
+                    Some(home) => shared::changed(state, home.project, since).await?,
+                    None => false,
+                }
         }
     };
     Ok(VariablesView {
@@ -131,7 +153,7 @@ async fn view(req: &Request, environment: &Environment) -> Result<VariablesView,
     })
 }
 
-fn plain_of(env: &str) -> HostrixResult<BTreeMap<String, String>> {
+pub(crate) fn plain_of(env: &str) -> HostrixResult<BTreeMap<String, String>> {
     serde_json::from_str(env).map_err(|e| HostrixError::other(format!("the variables: {e}")))
 }
 
@@ -142,13 +164,25 @@ async fn list_variables(req: Request) -> Result<Json<VariablesView>, ApiError> {
 
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
-struct Change {
-    set: BTreeMap<String, Secret<String>>,
+pub(crate) struct Change {
+    pub(crate) set: BTreeMap<String, Secret<String>>,
     dotenv: Option<Secret<String>>,
     secret: BTreeSet<String>,
     plain: BTreeSet<String>,
-    unset: BTreeSet<String>,
-    apply: bool,
+    pub(crate) unset: BTreeSet<String>,
+    pub(crate) apply: bool,
+}
+
+impl Change {
+    /// Refuses one that changes nothing.
+    pub(crate) fn check(&self) -> HostrixResult<()> {
+        if self.set.is_empty() && self.dotenv.is_none() && self.unset.is_empty() && !self.apply {
+            return Err(HostrixError::invalid(
+                "nothing to change: `set`, `dotenv`, `unset` or `apply`",
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// What a change did.
@@ -172,18 +206,20 @@ fn given_by_hostrix(name: &str) -> bool {
 
 /// What is about to be written.
 #[derive(Default)]
-struct Plan {
-    plain: BTreeMap<String, String>,
-    secrets: BTreeMap<String, Secret<String>>,
-    ignored: Vec<String>,
+pub(crate) struct Plan {
+    pub(crate) plain: BTreeMap<String, String>,
+    pub(crate) secrets: BTreeMap<String, Secret<String>>,
+    pub(crate) ignored: Vec<String>,
 }
 
 /// Sorts what `input` sets into plain variables and secrets, knowing the
-/// `kept` plain ones and the secrets there `are`; refuses what cannot be.
-fn sort(
+/// `kept` plain ones, the secrets there `are`, and what the project gives
+/// as secrets (`shared`); refuses what cannot be.
+pub(crate) fn sort(
     input: &Change,
     kept: &BTreeMap<String, String>,
     are: &BTreeSet<String>,
+    shared: &BTreeSet<String>,
 ) -> HostrixResult<Plan> {
     let mut plan = Plan::default();
     let mut given = BTreeMap::new();
@@ -248,6 +284,7 @@ fn sort(
             }
             (false, false) => {
                 are.contains(&name)
+                    || shared.contains(&name)
                     || plainly.is_some()
                     || (!kept.contains_key(&name) && looks_secret(&name.to_ascii_uppercase()))
             }
@@ -271,12 +308,7 @@ async fn change_variables(req: Request) -> Result<Json<Changed>, ApiError> {
     let name = req.param("env").unwrap_or_default().to_string();
     let environment = at_environment(&req, &caller, &app, &name, Permission::ManageApps).await?;
     let input: Change = body(&req).await?;
-    if input.set.is_empty() && input.dotenv.is_none() && input.unset.is_empty() && !input.apply {
-        return Err(HostrixError::invalid(
-            "nothing to change: `set`, `dotenv`, `unset` or `apply`",
-        )
-        .into());
-    }
+    input.check()?;
     let place = Place::environment(app.id, environment.id);
     if input.apply {
         caller.access.check(Permission::Deploy, &place)?;
@@ -305,7 +337,15 @@ async fn change_variables(req: Request) -> Result<Json<Changed>, ApiError> {
             None => (!name.contains('@')).then(|| name.clone()),
         })
         .collect();
-    let mut plan = sort(&input, &plain, &are)?;
+    let mut of_project = BTreeMap::new();
+    if let Some(home) = stores.organizations().home_of(app.id).await? {
+        for variable in shared::given(state(&req), home.project).await? {
+            of_project.insert(variable.name, variable.secret);
+        }
+    }
+    let secretly = of_project.iter().filter(|(_, secret)| **secret);
+    let secretly = secretly.map(|(name, _)| name.clone()).collect();
+    let mut plan = sort(&input, &plain, &are, &secretly)?;
 
     // What goes away: known, and of this environment.
     let mut forgotten = Vec::new();
@@ -323,6 +363,10 @@ async fn change_variables(req: Request) -> Result<Json<Changed>, ApiError> {
                 HostrixError::Conflict(format!(
                     "{name} comes from the secrets of the application: unset it in production, \
                      or set another value here"
+                ))
+            } else if of_project.contains_key(name) {
+                HostrixError::Conflict(format!(
+                    "{name} comes from the project: unset it there, or set another value here"
                 ))
             } else {
                 HostrixError::not_found("variable", name.clone())
@@ -449,7 +493,11 @@ async fn set_secrets(
 
 /// Asks for what runs to be deployed again, with the variables of now: the
 /// same commit, or the last of its branch when nothing runs yet.
-async fn apply(req: &Request, app: &AppModel, environment: &Environment) -> HostrixResult<()> {
+pub(crate) async fn apply(
+    req: &Request,
+    app: &AppModel,
+    environment: &Environment,
+) -> HostrixResult<()> {
     let stores = &state(req).stores;
     let commit = match environment.current_release {
         None => None,

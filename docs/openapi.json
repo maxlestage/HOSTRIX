@@ -8348,6 +8348,110 @@
           }
         ]
       },
+      "ProjectVariables": {
+        "properties": {
+          "apps": {
+            "description": "The applications they are given to, those shown to who asks.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "pending": {
+            "description": "Something changed since what runs in one of them was made: `apply` to use it.",
+            "type": "boolean"
+          },
+          "project": {
+            "type": "string"
+          },
+          "variables": {
+            "items": {
+              "properties": {
+                "inherited": {
+                  "type": "boolean"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "revoked": {
+                  "type": "boolean"
+                },
+                "secret": {
+                  "type": "boolean"
+                },
+                "shared": {
+                  "type": "boolean"
+                },
+                "value": {
+                  "description": "Null for a secret: it never comes back.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "name",
+                "value",
+                "secret",
+                "inherited",
+                "shared",
+                "revoked"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "project",
+          "variables",
+          "apps",
+          "pending"
+        ],
+        "type": "object"
+      },
+      "ProjectVariablesChanged": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ProjectVariables"
+          },
+          {
+            "properties": {
+              "applied": {
+                "description": "Deployments were asked for.",
+                "type": "boolean"
+              },
+              "ignored": {
+                "description": "Of `dotenv`, left aside: set by HOSTRIX itself (`PORT`), or a secret without a value.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "set": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "unset": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "set",
+              "unset",
+              "ignored",
+              "applied"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "Push": {
         "properties": {
           "devices": {
@@ -12189,6 +12293,10 @@
                 "secret": {
                   "type": "boolean"
                 },
+                "shared": {
+                  "description": "Given by its project to all its applications.",
+                  "type": "boolean"
+                },
                 "value": {
                   "description": "Null for a secret: it never comes back.",
                   "type": [
@@ -12202,6 +12310,7 @@
                 "value",
                 "secret",
                 "inherited",
+                "shared",
                 "revoked"
               ],
               "type": "object"
@@ -20163,7 +20272,7 @@
         ]
       },
       "patch": {
-        "description": "Those named change, the others stay. Whether one is a secret: what `secret` or `plain` says, or what it is already, or what its name or its value looks like. A secret set in production is given to every environment without its own. They are used from the next deployment, or at once with `apply` (the commit that runs, deployed again). Secrets take `manage_secrets` too. Audited, without the values.",
+        "description": "Those named change, the others stay. Whether one is a secret: what `secret` or `plain` says, or what it is already, or what its name or its value looks like. A secret set in production is given to every environment without its own; what the project gives stays in the project. They are used from the next deployment, or at once with `apply` (the commit that runs, deployed again). Secrets take `manage_secrets` too. Audited, without the values.",
         "operationId": "changeVariables",
         "parameters": [
           {
@@ -23483,7 +23592,7 @@
     },
     "/v1/apps/{id}/project": {
       "delete": {
-        "description": "It is of the installation alone again.",
+        "description": "It is of the installation alone again. What it runs with that the project gave it becomes its own.",
         "operationId": "takeApp",
         "parameters": [
           {
@@ -23564,7 +23673,7 @@
         ]
       },
       "put": {
-        "description": "It changes who has access to it: it takes managing the access of the application, and managing the applications of the project it goes to. Coming into an organisation counts against its quota.",
+        "description": "It changes who has access to it: it takes managing the access of the application, and managing the applications of the project it goes to. Coming into an organisation counts against its quota. What it runs with that the project it leaves gave it becomes its own.",
         "operationId": "putApp",
         "parameters": [
           {
@@ -48793,6 +48902,284 @@
         "x-hostrix-permission": "manage_access",
         "x-hostrix-reach": "scoped",
         "x-hostrix-roles": [
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/organizations/{org}/projects/{project}/variables": {
+      "get": {
+        "description": "The plain ones with their value, the secrets without it. What an application has of its own, in its `hostrix.toml` or written in HOSTRIX, is given in their place.",
+        "operationId": "getProjectVariables",
+        "parameters": [
+          {
+            "description": "The organisation: its id or its name",
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The project: its id or its name",
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectVariables"
+                }
+              }
+            },
+            "description": "The variables, by name"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "The variables a project gives to all its applications",
+        "tags": [
+          "organizations"
+        ],
+        "x-hostrix-permission": "view_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "billing",
+          "developer",
+          "operator",
+          "security",
+          "admin",
+          "owner"
+        ]
+      },
+      "patch": {
+        "description": "As for an environment of an application: those named change, the others stay. They are used from the next deployment of each application, or at once with `apply` (all those that run are deployed again, the same commit). Secrets take `manage_secrets` too. Audited, without the values.",
+        "operationId": "changeProjectVariables",
+        "parameters": [
+          {
+            "description": "The organisation: its id or its name",
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The project: its id or its name",
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "apply": {
+                    "type": "boolean"
+                  },
+                  "dotenv": {
+                    "description": "The text of a `.env` file.",
+                    "type": "string"
+                  },
+                  "plain": {
+                    "description": "Those set that are not, whatever their name.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "secret": {
+                    "description": "Those set that are secrets.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "set": {
+                    "additionalProperties": {
+                      "type": "string"
+                    },
+                    "type": "object"
+                  },
+                  "unset": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectVariablesChanged"
+                }
+              }
+            },
+            "description": "What changed, and the variables now"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A secret is not made plain: unset it first"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The server keeps no secrets"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Writes variables that a project gives to all its applications",
+        "tags": [
+          "organizations"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
           "admin",
           "owner"
         ]
